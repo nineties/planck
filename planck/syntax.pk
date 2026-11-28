@@ -107,12 +107,13 @@ Def{peg_token_rule_name,
     Lambda{Tuple{ps, p}, Apply{peg_scan_ident, Tuple{ps, p, false}}}}
 
 Def{peg_digit_value, Lambda{Tuple{c},
+    If{Apply{equal, Tuple{c, none}}, 99,
     If{Apply{syntax_is_digit, Tuple{c}}, Apply{int_sub, Tuple{c, 48}},
     If{If{Apply{int_le, Tuple{97, c}}, Apply{int_le, Tuple{c, 102}}, false},
         Apply{int_sub, Tuple{c, 87}},
     If{If{Apply{int_le, Tuple{65, c}}, Apply{int_le, Tuple{c, 70}}, false},
         Apply{int_sub, Tuple{c, 55}},
-        99}}}}}
+        99}}}}}}
 
 " integer: -?[0-9]+, 0x.., 0o.., 0b..; the value is built as a negative number "
 "   (as much as -2^30) so that it does not wrap around. "
@@ -227,7 +228,7 @@ Apply{Lambda{Tuple{}, Do{
             While{
                 If{Apply{not_equal, Tuple{c, 34}},
                     If{Apply{not_equal, Tuple{c, 10}},
-                        Apply{int_ge, Tuple{c, 0}}, false}, false}, Do{
+                        Apply{not_equal, Tuple{c, none}}, false}, false}, Do{
                 If{Apply{equal, Tuple{c, 92}}, Do{
                     Set{e,
                         Apply{table_get,
@@ -236,14 +237,14 @@ Apply{Lambda{Tuple{}, Do{
                                     Tuple{ps, Apply{peg_inc, Tuple{q}}}},
                                 none}}},
                     If{Apply{equal, Tuple{e, none}},
-                        Do{Set{c, -1}, Set{q, Apply{parser_fail, Tuple{ps, q}}}}, Do{
+                        Do{Set{c, none}, Apply{parser_fail, Tuple{ps, q}}}, Do{
                         Apply{vector_push,
                             Tuple{m, Apply{parser_text, Tuple{ps, start, q}}}},
                         Apply{vector_push, Tuple{m, e}},
                         Set{q, Apply{int_add, Tuple{q, 2}}},
                         Set{start, q}}}},
                     Set{q, Apply{peg_inc, Tuple{q}}}},
-                If{Apply{int_ge, Tuple{c, 0}},
+                If{Apply{not_equal, Tuple{c, none}},
                     Set{c, Apply{parser_char_at, Tuple{ps, q}}}, none}}},
             If{Apply{equal, Tuple{c, 34}},
                 Do{
@@ -270,7 +271,7 @@ Apply{Lambda{Tuple{}, Do{
         While{go, Do{
             If{
                 If{Apply{equal, Tuple{c, 34}}, true,
-                    If{Apply{int_lt, Tuple{c, 0}}, true,
+                    If{Apply{equal, Tuple{c, none}}, true,
                         Apply{equal, Tuple{c, 10}}}},
                 Set{go, false},
                 If{Apply{equal, Tuple{c, 123}},
@@ -345,14 +346,14 @@ Def{peg_token_class, Lambda{Tuple{ps, p}, Do{
         Set{endp, q},
         While{go, Do{
             Set{c, Apply{parser_char_at, Tuple{ps, q}}},
-            If{Apply{int_lt, Tuple{c, 0}}, Set{go, false},
+            If{Apply{equal, Tuple{c, none}}, Set{go, false},
             If{Apply{equal, Tuple{c, 93}}, Set{go, false},
             If{Apply{equal, Tuple{c, 92}},
                 If{
-                    Apply{int_lt,
+                    Apply{equal,
                         Tuple{
                             Apply{parser_char_at, Tuple{ps, Apply{peg_inc, Tuple{q}}}},
-                            0}}, Set{go, false}, Do{
+                            none}}, Set{go, false}, Do{
                     Set{q, Apply{int_add, Tuple{q, 2}}},
                     Set{endp, q}}},
             If{Apply{syntax_is_blank, Tuple{c}},
@@ -1517,7 +1518,7 @@ Def{peg_token_embed, Lambda{Tuple{ps, p}, Do{
                 Set{q,
                     Apply{parser_call_rule,
                         Tuple{ps, r, Apply{int_add, Tuple{q, 2}}}}},
-                If{Apply{int_lt, Tuple{q, 0}}, Apply{parser_fail, Tuple{ps, p}}, Do{
+                If{Apply{equal, Tuple{q, none}}, Apply{parser_fail, Tuple{ps, p}}, Do{
                     Set{v, Apply{parser_value, Tuple{ps}}},
                     Set{q, Apply{parser_skip_ws, Tuple{ps, q}}},
                     Set{q,
@@ -1528,7 +1529,7 @@ Def{peg_token_embed, Lambda{Tuple{ps, p}, Do{
                                 false},
                             Apply{int_add, Tuple{q, 2}},
                             Apply{parser_fail, Tuple{ps, q}}}},
-                    If{Apply{int_lt, Tuple{q, 0}}, -1, Do{
+                    If{Apply{equal, Tuple{q, none}}, none, Do{
                         Apply{parser_set_value, Tuple{ps, Apply{mexpr, Tuple{Quote{Quote}, Tuple{v}}}}},
                         q}}}}}},
             Apply{parser_fail, Tuple{ps, p}}}},
@@ -2780,13 +2781,13 @@ peg_def_arm(f, ps0, g, e0) := {
         n
     }
 
-    " the index in rest, from i on, of the argument named name, or -1 "
+    " the index in rest, from i on, of the argument named name, or none "
     kwfind(rest, name, i) := {
         while (i < arity(rest)) {
             if (kwis(arg(rest, i)) and arg(arg(rest, i), 0) == name) return i
             i = i + 1
         }
-        -1
+        none
     }
 
     kwindex(names, name) := {
@@ -2795,7 +2796,7 @@ peg_def_arm(f, ps0, g, e0) := {
             if (arg(names, i) == name) return i
             i = i + 1
         }
-        -1
+        none
     }
 
     kwfail(msg) := panic(f"error: {msg}")
@@ -2809,10 +2810,10 @@ peg_def_arm(f, ps0, g, e0) := {
         while (i < arity(rest)) {
             name := arg(arg(rest, i), 0)
             j := kwindex(names, name)
-            if (j < 0) kwfail(str_cat("unknown argument ", sym_name(name)))
+            if (j == none) kwfail(str_cat("unknown argument ", sym_name(name)))
             if (j < n or
-                kwfind(rest, name, i + 1) >=
-                0) kwfail(str_cat(sym_name(name), " is given twice"))
+                kwfind(rest, name, i + 1) !=
+                none) kwfail(str_cat(sym_name(name), " is given twice"))
             i = i + 1
         }
     }
@@ -2821,7 +2822,7 @@ peg_def_arm(f, ps0, g, e0) := {
     "   without a name, or thunk() "
     kwarg(rest, i, name, thunk) := {
         j := kwfind(rest, name, 0)
-        if (j >= 0) arg(arg(rest, j), 1) else if (i < kwpos(rest)) arg(rest, i)
+        if (j != none) arg(arg(rest, j), 1) else if (i < kwpos(rest)) arg(rest, i)
             else thunk()
     }
 
@@ -2832,7 +2833,7 @@ peg_def_arm(f, ps0, g, e0) := {
 "   follow it "
 peg_token_special(ps, p) := {
     q := parser_call_rule(ps, 'def_arm, p)
-    if (q < 0) return q
+    if (q == none) return q
     v := parser_value(ps)
     if (arg(v, 1)) {
         parser_set_value(ps, v)
