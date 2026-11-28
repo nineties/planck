@@ -133,6 +133,8 @@ check(tree("{ while (a) b\n c }"), 'Do{While{a, b}, c})
 check(tree("y = if (a) 1 else 2"), 'Set{y, If{a, 1, 2}})
 check(head(tree("if a { b }")), 'SyntaxError)
 check(head(tree("while a { b }")), 'SyntaxError)
+check(head(tree("n if n > 0 -> 1")), 'SyntaxError)
+check(head(tree("{ sign(x) if x > 0 := 1 }")), 'SyntaxError)
 check(tree("perform E{x}"), 'Perform{E{x}})
 
 check(tree("x :: xs"), 'Cons{x, xs})
@@ -250,10 +252,10 @@ check(head(tree("match x A{} -> 1")), 'SyntaxError)
 check(head(tree("match x { a b }")), 'SyntaxError)
 
 shape(n) := match n {
-    n if n < 0 -> "neg"
+    n if (n < 0) -> "neg"
   | 0 -> "zero"
-  | n if n < 10 and n % 2 == 1 -> "small odd"
-  | n if n < 10 -> "small even"
+  | n if (n < 10 and n % 2 == 1) -> "small odd"
+  | n if (n < 10) -> "small even"
   | _ -> "big"
 }
 check(shape(-5), "neg")
@@ -261,8 +263,8 @@ check(shape(0), "zero")
 check(shape(7), "small odd")
 check(shape(8), "small even")
 check(shape(70), "big")
-check(match 5 { n if n > 10 -> "a" | n if n > 3 -> "b" | _ -> "c" }, "b")
-check(match 5 { 5 if false -> "a" | 5 -> "b" }, "b")
+check(match 5 { n if (n > 10) -> "a" | n if (n > 3) -> "b" | _ -> "c" }, "b")
+check(match 5 { 5 if (false) -> "a" | 5 -> "b" }, "b")
 fun tree_eval
 tree_eval = (e) -> match e {
     Num{n} -> n
@@ -275,19 +277,19 @@ check(match [1, 2] { x :: xs -> x | Nil{} -> 0 }, 1)
 check(match 'a { 'a -> 1 | 'b -> 2 }, 1)
 k := 3
 check(
-    match k { 3 -> match k + 1 { n if n > 3 -> "inner" | _ -> "no" } | _ ->
+    match k { 3 -> match k + 1 { n if (n > 3) -> "inner" | _ -> "no" } | _ ->
         "outer" }, "inner")
 nest(a, b) :=
-    match a { x if x > 0 -> match b { y if y > 0 -> x + y | _ -> x } | _ -> 0 }
+    match a { x if (x > 0) -> match b { y if (y > 0) -> x + y | _ -> x } | _ -> 0 }
 check(nest(1, 2), 3)
 check(nest(1, -2), 1)
 check(nest(-1, 2), 0)
 calls := 0
 once() := { calls = calls + 1; 5 }
-check(match once() { n if n > 9 -> 1 | n if n > 4 -> 2 | _ -> 3 }, 2)
+check(match once() { n if (n > 9) -> 1 | n if (n > 4) -> 2 | _ -> 3 }, 2)
 check(calls, 1)
 acc := 0
-match 4 { n if n > 3 -> { acc = acc + n } | _ -> { acc = 100 } }
+match 4 { n if (n > 3) -> { acc = acc + n } | _ -> { acc = 100 } }
 check(acc, 4)
 check(tree("match x { 1 -> a | 2 -> b | _ -> c }"),
     'Apply{
@@ -312,7 +314,7 @@ check(tree("if (c) x = 1 else y := 2"), 'If{c, Set{x, 1}, Def{y, 2}})
 check(tree("if (c) (f | g) else h"), 'If{c, Fusion{f, g}, h})
 lev(n) := match n {
     0 -> if (n == 0) "zero" else "?"
-  | n if n < 0 -> if (n < -9) "low" else "neg"
+  | n if (n < 0) -> if (n < -9) "low" else "neg"
   | _ -> "pos"
 }
 check(lev(0), "zero")
@@ -320,7 +322,7 @@ check(lev(-3), "neg")
 check(lev(-30), "low")
 check(lev(4), "pos")
 first_pos(xs) := {
-    for (x in xs) match x { n if n > 0 -> return n | _ -> none }
+    for (x in xs) match x { n if (n > 0) -> return n | _ -> none }
     0
 }
 check(first_pos([-1, 0, 7, 8]), 7)
@@ -330,7 +332,7 @@ kind(a, b) := match a {
         0 -> "both"
       | _ -> "a"
     }
-  | x if x > 0 -> match b { 0 -> "b" | _ -> "none" }
+  | x if (x > 0) -> match b { 0 -> "b" | _ -> "none" }
   | _ -> "neg"
 }
 check(kind(0, 0), "both")
@@ -340,32 +342,32 @@ check(kind(1, 1), "none")
 check(kind(-1, 0), "neg")
 check(match (1, 2) { ((a, b)) -> a + b | _ -> 0 }, 3)
 check(match (1, 2) { (a, b) -> a + b | _ -> 0 }, 0)
-check(match '(x * x) { a * b if a == b -> a | _ -> 0 }, 'x)
-check(match '(x * y) { a * b if a == b -> a | a * b -> b | _ -> 0 }, 'y)
-check(match '(1 + 2) { a @ Int + b @ Int if a < b -> b - a | _ -> 0 }, 1)
-sgn := n if n > 0 -> 1 | n if n < 0 -> -1 | _ -> 0
+check(match '(x * x) { a * b if (a == b) -> a | _ -> 0 }, 'x)
+check(match '(x * y) { a * b if (a == b) -> a | a * b -> b | _ -> 0 }, 'y)
+check(match '(1 + 2) { a @ Int + b @ Int if (a < b) -> b - a | _ -> 0 }, 1)
+sgn := n if (n > 0) -> 1 | n if (n < 0) -> -1 | _ -> 0
 check(sgn(5), 1)
 check(sgn(-3), -1)
 check(sgn(0), 0)
-bigger := (a, b) if a > b -> a | (a, b) -> b
+bigger := (a, b) if (a > b) -> a | (a, b) -> b
 check(bigger(3, 1), 3)
 check(bigger(1, 3), 3)
-ar := (a, b) if a > 0 -> "two" | (a) -> "one"
+ar := (a, b) if (a > 0) -> "two" | (a) -> "one"
 check(ar(1, 1), "two")
 check(ar(1), "one")
-pos := n if n > 0 -> n
+pos := n if (n > 0) -> n
 check(pos(2), 2)
-pg := (n if n > 0 -> "pos") | (_ -> "other")
+pg := (n if (n > 0) -> "pos") | (_ -> "other")
 check(pg(-1), "other")
-pg2 := (n if n > 0 -> "pos" | n if n < -5 -> "low") | _ -> "other"
+pg2 := (n if (n > 0) -> "pos" | n if (n < -5) -> "low") | _ -> "other"
 check(pg2(-1), "other")
 check(pg2(-9), "low")
-check(tree("(n if c -> 1) | g"), tree("n if c -> 1 | g"))
-pg3 := (0 -> "zero" | n if n > 0 -> "pos") | _ -> "other"
+check(tree("(n if (c) -> 1) | g"), tree("n if (c) -> 1 | g"))
+pg3 := (0 -> "zero" | n if (n > 0) -> "pos") | _ -> "other"
 check(pg3(0), "zero")
 check(pg3(-1), "other")
 lim := 10
-under := n if n < lim -> n + lim | n -> n
+under := n if (n < lim) -> n + lim | n -> n
 check(under(3), 13)
 check(under(30), 30)
 
@@ -756,7 +758,7 @@ check(log, 9)
 skip_neg(xs) := {
     r := Nil{}
     for (x in xs) {
-        match x { n if n < 0 -> continue | _ -> none }
+        match x { n if (n < 0) -> continue | _ -> none }
         if (x == 99) return r
         r = Cons{x, r}
     }
@@ -913,7 +915,7 @@ check({
     fb([1, 2, 3])
 }, 6)
 fun fun_gd
-fun_gd = (n) if n > 0 -> 1
+fun_gd = (n) if (n > 0) -> 1
 fun_gd(n) = 0
 check(fun_gd(5), 1)
 counter() := {
@@ -1229,7 +1231,7 @@ simp(e) := match e {
     a@Int + b@Int -> a + b
   | a + 0 -> a
   | 0 + a -> a
-  | x * y if x == y -> `sq(!x)
+  | x * y if (x == y) -> `sq(!x)
   | f(x) -> x
   | _ -> e
 }
@@ -1385,7 +1387,7 @@ check([1, 2, 3][x @ Int -> x * 10], [10, 20, 30])
 check(('(x * 1 + y))[Apply{int_mul, Tuple{a, 1}} -> a], '(x + y))
 check(('(x * 1 + y))[a * 1 -> a], '(x + y))
 check(('(1 + 2 * (3 + 4)))[a @ Int + b @ Int -> a + b], '(1 + 2 * 7))
-check(('(a + a + b))[a + b if a == b -> `(2 * !a)], '(2 * a + b))
+check(('(a + a + b))[a + b if (a == b) -> `(2 * !a)], '(2 * a + b))
 check(('(f(1) + g(2)))[f(x) -> x | g(x) -> x * 10], '(1 + 20))
 check(('(x + 0 * y))[a + 0 -> a | 0 * a -> 0], '(x + 0))
 check(tree("t[a @ Int + b @ Int -> a + b | -x -> x]"),
@@ -1399,13 +1401,13 @@ check(tree("t[a @ Int + b @ Int -> a + b | -x -> x]"),
                     Apply{int_add, Tuple{a, b}}},
                 Lambda{Tuple{Apply{Quote{int_sub}, Tuple{0, x}}}, x}}}})
 rt2 := 'F{P{1, 1}, P{1, 2}}
-check(rt2[P{a, b} if a == b -> a], 'F{1, P{1, 2}})
-check(rt2[P{a, b} if a == b -> 'same | P{a, b} -> 'diff], 'F{same, diff})
-check(('P{P{3, 3}, 2})[P{a, b} if a == b -> a], 'P{3, 2})
-check(rt2[P{1, 2} -> 'x | P{a, b} if a == b -> a], 'F{1, x})
-check(('F{G{1}, P{2, 2}})[P{a, b} if a == b -> a | G{a} if a > 5 -> a],
+check(rt2[P{a, b} if (a == b) -> a], 'F{1, P{1, 2}})
+check(rt2[P{a, b} if (a == b) -> 'same | P{a, b} -> 'diff], 'F{same, diff})
+check(('P{P{3, 3}, 2})[P{a, b} if (a == b) -> a], 'P{3, 2})
+check(rt2[P{1, 2} -> 'x | P{a, b} if (a == b) -> a], 'F{1, x})
+check(('F{G{1}, P{2, 2}})[P{a, b} if (a == b) -> a | G{a} if (a > 5) -> a],
     'F{G{1}, 2})
-check(('(a + a + b))[Apply{int_add, Tuple{a, b}} if a == b -> `(2 * !a)],
+check(('(a + a + b))[Apply{int_add, Tuple{a, b}} if (a == b) -> `(2 * !a)],
     '(2 * a + b))
 rf := G{a} -> a
 check(('F{G{1}})[rf], 'F{1})
@@ -1515,7 +1517,7 @@ check(match G{H{4}} { G{H{3 or 4} or J{}} -> 1 | _ -> 0 }, 1)
 check(match G{J{}} { G{H{3 or 4} or J{}} -> 1 | _ -> 0 }, 1)
 orlam := (1 or 2, x) -> x
 check(orlam(2, 8), 8)
-og(0 or 1, y) if y > 0 := "yes"
+og(0 or 1, y) if (y > 0) := "yes"
 og(_, _) := "no"
 check(og(1, 5), "yes")
 check(og(1, -5), "no")
@@ -1539,7 +1541,7 @@ check(match F{1, 2, 1} { F{a, b, a} -> b | _ -> 0 }, 2)
 check(match F{1, 2, 3} { F{a, b, a} -> b | _ -> 0 }, 0)
 check(match (5, 5, 5) { ((a, a, a)) -> a | _ -> 0 }, 5)
 check(match (5, 5, 6) { ((a, a, a)) -> a | _ -> 0 }, 0)
-sg(a, a) if a > 0 := "pos"
+sg(a, a) if (a > 0) := "pos"
 sg(_, _) := "no"
 check(sg(2, 2), "pos")
 check(sg(-2, -2), "no")
@@ -1570,7 +1572,7 @@ check(
 check(match F{K{7}} { F{G{x} or H{x} or K{x}} -> x | _ -> 0 }, 7)
 check(match (4, 0) { (((x, 0) or (0, x)) or (1, x)) -> x | _ -> 0 }, 4)
 check(match (1, 8) { (((x, 0) or (0, x)) or (1, x)) -> x | _ -> 0 }, 8)
-ovg((x, 0) or (0, x)) if x > 2 := "big"
+ovg((x, 0) or (0, x)) if (x > 2) := "big"
 ovg(_) := "small"
 check(ovg((3, 0)), "big")
 check(ovg((0, 1)), "small")
@@ -1578,14 +1580,14 @@ check(ovg((0, 5)), "big")
 ovl := ((x, 0) or (0, x)) -> x + 1
 check(ovl((0, 5)), 6)
 
-sign(x) if x > 0 := "pos"
+sign(x) if (x > 0) := "pos"
 sign(0) := "zero"
 sign(_) := "neg"
 check(sign(4), "pos")
 check(sign(0), "zero")
 check(sign(-4), "neg")
-dg1(x) if x > 1 := "a"
-dg1(x) if x > 0 := "b"
+dg1(x) if (x > 1) := "a"
+dg1(x) if (x > 0) := "b"
 dg1(_) := "c"
 dg2(x) := x + 1
 check(dg1(5), "a")
@@ -1593,7 +1595,7 @@ check(dg1(1), "b")
 check(dg1(0), "c")
 check(dg2(1), 2)
 blk := {
-    h(x) if x > 0 := "p"
+    h(x) if (x > 0) := "p"
     h(_) := "n"
     Tuple{h(-3), h(3)}
 }

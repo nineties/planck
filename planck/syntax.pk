@@ -1537,9 +1537,9 @@ params ::= "(" ps:delimited(pattern, ",") ")" &arrow_next { ps }
 
 lambda_ahead ::= &(or_expr arrow_next)
 
-" params if c -> e is a function with the guard c (planck_guard) "
+" params if (c) -> e is a function with the guard c (planck_guard) "
 arrow ::= lambda_ahead ps:params "->" e:arrow { planck_lambda(ps, e) }
-        | lambda_ahead ps:params 'if c:or_expr "->" e:arrow { planck_guard(ps, c, e) }
+        | lambda_ahead ps:params 'if "(" c:expr ")" "->" e:arrow { planck_guard(ps, c, e) }
         | or_expr
 
 " the fields of e with { f = v, ... } "
@@ -2269,7 +2269,7 @@ planck_def_arm(f, ps0, g, e0) := {
     e := arg(r, 1)
     sp := planck_pat_has_or(ps) or
         planck_pat_dup(planck_pat_names(ps)) != none or arity(g) > 0
-    lambda := if (arity(g) > 0) planck_guard(ps, arg(arg(g, 0), 1), e)
+    lambda := if (arity(g) > 0) planck_guard(ps, arg(arg(g, 0), 2), e)
         else planck_lambda(ps, e)
     Tuple{f, sp, lambda}
 }
@@ -2322,7 +2322,7 @@ planck_def_run(a, rest) := {
     if (arity(done) == 1) arg(done, 0) else done
 }
 
-def_arm ::= &(postfix (":=" | 'if)) f:ident nospace("(") &(def_params ")") ps:delimited(def_param, ",") ")" g:('if or_expr)? ":=" e:expr { planck_def_arm(f, ps, g, e) }
+def_arm ::= &(postfix (":=" | 'if)) f:ident nospace("(") &(def_params ")") ps:delimited(def_param, ",") ")" g:('if "(" expr ")")? ":=" e:expr { planck_def_arm(f, ps, g, e) }
 
 def_run ::= a:special_arm rest:(";"? def_arm)* { planck_def_run(a, rest) }
 
