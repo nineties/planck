@@ -129,17 +129,15 @@ Def{planck_token_int, Lambda{Tuple{ps, p}, Do{
             If{Apply{not_equal, Tuple{base, 10}},
                 Set{q, Apply{int_add, Tuple{q, 2}}}, none}}, none},
         Set{d, Apply{planck_digit_value, Tuple{Apply{parser_char_at, Tuple{ps, q}}}}},
-        If{Apply{int_lt, Tuple{d, base}}, none, Do{
-            Set{q, Apply{int_sub, Tuple{q, 2}}},
-            Set{base, 10},
-            Set{d, Apply{planck_digit_value, Tuple{Apply{parser_char_at, Tuple{ps, q}}}}}}},
-        While{Apply{int_lt, Tuple{d, base}}, Do{
-            Set{q, Apply{peg_inc, Tuple{q}}},
-            Set{d,
-                Apply{planck_digit_value, Tuple{Apply{parser_char_at, Tuple{ps, q}}}}}}},
-        Apply{parser_set_value, Tuple{ps,
-            Apply{str_to_int, Tuple{Apply{parser_text, Tuple{ps, p, q}}}}}},
-        q},
+        If{Apply{int_lt, Tuple{d, base}}, Do{
+            While{Apply{int_lt, Tuple{d, base}}, Do{
+                Set{q, Apply{peg_inc, Tuple{q}}},
+                Set{d,
+                    Apply{planck_digit_value, Tuple{Apply{parser_char_at, Tuple{ps, q}}}}}}},
+            Apply{parser_set_value, Tuple{ps,
+                Apply{str_to_int, Tuple{Apply{parser_text, Tuple{ps, p, q}}}}}},
+            q},
+            Apply{parser_fail, Tuple{ps, p}}}},
         Apply{parser_fail, Tuple{ps, p}}}}}}
 
 Def{planck_escapes, Apply{table_new, Tuple{}}}
