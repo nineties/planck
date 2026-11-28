@@ -151,7 +151,7 @@ check(tree("a..b == c..d"), 'Apply{equal, Tuple{Range{a, b}, Range{c, d}}})
 check(tree("x :: 1..2"), 'Cons{x, Range{1, 2}})
 check(tree("f(0..n, 1)"), 'Apply{f, Tuple{Range{0, n}, 1}})
 check(tree("for (i in 0..3) f(i)"),
-    'Apply{peg_for, Tuple{Range{0, 3}, Lambda{Tuple{i}, Apply{f, Tuple{i}}}}})
+    'Apply{planck_for, Tuple{Range{0, 3}, Lambda{Tuple{i}, Apply{f, Tuple{i}}}}})
 check(tree("s[1..2]"), 'Apply{_index_get, Tuple{s, Range{1, 2}}})
 check(tree("f(a :: b, c)"), 'Apply{f, Tuple{Cons{a, b}, c}})
 check(tree("[a :: b]"), 'Cons{Cons{a, b}, Nil{}})
@@ -513,11 +513,11 @@ check((tk with { pos = tk.pos + 1 }).pos, 4)
 rh := 'Lambda{Tuple{Return{v}, k}, v}
 bh := 'Lambda{Tuple{Break{}, k}, none}
 check(tree("for (x in xs) f(x)"),
-    'Apply{peg_for, Tuple{xs, Lambda{Tuple{x}, Apply{f, Tuple{x}}}}})
+    'Apply{planck_for, Tuple{xs, Lambda{Tuple{x}, Apply{f, Tuple{x}}}}})
 check(tree("for (Tuple{a, b} in ps) a"),
-    'Apply{peg_for, Tuple{ps, Lambda{Tuple{Tuple{a, b}}, a}}})
+    'Apply{planck_for, Tuple{ps, Lambda{Tuple{Tuple{a, b}}, a}}})
 check(tree("for (x in f(y)) { z }"),
-    'Apply{peg_for, Tuple{Apply{f, Tuple{y}}, Lambda{Tuple{x}, Do{z}}}})
+    'Apply{planck_for, Tuple{Apply{f, Tuple{y}}, Lambda{Tuple{x}, Do{z}}}})
 check(tree("return 1"), 'Perform{Return{1}})
 check(tree("return a + 1"), 'Perform{Return{Apply{int_add, Tuple{a, 1}}}})
 check(tree("return"), 'Perform{Return{none}})
@@ -533,7 +533,7 @@ check(tree("x -> return x"), `Lambda{Tuple{x}, Handle{Perform{Return{x}}, !rh}})
 check(tree("while (a) { break }"), `Handle{While{a, Do{Perform{Break{}}}}, !bh})
 check(tree("while (a) b"), 'While{a, b})
 check(tree("for (x in xs) break"),
-    `Handle{Apply{peg_for, Tuple{xs, Lambda{Tuple{x}, Perform{Break{}}}}}, !bh})
+    `Handle{Apply{planck_for, Tuple{xs, Lambda{Tuple{x}, Perform{Break{}}}}}, !bh})
 check(tree("while (a) { while (b) break }"),
     `While{a, Do{Handle{While{b, Perform{Break{}}}, !bh}}})
 check(tree("f() := { g() := return 1; 2 }"),
@@ -545,7 +545,7 @@ check(tree("f() := { g() := return 1; 2 }"),
 check(tree("f() := for (x in xs) return x"),
     `Defun{f, Lambda{Tuple{},
                     Handle{
-                        Apply{peg_for,
+                        Apply{planck_for,
                             Tuple{xs, Lambda{Tuple{x}, Perform{Return{x}}}}},
                         !rh}}})
 check(tree("f() := match x { 1 -> return 2 | _ -> 3 }"),
@@ -561,7 +561,7 @@ check(tree("continue"), 'Perform{Continue{}})
 check(tree("while (a) { continue }"),
     `While{a, Handle{Do{Perform{Continue{}}}, !ch}})
 check(tree("for (x in xs) continue"),
-    `Apply{peg_for,
+    `Apply{planck_for,
         Tuple{xs, Lambda{Tuple{x}, Handle{Perform{Continue{}}, !ch}}}})
 check(tree("while (a) { if (b) continue else break }"),
     `Handle{
@@ -571,7 +571,7 @@ check(tree("while (a) { if (b) continue else break }"),
 check(tree("while (a) { for (x in xs) continue }"),
     `While{a,
         Do{
-            Apply{peg_for,
+            Apply{planck_for,
                 Tuple{xs,
                     Lambda{Tuple{x}, Handle{Perform{Continue{}}, !ch}}}}}})
 check(tree("while (a) b"), 'While{a, b})

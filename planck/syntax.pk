@@ -14,17 +14,6 @@
 
 Def{_not, Lambda{Tuple{x}, If{x, false, true}}}
 
-Def{peg_inc, Lambda{Tuple{n}, Apply{int_add, Tuple{n, 1}}}}
-
-Def{peg_vector_expr, Lambda{Tuple{h, v}, Do{
-    Def{n, Apply{vector_len, Tuple{v}}},
-    Def{a, Apply{array_new, Tuple{n}}},
-    Def{i, 0},
-    While{Apply{int_lt, Tuple{i, n}}, Do{
-        Apply{array_set, Tuple{a, i, Apply{vector_get, Tuple{v, i}}}},
-        Set{i, Apply{int_add, Tuple{i, 1}}}}},
-    Apply{mexpr_new, Tuple{h, a}}}}}
-
 Def{syntax_is_digit, none}
 Def{syntax_is_alpha, none}
 Def{syntax_is_alnum, none}
@@ -39,41 +28,41 @@ Apply{Lambda{Tuple{}, Do{
     Set{syntax_is_alnum, Lambda{Tuple{c}, Apply{table_get, Tuple{alnum, c, false}}}},
     Set{syntax_is_blank, Lambda{Tuple{c}, Apply{table_get, Tuple{blank, c, false}}}}}}, Tuple{}}
 
-Def{peg_grammar, none}
+Def{planck_grammar, none}
 
 Def{syntax_parser, Apply{parser_new, Tuple{}}}
 
 " === Tokens === "
 
-Def{peg_reserved, Apply{table_new, Tuple{}}}
-Apply{table_set, Tuple{peg_reserved, "if", true}}
-Apply{table_set, Tuple{peg_reserved, "else", true}}
-Apply{table_set, Tuple{peg_reserved, "while", true}}
-Apply{table_set, Tuple{peg_reserved, "and", true}}
-Apply{table_set, Tuple{peg_reserved, "or", true}}
-Apply{table_set, Tuple{peg_reserved, "handle", true}}
-Apply{table_set, Tuple{peg_reserved, "with", true}}
-Apply{table_set, Tuple{peg_reserved, "perform", true}}
-Apply{table_set, Tuple{peg_reserved, "match", true}}
-Apply{table_set, Tuple{peg_reserved, "record", true}}
-Apply{table_set, Tuple{peg_reserved, "for", true}}
-Apply{table_set, Tuple{peg_reserved, "in", true}}
-Apply{table_set, Tuple{peg_reserved, "return", true}}
-Apply{table_set, Tuple{peg_reserved, "break", true}}
-Apply{table_set, Tuple{peg_reserved, "continue", true}}
-Apply{table_set, Tuple{peg_reserved, "fun", true}}
-Apply{table_set, Tuple{peg_reserved, "module", true}}
-Apply{table_set, Tuple{peg_reserved, "export", true}}
-Apply{table_set, Tuple{peg_reserved, "macro", true}}
-Apply{table_set, Tuple{peg_reserved, "import", true}}
+Def{planck_reserved, Apply{table_new, Tuple{}}}
+Apply{table_set, Tuple{planck_reserved, "if", true}}
+Apply{table_set, Tuple{planck_reserved, "else", true}}
+Apply{table_set, Tuple{planck_reserved, "while", true}}
+Apply{table_set, Tuple{planck_reserved, "and", true}}
+Apply{table_set, Tuple{planck_reserved, "or", true}}
+Apply{table_set, Tuple{planck_reserved, "handle", true}}
+Apply{table_set, Tuple{planck_reserved, "with", true}}
+Apply{table_set, Tuple{planck_reserved, "perform", true}}
+Apply{table_set, Tuple{planck_reserved, "match", true}}
+Apply{table_set, Tuple{planck_reserved, "record", true}}
+Apply{table_set, Tuple{planck_reserved, "for", true}}
+Apply{table_set, Tuple{planck_reserved, "in", true}}
+Apply{table_set, Tuple{planck_reserved, "return", true}}
+Apply{table_set, Tuple{planck_reserved, "break", true}}
+Apply{table_set, Tuple{planck_reserved, "continue", true}}
+Apply{table_set, Tuple{planck_reserved, "fun", true}}
+Apply{table_set, Tuple{planck_reserved, "module", true}}
+Apply{table_set, Tuple{planck_reserved, "export", true}}
+Apply{table_set, Tuple{planck_reserved, "macro", true}}
+Apply{table_set, Tuple{planck_reserved, "import", true}}
 
-" identifier: [A-Za-z_][A-Za-z0-9_]*[?!]? except the peg_reserved words and "
+" identifier: [A-Za-z_][A-Za-z0-9_]*[?!]? except the planck_reserved words and "
 "   the f of f\"...\". "
 " A ? or ! right after the name is part of it, but ! is not when = follows "
 "   (x!=y is x != y). "
 " rule_name is the same without the ? and !, for the names in a grammar, where "
 "   x? is an optional x. "
-Def{peg_scan_ident, Lambda{Tuple{ps, p, suffix}, Do{
+Def{planck_scan_ident, Lambda{Tuple{ps, p, suffix}, Do{
     Set{p, Apply{parser_skip_ws, Tuple{ps, p}}},
     Def{q, Apply{peg_inc, Tuple{p}}},
     Def{name, ""},
@@ -91,7 +80,7 @@ Def{peg_scan_ident, Lambda{Tuple{ps, p, suffix}, Do{
                       false}},
                 Set{q, Apply{peg_inc, Tuple{q}}}, none}}, none},
         Set{name, Apply{parser_text, Tuple{ps, p, q}}},
-        If{If{Apply{table_get, Tuple{peg_reserved, name, false}}, true,
+        If{If{Apply{table_get, Tuple{planck_reserved, name, false}}, true,
               If{Apply{equal, Tuple{q, Apply{int_add, Tuple{p, 1}}}},
                  If{Apply{equal, Tuple{Apply{parser_char_at, Tuple{ps, p}}, 102}},
                      Apply{equal,
@@ -101,12 +90,12 @@ Def{peg_scan_ident, Lambda{Tuple{ps, p, suffix}, Do{
             Do{Apply{parser_set_value, Tuple{ps, Apply{sym_intern, Tuple{name}}}}, q}}},
         Apply{parser_fail, Tuple{ps, p}}}}}}
 
-Def{peg_token_ident,
-    Lambda{Tuple{ps, p}, Apply{peg_scan_ident, Tuple{ps, p, true}}}}
-Def{peg_token_rule_name,
-    Lambda{Tuple{ps, p}, Apply{peg_scan_ident, Tuple{ps, p, false}}}}
+Def{planck_token_ident,
+    Lambda{Tuple{ps, p}, Apply{planck_scan_ident, Tuple{ps, p, true}}}}
+Def{planck_token_rule_name,
+    Lambda{Tuple{ps, p}, Apply{planck_scan_ident, Tuple{ps, p, false}}}}
 
-Def{peg_digit_value, Lambda{Tuple{c},
+Def{planck_digit_value, Lambda{Tuple{c},
     If{Apply{equal, Tuple{c, none}}, 99,
     If{Apply{syntax_is_digit, Tuple{c}}, Apply{int_sub, Tuple{c, 48}},
     If{If{Apply{int_le, Tuple{97, c}}, Apply{int_le, Tuple{c, 102}}, false},
@@ -119,7 +108,7 @@ Def{peg_digit_value, Lambda{Tuple{c},
 "   (as much as -2^30) so that it does not wrap around. "
 " A literal that does not fit in 31 bits is Apply{str_to_int, Tuple{text}}, "
 "   with the text as it is written. "
-Def{peg_token_int, Lambda{Tuple{ps, p}, Do{
+Def{planck_token_int, Lambda{Tuple{ps, p}, Do{
     Set{p, Apply{parser_skip_ws, Tuple{ps, p}}},
     Def{q, p},
     Def{sign, 1},
@@ -150,7 +139,7 @@ Def{peg_token_int, Lambda{Tuple{ps, p}, Do{
             If{Apply{not_equal, Tuple{base, 10}},
                 Set{q, Apply{int_add, Tuple{q, 2}}}, none}}, none},
         If{Apply{equal, Tuple{sign, -1}}, Set{low, -1073741824}, none},
-        Set{d, Apply{peg_digit_value, Tuple{Apply{parser_char_at, Tuple{ps, q}}}}},
+        Set{d, Apply{planck_digit_value, Tuple{Apply{parser_char_at, Tuple{ps, q}}}}},
         While{Apply{int_lt, Tuple{d, base}}, Do{
             If{
                 Apply{int_lt,
@@ -162,7 +151,7 @@ Def{peg_token_int, Lambda{Tuple{ps, p}, Do{
                     Apply{int_sub, Tuple{Apply{int_mul, Tuple{v, base}}, d}}}},
             Set{q, Apply{peg_inc, Tuple{q}}},
             Set{d,
-                Apply{peg_digit_value, Tuple{Apply{parser_char_at, Tuple{ps, q}}}}}}},
+                Apply{planck_digit_value, Tuple{Apply{parser_char_at, Tuple{ps, q}}}}}}},
         If{big,
             Apply{parser_set_value, Tuple{ps, QuasiQuote{
                     Apply{str_to_int,
@@ -172,22 +161,22 @@ Def{peg_token_int, Lambda{Tuple{ps, p}, Do{
         q},
         Apply{parser_fail, Tuple{ps, p}}}}}}
 
-Def{peg_escapes, Apply{table_new, Tuple{}}}
-Apply{table_set, Tuple{peg_escapes, 48, "\0"}}
-Apply{table_set, Tuple{peg_escapes, 97, "\a"}}
-Apply{table_set, Tuple{peg_escapes, 98, "\b"}}
-Apply{table_set, Tuple{peg_escapes, 116, "\t"}}
-Apply{table_set, Tuple{peg_escapes, 110, "\n"}}
-Apply{table_set, Tuple{peg_escapes, 118, "\v"}}
-Apply{table_set, Tuple{peg_escapes, 102, "\f"}}
-Apply{table_set, Tuple{peg_escapes, 114, "\r"}}
-Apply{table_set, Tuple{peg_escapes, 34, "\""}}
-Apply{table_set, Tuple{peg_escapes, 39, "'"}}
-Apply{table_set, Tuple{peg_escapes, 92, "\\"}}
+Def{planck_escapes, Apply{table_new, Tuple{}}}
+Apply{table_set, Tuple{planck_escapes, 48, "\0"}}
+Apply{table_set, Tuple{planck_escapes, 97, "\a"}}
+Apply{table_set, Tuple{planck_escapes, 98, "\b"}}
+Apply{table_set, Tuple{planck_escapes, 116, "\t"}}
+Apply{table_set, Tuple{planck_escapes, 110, "\n"}}
+Apply{table_set, Tuple{planck_escapes, 118, "\v"}}
+Apply{table_set, Tuple{planck_escapes, 102, "\f"}}
+Apply{table_set, Tuple{planck_escapes, 114, "\r"}}
+Apply{table_set, Tuple{planck_escapes, 34, "\""}}
+Apply{table_set, Tuple{planck_escapes, 39, "'"}}
+Apply{table_set, Tuple{planck_escapes, 92, "\\"}}
 
-" string: \"...\" with the peg_escapes above, in one line "
-Def{peg_token_string, none}
-Def{peg_token_istr_text, none}
+" string: \"...\" with the planck_escapes above, in one line "
+Def{planck_token_string, none}
+Def{planck_token_istr_text, none}
 Apply{Lambda{Tuple{}, Do{
     Def{join, Lambda{Tuple{m}, Do{
         Def{n, Apply{vector_len, Tuple{m}}},
@@ -216,7 +205,7 @@ Apply{Lambda{Tuple{}, Do{
                 Set{j, Apply{int_add, Tuple{j, 1}}}}, none},
             Set{n, j}}},
         Apply{array_get, Tuple{a, 0}}}}},
-    Set{peg_token_string, Lambda{Tuple{ps, p}, Do{
+    Set{planck_token_string, Lambda{Tuple{ps, p}, Do{
         Set{p, Apply{parser_skip_ws, Tuple{ps, p}}},
         Def{q, Apply{peg_inc, Tuple{p}}},
         Def{start, q},
@@ -232,7 +221,7 @@ Apply{Lambda{Tuple{}, Do{
                 If{Apply{equal, Tuple{c, 92}}, Do{
                     Set{e,
                         Apply{table_get,
-                            Tuple{peg_escapes,
+                            Tuple{planck_escapes,
                                 Apply{parser_char_at,
                                     Tuple{ps, Apply{peg_inc, Tuple{q}}}},
                                 none}}},
@@ -253,7 +242,7 @@ Apply{Lambda{Tuple{}, Do{
                     Apply{parser_set_value, Tuple{ps, Apply{join, Tuple{m}}}},
                     Apply{peg_inc, Tuple{q}}},
                 Apply{parser_fail, Tuple{ps, q}}}}}}}},
-    Set{peg_token_istr_text, Lambda{Tuple{ps, p}, Do{
+    Set{planck_token_istr_text, Lambda{Tuple{ps, p}, Do{
         Def{q, p},
         Def{start, p},
         Def{m, Apply{vector_new, Tuple{}}},
@@ -291,7 +280,7 @@ Apply{Lambda{Tuple{}, Do{
                             Do{
                                 Set{e,
                                     Apply{table_get,
-                                        Tuple{peg_escapes,
+                                        Tuple{planck_escapes,
                                             Apply{parser_char_at,
                                                 Tuple{ps, Apply{int_add,
                                                         Tuple{q, 1}}}},
@@ -311,7 +300,7 @@ Apply{Lambda{Tuple{}, Do{
     none}}, Tuple{}}
 
 " 'word in a grammar: Key{\"word\"} "
-Def{peg_token_keyword, Lambda{Tuple{ps, p}, Do{
+Def{planck_token_keyword, Lambda{Tuple{ps, p}, Do{
     Set{p, Apply{parser_skip_ws, Tuple{ps, p}}},
     Def{q, Apply{peg_inc, Tuple{p}}},
     If{
@@ -326,7 +315,7 @@ Def{peg_token_keyword, Lambda{Tuple{ps, p}, Do{
 
 " character class: [set] or [^set]. The blanks at both ends of the set are not "
 "   in it. "
-Def{peg_token_class, Lambda{Tuple{ps, p}, Do{
+Def{planck_token_class, Lambda{Tuple{ps, p}, Do{
     Set{p, Apply{parser_skip_ws, Tuple{ps, p}}},
     Def{q, p},
     Def{neg, false},
@@ -372,19 +361,17 @@ Def{peg_token_class, Lambda{Tuple{ps, p}, Do{
                 Apply{peg_inc, Tuple{q}}}},
             Apply{parser_fail, Tuple{ps, p}}}}}}}}
 
-Apply{parser_define_rule, Tuple{syntax_parser, Quote{ident}, peg_token_ident}}
-Apply{parser_define_rule, Tuple{syntax_parser, Quote{rule_name}, peg_token_rule_name}}
-Apply{parser_define_rule, Tuple{syntax_parser, Quote{integer}, peg_token_int}}
-Apply{parser_define_rule, Tuple{syntax_parser, Quote{string}, peg_token_string}}
-Apply{parser_define_rule, Tuple{syntax_parser, Quote{keyword}, peg_token_keyword}}
-Apply{parser_define_rule, Tuple{syntax_parser, Quote{charclass}, peg_token_class}}
+Apply{parser_define_rule, Tuple{syntax_parser, Quote{ident}, planck_token_ident}}
+Apply{parser_define_rule, Tuple{syntax_parser, Quote{rule_name}, planck_token_rule_name}}
+Apply{parser_define_rule, Tuple{syntax_parser, Quote{integer}, planck_token_int}}
+Apply{parser_define_rule, Tuple{syntax_parser, Quote{string}, planck_token_string}}
+Apply{parser_define_rule, Tuple{syntax_parser, Quote{keyword}, planck_token_keyword}}
+Apply{parser_define_rule, Tuple{syntax_parser, Quote{charclass}, planck_token_class}}
 
 " === Actions === "
 
-Def{peg_first, Lambda{Tuple{t}, Apply{arg, Tuple{t, 0}}}}
-
 " Tuple{a, b, c} -> Cons{a, Cons{b, Cons{c, Nil{}}}} "
-Def{peg_to_list, Lambda{Tuple{t}, Do{
+Def{planck_to_list, Lambda{Tuple{t}, Do{
     Def{i, Apply{arity, Tuple{t}}},
     Def{r, Quote{Nil{}}},
     While{Apply{int_gt, Tuple{i, 0}}, Do{
@@ -395,21 +382,21 @@ Def{peg_to_list, Lambda{Tuple{t}, Do{
 
 " === Functions of the syntax sugar === "
 
-" The functions peg_* and the rules of the syntax sugar. They come before the "
+" The functions planck_* and the rules of the syntax sugar. They come before the "
 "   grammar since the actions of its rules call them. "
 
 " a function that matches no arguments: what follows p if c -> e when no | "
 "   follows it "
 
-Def{peg_no_type, Quote{nomatch}}
+Def{planck_no_type, Quote{nomatch}}
 
-Def{_nomatch, Lambda{Tuple{TypeOf{_, peg_no_type}}, none}}
+Def{_nomatch, Lambda{Tuple{TypeOf{_, planck_no_type}}, none}}
 
-Def{peg_g, Apply{sym_intern, Tuple{"%g"}}}
+Def{planck_g, Apply{sym_intern, Tuple{"%g"}}}
 
-" the head of a pattern p or q before peg_pats takes it away: %or{p, q} "
+" the head of a pattern p or q before planck_pats takes it away: %or{p, q} "
 
-Def{peg_or, Apply{sym_intern, Tuple{"%or"}}}
+Def{planck_or, Apply{sym_intern, Tuple{"%or"}}}
 
 " def_run is declared with ::= at the end of the file. Until then it matches "
 "   nothing. "
@@ -417,14 +404,14 @@ Def{peg_or, Apply{sym_intern, Tuple{"%or"}}}
 Apply{parser_define_rule,
     Tuple{syntax_parser, Quote{def_run}, Lambda{Tuple{ps, p}, Apply{parser_fail, Tuple{ps, p}}}}}
 
-Def{peg_ret_handler, QuasiQuote{Lambda{Tuple{Return{v}, k}, v}}}
+Def{planck_ret_handler, QuasiQuote{Lambda{Tuple{Return{v}, k}, v}}}
 
-Def{peg_break_handler, QuasiQuote{Lambda{Tuple{Break{}, k}, none}}}
+Def{planck_break_handler, QuasiQuote{Lambda{Tuple{Break{}, k}, none}}}
 
-Def{peg_continue_handler, QuasiQuote{Lambda{Tuple{Continue{}, k}, none}}}
+Def{planck_continue_handler, QuasiQuote{Lambda{Tuple{Continue{}, k}, none}}}
 
 Def{
-    peg_catches,
+    planck_catches,
     Lambda{
         Tuple{h, tag},
         If{
@@ -440,7 +427,7 @@ Def{
         }
     }}
 
-Defun{peg_scan,
+Defun{planck_scan,
     Lambda{
         Tuple{e, tag},
         Do{
@@ -472,14 +459,14 @@ Defun{peg_scan,
                                     If{
                                         Apply{equal,
                                             Tuple{Apply{arity, Tuple{e}}, 2}},
-                                        Apply{peg_catches,
+                                        Apply{planck_catches,
                                             Tuple{
                                                 Apply{arg, Tuple{e, 1}}, tag}},
                                         false
                                     },
                                     false
                                 },
-                                Apply{peg_scan,
+                                Apply{planck_scan,
                                     Tuple{Apply{arg, Tuple{e, 1}}, tag}},
                                 Do{
                                     Def{i, 0},
@@ -494,7 +481,7 @@ Defun{peg_scan,
                                         },
                                         Do{
                                             Set{r,
-                                                Apply{peg_scan,
+                                                Apply{planck_scan,
                                                     Tuple{
                                                         Apply{arg,
                                                             Tuple{e,
@@ -512,22 +499,22 @@ Defun{peg_scan,
         }
     }}
 
-Def{peg_nret, 0}
+Def{planck_nret, 0}
 
-Def{peg_nbrk, 0}
+Def{planck_nbrk, 0}
 
-Def{peg_ncnt, 0}
+Def{planck_ncnt, 0}
 
 Def{
-    peg_wrap,
+    planck_wrap,
     Lambda{
         Tuple{body, tag, handler},
-        If{Apply{peg_scan, Tuple{body, tag}},
+        If{Apply{planck_scan, Tuple{body, tag}},
             QuasiQuote{Handle{UnQuote{body}, UnQuote{handler}}}, body}
     }}
 
 Def{
-    peg_lambda,
+    planck_lambda,
     Lambda{
         Tuple{ps, body},
         QuasiQuote{
@@ -535,9 +522,9 @@ Def{
                 UnQuote{ps},
                 UnQuote{
                     If{
-                        Apply{int_gt, Tuple{peg_nret, 0}},
-                        Apply{peg_wrap,
-                            Tuple{body, Quote{Return}, peg_ret_handler}},
+                        Apply{int_gt, Tuple{planck_nret, 0}},
+                        Apply{planck_wrap,
+                            Tuple{body, Quote{Return}, planck_ret_handler}},
                         body
                     }
                 }
@@ -548,7 +535,7 @@ Def{
 " Tuple{%v1, ..., %vn} "
 
 Def{
-    peg_vars,
+    planck_vars,
     Lambda{
         Tuple{n},
         Do{
@@ -575,11 +562,11 @@ Def{
 " (p, ...) if c -> e. The function takes the arguments as %v1, ... and calls "
 "   %g with them "
 " when the parameters do not match or c is false. %g is _nomatch until "
-"   peg_fuse puts a function there. "
+"   planck_fuse puts a function there. "
 
 " the parameters ps end with a rest parameter x... "
 Def{
-    peg_has_rest,
+    planck_has_rest,
     Lambda{
         Tuple{ps},
         If{
@@ -604,27 +591,27 @@ Def{
 "   arguments again, so it has no rest parameter: "
 " the tree Rest{ps} that it gives is an error when it is compiled. "
 Def{
-    peg_guard,
+    planck_guard,
     Lambda{
         Tuple{ps, c, e},
-        If{Apply{peg_has_rest, Tuple{ps}}, QuasiQuote{Rest{UnQuote{ps}}},
+        If{Apply{planck_has_rest, Tuple{ps}}, QuasiQuote{Rest{UnQuote{ps}}},
         Do{
-            Def{vs, Apply{peg_vars, Tuple{Apply{arity, Tuple{ps}}}}},
+            Def{vs, Apply{planck_vars, Tuple{Apply{arity, Tuple{ps}}}}},
             Def{f,
-                Apply{peg_lambda,
+                Apply{planck_lambda,
                     Tuple{ps,
                         QuasiQuote{
                             If{UnQuote{c}, UnQuote{e},
-                                Apply{UnQuote{peg_g}, UnQuote{vs}}}}}}},
+                                Apply{UnQuote{planck_g}, UnQuote{vs}}}}}}},
             QuasiQuote{
                 Apply{
                     Lambda{
-                        Tuple{UnQuote{peg_g}},
+                        Tuple{UnQuote{planck_g}},
                         Fusion{
                             Lambda{UnQuote{vs},
-                                Apply{Fusion{UnQuote{f}, UnQuote{peg_g}},
+                                Apply{Fusion{UnQuote{f}, UnQuote{planck_g}},
                                     UnQuote{vs}}},
-                            UnQuote{peg_g}
+                            UnQuote{planck_g}
                         }
                     },
                     Tuple{_nomatch}
@@ -636,7 +623,7 @@ Def{
 " f | g: g goes in the place of the last _nomatch of the functions with a "
 "   guard in f "
 
-Defun{peg_fuse,
+Defun{planck_fuse,
     Fusion{
         Lambda{
             Tuple{Quote{_nomatch}, g},
@@ -650,7 +637,7 @@ Defun{peg_fuse,
                             Fusion{Lambda{vs, Apply{Fusion{a, k2}, vs2}}, k3}},
                         Tuple{r}}, g},
                 If{
-                    Apply{equal, Tuple{k, peg_g}},
+                    Apply{equal, Tuple{k, planck_g}},
                     QuasiQuote{
                         Apply{
                             Lambda{Tuple{UnQuote{k}},
@@ -658,7 +645,7 @@ Defun{peg_fuse,
                                     Lambda{UnQuote{vs},
                                         Apply{Fusion{UnQuote{a}, UnQuote{k2}},
                                             UnQuote{vs2}}}, UnQuote{k3}}},
-                            Tuple{UnQuote{Apply{peg_fuse, Tuple{r, g}}}}
+                            Tuple{UnQuote{Apply{planck_fuse, Tuple{r, g}}}}
                         }
                     },
                     QuasiQuote{
@@ -682,7 +669,7 @@ Defun{peg_fuse,
                     Tuple{Fusion{a, b}, g},
                     QuasiQuote{
                         Fusion{UnQuote{a},
-                            UnQuote{Apply{peg_fuse, Tuple{b, g}}}}}
+                            UnQuote{Apply{planck_fuse, Tuple{b, g}}}}}
                 },
                 Lambda{Tuple{f, g}, QuasiQuote{Fusion{UnQuote{f}, UnQuote{g}}}}
             }
@@ -690,15 +677,15 @@ Defun{peg_fuse,
     }}
 
 " t[f]: when a function in f has a guard, (_ -> '%skip) goes last with "
-"   peg_fuse, "
-" so that a part that no function applies to gives peg_skip and subst goes "
+"   planck_fuse, "
+" so that a part that no function applies to gives planck_skip and subst goes "
 "   into its arguments "
 
-Def{peg_skip, Apply{sym_intern, Tuple{"%skip"}}}
+Def{planck_skip, Apply{sym_intern, Tuple{"%skip"}}}
 
-Defun{peg_guarded,
+Defun{planck_guarded,
     Fusion{
-        Lambda{Tuple{Fusion{_, g}}, Apply{peg_guarded, Tuple{g}}},
+        Lambda{Tuple{Fusion{_, g}}, Apply{planck_guarded, Tuple{g}}},
         Fusion{
             Lambda{
                 Tuple{
@@ -706,29 +693,29 @@ Defun{peg_guarded,
                         Lambda{Tuple{k},
                             Fusion{Lambda{_, Apply{Fusion{_, _}, _}}, _}},
                         Tuple{_}}},
-                Apply{equal, Tuple{k, peg_g}}
+                Apply{equal, Tuple{k, planck_g}}
             },
             Lambda{Tuple{_}, false}
         }
     }}
 
 Def{
-    _peg_rewrite,
+    _planck_rewrite,
     Lambda{
         Tuple{e},
         If{
-            Apply{peg_guarded, Tuple{e}},
-            Apply{peg_fuse,
+            Apply{planck_guarded, Tuple{e}},
+            Apply{planck_fuse,
                 Tuple{e,
-                    QuasiQuote{Lambda{Tuple{_}, Quote{UnQuote{peg_skip}}}}}},
+                    QuasiQuote{Lambda{Tuple{_}, Quote{UnQuote{planck_skip}}}}}},
             e
         }
     }}
 
-" the body without the handler of return that peg_lambda put around it "
+" the body without the handler of return that planck_lambda put around it "
 
 Def{
-    peg_unret,
+    planck_unret,
     Lambda{
         Tuple{b},
         If{
@@ -738,8 +725,8 @@ Def{
                     Apply{equal, Tuple{Apply{arity, Tuple{b}}, 2}},
                     If{
                         Apply{equal,
-                            Tuple{Apply{arg, Tuple{b, 1}}, peg_ret_handler}},
-                        Apply{peg_scan,
+                            Tuple{Apply{arg, Tuple{b, 1}}, planck_ret_handler}},
+                        Apply{planck_scan,
                             Tuple{Apply{arg, Tuple{b, 0}}, Quote{Return}}},
                         false
                     },
@@ -756,18 +743,18 @@ Def{
 "   their bodies, "
 " so that a return in an arm belongs to the function around the match "
 
-Defun{peg_arms,
+Defun{planck_arms,
     Fusion{
         Lambda{
             Tuple{Fusion{f, g}},
             QuasiQuote{
-                Fusion{UnQuote{Apply{peg_arms, Tuple{f}}},
-                    UnQuote{Apply{peg_arms, Tuple{g}}}}}
+                Fusion{UnQuote{Apply{planck_arms, Tuple{f}}},
+                    UnQuote{Apply{planck_arms, Tuple{g}}}}}
         },
         Fusion{
             Lambda{Tuple{Lambda{ps, b}},
                 QuasiQuote{
-                    Lambda{UnQuote{ps}, UnQuote{Apply{peg_unret, Tuple{b}}}}}},
+                    Lambda{UnQuote{ps}, UnQuote{Apply{planck_unret, Tuple{b}}}}}},
             Fusion{
                 Lambda{
                     Tuple{
@@ -777,7 +764,7 @@ Defun{peg_arms,
                                     k3}}, Tuple{g}}},
                     If{
                         If{
-                            Apply{equal, Tuple{k, peg_g}},
+                            Apply{equal, Tuple{k, planck_g}},
                             If{Apply{equal, Tuple{k2, k}},
                                 If{Apply{equal, Tuple{k3, k}},
                                     Apply{equal, Tuple{vs2, vs}},
@@ -794,14 +781,14 @@ Defun{peg_arms,
                                             Apply{
                                                 Fusion{
                                                     UnQuote{
-                                                        Apply{peg_arms,
+                                                        Apply{planck_arms,
                                                             Tuple{f}}},
                                                     UnQuote{k}}, UnQuote{vs}}
                                         },
                                         UnQuote{k}
                                     }
                                 },
-                                Tuple{UnQuote{Apply{peg_arms, Tuple{g}}}}
+                                Tuple{UnQuote{Apply{planck_arms, Tuple{g}}}}
                             }
                         },
                         QuasiQuote{
@@ -823,10 +810,10 @@ Defun{peg_arms,
 " match s { f } is f applied to s "
 
 Def{
-    peg_match,
+    planck_match,
     Lambda{Tuple{s, f},
         QuasiQuote{
-            Apply{UnQuote{Apply{peg_arms, Tuple{f}}}, Tuple{UnQuote{s}}}}}}
+            Apply{UnQuote{Apply{planck_arms, Tuple{f}}}, Tuple{UnQuote{s}}}}}}
 
 " show(x) is defined in lib/pretty.pk (show(x) = ...); f\"{x}\" calls it for a "
 "   value that is not a string or an integer "
@@ -850,7 +837,7 @@ Def{
     }}
 
 Def{
-    peg_token_istr_open,
+    planck_token_istr_open,
     Lambda{
         Tuple{ps, p},
         Do{
@@ -870,7 +857,7 @@ Def{
         }
     }}
 
-Defun{peg_token_istr_hole,
+Defun{planck_token_istr_hole,
     Lambda{
         Tuple{ps, p},
         If{
@@ -881,7 +868,7 @@ Defun{peg_token_istr_hole,
     }}
 
 Def{
-    peg_token_istr_close,
+    planck_token_istr_close,
     Lambda{
         Tuple{ps, p},
         If{
@@ -892,7 +879,7 @@ Def{
     }}
 
 Def{
-    peg_interp,
+    planck_interp,
     Lambda{
         Tuple{parts, last},
         Do{
@@ -943,13 +930,13 @@ Def{
         }
     }}
 
-Apply{parser_define_rule, Tuple{syntax_parser, Quote{istr_open}, peg_token_istr_open}}
+Apply{parser_define_rule, Tuple{syntax_parser, Quote{istr_open}, planck_token_istr_open}}
 
-Apply{parser_define_rule, Tuple{syntax_parser, Quote{istr_text}, peg_token_istr_text}}
+Apply{parser_define_rule, Tuple{syntax_parser, Quote{istr_text}, planck_token_istr_text}}
 
-Apply{parser_define_rule, Tuple{syntax_parser, Quote{istr_hole}, peg_token_istr_hole}}
+Apply{parser_define_rule, Tuple{syntax_parser, Quote{istr_hole}, planck_token_istr_hole}}
 
-Apply{parser_define_rule, Tuple{syntax_parser, Quote{istr_close}, peg_token_istr_close}}
+Apply{parser_define_rule, Tuple{syntax_parser, Quote{istr_close}, planck_token_istr_close}}
 
 " the field names of each type that record declares: type -> Tuple of the "
 "   names "
@@ -1105,68 +1092,68 @@ Def{
             }
         }}}
 
-Def{peg_module, none}
-Def{peg_macro, none}
-Def{peg_import, none}
+Def{planck_module, none}
+Def{planck_macro, none}
+Def{planck_import, none}
 
-Def{peg_with, none}
+Def{planck_with, none}
 
-Def{peg_names, none}
+Def{planck_names, none}
 
-Def{peg_destruct, none}
+Def{planck_destruct, none}
 
-Def{peg_compound, none}
+Def{planck_compound, none}
 
-Def{peg_index_update, none}
+Def{planck_index_update, none}
 
-Def{peg_fresh_count, 0}
+Def{planck_fresh_count, 0}
 
 " _testing is true while the tests in the test blocks of modules run "
 "   (tools/test.pk) "
 Def{_testing, false}
 
-Def{peg_record, none}
+Def{planck_record, none}
 
 
 Def{
-    peg_loop,
+    planck_loop,
     Lambda{
         Tuple{loop},
-        If{Apply{int_gt, Tuple{peg_nbrk, 0}},
-            Apply{peg_wrap, Tuple{loop, Quote{Break}, peg_break_handler}}, loop}
+        If{Apply{int_gt, Tuple{planck_nbrk, 0}},
+            Apply{planck_wrap, Tuple{loop, Quote{Break}, planck_break_handler}}, loop}
     }}
 
 Def{
-    peg_body,
+    planck_body,
     Lambda{
         Tuple{b},
-        If{Apply{int_gt, Tuple{peg_ncnt, 0}},
-            Apply{peg_wrap, Tuple{b, Quote{Continue}, peg_continue_handler}}, b}
+        If{Apply{int_gt, Tuple{planck_ncnt, 0}},
+            Apply{planck_wrap, Tuple{b, Quote{Continue}, planck_continue_handler}}, b}
     }}
 
 Def{
-    peg_while,
+    planck_while,
     Lambda{
         Tuple{c, b},
-        Apply{peg_loop,
+        Apply{planck_loop,
             Tuple{
                 QuasiQuote{
-                    While{UnQuote{c}, UnQuote{Apply{peg_body, Tuple{b}}}}}}}
+                    While{UnQuote{c}, UnQuote{Apply{planck_body, Tuple{b}}}}}}}
     }}
 
 Def{
-    peg_for_tree,
+    planck_for_tree,
     Lambda{
         Tuple{x, xs, b},
         Apply{
-            peg_loop,
+            planck_loop,
             Tuple{
                 QuasiQuote{
                     Apply{
-                        peg_for,
+                        planck_for,
                         Tuple{UnQuote{xs},
                             Lambda{Tuple{UnQuote{x}},
-                                UnQuote{Apply{peg_body, Tuple{b}}}}}
+                                UnQuote{Apply{planck_body, Tuple{b}}}}}
                     }
                 }
             }
@@ -1174,11 +1161,11 @@ Def{
     }}
 
 Def{
-    peg_return,
+    planck_return,
     Lambda{
         Tuple{v},
         Do{
-            Set{peg_nret, Apply{int_add, Tuple{peg_nret, 1}}},
+            Set{planck_nret, Apply{int_add, Tuple{planck_nret, 1}}},
             If{
                 Apply{equal, Tuple{Apply{arity, Tuple{v}}, 0}},
                 QuasiQuote{Perform{Return{none}}},
@@ -1193,20 +1180,20 @@ Def{
     }}
 
 Def{
-    peg_break,
+    planck_break,
     Lambda{Tuple{},
-        Do{Set{peg_nbrk, Apply{int_add, Tuple{peg_nbrk, 1}}},
+        Do{Set{planck_nbrk, Apply{int_add, Tuple{planck_nbrk, 1}}},
             QuasiQuote{Perform{Break{}}}}}}
 
 Def{
-    peg_continue,
+    planck_continue,
     Lambda{Tuple{},
-        Do{Set{peg_ncnt, Apply{int_add, Tuple{peg_ncnt, 1}}},
+        Do{Set{planck_ncnt, Apply{int_add, Tuple{planck_ncnt, 1}}},
             QuasiQuote{Perform{Continue{}}}}}}
 
 " the expressions of a block "
 Def{
-    peg_block,
+    planck_block,
     Lambda{
         Tuple{es},
         Apply{mexpr_new,
@@ -1250,7 +1237,7 @@ Def{
         Tuple{t, f},
         Do{
             Def{go, none},
-            Def{g, Fusion{f, Lambda{Tuple{_}, peg_skip}}},
+            Def{g, Fusion{f, Lambda{Tuple{_}, planck_skip}}},
             Set{
                 go,
                 Lambda{
@@ -1258,7 +1245,7 @@ Def{
                     Do{
                         Def{y, Apply{g, Tuple{x}}},
                         If{
-                            Apply{not_equal, Tuple{y, peg_skip}},
+                            Apply{not_equal, Tuple{y, planck_skip}},
                             y,
                             If{
                                 Apply{equal,
@@ -1499,7 +1486,7 @@ Set{
 " The rule decides where the text ends, and |} must follow it. "
 " The value is the value of the rule as a constant. "
 
-Def{peg_token_embed, Lambda{Tuple{ps, p}, Do{
+Def{planck_token_embed, Lambda{Tuple{ps, p}, Do{
     Set{p, Apply{parser_skip_ws, Tuple{ps, p}}},
     Def{q, p},
     Def{r, none},
@@ -1535,10 +1522,10 @@ Def{peg_token_embed, Lambda{Tuple{ps, p}, Do{
             Apply{parser_fail, Tuple{ps, p}}}},
         Apply{parser_fail, Tuple{ps, p}}}}}}
 
-Apply{parser_define_rule, Tuple{syntax_parser, Quote{embed}, peg_token_embed}}
+Apply{parser_define_rule, Tuple{syntax_parser, Quote{embed}, planck_token_embed}}
 
 " -> or the word if after the blanks at p, which are not consumed "
-Def{peg_token_arrow_next, Lambda{Tuple{ps, p}, Do{
+Def{planck_token_arrow_next, Lambda{Tuple{ps, p}, Do{
     Def{q, Apply{parser_skip_ws, Tuple{ps, p}}},
     Def{c, Apply{parser_char_at, Tuple{ps, q}}},
     Def{d, Apply{parser_char_at, Tuple{ps, Apply{int_add, Tuple{q, 1}}}}},
@@ -1556,7 +1543,7 @@ Def{peg_token_arrow_next, Lambda{Tuple{ps, p}, Do{
                 false}, false}, p,
         Apply{parser_fail, Tuple{ps, p}}}}}}}
 
-Apply{parser_define_rule, Tuple{syntax_parser, Quote{arrow_next}, peg_token_arrow_next}}
+Apply{parser_define_rule, Tuple{syntax_parser, Quote{arrow_next}, planck_token_arrow_next}}
 
 " === Grammar of the grammar === "
 " A rule is declared with  name ::= alt | alt ...  An alternative is items and "
@@ -1568,19 +1555,19 @@ Apply{parser_define_rule, Tuple{syntax_parser, Quote{arrow_next}, peg_token_arro
 " by these rules, and the rules of planck are declared with ::=. "
 
 " the functions that the actions of the declarations call "
-Def{peg_choice, Lambda{Tuple{es},
+Def{planck_choice, Lambda{Tuple{es},
     If{Apply{equal, Tuple{Apply{arity, Tuple{es}}, 1}},
         Apply{peg_first, Tuple{es}},
         Apply{mexpr_new, Tuple{Quote{Choice}, es}}}}}
 
 " (e) is e, and (e, ...) is the tuple of them "
-Def{peg_group, Lambda{Tuple{es},
+Def{planck_group, Lambda{Tuple{es},
     If{Apply{equal, Tuple{Apply{arity, Tuple{es}}, 1}},
         Apply{peg_first, Tuple{es}}, es}}}
 
 " if (c) a, or if (c) a else b when b is Tuple{Tuple{else, b}} (the value of "
 "   the option) "
-Def{peg_if, Lambda{Tuple{c, a, b},
+Def{planck_if, Lambda{Tuple{c, a, b},
     If{Apply{equal, Tuple{b, Tuple{}}},
         QuasiQuote{If{UnQuote{c}, UnQuote{a}, none}},
         QuasiQuote{
@@ -1589,7 +1576,7 @@ Def{peg_if, Lambda{Tuple{c, a, b},
 
 " the items and the action of an alternative: Act{Seq{items...}, "
 "   Lambda{Tuple{Tuple{labels...}}, action}} "
-Def{peg_alt, Lambda{Tuple{items, act}, Do{
+Def{planck_alt, Lambda{Tuple{items, act}, Do{
     Def{labels, Apply{mexpr_map_args, Tuple{peg_first, items}}},
     Def{elems,
         Apply{mexpr_map_args,
@@ -1615,13 +1602,13 @@ Apply{parser_define_rule, Tuple{syntax_parser, Quote{syntax_decl}, Quote{
 
 Apply{parser_define_rule, Tuple{syntax_parser, Quote{g_choice}, Quote{
     Act{Seq{Delimited1{g_alt, "|"}},
-        Lambda{Tuple{Tuple{es}}, Do{Apply{peg_choice, Tuple{es}}}}}}}}
+        Lambda{Tuple{Tuple{es}}, Do{Apply{planck_choice, Tuple{es}}}}}}}}
 
 Apply{parser_define_rule, Tuple{syntax_parser, Quote{g_alt}, Quote{Choice{
     Act{Seq{"..."}, Lambda{Tuple{Tuple{_}}, Do{Quote{Prev{}}}}},
     Act{Seq{Many1{g_item}, Option{Seq{same, block}}},
         Lambda{Tuple{Tuple{items, act}},
-            Do{Apply{peg_alt, Tuple{items, act}}}}}}}}}
+            Do{Apply{planck_alt, Tuple{items, act}}}}}}}}}
 
 Apply{parser_define_rule, Tuple{syntax_parser, Quote{g_item}, Quote{Choice{
     Act{Seq{same, ident, Tight{":"}, g_suffix},
@@ -1697,14 +1684,14 @@ Apply{parser_define_rule, Tuple{syntax_parser, Quote{primary}, Quote{Choice{
 
 Apply{parser_define_rule, Tuple{syntax_parser, Quote{block}, Quote{
     Act{Seq{"{", Many{Seq{expr, Option{";"}}}, "}"},
-        Lambda{Tuple{Tuple{_, es, _}}, Apply{peg_block, Tuple{es}}}}}}}
+        Lambda{Tuple{Tuple{_, es, _}}, Apply{planck_block, Tuple{es}}}}}}}
 
 " === Switch to the grammar read by the rules above === "
 " The rest of the file is read by them. The M-expression reader remains as "
 "   parse_mexpr. "
 Def{parse_mexpr, parse}
 Set{parse, Lambda{Tuple{s}, Do{
-    Set{peg_nret, 0}, Set{peg_nbrk, 0}, Set{peg_ncnt, 0},
+    Set{planck_nret, 0}, Set{planck_nbrk, 0}, Set{planck_ncnt, 0},
     Def{r, Apply{parser_parse, Tuple{syntax_parser, Quote{toplevel}, s}}},
     If{Apply{mexpr_is_head, Tuple{Apply{arg, Tuple{r, 0}}, Quote{SyntaxError}}},
         Do{
@@ -1720,10 +1707,10 @@ Set{parse, Lambda{Tuple{s}, Do{
 
 syntax_decl ::= n:rule_name "::=" e:g_choice { `Apply{parser_define_rule, Tuple{syntax_parser, Quote{!n}, Quote{!e}}} }
 
-g_choice ::= es:delimited1(g_alt, "|") { peg_choice(es) }
+g_choice ::= es:delimited1(g_alt, "|") { planck_choice(es) }
 
 g_alt ::= "..." { 'Prev{} }
-        | items:g_item+ act:(same block)? { peg_alt(items, act) }
+        | items:g_item+ act:(same block)? { planck_alt(items, act) }
 
 g_item ::= same l:ident nospace(":") e:g_suffix { Tuple{l, e} }
          | same e:g_suffix { Tuple{'_, e} }
@@ -1768,8 +1755,8 @@ compound_op ::= "+=" { 'int_add }
 
 " the inside of a[...]: an expression. In t[p -> e | q if c -> g] the "
 "   functions joined by | "
-" end with a function that gives peg_skip (_peg_rewrite) "
-index ::= e:expr { _peg_rewrite(e) }
+" end with a function that gives planck_skip (_planck_rewrite) "
+index ::= e:expr { _planck_rewrite(e) }
 
 unary ::= postfix
         | "-" a:unary { `int_sub(0, !a) }
@@ -1784,10 +1771,10 @@ type_ref ::= m:type_ref nospace(".") f:ident { `Apply{_record_get, Tuple{!m, Quo
 
 " f(x, a = d1, b = d2) := e is f(x, _kwrest...) := { _kwcheck(_kwrest, "
 "   Tuple{a, b}); a := _kwarg(_kwrest, 0, 'a, () -> d1); b := ...; e }. "
-" peg_defaults(ps, e) is Tuple{parameters, body}. The parameters without a "
+" planck_defaults(ps, e) is Tuple{parameters, body}. The parameters without a "
 "   default are not changed. "
 Def{
-    peg_is_default,
+    planck_is_default,
     Lambda{
         Tuple{x},
         If{Apply{equal, Tuple{Apply{type, Tuple{x}}, MExpr}},
@@ -1795,7 +1782,7 @@ Def{
             false}}}
 
 Def{
-    peg_defaults,
+    planck_defaults,
     Lambda{
         Tuple{ps, e},
         Do{
@@ -1805,7 +1792,7 @@ Def{
                 If{Apply{int_lt, Tuple{k, n}},
                     Apply{_not,
                         Tuple{
-                            Apply{peg_is_default,
+                            Apply{planck_is_default,
                                 Tuple{Apply{arg, Tuple{ps, k}}}}}}, false},
                 Set{k, Apply{int_add, Tuple{k, 1}}}},
             If{
@@ -1856,18 +1843,18 @@ Def{
 
 " a lambda with the parameters of a definition, which may have defaults "
 Def{
-    peg_lambda_defaults,
+    planck_lambda_defaults,
     Lambda{
         Tuple{ps, e},
         Do{
-            Def{r, Apply{peg_defaults, Tuple{ps, e}}},
-            Apply{peg_lambda,
+            Def{r, Apply{planck_defaults, Tuple{ps, e}}},
+            Apply{planck_lambda,
                 Tuple{Apply{arg, Tuple{r, 0}}, Apply{arg, Tuple{r, 1}}}}}}}
 
-" peg_items(x, xs) is the Tuple of x and the second elements of the elements "
+" planck_items(x, xs) is the Tuple of x and the second elements of the elements "
 "   of xs "
 Def{
-    peg_items,
+    planck_items,
     Lambda{
         Tuple{x, xs},
         Do{
@@ -1887,28 +1874,14 @@ Def{
             Apply{mexpr_new, Tuple{Quote{Tuple}, r}}
         }}}
 
-" peg_tuple_cat(a, b) is the Tuple of the elements of a and then those of b "
-Def{
-    peg_tuple_cat,
-    Lambda{
-        Tuple{a, b},
-        Do{
-            Def{na, Apply{arity, Tuple{a}}},
-            Def{nb, Apply{arity, Tuple{b}}},
-            Def{r, Apply{array_new, Tuple{Apply{int_add, Tuple{na, nb}}}}},
-            Apply{array_copy, Tuple{r, 0, Apply{mexpr_args, Tuple{a}}, 0, na}},
-            Apply{array_copy, Tuple{r, na, Apply{mexpr_args, Tuple{b}}, 0, nb}},
-            Apply{mexpr_new, Tuple{Apply{head, Tuple{a}}, r}}
-        }}}
-
 " An argument is an expression or name = expression (_Kw{'name, e}). The ones "
 "   with names come after the ones without. "
 " An expression of an argument is not an assignment: x = e at the start of an "
 "   argument is the name x. "
 call_kw ::= n:ident "=" !nospace("=") e:expr { `_Kw{Quote{!n}, !e} }
 call_pos ::= !(ident "=" !nospace("=")) e:expr { e }
-call_list ::= x:call_pos xs:("," call_pos)* { peg_items(x, xs) }
-kw_list ::= x:call_kw xs:("," call_kw)* { peg_items(x, xs) }
+call_list ::= x:call_pos xs:("," call_pos)* { planck_items(x, xs) }
+kw_list ::= x:call_kw xs:("," call_kw)* { planck_items(x, xs) }
 " the arguments as they are written: the check of the order is the lookahead "
 "   of call_args in postfix "
 call_arg ::= call_kw | call_pos
@@ -1969,7 +1942,7 @@ or_expr ::= a:and_expr 'or b:or_expr { `If{!a, true, !b} }
 "   function. "
 " p @ type is TypeOf{p, type}, and the arguments of Head{p, ...} are "
 "   patterns. "
-" p or q matches what p or q matches (peg_pats). A name written twice matches "
+" p or q matches what p or q matches (planck_pats). A name written twice matches "
 "   two values that are ==. "
 
 pat_primary ::= f:ident nospace("(") args:delimited(pattern, ",") ")" { `Apply{Quote{!f}, !args} }
@@ -1979,8 +1952,8 @@ pat_primary ::= f:ident nospace("(") args:delimited(pattern, ",") ")" { `Apply{Q
               | integer
               | string
               | "(" ")" { 'Tuple{} }
-              | "(" ps:delimited1(pattern, ",") ")" { peg_group(ps) }
-              | "[" ps:delimited(pattern, ",") "]" { peg_to_list(ps) }
+              | "(" ps:delimited1(pattern, ",") ")" { planck_group(ps) }
+              | "[" ps:delimited(pattern, ",") "]" { planck_to_list(ps) }
 
 pat_postfix ::= x:pat_postfix "@" t:type_ref { `TypeOf{!x, !t} }
               | x:ident "..." { `Rest{!x} }
@@ -2018,7 +1991,7 @@ pat_not ::= 'not a:pat_not { `Apply{'_not, Tuple{!a}} }
 pat_and ::= a:pat_not 'and b:pat_and { `If{!a, !b, 'false} }
           | pat_not
 
-pattern ::= a:pat_and 'or b:pattern { mexpr_new(peg_or, Tuple{a, b}) }
+pattern ::= a:pat_and 'or b:pattern { mexpr_new(planck_or, Tuple{a, b}) }
           | pat_and
 
 " === Functions, assignments and the other forms === "
@@ -2032,16 +2005,16 @@ params ::= "(" ps:delimited(pattern, ",") ")" &arrow_next { ps }
 
 lambda_ahead ::= &(or_expr arrow_next)
 
-" params if c -> e is a function with the guard c (peg_guard) "
-arrow ::= lambda_ahead ps:params "->" e:arrow { peg_lambda(ps, e) }
-        | lambda_ahead ps:params 'if c:or_expr "->" e:arrow { peg_guard(ps, c, e) }
+" params if c -> e is a function with the guard c (planck_guard) "
+arrow ::= lambda_ahead ps:params "->" e:arrow { planck_lambda(ps, e) }
+        | lambda_ahead ps:params 'if c:or_expr "->" e:arrow { planck_guard(ps, c, e) }
         | or_expr
 
 " the fields of e with { f = v, ... } "
 with_field ::= f:ident "=" !nospace("=") e:expr { Tuple{f, e} }
 
 " a record value with some fields replaced; with can follow with "
-with_expr ::= o:with_expr 'with "{" fs:delimited1(with_field, ",") "}" { peg_with(o, fs) }
+with_expr ::= o:with_expr 'with "{" fs:delimited1(with_field, ",") "}" { planck_with(o, fs) }
             | postfix
 
 " the names of (a, b, ...) := e and (a, b, ...) = e: two or more "
@@ -2056,8 +2029,8 @@ target ::= ident
 "   with a default value name = expression (_Default{name, e}). "
 def_default ::= n:ident "=" !nospace("=") e:expr { `_Default{!n, !e} }
 def_plain ::= !(ident "=" !nospace("=")) p:pattern { p }
-def_plain_list ::= x:def_plain xs:("," def_plain)* { peg_items(x, xs) }
-def_default_list ::= x:def_default xs:("," def_default)* { peg_items(x, xs) }
+def_plain_list ::= x:def_plain xs:("," def_plain)* { planck_items(x, xs) }
+def_default_list ::= x:def_default xs:("," def_default)* { planck_items(x, xs) }
 def_param ::= def_default | pattern
 def_params ::= a:def_plain_list "," d:def_default_list { peg_tuple_cat(a, d) }
              | def_default_list
@@ -2066,70 +2039,70 @@ def_params ::= a:def_plain_list "," d:def_default_list { peg_tuple_cat(a, d) }
 " a branch of if: an expression without | outside of brackets, "
 " so that a | after if (c) a else b goes on with the functions around the if "
 branch ::= &(postfix ":=") f:ident nospace("(") &(def_params ")") ps:delimited(def_param, ",") ")" ":=" e:branch {
-               `Defun{!f, !peg_lambda_defaults(ps, e)}
+               `Defun{!f, !planck_lambda_defaults(ps, e)}
            }
-         | ns:destruct_names ":=" e:branch { peg_destruct('Def, ns, e) }
-         | ns:destruct_names "=" !nospace("=") e:branch { peg_destruct('Set, ns, e) }
-         | x:ident op:compound_op e:branch { peg_compound(x, op, e) }
-         | a:postfix nospace("[") i:expr "]" op:compound_op v:branch { peg_index_update(a, i, op, v) }
+         | ns:destruct_names ":=" e:branch { planck_destruct('Def, ns, e) }
+         | ns:destruct_names "=" !nospace("=") e:branch { planck_destruct('Set, ns, e) }
+         | x:ident op:compound_op e:branch { planck_compound(x, op, e) }
+         | a:postfix nospace("[") i:expr "]" op:compound_op v:branch { planck_index_update(a, i, op, v) }
          | x:target ":=" e:branch { `Def{!x, !e} }
          | &(postfix "=" !nospace("=")) f:ident nospace("(") ps:delimited(pattern, ",") ")" "=" !nospace("=") e:branch {
-               `Set{!f, Fusion{!f, !peg_lambda(ps, e)}}
+               `Set{!f, Fusion{!f, !planck_lambda(ps, e)}}
            }
          | x:target "=" !nospace("=") e:branch { `Set{!x, !e} }
          | arrow
 
 " the condition is in parentheses, the branches are branch. "
 " else belongs to the nearest if, since the branch takes it first. "
-if_expr ::= 'if "(" c:expr ")" a:branch b:('else branch)? { peg_if(c, a, b) }
+if_expr ::= 'if "(" c:expr ")" a:branch b:('else branch)? { planck_if(c, a, b) }
 
 " a function with a guard passes its arguments on to the functions after its | "
-" when the guard is false (peg_fuse) "
-union ::= f:arrow "|" g:union { peg_fuse(f, g) }
+" when the guard is false (planck_fuse) "
+union ::= f:arrow "|" g:union { planck_fuse(f, g) }
         | arrow
 
-sugar_primary ::= 'match s:or_expr "{" f:union "}" { peg_match(s, f) }
-                | 'return v:(same arrow)? { peg_return(v) }
-                | 'break { peg_break() }
-                | 'continue { peg_continue() }
-                | 'for "(" x:pattern 'in xs:expr ")" b:expr { peg_for_tree(x, xs, b) }
+sugar_primary ::= 'match s:or_expr "{" f:union "}" { planck_match(s, f) }
+                | 'return v:(same arrow)? { planck_return(v) }
+                | 'break { planck_break() }
+                | 'continue { planck_continue() }
+                | 'for "(" x:pattern 'in xs:expr ")" b:expr { planck_for_tree(x, xs, b) }
 
-block ::= "{" es:(expr ";"?)* "}" { peg_block(es) }
+block ::= "{" es:(expr ";"?)* "}" { planck_block(es) }
 
 primary ::= if_expr
-          | 'while "(" c:expr ")" b:expr { peg_while(c, b) }
+          | 'while "(" c:expr ")" b:expr { planck_while(c, b) }
           | 'handle b:expr 'with h:union { `Handle{!b, !h} }
           | 'perform v:unary { `Perform{!v} }
-          | 'grammar "(" p:expr ")" "{" ds:(syntax_decl ";"?)* "}" { peg_grammar(p, ds) }
+          | 'grammar "(" p:expr ")" "{" ds:(syntax_decl ";"?)* "}" { planck_grammar(p, ds) }
           | block
           | embed
           | h:ident nospace("{") args:delimited(expr, ",") "}" { mexpr_new(h, args) }
-          | istr_open parts:(istr_text istr_hole expr "}")* last:istr_text istr_close { peg_interp(parts, last) }
+          | istr_open parts:(istr_text istr_hole expr "}")* last:istr_text istr_close { planck_interp(parts, last) }
           | ident
           | integer
           | string
           | "(" ")" { 'Tuple{} }
-          | "(" es:delimited1(expr, ",") ")" { peg_group(es) }
-          | "[" es:delimited(expr, ",") "]" { peg_to_list(es) }
+          | "(" es:delimited1(expr, ",") ")" { planck_group(es) }
+          | "[" es:delimited(expr, ",") "]" { planck_to_list(es) }
           | sugar_primary
 
 idents ::= delimited(ident, ",")
 
 " module m { ... }: export marks the definitions that stand directly in the "
-"   body, which are the fields (peg_module) "
+"   body, which are the fields (planck_module) "
 module_def ::= &(postfix ":=") f:ident nospace("(") &(def_params ")") ps:delimited(def_param, ",") ")" ":=" e:expr {
-                   `Defun{!f, !peg_lambda_defaults(ps, e)}
+                   `Defun{!f, !planck_lambda_defaults(ps, e)}
                }
              | x:ident ":=" e:expr { `Def{!x, !e} }
-             | 'macro p:pattern ":=" e:expr { peg_macro(p, e) }
-             | 'record n:ident "(" fs:idents ")" "=" !nospace("=") m:ident { peg_record(n, fs, m) }
+             | 'macro p:pattern ":=" e:expr { planck_macro(p, e) }
+             | 'record n:ident "(" fs:idents ")" "=" !nospace("=") m:ident { planck_record(n, fs, m) }
              | module_expr
 
 module_stmt ::= 'export d:module_def { `Export{!d} }
               | 'test b:block { `If{_testing, !b, none} }
               | expr
 
-module_expr ::= 'module n:ident "{" es:(module_stmt ";"?)* "}" { peg_module(n, es) }
+module_expr ::= 'module n:ident "{" es:(module_stmt ";"?)* "}" { planck_module(n, es) }
 
 " import a::b as m (x, y), import a::b (*), import a::b hiding (x, y): use of "
 "   the file a/b loads it. "
@@ -2141,29 +2114,29 @@ import_option ::= same "(" "*" ")" { Tuple{'all, Tuple{}} }
              | same "(" ns:delimited1(ident, ",") ")" { Tuple{'some, ns} }
              | same 'hiding "(" ns:delimited1(ident, ",") ")" { Tuple{'hiding, ns} }
 
-import_expr ::= 'import p:delimited1(ident, "::") a:(same 'as ident)? o:import_option? { peg_import(p, a, o) }
+import_expr ::= 'import p:delimited1(ident, "::") a:(same 'as ident)? o:import_option? { planck_import(p, a, o) }
 
 " f(p, ...) := e adds to f when f is already a variable of the place (Defun) "
 expr ::= syntax_decl
        | def_run
        | &(postfix ":=") f:ident nospace("(") &(def_params ")") ps:delimited(def_param, ",") ")" ":=" e:expr {
-             `Defun{!f, !peg_lambda_defaults(ps, e)}
+             `Defun{!f, !planck_lambda_defaults(ps, e)}
          }
-       | ns:destruct_names ":=" e:expr { peg_destruct('Def, ns, e) }
-       | ns:destruct_names "=" !nospace("=") e:expr { peg_destruct('Set, ns, e) }
-       | x:ident op:compound_op e:expr { peg_compound(x, op, e) }
-       | a:postfix nospace("[") i:expr "]" op:compound_op v:expr { peg_index_update(a, i, op, v) }
+       | ns:destruct_names ":=" e:expr { planck_destruct('Def, ns, e) }
+       | ns:destruct_names "=" !nospace("=") e:expr { planck_destruct('Set, ns, e) }
+       | x:ident op:compound_op e:expr { planck_compound(x, op, e) }
+       | a:postfix nospace("[") i:expr "]" op:compound_op v:expr { planck_index_update(a, i, op, v) }
        | x:target ":=" e:expr { `Def{!x, !e} }
        | &(postfix "=" !nospace("=")) f:ident nospace("(") ps:delimited(pattern, ",") ")" "=" !nospace("=") e:expr {
-             `Set{!f, Fusion{!f, !peg_lambda(ps, e)}}
+             `Set{!f, Fusion{!f, !planck_lambda(ps, e)}}
          }
        | x:target "=" !nospace("=") e:expr { `Set{!x, !e} }
        | 'fun f:ident !nospace("(") { `Def{!f, none} }
-       | 'macro p:pattern ":=" e:expr { peg_macro(p, e) }
+       | 'macro p:pattern ":=" e:expr { planck_macro(p, e) }
        | a:postfix nospace("[") i:expr "]" "=" !nospace("=") v:expr { `Apply{_index_set, Tuple{!a, !i, !v}} }
        | &(postfix 'with "{") w:with_expr { w }
        | union
-       | 'record n:ident "(" fs:idents ")" "=" !nospace("=") m:ident { peg_record(n, fs, m) }
+       | 'record n:ident "(" fs:idents ")" "=" !nospace("=") m:ident { planck_record(n, fs, m) }
        | module_expr
        | import_expr
 
@@ -2174,7 +2147,7 @@ toplevel ::= e:expr (";" | !same | &expr) { e }
 fun reverse
 fun panic
 
-peg_import(p, a, o) := {
+planck_import(p, a, o) := {
     n := arity(p)
     file := sym_name(arg(p, 0))
     i := 1
@@ -2214,13 +2187,13 @@ peg_import(p, a, o) := {
 
 " the name that a definition marked export defines: x for Def{x, e}, f for "
 "   Defun{f, e}, the type for a record "
-peg_export_name(d) := if (head(d) == 'Def or head(d) == 'Defun) arg(d, 0)
+planck_export_name(d) := if (head(d) == 'Def or head(d) == 'Defun) arg(d, 0)
     else arg(arg(d, 1), 0)
 
 " module n { ... }: es is the Tuple of the statements of the body, each "
 "   followed by its optional semicolon. The module is "
 " n := (() -> { statements; _module(names, values) })(). "
-peg_module(n, es) := {
+planck_module(n, es) := {
     blocks := vector_new()
     names := Nil{}
     i := 0
@@ -2230,7 +2203,7 @@ peg_module(n, es) := {
         if (type(s) == MExpr and head(s) == 'Export) {
             d := arg(s, 0)
             if (head(d) != 'Macro) {
-                names = Cons{peg_export_name(d), names}
+                names = Cons{planck_export_name(d), names}
                 s = d
             }
         }
@@ -2273,9 +2246,9 @@ fun expand_macro
 
     " macro_on is set when a macro is read, so that nothing is rewritten before "
     "   the first macro "
-    peg_macro = (p, e) -> {
+    planck_macro = (p, e) -> {
         macro_on = true
-        `Macro{!peg_lambda(Tuple{p}, e)}
+        `Macro{!planck_lambda(Tuple{p}, e)}
     }
 
     " the tree whose arguments from index from on are rewritten at the quasi-quote "
@@ -2366,7 +2339,7 @@ fun expand_macro
 
 " e with { f = v, ... } is _with(_with(e, 'f, v), 'g, w) ... _with is defined "
 "   by record in the place of the record "
-peg_with(o, fs) := {
+planck_with(o, fs) := {
     r := o
     i := 0
     while (i < arity(fs)) {
@@ -2396,7 +2369,7 @@ _record_with(t, make) := {
 }
 
 " the names of (a, b, ...): Tuple{a, b, ...} "
-peg_names(a, bs) := {
+planck_names(a, bs) := {
     names := array_new(arity(bs) + 1)
     array_set(names, 0, a)
     array_copy(names, 1, mexpr_args(bs), 0, arity(bs))
@@ -2404,9 +2377,9 @@ peg_names(a, bs) := {
 }
 
 " a variable that no program names "
-peg_fresh() := {
-    peg_fresh_count = peg_fresh_count + 1
-    sym_intern(str_cat("%d", int_to_str(peg_fresh_count, 10)))
+planck_fresh() := {
+    planck_fresh_count = planck_fresh_count + 1
+    sym_intern(str_cat("%d", int_to_str(planck_fresh_count, 10)))
 }
 
 " record T(f, ...) = make defines T (the type) and make (the function that "
@@ -2415,7 +2388,7 @@ peg_fresh() := {
 "   variable of the place of the record, so a data "
 " is copied only where the record is declared. %record is the variable that "
 "   holds the type and make until they are named. "
-peg_record(n, fs, m) := {
+planck_record(n, fs, m) := {
     r := sym_intern("%record")
     `Do{
         Def{!r, Apply{_record, Tuple{Quote{!n}, Quote{!fs}}}},
@@ -2428,9 +2401,9 @@ peg_record(n, fs, m) := {
 " (a, b) := e is a block that defines a and b from the elements of the tuple "
 "   e, and (a, b) = e "
 " assigns them. kind is Def or Set. "
-peg_destruct(kind, ns, e) := {
-    names := peg_names(arg(ns, 0), arg(ns, 1))
-    t := peg_fresh()
+planck_destruct(kind, ns, e) := {
+    names := planck_names(arg(ns, 0), arg(ns, 1))
+    t := planck_fresh()
     items := array_new(arity(names) + 1)
     array_set(items, 0, `Def{!t, !e})
     i := 0
@@ -2453,12 +2426,12 @@ _destructure(t, i, n) := {
 
 " x += e is x = x + e, and likewise for the other operators; op is the "
 "   function of the operator "
-peg_compound(x, op, e) := `Set{!x, Apply{!op, Tuple{!x, !e}}}
+planck_compound(x, op, e) := `Set{!x, Apply{!op, Tuple{!x, !e}}}
 
 " a[i] += e is a[i] = a[i] + e, in which a and i are evaluated once "
-peg_index_update(a, i, op, v) := {
-    ta := peg_fresh()
-    ti := peg_fresh()
+planck_index_update(a, i, op, v) := {
+    ta := planck_fresh()
+    ti := planck_fresh()
     `Do{
         Def{!ta, !a},
         Def{!ti, !i},
@@ -2471,23 +2444,23 @@ peg_index_update(a, i, op, v) := {
 " === or in patterns, and the arms of a definition that goes on to the next "
 "   === "
 
-" p or q in a pattern is %or{p, q} (pattern). peg_pats takes the parameters ps "
+" p or q in a pattern is %or{p, q} (pattern). planck_pats takes the parameters ps "
 "   and gives Tuple{ps2, test}: "
 " every or is replaced by a variable %o1, ... and the test is true when the "
 "   values of the variables "
 " are among the alternatives. test is none when ps has no or. The alternatives "
 "   bind no variables. "
 
-peg_pat_var(p) := type(p) == Symbol and p != '_ and p != 'true and
+planck_pat_var(p) := type(p) == Symbol and p != '_ and p != 'true and
     p != 'false and p != 'none
 
 " the variables of a pattern in order "
-peg_pat_names(p) := {
+planck_pat_names(p) := {
     found := vector_new()
     collect := none
     collect = p -> {
         if (type(p) == Symbol) {
-            if (peg_pat_var(p)) vector_push(found, p)
+            if (planck_pat_var(p)) vector_push(found, p)
             return none
         }
         if (type(p) != MExpr or head(p) == 'Quote) return none
@@ -2503,7 +2476,7 @@ peg_pat_names(p) := {
 }
 
 " a name that is in the tuple twice, or none "
-peg_pat_dup(ns) := {
+planck_pat_dup(ns) := {
     i := 0
     while (i < arity(ns)) {
         j := i + 1
@@ -2516,23 +2489,23 @@ peg_pat_dup(ns) := {
     none
 }
 
-peg_pat_has_or(p) := {
+planck_pat_has_or(p) := {
     if (type(p) != MExpr or head(p) == 'Quote) return false
-    if (head(p) == peg_or) return true
+    if (head(p) == planck_or) return true
     i := 0
     while (i < arity(p)) {
-        if (peg_pat_has_or(arg(p, i))) return true
+        if (planck_pat_has_or(arg(p, i))) return true
         i = i + 1
     }
     false
 }
 
 " the alternatives of p or q or ... "
-peg_or_alts(p) := {
+planck_or_alts(p) := {
     found := vector_new()
     collect := none
     collect = p -> {
-        if (type(p) == MExpr and head(p) == peg_or) {
+        if (type(p) == MExpr and head(p) == planck_or) {
             collect(arg(p, 0))
             collect(arg(p, 1))
         } else vector_push(found, p)
@@ -2542,7 +2515,7 @@ peg_or_alts(p) := {
 }
 
 " the tests all true "
-peg_conj(ts) := {
+planck_conj(ts) := {
     acc := `true
     i := arity(ts) - 1
     while (i >= 0) {
@@ -2554,7 +2527,7 @@ peg_conj(ts) := {
 
 " p with true, false and none written as Quote{true}, Quote{false} and "
 "   Quote{none} "
-peg_pat_literals(p) := {
+planck_pat_literals(p) := {
     if (type(p) == Symbol) return if (p == 'true or p == 'false or
         p == 'none) mexpr_new('Quote, Tuple{p}) else p
     if (type(p) != MExpr or head(p) == 'Quote) return p
@@ -2562,23 +2535,23 @@ peg_pat_literals(p) := {
     args := array_new(arity(p))
     i := 0
     while (i < arity(p)) {
-        array_set(args, i, if (i < n) peg_pat_literals(arg(p, i))
+        array_set(args, i, if (i < n) planck_pat_literals(arg(p, i))
             else arg(p, i))
         i = i + 1
     }
     mexpr_new(head(p), args)
 }
 
-peg_pat_error(msg) := panic(f"error: {msg}")
+planck_pat_error(msg) := panic(f"error: {msg}")
 
 " a name made for the walk below: %o1, %d2, ... "
-peg_fresh_n := 0
-peg_fresh(pre) := {
-    peg_fresh_n = peg_fresh_n + 1
-    sym_intern(str_cat(pre, int_to_str(peg_fresh_n, 10)))
+planck_fresh_n := 0
+planck_fresh(pre) := {
+    planck_fresh_n = planck_fresh_n + 1
+    sym_intern(str_cat(pre, int_to_str(planck_fresh_n, 10)))
 }
 
-peg_has_name(ns, n) := {
+planck_has_name(ns, n) := {
     i := 0
     while (i < arity(ns)) {
         if (arg(ns, i) == n) return true
@@ -2588,15 +2561,15 @@ peg_has_name(ns, n) := {
 }
 
 " every name of a is in b and every name of b is in a "
-peg_same_names(a, b) := {
+planck_same_names(a, b) := {
     i := 0
     while (i < arity(a)) {
-        if (not peg_has_name(b, arg(a, i))) return false
+        if (not planck_has_name(b, arg(a, i))) return false
         i = i + 1
     }
     i = 0
     while (i < arity(b)) {
-        if (not peg_has_name(a, arg(b, i))) return false
+        if (not planck_has_name(a, arg(b, i))) return false
         i = i + 1
     }
     true
@@ -2608,14 +2581,14 @@ peg_same_names(a, b) := {
 "   or. The tests and the alternatives of or that bind variables are pushed "
 "   on the shared array, a 0 and a test, or a 1 and Tuple{variable, "
 "   alternatives}. "
-peg_pat_walk(p, st) := {
+planck_pat_walk(p, st) := {
     if (type(p) == Symbol) {
-        if (not peg_pat_var(p)) return p
-        if (table_get(st[1], p, false)) peg_pat_error(
+        if (not planck_pat_var(p)) return p
+        if (table_get(st[1], p, false)) planck_pat_error(
             str_cat("a variable of or is written more than once: ",
                 sym_name(p)))
         if (table_get(st[0], p, false)) {
-            d := peg_fresh("%d")
+            d := planck_fresh("%d")
             vector_push(st[2], 0)
             vector_push(st[2], `Apply{equal, Tuple{!p, !d}})
             return d
@@ -2624,16 +2597,16 @@ peg_pat_walk(p, st) := {
         return p
     }
     if (type(p) != MExpr or head(p) == 'Quote) return p
-    if (head(p) == peg_or) {
+    if (head(p) == planck_or) {
         ns := Tuple{}
         i := 0
-        alts0 := peg_or_alts(p)
+        alts0 := planck_or_alts(p)
         altarr := array_new(arity(alts0))
         while (i < arity(alts0)) {
-            a := peg_pat_literals(arg(alts0, i))
-            ni := peg_pat_names(a)
+            a := planck_pat_literals(arg(alts0, i))
+            ni := planck_pat_names(a)
             if (i > 0 and
-                not peg_same_names(ns, ni)) peg_pat_error(
+                not planck_same_names(ns, ni)) planck_pat_error(
                 "every alternative of or must bind the same variables")
             ns = ni
             array_set(altarr, i, a)
@@ -2644,7 +2617,7 @@ peg_pat_walk(p, st) := {
         while (i < arity(ns)) {
             n := arg(ns, i)
             if (table_get(st[0], n, false) and
-                not table_get(st[1], n, false)) peg_pat_error(
+                not table_get(st[1], n, false)) planck_pat_error(
                 str_cat("a variable of or is written more than once: ",
                     sym_name(n)))
             if (not table_get(st[1], n, false)) {
@@ -2656,10 +2629,10 @@ peg_pat_walk(p, st) := {
         chain := `Lambda{Tuple{_}, false}
         i = arity(alts) - 1
         while (i >= 0) {
-            chain = peg_fuse(peg_lambda(Tuple{arg(alts, i)}, `true), chain)
+            chain = planck_fuse(planck_lambda(Tuple{arg(alts, i)}, `true), chain)
             i = i - 1
         }
-        t := peg_fresh("%o")
+        t := planck_fresh("%o")
         vector_push(st[2], 0)
         vector_push(st[2], `Apply{!chain, Tuple{!t}})
         if (arity(ns) > 0) {
@@ -2672,7 +2645,7 @@ peg_pat_walk(p, st) := {
     args := array_new(arity(p))
     i := 0
     while (i < arity(p)) {
-        array_set(args, i, if (i < n) peg_pat_walk(arg(p, i), st)
+        array_set(args, i, if (i < n) planck_pat_walk(arg(p, i), st)
             else arg(p, i))
         i = i + 1
     }
@@ -2683,16 +2656,16 @@ peg_pat_walk(p, st) := {
 "   twice. The test is true when "
 " the values are among the alternatives of or and the two values of a name are "
 "   ==. The test is none when "
-" there is nothing to test. wraps is for peg_wrap. "
-peg_pats(ps) := {
-    if (not peg_pat_has_or(ps) and
-        peg_pat_dup(peg_pat_names(ps)) == none) return Tuple{ps, none,
+" there is nothing to test. wraps is for planck_wrap. "
+planck_pats(ps) := {
+    if (not planck_pat_has_or(ps) and
+        planck_pat_dup(planck_pat_names(ps)) == none) return Tuple{ps, none,
         Tuple{}}
     st := array_new(3)
     st[0] = table_new()
     st[1] = table_new()
     st[2] = vector_new()
-    ps2 := peg_pat_walk(ps, st)
+    ps2 := planck_pat_walk(ps, st)
     all := peg_vector_expr('Tuple, st[2])
     nt := 0
     i := 0
@@ -2715,20 +2688,20 @@ peg_pats(ps) := {
         }
         i = i + 2
     }
-    Tuple{ps2, peg_conj(mexpr_new('Tuple, tests)), mexpr_new('Tuple, wraps)}
+    Tuple{ps2, planck_conj(mexpr_new('Tuple, tests)), mexpr_new('Tuple, wraps)}
 }
 
 " the variables of an or are bound by matching its value again with each "
 "   alternative: e is evaluated there "
-peg_wrap(e, wraps) := {
+planck_wrap(e, wraps) := {
     i := arity(wraps) - 1
     while (i >= 0) {
         t := arg(arg(wraps, i), 0)
         alts := arg(arg(wraps, i), 1)
-        chain := peg_lambda(Tuple{arg(alts, arity(alts) - 1)}, e)
+        chain := planck_lambda(Tuple{arg(alts, arity(alts) - 1)}, e)
         j := arity(alts) - 2
         while (j >= 0) {
-            chain = peg_fuse(peg_lambda(Tuple{arg(alts, j)}, e), chain)
+            chain = planck_fuse(planck_lambda(Tuple{arg(alts, j)}, e), chain)
             j = j - 1
         }
         e = `Apply{!chain, Tuple{!t}}
@@ -2739,33 +2712,33 @@ peg_wrap(e, wraps) := {
 
 " a function whose parameters have or or a name twice is a function with the "
 "   guard that the test makes "
-peg_lambda_plain := peg_lambda
-peg_guard_plain := peg_guard
+planck_lambda_plain := planck_lambda
+planck_guard_plain := planck_guard
 
-peg_lambda = (ps, body) -> {
-    r := peg_pats(ps)
-    if (arg(r, 1) == none) peg_lambda_plain(ps, body)
-        else peg_guard_plain(arg(r, 0), arg(r, 1), peg_wrap(body, arg(r, 2)))
+planck_lambda = (ps, body) -> {
+    r := planck_pats(ps)
+    if (arg(r, 1) == none) planck_lambda_plain(ps, body)
+        else planck_guard_plain(arg(r, 0), arg(r, 1), planck_wrap(body, arg(r, 2)))
 }
 
-peg_guard = (ps, c, e) -> {
-    r := peg_pats(ps)
-    if (arg(r, 1) == none) peg_guard_plain(ps, c, e)
-    else peg_guard_plain(arg(r, 0),
-        `If{!arg(r, 1), !peg_wrap(c, arg(r, 2)), false}, peg_wrap(e, arg(r, 2)))
+planck_guard = (ps, c, e) -> {
+    r := planck_pats(ps)
+    if (arg(r, 1) == none) planck_guard_plain(ps, c, e)
+    else planck_guard_plain(arg(r, 0),
+        `If{!arg(r, 1), !planck_wrap(c, arg(r, 2)), false}, planck_wrap(e, arg(r, 2)))
 }
 
 " f(p, ...) := e and f(p, ...) if c := e. Tuple{f, special, function} where "
 "   special is true when "
 " the function has a guard or an or, which go on to the arms after it. "
-peg_def_arm(f, ps0, g, e0) := {
-    r := peg_defaults(ps0, e0)
+planck_def_arm(f, ps0, g, e0) := {
+    r := planck_defaults(ps0, e0)
     ps := arg(r, 0)
     e := arg(r, 1)
-    sp := peg_pat_has_or(ps) or
-        peg_pat_dup(peg_pat_names(ps)) != none or arity(g) > 0
-    lambda := if (arity(g) > 0) peg_guard(ps, arg(arg(g, 0), 1), e)
-        else peg_lambda(ps, e)
+    sp := planck_pat_has_or(ps) or
+        planck_pat_dup(planck_pat_names(ps)) != none or arity(g) > 0
+    lambda := if (arity(g) > 0) planck_guard(ps, arg(arg(g, 0), 1), e)
+        else planck_lambda(ps, e)
     Tuple{f, sp, lambda}
 }
 
@@ -2831,7 +2804,7 @@ peg_def_arm(f, ps0, g, e0) := {
 
 " a definition of a special arm matches def_run with the definitions that "
 "   follow it "
-peg_token_special(ps, p) := {
+planck_token_special(ps, p) := {
     q := parser_call_rule(ps, 'def_arm, p)
     if (q == none) return q
     v := parser_value(ps)
@@ -2842,13 +2815,13 @@ peg_token_special(ps, p) := {
     parser_fail(ps, p)
 }
 
-parser_define_rule(syntax_parser, 'special_arm, peg_token_special)
+parser_define_rule(syntax_parser, 'special_arm, planck_token_special)
 
 " The arms of the same f in a row are joined by | : f(p, ...) := e, f(q, ...) "
 "   := e, ... is "
 " Set{f, Fusion{f, p-arm | q-arm | ...}}. A guard or an or that does not apply "
 "   goes on to the next arm. "
-peg_def_run(a, rest) := {
+planck_def_run(a, rest) := {
     armarr := array_new(arity(rest) + 1)
     array_set(armarr, 0, a)
     i := 0
@@ -2866,7 +2839,7 @@ peg_def_run(a, rest) := {
         lambda := arg(arg(arms, j - 1), 2)
         k := j - 2
         while (k >= i) {
-            lambda = peg_fuse(arg(arg(arms, k), 2), lambda)
+            lambda = planck_fuse(arg(arg(arms, k), 2), lambda)
             k = k - 1
         }
         vector_push(stmts,
@@ -2877,16 +2850,16 @@ peg_def_run(a, rest) := {
     if (arity(done) == 1) arg(done, 0) else done
 }
 
-def_arm ::= &(postfix (":=" | 'if)) f:ident nospace("(") &(def_params ")") ps:delimited(def_param, ",") ")" g:('if or_expr)? ":=" e:expr { peg_def_arm(f, ps, g, e) }
+def_arm ::= &(postfix (":=" | 'if)) f:ident nospace("(") &(def_params ")") ps:delimited(def_param, ",") ")" g:('if or_expr)? ":=" e:expr { planck_def_arm(f, ps, g, e) }
 
-def_run ::= a:special_arm rest:(";"? def_arm)* { peg_def_run(a, rest) }
+def_run ::= a:special_arm rest:(";"? def_arm)* { planck_def_run(a, rest) }
 
 " === for === "
-" for (p in xs) a is peg_for(xs, p -> a). It calls no function of a type but "
+" for (p in xs) a is planck_for(xs, p -> a). It calls no function of a type but "
 "   _iter: the elements of xs "
 " are the ones that the iterator _iter(xs) gives. An iterator is a function "
 "   next. next(end) is the next "
-" element, or end itself when there is no more. peg_for makes a new end for "
+" element, or end itself when there is no more. planck_for makes a new end for "
 "   each run, so no element is it. "
 " A type is added by putting its arm in front of _iter (like _index_get): "
 "     _iter = (Matrix{w, h, d}) -> { i := 0; (end) -> if (i < w * h) { i += 1; "
@@ -2943,7 +2916,7 @@ _iter(e @ MExpr) := {
 "   table must not change while it is walked. "
 _iter(tb @ Table) := table_iter(tb)
 
-peg_for(xs, f) := {
+planck_for(xs, f) := {
     end := () -> none
     next := _iter(xs)
     x := next(end)
@@ -2968,7 +2941,7 @@ panic = (msg) -> {
     os_exit(1)
 }
 
-peg_grammar = (p, ds) -> {
+planck_grammar = (p, ds) -> {
     g := sym_intern("%grammar")
     n := arity(ds)
     es := array_new(n + 1)
