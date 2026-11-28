@@ -2,20 +2,18 @@
 
 import_lib("list")
 
-module vector {
-    export record Vector(a) = make_vector
-
+module vector(data) {
     export new() := {
         v := array_new(2)
         array_set(v, 0, array_new(4))
         array_set(v, 1, 0)
-        make_vector(v)
+        vector(v)
     }
 
-    export len(vector @ Vector) := array_get(vector.a, 1)
+    export len(self) := array_get(self.data, 1)
 
-    export push(vector @ Vector, x) := {
-        v := vector.a
+    export push(self, x) := {
+        v := self.data
         n := array_get(v, 1)
         d := array_get(v, 0)
         if (n == array_len(d)) {
@@ -29,23 +27,23 @@ module vector {
         x
     }
 
-    export get(vector @ Vector, i) := {
-        v := vector.a
+    export get(self, i) := {
+        v := self.data
         if (i < 0 or
             i >= array_get(v, 1)) panic("vector.get: index out of range")
         array_get(array_get(v, 0), i)
     }
 
-    export set(vector @ Vector, i, x) := {
-        v := vector.a
+    export set(self, i, x) := {
+        v := self.data
         if (i < 0 or
             i >= array_get(v, 1)) panic("vector.set: index out of range")
         array_set(array_get(v, 0), i, x)
         x
     }
 
-    export pop(vector @ Vector) := {
-        v := vector.a
+    export pop(self) := {
+        v := self.data
         n := array_get(v, 1)
         if (n == 0) panic("vector.pop: empty vector")
         d := array_get(v, 0)
@@ -55,8 +53,8 @@ module vector {
         x
     }
 
-    export to_list(vector @ Vector) := {
-        v := vector.a
+    export to_list(self) := {
+        v := self.data
         r := []
         i := array_get(v, 1) - 1
         d := array_get(v, 0)
@@ -69,12 +67,12 @@ module vector {
 
     export from_list(xs) := {
         v := new()
-        each(x -> push(v, x), xs)
+        each(x -> v.push(x), xs)
         v
     }
 
-    _iter = (vector @ Vector) -> {
-        v := vector.a
+    _iter = (self @ vector) -> {
+        v := self.data
         i := 0
         (end) -> if (i < array_get(v, 1)) {
             i += 1
@@ -82,6 +80,6 @@ module vector {
         } else end
     } | _iter
 
-    _index_get = (vector @ Vector, i @ Int) -> get(vector, i) | _index_get
-    _index_set = (vector @ Vector, i @ Int, x) -> set(vector, i, x) | _index_set
+    _index_get = (self @ vector, i @ Int) -> get(self, i) | _index_get
+    _index_set = (self @ vector, i @ Int, x) -> set(self, i, x) | _index_set
 }

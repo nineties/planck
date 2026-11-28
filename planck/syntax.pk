@@ -42,7 +42,6 @@ Apply{table_set, Tuple{planck_reserved, "handle", true}}
 Apply{table_set, Tuple{planck_reserved, "with", true}}
 Apply{table_set, Tuple{planck_reserved, "perform", true}}
 Apply{table_set, Tuple{planck_reserved, "match", true}}
-Apply{table_set, Tuple{planck_reserved, "record", true}}
 Apply{table_set, Tuple{planck_reserved, "for", true}}
 Apply{table_set, Tuple{planck_reserved, "in", true}}
 Apply{table_set, Tuple{planck_reserved, "return", true}}
@@ -919,7 +918,8 @@ Def{planck_module, none}
 Def{planck_macro, none}
 Def{planck_import, none}
 
-Def{planck_with, none}
+Def{planck_call, Lambda{Tuple{f, args}, QuasiQuote{Apply{UnQuote{f}, UnQuote{args}}}}}
+Def{planck_tyref, Lambda{Tuple{p}, p}}
 
 Def{planck_names, none}
 
@@ -931,7 +931,6 @@ Def{planck_index_update, none}
 
 Def{planck_fresh_count, 0}
 
-Def{planck_record, none}
 
 
 Def{
@@ -1303,9 +1302,12 @@ unary ::= postfix
         | "`" a:unary { mexpr_new('QuasiQuote, Tuple{a}) }
         | "!" a:unary { mexpr_new('UnQuote, Tuple{a}) }
 
-" the type after @: a name, or a field of a module (a.B) "
-type_ref ::= m:type_ref nospace(".") f:ident { `Apply{_record_get, Tuple{!m, Quote{!f}}} }
-           | ident
+" the type after @: a name, or a field of a module (a.B). The name of a module "
+"   is the type of its values. "
+type_path ::= m:type_path nospace(".") f:ident { `Apply{_record_get, Tuple{!m, Quote{!f}}} }
+            | ident
+
+type_ref ::= p:type_path { planck_tyref(p) }
 
 " f(x, a = d1, b = d2) := e is f(x, _kwrest...) := { _kwcheck(_kwrest, "
 "   Tuple{a, b}); a := _kwarg(_kwrest, 0, 'a, () -> d1); b := ...; e }. "
@@ -1427,7 +1429,7 @@ call_args ::= a:call_list "," k:kw_list { peg_tuple_cat(a, k) }
             | kw_list
             | delimited(call_pos, ",")
 
-postfix ::= f:postfix nospace("(") &(call_args ")") args:delimited(call_arg, ",") ")" { `Apply{!f, !args} }
+postfix ::= f:postfix nospace("(") &(call_args ")") args:delimited(call_arg, ",") ")" { planck_call(f, args) }
           | x:postfix "@" t:type_ref { `TypeOf{!x, !t} }
           | t:postfix nospace(".") f:ident { `Apply{_record_get, Tuple{!t, Quote{!f}}} }
           | a:postfix nospace("[") i:index "]" !assign_op { `Apply{_index_get, Tuple{!a, !i}} }
@@ -1542,13 +1544,6 @@ arrow ::= lambda_ahead ps:params "->" e:arrow { planck_lambda(ps, e) }
         | lambda_ahead ps:params 'if c:or_expr "->" e:arrow { planck_guard(ps, c, e) }
         | or_expr
 
-" the fields of e with { f = v, ... } "
-with_field ::= f:ident "=" !nospace("=") e:expr { Tuple{f, e} }
-
-" a record value with some fields replaced; with can follow with "
-with_expr ::= o:with_expr 'with "{" fs:delimited1(with_field, ",") "}" { planck_with(o, fs) }
-            | postfix
-
 " the names of (a, b, ...) := e and (a, b, ...) = e: two or more "
 destruct_names ::= "(" a:ident "," bs:delimited1(ident, ",") ")" { Tuple{a, bs} }
 
@@ -1620,21 +1615,22 @@ primary ::= if_expr
 
 idents ::= delimited(ident, ",")
 
-" module m { ... }: export marks the definitions that stand directly in the "
+" module m { ... }, module m(f, ...) { ... }: export marks the definitions that stand directly in the "
 "   body, which are the fields (planck_module) "
 module_def ::= &(postfix ":=") f:ident nospace("(") &(def_params ")") ps:delimited(def_param, ",") ")" ":=" e:expr {
                    `Defun{!f, !planck_lambda_defaults(ps, e)}
                }
              | x:ident ":=" e:expr { `Def{!x, !e} }
              | 'macro p:pattern ":=" e:expr { planck_macro(p, e) }
-             | 'record n:ident "(" fs:idents ")" "=" !nospace("=") m:ident { planck_record(n, fs, m) }
              | module_expr
 
 module_stmt ::= 'export d:module_def { `Export{!d} }
               | 'test b:block { `If{_testing, !b, none} }
               | expr
 
-module_expr ::= 'module n:ident "{" es:(module_stmt ";"?)* "}" { planck_module(n, es) }
+module_fields ::= "(" fs:idents ")" { fs }
+
+module_expr ::= 'module n:ident fs:module_fields? "{" es:(module_stmt ";"?)* "}" { planck_module(n, fs, es) }
 
 " import a::b as m (x, y), import a::b (*), import a::b hiding (x, y): use of "
 "   the file a/b loads it. "
@@ -1666,9 +1662,7 @@ expr ::= syntax_decl
        | 'fun f:ident !nospace("(") { `Def{!f, none} }
        | 'macro p:pattern ":=" e:expr { planck_macro(p, e) }
        | a:postfix nospace("[") i:expr "]" "=" !nospace("=") v:expr { `Apply{_index_set, Tuple{!a, !i, !v}} }
-       | &(postfix 'with "{") w:with_expr { w }
        | union
-       | 'record n:ident "(" fs:idents ")" "=" !nospace("=") m:ident { planck_record(n, fs, m) }
        | module_expr
        | import_expr
 
@@ -1718,16 +1712,23 @@ planck_import(p, a, o) := {
 }
 
 " the name that a definition marked export defines: x for Def{x, e}, f for "
-"   Defun{f, e}, the type for a record "
-planck_export_name(d) := if (head(d) == 'Def or head(d) == 'Defun) arg(d, 0)
-    else arg(arg(d, 1), 0)
+"   Defun{f, e} "
+planck_export_name(d) := arg(d, 0)
 
-" module n { ... }: es is the Tuple of the statements of the body, each "
+" module n(f, ...) { ... } defines n as the function that makes a value, "
+"   which is of the type of n and has the fields f, ... The exports "
+" are the fields of n, and, when the first argument of a function is a value "
+"   of the type of n, e.g(a) calls the export g with e before a "
+" (_module_new, _module_done). A module without (f, ...) is a Module, which "
+"   is not a type. es is the Tuple of the statements of the body, each "
 "   followed by its optional semicolon. The module is "
 " n := (() -> { statements; _module(names, values) })(). "
-planck_module(n, es) := {
+planck_module(n, fs, es) := {
     blocks := vector_new()
     names := Nil{}
+    typed := arity(fs) > 0
+    if (typed) vector_push(blocks,
+        `Def{!n, Apply{_module_new, Tuple{Quote{!n}, Quote{!arg(fs, 0)}}}})
     i := 0
     while (i < arity(es)) {
         s := arg(arg(es, i), 0)
@@ -1741,9 +1742,44 @@ planck_module(n, es) := {
         }
         vector_push(blocks, s)
     }
-    vector_push(blocks, `Apply{_module, Tuple{Quote{!names}, !names}})
+    vector_push(blocks,
+        if (typed) `Apply{_module_done, Tuple{!n, Quote{!names}, !names}}
+        else `Apply{_module, Tuple{Quote{!names}, !names}})
     `Def{!n, Apply{Lambda{Tuple{}, !peg_vector_expr('Do, blocks)}, Tuple{}}}
 }
+
+" e.f(a, ...) with up to four arguments without names is _sendN(e, 'f, a, "
+"   ...), which calls the field f of e, or the export f of the module of "
+" the type of e with e before the arguments, without making a function that "
+"   holds e. "
+planck_call = (() -> {
+    plain(args) := {
+        i := 0
+        while (i < arity(args)) {
+            if (mexpr_is_head(arg(args, i), '_Kw)) return false
+            i = i + 1
+        }
+        true
+    }
+    (f, args) -> if (mexpr_is_head(f, 'Apply) and arity(f) == 2 and
+        arg(f, 0) == '_record_get and arity(args) <= 4 and plain(args))
+        `Apply{!sym_intern(f"_send{arity(args)}"),
+            !peg_tuple_cat(arg(f, 1), args)}
+    else `Apply{!f, !args}
+})()
+
+" the type after @: the type of a module that has fields is found from "
+"   the function n that makes its values "
+planck_tyref = (() -> {
+    builtin := table_new()
+    names := ["Int", "String", "Symbol", "Array", "PackedArray", "Table", "MExpr", "Function", "Type", "Module"]
+    while (head(names) == 'Cons) {
+        table_set(builtin, arg(names, 0), true)
+        names = arg(names, 1)
+    }
+    p -> if (type(p) == Symbol and table_has(builtin, sym_name(p))) p
+        else `Apply{_tyref, Tuple{!p}}
+})()
 
 " === Macro === "
 " macro p := e is the tree Macro{f}, f being the function p -> e. It is not "
@@ -1869,37 +1905,6 @@ fun expand_macro
     }
 })()
 
-" e with { f = v, ... } is _with(_with(e, 'f, v), 'g, w) ... _with is defined "
-"   by record in the place of the record "
-planck_with(o, fs) := {
-    r := o
-    i := 0
-    while (i < arity(fs)) {
-        r = `Apply{_with,
-            Tuple{!r, Quote{!arg(arg(fs, i), 0)}, !arg(arg(fs, i), 1)}}
-        i = i + 1
-    }
-    r
-}
-
-" the function (d, name, v) -> a copy of the data d of the type t with the "
-"   field name replaced by v. make makes the data of t. "
-_record_with(t, make) := {
-    fs := table_get(record_fields, t, none)
-    record_with_error(t, name) := panic(f"no field {sym_name(name)} in {t}")
-    (d @ t, name, v) -> {
-        if (_record_index(d, name) == none) record_with_error(d, name)
-        args := array_new(arity(fs))
-        i := 0
-        while (i < arity(fs)) {
-            array_set(args, i,
-                mexpr_new('Quote, Tuple{if (arg(fs, i) == name) v else arg(_record_data(d), i)}))
-            i = i + 1
-        }
-        eval(mexpr_new('Apply, Tuple{mexpr_new('Quote, Tuple{make}), mexpr_new('Tuple, args)}), env_global())
-    }
-}
-
 " the names of (a, b, ...): Tuple{a, b, ...} "
 planck_names(a, bs) := {
     names := array_new(arity(bs) + 1)
@@ -1912,22 +1917,6 @@ planck_names(a, bs) := {
 planck_fresh() := {
     planck_fresh_count = planck_fresh_count + 1
     sym_intern(str_cat("%d", int_to_str(planck_fresh_count, 10)))
-}
-
-" record T(f, ...) = make defines T (the type) and make (the function that "
-"   makes the data), and adds to _with the function "
-" that copies a data of T with a field replaced (_record_with). _with is a "
-"   variable of the place of the record, so a data "
-" is copied only where the record is declared. %record is the variable that "
-"   holds the type and make until they are named. "
-planck_record(n, fs, m) := {
-    r := sym_intern("%record")
-    `Do{
-        Def{!r, Apply{_record, Tuple{Quote{!n}, Quote{!fs}}}},
-        Def{!n, Apply{arg, Tuple{!r, 0}}},
-        Def{!m, Apply{arg, Tuple{!r, 1}}},
-        Defun{_with, Apply{_record_with, Tuple{!n, !m}}}
-    }
 }
 
 " (a, b) := e is a block that defines a and b from the elements of the tuple "

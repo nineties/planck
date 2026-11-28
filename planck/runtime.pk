@@ -13,61 +13,40 @@ _to_text(x) := show(x)
 "   (tools/test.pk) "
 _testing = false
 
-" the field names of each type that record declares: type -> Tuple of the "
-"   names "
-record_fields = table_new()
-_record_data = (d) -> none
+" A module is the function that makes the values of its type when it has "
+"   fields, and a Module when it has none. The exports of a module are its "
+"   fields as a value: m.f. "
+" For a value e of the type of a module, e.f is the field f of e, or the "
+"   export f of the module with e before the arguments. e.f(a, ...) is "
+" the same call _send0, ..., _send4 do without making a function. "
+" The tables hold Tuple{type, field names, table of the exports, unwrap, "
+"   name} of each type and of each function that makes its values "
+(Module, _module, _module_new, _module_done, _module_table, _record_get, _tyref, _send0, _send1, _send2, _send3, _send4) = {
+    module_type := type_new('Module)
+    module_data := arg(module_type, 2)
+    by_type := table_new()
+    by_ctor := table_new()
+    self_first := false
 
-" _record(name, fields) is Tuple{type, make} of a new type: type_new, and "
-"   the field names are kept for t.f. The data holds Tuple{the fields}. "
-_record(name, fields) := {
-    r := type_new(name)
-    t := arg(r, 0)
-    wrap_fields := arg(r, 1)
-    unwrap_fields := arg(r, 2)
-    table_set(record_fields, t, fields)
-    _record_data = ((d @ t) -> unwrap_fields(d)) | _record_data
-    (t, eval(`Lambda{!fields, Apply{Quote{!wrap_fields}, Tuple{!fields}}}, env_global()))
-}
-
-" the index of the field name of the data t of a type that record declares, or "
-"   none "
-_record_index(t, name) := {
-    fs := table_get(record_fields, type(t), none)
-    if (fs == none) return none
-    i := 0
-    while (i < arity(fs)) {
-        if (arg(fs, i) == name) return i
-        i += 1
-    }
-    none
-}
-
-" a module value is a Module, whose field is the table that holds the names "
-"   and the values of the fields of this value "
-(Module, _module) = {
-    module_type := _record('Module, Tuple{'table})
-    make := arg(module_type, 1)
-    _module(names, values) := {
-        t := table_new()
-        while (head(names) == 'Cons) {
-            table_set(t, arg(names, 0), arg(values, 0))
-            names = arg(names, 1)
-            values = arg(values, 1)
+    module_exports(m) := {
+        if (type(m) == arg(module_type, 0)) return arg(module_data(m), 0)
+        if (type(m) == Function) {
+            info := table_get(by_ctor, m, none)
+            if (info != none) return arg(info, 2)
         }
-        make(t)
+        none
     }
-    (arg(module_type, 0), _module)
-}
 
-_record_get(m @ Module, name) := {
-    tb := arg(_record_data(m), 0)
-    if (table_has(tb, name) == false) panic(str_cat("no field ", str_cat(sym_name(name), " in Module{}")))
-    table_get(tb, name, none)
-}
-_record_get(t, name) := {
-    i := _record_index(t, name)
-    if (i == none) {
+    field_index(fs, name) := {
+        i := 0
+        while (i < arity(fs)) {
+            if (arg(fs, i) == name) return i
+            i += 1
+        }
+        none
+    }
+
+    no_field(name, t) := {
         os_put("no field ")
         print(sym_name(name), end = "")
         os_put(" in ")
@@ -75,7 +54,101 @@ _record_get(t, name) := {
         os_put("\n")
         os_exit(1)
     }
-    arg(_record_data(t), i)
+
+    locate(r, name) := {
+        ex := module_exports(r)
+        self_first = false
+        if (ex != none) {
+            if (table_has(ex, name) == false) panic(str_cat("no field ", str_cat(sym_name(name), " in Module{}")))
+            return table_get(ex, name, none)
+        }
+        info := table_get(by_type, type(r), none)
+        if (info == none) no_field(name, r)
+        i := field_index(arg(info, 1), name)
+        if (i != none) return arg(arg(info, 3)(r), i)
+        if (table_has(arg(info, 2), name) == false) no_field(name, r)
+        self_first = true
+        table_get(arg(info, 2), name, none)
+    }
+
+    bind(r, f) := (rest...) -> {
+        args := array_new(arity(rest) + 1)
+        array_set(args, 0, mexpr_new('Quote, Tuple{r}))
+        i := 0
+        while (i < arity(rest)) {
+            array_set(args, i + 1, mexpr_new('Quote, Tuple{arg(rest, i)}))
+            i += 1
+        }
+        eval(mexpr_new('Apply, Tuple{mexpr_new('Quote, Tuple{f}), mexpr_new('Tuple, args)}), env_global())
+    }
+
+    wrap_module := arg(module_type, 1)
+    _module(names, values) := {
+        t := table_new()
+        while (head(names) == 'Cons) {
+            table_set(t, arg(names, 0), arg(values, 0))
+            names = arg(names, 1)
+            values = arg(values, 1)
+        }
+        wrap_module(Tuple{t})
+    }
+
+    _module_new(name, fields) := {
+        r := type_new(name)
+        make := eval(`Lambda{!fields, Apply{Quote{!arg(r, 1)}, Tuple{!fields}}}, env_global())
+        info := Tuple{arg(r, 0), fields, table_new(), arg(r, 2), name}
+        table_set(by_type, arg(r, 0), info)
+        table_set(by_ctor, make, info)
+        make
+    }
+
+    _module_done(make, names, values) := {
+        info := table_get(by_ctor, make, none)
+        while (head(names) == 'Cons) {
+            k := arg(names, 0)
+            if (field_index(arg(info, 1), k) != none) panic(f"error: module {sym_name(arg(info, 4))}: {sym_name(k)} is both a field and an export")
+            table_set(arg(info, 2), k, arg(values, 0))
+            names = arg(names, 1)
+            values = arg(values, 1)
+        }
+        make
+    }
+
+    _record_get(r, name) := {
+        f := locate(r, name)
+        if (self_first) bind(r, f) else f
+    }
+
+    _tyref(t) := {
+        if (type(t) == Function) {
+            info := table_get(by_ctor, t, none)
+            if (info != none) return arg(info, 0)
+        }
+        t
+    }
+
+    _send0(r, name) := {
+        f := locate(r, name)
+        if (self_first) f(r) else f()
+    }
+    _send1(r, name, a) := {
+        f := locate(r, name)
+        if (self_first) f(r, a) else f(a)
+    }
+    _send2(r, name, a, b) := {
+        f := locate(r, name)
+        if (self_first) f(r, a, b) else f(a, b)
+    }
+    _send3(r, name, a, b, c) := {
+        f := locate(r, name)
+        if (self_first) f(r, a, b, c) else f(a, b, c)
+    }
+    _send4(r, name, a, b, c, d) := {
+        f := locate(r, name)
+        if (self_first) f(r, a, b, c, d) else f(a, b, c, d)
+    }
+
+    (arg(module_type, 0), _module, _module_new, _module_done, module_exports, _record_get, _tyref, _send0, _send1, _send2, _send3, _send4)
 }
 
 mexpr_subst(t, f) := {

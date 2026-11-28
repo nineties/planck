@@ -437,15 +437,22 @@ import_lib("pretty")
 check(f"list {[1, 2]}", "list [1, 2]")
 check(f"sym {'a} tree {F{1, "s"}}", "sym a tree F{1, \"s\"}")
 
-check(head(tree("record Tok(kind, value, pos) = tok")), 'Do)
-check(arity(tree("record Tok(kind, value, pos) = tok")), 4)
-check(head(tree("record R() = r")), 'Do)
+check(head(tree("module tok(kind, value, pos) { }")), 'Def)
+check(tree("module r() { }") == tree("module r() { }"), true)
 check(tree("t.kind"), 'Apply{_record_get, Tuple{t, Quote{kind}}})
 check(tree("t.a.b"),
     'Apply{_record_get,
         Tuple{Apply{_record_get, Tuple{t, Quote{a}}}, Quote{b}}})
 check(tree("f(x).y"), 'Apply{_record_get, Tuple{Apply{f, Tuple{x}}, Quote{y}}})
-check(tree("t.f(1)"), 'Apply{Apply{_record_get, Tuple{t, Quote{f}}}, Tuple{1}})
+check(tree("t.f(1)"), 'Apply{_send1, Tuple{t, Quote{f}, 1}})
+check(tree("t.f()"), 'Apply{_send0, Tuple{t, Quote{f}}})
+check(tree("t.f(1, 2, 3, 4)"), 'Apply{_send4, Tuple{t, Quote{f}, 1, 2, 3, 4}})
+check(tree("t.f(1, 2, 3, 4, 5)"),
+    'Apply{Apply{_record_get, Tuple{t, Quote{f}}}, Tuple{1, 2, 3, 4, 5}})
+check(tree("t.f(a = 1)"),
+    'Apply{Apply{_record_get, Tuple{t, Quote{f}}}, Tuple{_Kw{Quote{a}, 1}}})
+check(tree("t.a.f(x)"),
+    'Apply{_send1, Tuple{Apply{_record_get, Tuple{t, Quote{a}}}, Quote{f}, x}})
 check(tree("a.b + c.d * 2"),
     'Apply{int_add,
         Tuple{Apply{_record_get, Tuple{a, Quote{b}}},
@@ -456,16 +463,20 @@ check(tree("x := t.v"), 'Def{x, Apply{_record_get, Tuple{t, Quote{v}}}})
 check(tree("F{a.b}"), 'F{Apply{_record_get, Tuple{a, Quote{b}}}})
 check(head(tree("t.")), 'SyntaxError)
 check(head(tree("t.1")), 'SyntaxError)
-check(head(tree("record Tok")), 'SyntaxError)
-check(head(tree("record Tok(1) = tok")), 'SyntaxError)
-check(head(tree("record Tok(kind)")), 'SyntaxError)
-check(head(tree("record Tok(kind) = 1")), 'SyntaxError)
-check(tree("x @ a.B"), 'TypeOf{x, Apply{_record_get, Tuple{a, Quote{B}}}})
+check(head(tree("module tok(1) { }")), 'SyntaxError)
+check(head(tree("module tok(kind)")), 'SyntaxError)
+check(head(tree("module tok(kind) = 1")), 'SyntaxError)
+check(tree("x @ a.B"),
+    'TypeOf{x, Apply{_tyref, Tuple{Apply{_record_get, Tuple{a, Quote{B}}}}}})
+check(tree("x @ T"), 'TypeOf{x, Apply{_tyref, Tuple{T}}})
+check(tree("x @ Int"), 'TypeOf{x, Int})
 
-record Token(kind, value, pos) = token
-record Node(op, left, right) = node
-record Rev(c, b, a) = rev
-record Fwd(a, b, c) = fwd
+module token(kind, value, pos) { }
+module node(op, left, right) { }
+module rev(c, b, a) { }
+module fwd(a, b, c) { }
+is_token(t @ token) := true
+is_token(t) := false
 tk := token('id, "abc", 3)
 check(tk.kind, 'id)
 check(tk.value, "abc")
@@ -475,40 +486,61 @@ check(nd.op, "+")
 check(nd.left.op, "*")
 check(nd.left.right, 2)
 check(nd.right, 3)
-check(type(tk) == Token, true)
-check(type(nd) == Token, false)
+check(is_token(tk), true)
+check(is_token(nd), false)
+check(is_token(3), false)
 check(rev(1, 2, 3).a, 3)
 check(fwd(1, 2, 3).a, 1)
 getv(t) := t.value
 check(getv(tk), "abc")
 check(getv(token('num, 7, 0)), 7)
-check((match tk { t @ Token -> t.kind }), 'id)
-record Token(value, kind) = tok2
-check(tok2(1, 2).kind, 2)
-check(type(tok2(1, 2)) == Token, true)
-check(type(tk) == Token, false)
-check(_record_index(tok2(1, 2), 'kind), 1)
-check(_record_index(tok2(1, 2), 'value), 0)
-check(_record_index(tk, 'pos), 2)
-check(_record_index(tk, 'x), none)
-check(_record_index(3, 'x), none)
-check(_record_index(nd, 'op), 0)
-check(_record_index(rev(1, 2, 3), 'a), 2)
-check(_record_index(fwd(1, 2, 3), 'a), 0)
+check((match tk { t @ token -> t.kind }), 'id)
+old_token := token
+module token(value, kind) { }
+is_new_token(t @ token) := true
+is_new_token(t) := false
+check(token(1, 2).kind, 2)
+check(is_new_token(token(1, 2)), true)
+check(is_new_token(tk), false)
+check(is_token(tk), true)
 check(tk.kind, 'id)
 check(_record_get(tk, 'pos), 3)
-record R0() = r0
-check(_record_index(r0(), 'x), none)
-check(arity(_record_data(r0())), 0)
+module r0() { }
+check(is_token(r0()), false)
 check(tk == tk, true)
-check(token('id, "abc", 3) == tk, true)
-tk2 := tk with { kind = 'num, pos = 9 }
-check(tk2.kind, 'num)
-check(tk2.pos, 9)
-check(tk2.value, "abc")
-check(tk.pos, 3)
-check(type(tk2) == Token, false)
-check((tk with { pos = tk.pos + 1 }).pos, 4)
+check(old_token('id, "abc", 3) == tk, true)
+
+module mpoint(x, y) {
+    export norm2(self) := self.x * self.x + self.y * self.y
+    export shift(self, dx) := mpoint(self.x + dx, self.y)
+    export add(self, o) := mpoint(self.x + o.x, self.y + o.y)
+    export origin() := mpoint(0, 0)
+    export five(self, a, b, c, d, e) := self.x + a + b + c + d + e
+    export scale(self, k = 2) := self.x * k
+}
+mpt := mpoint(3, 4)
+check(mpt.x, 3)
+check(mpt.norm2(), 25)
+check(mpt.shift(10).x, 13)
+check(mpt.add(mpoint(1, 1)).norm2(), 41)
+check(mpoint.norm2(mpt), 25)
+check(mpoint.origin().y, 0)
+check(mpt.five(1, 2, 3, 4, 5), 18)
+check(mpt.scale(), 6)
+check(mpt.scale(k = 5), 15)
+msh := mpt.shift
+check(msh(1).x, 4)
+mfp := mpt.norm2
+check(mfp(), 25)
+check(mpoint.shift(mpt, 1).x, 4)
+module mholder(f) { }
+mhold := mholder((a, b) -> a + b)
+check(mhold.f(1, 2), 3)
+module mvec2(x, y) {
+    export x_of(self) := self.x
+}
+check(mvec2(1, 2).x_of(), 1)
+check(mvec2.x_of(mvec2(5, 6)), 5)
 
 rh := 'Lambda{Tuple{Return{v}, k}, v}
 bh := 'Lambda{Tuple{Break{}, k}, none}
@@ -635,8 +667,8 @@ grow := vector.new()
 vector.push(grow, 1)
 for (x in grow) if (x < 4) vector.push(grow, x + 1)
 check(vector.to_list(grow), [1, 2, 3, 4])
-record Countdown(n) = countdown
-_iter = (c @ Countdown) -> {
+module countdown(n) { }
+_iter = (c @ countdown) -> {
     i := c.n
     (end) -> if (i > 0) {
         i -= 1
@@ -657,8 +689,8 @@ cd_first(xs, k) := {
     none
 }
 check(cd_first(countdown(9), 3), 2)
-record Nat() = nat
-_iter = (_ @ Nat) -> {
+module nat() { }
+_iter = (_ @ nat) -> {
     i := 0
     (end) -> {
         i += 1
@@ -1340,7 +1372,7 @@ index_var_test() := {
 index_var_test()
 index := 1
 check([5, 6][index], 6)
-record IP(x, y) = ip
+module ip(x, y) { }
 not_is_a_function_test() := {
     check(not(false), true)
     not := x -> x
@@ -1458,19 +1490,7 @@ check(match ('f(1, 2, 3)) { f(a, r...) -> r }, 'Tuple{2, 3})
 check(match 'F{1, G{2, 3, 4}} { F{a, G{b, r...}} -> r }, 'Tuple{3, 4})
 check(match 'F{1, 2, 3} { F{a, _...} -> a }, 1)
 
-check(tree("p with { x = 1 }"), 'Apply{_with, Tuple{p, Quote{x}, 1}})
-check(tree("p with { x = 1, y = a + 2 }"),
-    'Apply{_with,
-        Tuple{Apply{_with, Tuple{p, Quote{x}, 1}}, Quote{y},
-            Apply{int_add, Tuple{a, 2}}}})
-check(tree("p with { x = 1 } with { y = 2 }"),
-    'Apply{_with, Tuple{Apply{_with, Tuple{p, Quote{x}, 1}}, Quote{y}, 2}})
-check(tree("f(a).b with { x = 1 }"),
-    'Apply{_with,
-        Tuple{Apply{_record_get, Tuple{Apply{f, Tuple{a}}, Quote{b}}},
-            Quote{x}, 1}})
-check(tree("r := p with { x = 1 }"),
-    'Def{r, Apply{_with, Tuple{p, Quote{x}, 1}}})
+check(head(tree("p with { x = 1 }")), 'SyntaxError)
 check(tree("handle p with (E{}, k) -> 1"), 'Handle{p, Lambda{Tuple{E{}, k}, 1}})
 
 check(head(tree("(a, b) := e")), 'Do)
