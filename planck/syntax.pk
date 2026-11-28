@@ -12,8 +12,6 @@
 " that an action needs. The rest of the file is read by it, and the syntax of "
 "   planck is declared with ::=. "
 
-Def{_not, Lambda{Tuple{x}, If{x, false, true}}}
-
 Def{syntax_is_digit, none}
 Def{syntax_is_alpha, none}
 Def{syntax_is_alnum, none}
@@ -473,7 +471,7 @@ Defun{planck_scan,
                                     Def{r, false},
                                     While{
                                         If{
-                                            Apply{_not, Tuple{r}},
+                                            Apply{not, Tuple{r}},
                                             Apply{int_lt,
                                                 Tuple{i,
                                                     Apply{arity, Tuple{e}}}},
@@ -1534,7 +1532,7 @@ Def{planck_token_arrow_next, Lambda{Tuple{ps, p}, Do{
     If{
         If{Apply{equal, Tuple{c, 105}},
             If{Apply{equal, Tuple{d, 102}},
-                Apply{_not,
+                Apply{not,
                     Tuple{
                         Apply{syntax_is_alnum,
                             Tuple{
@@ -1790,7 +1788,7 @@ Def{
             Def{k, 0},
             While{
                 If{Apply{int_lt, Tuple{k, n}},
-                    Apply{_not,
+                    Apply{not,
                         Tuple{
                             Apply{planck_is_default,
                                 Tuple{Apply{arg, Tuple{ps, k}}}}}}, false},
@@ -1923,11 +1921,8 @@ rel_expr ::= a:cons_expr "==" b:cons_expr { `equal(!a, !b) }
            | a:cons_expr ">" b:cons_expr { `int_gt(!a, !b) }
            | cons_expr
 
-not_expr ::= 'not a:not_expr { `_not(!a) }
+and_expr ::= a:rel_expr 'and b:and_expr { `If{!a, !b, false} }
            | rel_expr
-
-and_expr ::= a:not_expr 'and b:and_expr { `If{!a, !b, false} }
-           | not_expr
 
 or_expr ::= a:and_expr 'or b:or_expr { `If{!a, true, !b} }
           | and_expr
@@ -1985,11 +1980,8 @@ pat_rel ::= a:pat_cons "==" b:pat_cons { `Apply{'equal, Tuple{!a, !b}} }
           | a:pat_cons ">" b:pat_cons { `Apply{'int_gt, Tuple{!a, !b}} }
           | pat_cons
 
-pat_not ::= 'not a:pat_not { `Apply{'_not, Tuple{!a}} }
+pat_and ::= a:pat_rel 'and b:pat_and { `If{!a, !b, 'false} }
           | pat_rel
-
-pat_and ::= a:pat_not 'and b:pat_and { `If{!a, !b, 'false} }
-          | pat_not
 
 pattern ::= a:pat_and 'or b:pattern { mexpr_new(planck_or, Tuple{a, b}) }
           | pat_and
@@ -2564,12 +2556,12 @@ planck_has_name(ns, n) := {
 planck_same_names(a, b) := {
     i := 0
     while (i < arity(a)) {
-        if (not planck_has_name(b, arg(a, i))) return false
+        if (not(planck_has_name(b, arg(a, i)))) return false
         i = i + 1
     }
     i = 0
     while (i < arity(b)) {
-        if (not planck_has_name(a, arg(b, i))) return false
+        if (not(planck_has_name(a, arg(b, i)))) return false
         i = i + 1
     }
     true
@@ -2583,7 +2575,7 @@ planck_same_names(a, b) := {
 "   alternatives}. "
 planck_pat_walk(p, st) := {
     if (type(p) == Symbol) {
-        if (not planck_pat_var(p)) return p
+        if (not(planck_pat_var(p))) return p
         if (table_get(st[1], p, false)) planck_pat_error(
             str_cat("a variable of or is written more than once: ",
                 sym_name(p)))
@@ -2606,7 +2598,7 @@ planck_pat_walk(p, st) := {
             a := planck_pat_literals(arg(alts0, i))
             ni := planck_pat_names(a)
             if (i > 0 and
-                not planck_same_names(ns, ni)) planck_pat_error(
+                not(planck_same_names(ns, ni))) planck_pat_error(
                 "every alternative of or must bind the same variables")
             ns = ni
             array_set(altarr, i, a)
@@ -2617,10 +2609,10 @@ planck_pat_walk(p, st) := {
         while (i < arity(ns)) {
             n := arg(ns, i)
             if (table_get(st[0], n, false) and
-                not table_get(st[1], n, false)) planck_pat_error(
+                not(table_get(st[1], n, false))) planck_pat_error(
                 str_cat("a variable of or is written more than once: ",
                     sym_name(n)))
-            if (not table_get(st[1], n, false)) {
+            if (not(table_get(st[1], n, false))) {
                 table_set(st[0], n, true)
                 table_set(st[1], n, true)
             }
@@ -2658,7 +2650,7 @@ planck_pat_walk(p, st) := {
 "   ==. The test is none when "
 " there is nothing to test. wraps is for planck_wrap. "
 planck_pats(ps) := {
-    if (not planck_pat_has_or(ps) and
+    if (not(planck_pat_has_or(ps)) and
         planck_pat_dup(planck_pat_names(ps)) == none) return Tuple{ps, none,
         Tuple{}}
     st := array_new(3)
@@ -2750,7 +2742,7 @@ planck_def_arm(f, ps0, g, e0) := {
     " the number of the arguments without names "
     kwpos(rest) := {
         n := 0
-        while (n < arity(rest) and not kwis(arg(rest, n))) n = n + 1
+        while (n < arity(rest) and not(kwis(arg(rest, n)))) n = n + 1
         n
     }
 

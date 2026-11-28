@@ -68,7 +68,7 @@ check(tree("a >= b"), 'Apply{int_ge, Tuple{a, b}})
 check(tree("a > b"), 'Apply{int_gt, Tuple{a, b}})
 check(tree("a == b"), 'Apply{equal, Tuple{a, b}})
 check(tree("a != b"), 'Apply{not_equal, Tuple{a, b}})
-check(tree("not a == b"), 'Apply{_not, Tuple{Apply{equal, Tuple{a, b}}}})
+check(tree("not(a == b)"), 'Apply{not, Tuple{Apply{equal, Tuple{a, b}}}})
 check(tree("a and b or c"), 'If{If{a, b, false}, true, c})
 check(tree("a or b and c"), 'If{a, true, If{b, c, false}})
 check(tree("-x"), 'Apply{int_sub, Tuple{0, x}})
@@ -219,7 +219,7 @@ while (k > 0) if (k % 2 == 0) k = k - 1 else k = k - 1
 check(k, 0)
 check(handle { 1 + perform Ask{} } with (Ask{}, k) -> k(41), 42)
 check((x -> y -> x - y)(10)(3), 7)
-check(not 1 == 2, true)
+check(not(1 == 2), true)
 check(1 == 1 and 2 == 3, false)
 check(false or 3 > 2, true)
 add3(a, b, c) := a + b + c
@@ -1199,9 +1199,9 @@ check(tree("a < b + 1 -> a"),
         Tuple{
             Apply{Quote{int_lt},
                 Tuple{a, Apply{Quote{int_add}, Tuple{b, 1}}}}}, a})
-check(tree("(not a, b and c, If{d, 'true, e}) -> a"),
+check(tree("(not(a), b and c, If{d, 'true, e}) -> a"),
       'Lambda{
-          Tuple{Apply{Quote{_not}, Tuple{a}}, If{b, c, Quote{false}},
+          Tuple{Apply{Quote{not}, Tuple{a}}, If{b, c, Quote{false}},
               If{d, Quote{true}, e}}, a})
 check(tree("'(x + 1) -> 0"),
     'Lambda{Tuple{Quote{Apply{int_add, Tuple{x, 1}}}}, 0})
@@ -1245,7 +1245,7 @@ check(match '((1 + 2) * 3) { (a + b) * c -> Tuple{a, b, c} | _ -> 0 },
     Tuple{1, 2, 3})
 check(match '(1 + 2 * 3) { (a + b) * c -> 1 | a + b * c -> 2 | _ -> 0 }, 2)
 check(match '(-x) { -a -> a | _ -> 0 }, 'x)
-check(match '(not p) { not a -> a | _ -> 0 }, 'p)
+check(match '(not(p)) { not(a) -> a | _ -> 0 }, 'p)
 check(match '(p and q) { If{a, 'true, b} -> 1 | a and b -> b | _ -> 0 }, 'q)
 check(match '(a < b) { x > y -> 1 | x < y -> 2 | _ -> 0 }, 2)
 check(match '(a :: b) { x :: y -> y | _ -> 0 }, 'b)
@@ -1341,6 +1341,12 @@ index_var_test()
 index := 1
 check([5, 6][index], 6)
 record IP(x, y) = ip
+not_is_a_function_test() := {
+    check(not(false), true)
+    not := x -> x
+    check(not(false), false)
+}
+not_is_a_function_test()
 shadow_test() := {
     add := 1
     sub := 1
@@ -1353,7 +1359,6 @@ shadow_test() := {
     ge := 1
     eq := 1
     ne := 1
-    not := 1
     strcat := 1
     to_text := 1
     record_get := 1
@@ -1362,7 +1367,7 @@ shadow_test() := {
     check(2 + 3 * 4 - 6 / 3 + 7 % 4, 15)
     check(-add, -1)
     check(1 < 2 and 1 <= 1 and 2 > 1 and 2 >= 2 and 1 == 1 and 1 != 2, true)
-    check(not (1 == 2), true)
+    check(not(1 == 2), true)
     check(f"a{add}b{sub + 1}", "a1b2")
     check(ip(3, 4).x, 3)
     check([7, 8][index_get], 8)
