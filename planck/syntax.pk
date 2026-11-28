@@ -445,7 +445,7 @@ Defun{peg_scan,
         Tuple{e, tag},
         Do{
             If{
-                Apply{not_equal, Tuple{Apply{type, Tuple{e}}, Expr}},
+                Apply{not_equal, Tuple{Apply{type, Tuple{e}}, MExpr}},
                 false,
                 Do{
                     Def{h, Apply{head, Tuple{e}}},
@@ -591,7 +591,7 @@ Def{
                             Apply{int_sub,
                                 Tuple{Apply{arity, Tuple{ps}}, 1}}}}},
                 If{
-                    Apply{equal, Tuple{Apply{type, Tuple{l}}, Expr}},
+                    Apply{equal, Tuple{Apply{type, Tuple{l}}, MExpr}},
                     Apply{equal, Tuple{Apply{head, Tuple{l}}, Quote{Rest}}},
                     false
                 }
@@ -1262,7 +1262,7 @@ Def{
                             y,
                             If{
                                 Apply{equal,
-                                    Tuple{Apply{type, Tuple{x}}, Expr}},
+                                    Tuple{Apply{type, Tuple{x}}, MExpr}},
                                 Do{
                                     Def{r,
                                         Apply{array_new,
@@ -1362,7 +1362,7 @@ Def{
                             },
                             Fusion{
                                     Lambda{
-                                        Tuple{TypeOf{t, Expr},
+                                        Tuple{TypeOf{t, MExpr},
                                             TypeOf{i, Int}},
                                         Do{
                                             Apply{_index_check,
@@ -1448,7 +1448,7 @@ Def{
                         },
                         Fusion{
                             Lambda{
-                                Tuple{TypeOf{t, Expr}, i, v},
+                                Tuple{TypeOf{t, MExpr}, i, v},
                                 Apply{
                                     _index_set_immutable,
                                     Tuple{
@@ -1790,7 +1790,7 @@ Def{
     peg_is_default,
     Lambda{
         Tuple{x},
-        If{Apply{equal, Tuple{Apply{type, Tuple{x}}, Expr}},
+        If{Apply{equal, Tuple{Apply{type, Tuple{x}}, MExpr}},
             Apply{equal, Tuple{Apply{head, Tuple{x}}, Quote{_Default}}},
             false}}}
 
@@ -2227,7 +2227,7 @@ peg_module(n, es) := {
     while (i < arity(es)) {
         s := arg(arg(es, i), 0)
         i = i + 1
-        if (type(s) == Expr and head(s) == 'Export) {
+        if (type(s) == MExpr and head(s) == 'Export) {
             d := arg(s, 0)
             if (head(d) != 'Macro) {
                 names = Cons{peg_export_name(d), names}
@@ -2318,7 +2318,7 @@ fun expand_macro
     }
 
     expand_macro_sub(e, level) := {
-        if (type(e) != Expr) e
+        if (type(e) != MExpr) e
         else {
             h := head(e)
             if (h == 'QuasiQuote) expand_macro_args(e, level + 1, 0)
@@ -2327,7 +2327,7 @@ fun expand_macro
             else if (level > 0) expand_macro_args(e, level, 0)
             else if (h == 'Quote) e
             else if (h == 'Macro) expand_macro_define(e, false)
-            else if (h == 'Export and type(arg(e, 0)) == Expr and
+            else if (h == 'Export and type(arg(e, 0)) == MExpr and
                 head(arg(e, 0)) == 'Macro) expand_macro_define(arg(e, 0), true)
             else if (h == 'Lambda) expand_macro_scope(e)
             else if (h == 'Def or h == 'Set or
@@ -2445,7 +2445,7 @@ peg_destruct(kind, ns, e) := {
 
 " the element i of t, which must be a tuple of n elements "
 _destructure(t, i, n) := {
-    if (type(t) != Expr or head(t) != 'Tuple or arity(t) != n) {
+    if (type(t) != MExpr or head(t) != 'Tuple or arity(t) != n) {
         panic(f"cannot assign {t} to {int_to_str(n, 10)} names")
     }
     arg(t, i)
@@ -2490,7 +2490,7 @@ peg_pat_names(p) := {
             if (peg_pat_var(p)) vector_push(found, p)
             return none
         }
-        if (type(p) != Expr or head(p) == 'Quote) return none
+        if (type(p) != MExpr or head(p) == 'Quote) return none
         n := if (head(p) == 'TypeOf) 1 else arity(p)
         i := 0
         while (i < n) {
@@ -2517,7 +2517,7 @@ peg_pat_dup(ns) := {
 }
 
 peg_pat_has_or(p) := {
-    if (type(p) != Expr or head(p) == 'Quote) return false
+    if (type(p) != MExpr or head(p) == 'Quote) return false
     if (head(p) == peg_or) return true
     i := 0
     while (i < arity(p)) {
@@ -2532,7 +2532,7 @@ peg_or_alts(p) := {
     found := vector_new()
     collect := none
     collect = p -> {
-        if (type(p) == Expr and head(p) == peg_or) {
+        if (type(p) == MExpr and head(p) == peg_or) {
             collect(arg(p, 0))
             collect(arg(p, 1))
         } else vector_push(found, p)
@@ -2557,7 +2557,7 @@ peg_conj(ts) := {
 peg_pat_literals(p) := {
     if (type(p) == Symbol) return if (p == 'true or p == 'false or
         p == 'none) mexpr('Quote, Tuple{p}) else p
-    if (type(p) != Expr or head(p) == 'Quote) return p
+    if (type(p) != MExpr or head(p) == 'Quote) return p
     n := if (head(p) == 'TypeOf) 1 else arity(p)
     args := array_new(arity(p))
     i := 0
@@ -2623,7 +2623,7 @@ peg_pat_walk(p, st) := {
         table_set(st[0], p, true)
         return p
     }
-    if (type(p) != Expr or head(p) == 'Quote) return p
+    if (type(p) != MExpr or head(p) == 'Quote) return p
     if (head(p) == peg_or) {
         ns := Tuple{}
         i := 0
@@ -2772,7 +2772,7 @@ peg_def_arm(f, ps0, g, e0) := {
 " The arguments of a call with names: the rest of the parameters is a Tuple of "
 "   the arguments without names, and then _Kw{'name, value}. "
 (_kwcheck, _kwarg) := {
-    kwis(x) := type(x) == Expr and head(x) == '_Kw
+    kwis(x) := type(x) == MExpr and head(x) == '_Kw
 
     " the number of the arguments without names "
     kwpos(rest) := {
@@ -2930,7 +2930,7 @@ _iter(a @ PackedArray) := {
         packedarray_get(a, i - 1)
     } else end
 }
-_iter(e @ Expr) := {
+_iter(e @ MExpr) := {
     i := 0
     n := arity(e)
     (end) -> if (i < n) {
