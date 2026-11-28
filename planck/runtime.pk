@@ -1,0 +1,282 @@
+" Functions that the code of the syntax calls when it runs "
+" Copyright (C) 2026 nineties "
+
+" show(x) is defined in lib/pretty.pk (show(x) = ...); f\"{x}\" calls it for a "
+"   value that is not a string or an integer "
+show = none
+
+_to_text(s @ String) := s
+_to_text(n @ Int) := int_to_str(n, 10)
+_to_text(x) := show(x)
+
+" _testing is true while the tests in the test blocks of modules run "
+"   (tools/test.pk) "
+_testing = false
+
+" the field names of each type that record declares: type -> Tuple of the "
+"   names "
+record_fields = table_new()
+_record_data = (d) -> none
+
+" _record(name, fields) is Tuple{type, make} of a new type: type_new, and "
+"   the field names are kept for t.f. The data holds Tuple{the fields}. "
+_record(name, fields) := {
+    r := type_new(name)
+    t := arg(r, 0)
+    wrap_fields := arg(r, 1)
+    unwrap_fields := arg(r, 2)
+    table_set(record_fields, t, fields)
+    _record_data = ((d @ t) -> unwrap_fields(d)) | _record_data
+    (t, eval(`Lambda{!fields, Apply{Quote{!wrap_fields}, Tuple{!fields}}}, env_global()))
+}
+
+" the index of the field name of the data t of a type that record declares, or "
+"   none "
+_record_index(t, name) := {
+    fs := table_get(record_fields, type(t), none)
+    if (fs == none) return none
+    i := 0
+    while (i < arity(fs)) {
+        if (arg(fs, i) == name) return i
+        i += 1
+    }
+    none
+}
+
+" a module value is a Module, whose field is the table that holds the names "
+"   and the values of the fields of this value "
+(Module, _module) = {
+    module_type := _record('Module, Tuple{'table})
+    make := arg(module_type, 1)
+    _module(names, values) := {
+        t := table_new()
+        while (head(names) == 'Cons) {
+            table_set(t, arg(names, 0), arg(values, 0))
+            names = arg(names, 1)
+            values = arg(values, 1)
+        }
+        make(t)
+    }
+    (arg(module_type, 0), _module)
+}
+
+_record_get(m @ Module, name) := {
+    tb := arg(_record_data(m), 0)
+    if (table_has(tb, name) == false) panic(str_cat("no field ", str_cat(sym_name(name), " in Module{}")))
+    table_get(tb, name, none)
+}
+_record_get(t, name) := {
+    i := _record_index(t, name)
+    if (i == none) {
+        os_put("no field ")
+        print(sym_name(name), end = "")
+        os_put(" in ")
+        print(t, end = "")
+        os_put("\n")
+        os_exit(1)
+    }
+    arg(_record_data(t), i)
+}
+
+mexpr_subst(t, f) := {
+    g := f | ((_) -> planck_skip)
+    go(x) := {
+        y := g(x)
+        if (y != planck_skip) return y
+        if (type(x) == MExpr) {
+            r := array_new(arity(x))
+            i := 0
+            while (i < arity(x)) {
+                array_set(r, i, go(arg(x, i)))
+                i += 1
+            }
+            return mexpr_new(head(x), r)
+        }
+        x
+    }
+    go(t)
+}
+
+(_index_get, _index_set) = {
+    fail(parts) := {
+        i := 0
+        while (i < arity(parts)) {
+            print(arg(parts, i), end = "")
+            i += 1
+        }
+        os_put("\n")
+        os_exit(1)
+    }
+
+    index_error(a, i) := fail(Tuple{"index out of range: ", i, " in ", a})
+
+    index_check(a, i, n) := if (i < 0 or i >= n) index_error(a, i)
+
+    list_get(xs, i) := {
+        ys := xs
+        n := i
+        while (n > 0 and head(ys) == 'Cons) {
+            ys = arg(ys, 1)
+            n -= 1
+        }
+        if (i < 0 or head(ys) != 'Cons) index_error(xs, i)
+        arg(ys, 0)
+    }
+
+    immutable(kind, a, i) := fail(Tuple{"cannot assign to an element of ", kind, ", which is immutable: ", a, " at ", i})
+
+    " a[i] is _index_get(a, i), a function for each kind of a joined by Fusion. A "
+    "   program adds its own kind in front: "
+    " _index_get = (Matrix{w, _, d}, (i, j)) -> d[i * w + j] | _index_get "
+    get := ((a @ Array, i @ Int) -> array_get(a, i))
+        | ((a @ PackedArray, i @ Int) -> packedarray_get(a, i))
+        | ((s @ String, i @ Int) -> {
+            index_check(s, i, str_len(s))
+            str_sub(s, i, i + 1)
+        })
+        | ((t @ Table, k) -> table_get(t, k, none))
+        | ((x, f @ Function) -> mexpr_subst(x, f))
+        | ((Cons{x, xs}, i @ Int) -> list_get(Cons{x, xs}, i))
+        | ((Nil{}, i @ Int) -> index_error(Nil{}, i))
+        | ((t @ MExpr, i @ Int) -> {
+            index_check(t, i, arity(t))
+            arg(t, i)
+        })
+        | ((a, i) -> fail(Tuple{"no index for ", a, " and ", i}))
+
+    " a[i] = v is _index_set(a, i, v) "
+    set := ((a @ Array, i @ Int, v) -> array_set(a, i, v))
+        | ((a @ PackedArray, i @ Int, v) -> packedarray_set(a, i, v))
+        | ((t @ Table, k, v) -> table_set(t, k, v))
+        | ((s @ String, i, v) -> immutable("a string", s, i))
+        | ((Cons{x, xs}, i, v) -> immutable("a list", Cons{x, xs}, i))
+        | ((Nil{}, i, v) -> immutable("a list", Nil{}, i))
+        | ((t @ MExpr, i, v) -> immutable(if (head(t) == 'Tuple) "a tuple" else "an M-expression", t, i))
+        | ((a, i, v) -> fail(Tuple{"no index assignment for ", a, " and ", i}))
+
+    (get, set)
+}
+
+" a list, from the first element to the end "
+_iter(Cons{x, xs}) := {
+    cur := Cons{x, xs}
+    (end) -> if (head(cur) == 'Cons) {
+        h := arg(cur, 0)
+        cur = arg(cur, 1)
+        h
+    } else end
+}
+_iter(Nil{}) := (end) -> end
+
+" a..b: the integers from a to b including b "
+_iter(Range{a, b}) := {
+    i := a
+    (end) -> if (i <= b) {
+        i += 1
+        i - 1
+    } else end
+}
+
+" an array, a packed array and an M-expression: the elements from 0 "
+_iter(a @ Array) := {
+    i := 0
+    n := array_len(a)
+    (end) -> if (i < n) {
+        i += 1
+        array_get(a, i - 1)
+    } else end
+}
+_iter(a @ PackedArray) := {
+    i := 0
+    n := packedarray_len(a)
+    (end) -> if (i < n) {
+        i += 1
+        packedarray_get(a, i - 1)
+    } else end
+}
+_iter(e @ MExpr) := {
+    i := 0
+    n := arity(e)
+    (end) -> if (i < n) {
+        i += 1
+        arg(e, i - 1)
+    } else end
+}
+
+" a table: Tuple{key, value} of each entry, in the order of table.items. The "
+"   table must not change while it is walked. "
+_iter(tb @ Table) := table_iter(tb)
+
+" The arguments of a call with names: the rest of the parameters is a Tuple of "
+"   the arguments without names, and then _Kw{'name, value}. "
+(_kwcheck, _kwarg) := {
+    kwis(x) := type(x) == MExpr and head(x) == '_Kw
+
+    " the number of the arguments without names "
+    kwpos(rest) := {
+        n := 0
+        while (n < arity(rest) and not(kwis(arg(rest, n)))) n = n + 1
+        n
+    }
+
+    " the index in rest, from i on, of the argument named name, or none "
+    kwfind(rest, name, i) := {
+        while (i < arity(rest)) {
+            if (kwis(arg(rest, i)) and arg(arg(rest, i), 0) == name) return i
+            i = i + 1
+        }
+        none
+    }
+
+    kwindex(names, name) := {
+        i := 0
+        while (i < arity(names)) {
+            if (arg(names, i) == name) return i
+            i = i + 1
+        }
+        none
+    }
+
+    kwfail(msg) := panic(f"error: {msg}")
+
+    " _kwcheck(rest, names) stops the program for an argument that no parameter "
+    "   has, for too many arguments and for a parameter given twice "
+    kwcheck(rest, names) := {
+        n := kwpos(rest)
+        if (n > arity(names)) kwfail("too many arguments")
+        i := n
+        while (i < arity(rest)) {
+            name := arg(arg(rest, i), 0)
+            j := kwindex(names, name)
+            if (j == none) kwfail(str_cat("unknown argument ", sym_name(name)))
+            if (j < n or
+                kwfind(rest, name, i + 1) !=
+                none) kwfail(str_cat(sym_name(name), " is given twice"))
+            i = i + 1
+        }
+    }
+
+    " _kwarg(rest, i, name, thunk) is the argument named name, or the i-th one "
+    "   without a name, or thunk() "
+    kwarg(rest, i, name, thunk) := {
+        j := kwfind(rest, name, 0)
+        if (j != none) arg(arg(rest, j), 1) else if (i < kwpos(rest)) arg(rest, i)
+            else thunk()
+    }
+
+    (kwcheck, kwarg)
+}
+
+reverse(xs) := {
+    r := Nil{}
+    while (head(xs) == 'Cons) {
+        r = Cons{arg(xs, 0), r}
+        xs = arg(xs, 1)
+    }
+    r
+}
+
+panic(msg) := {
+    print(f"{msg}")
+    os_exit(1)
+}
