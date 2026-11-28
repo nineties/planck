@@ -1154,7 +1154,8 @@ check(tree("diff{| 10 - 3 2 |}"), 'SyntaxError{"unexpected input", "2 |}", Loc{n
 check(tree("diff{| 10 -\n 3 4 |}"), 'SyntaxError{"unexpected input", "4 |}", Loc{none, 2, 4}})
 check(tree("num{| 1"), 'SyntaxError{"unexpected end of input", Loc{none, 1, 8}})
 check(tree("num{| 1 |"), 'SyntaxError{"unexpected input", "|", Loc{none, 1, 9}})
-check(head(tree("nosuch{| 1 |}")), 'SyntaxError)
+check(handle tree("nosuch{| 1 |}") with (Error{_, msg}, k) -> msg,
+    "no rule named nosuch")
 
 check(expr{| f(`!a) |}, 'Apply{f, Tuple{QuasiQuote{UnQuote{a}}}})
 check(expr{| 'a |}, 'Quote{a})
@@ -1655,7 +1656,9 @@ parser_define_rule(grammar_x2, 'r, "x")
 check(parser_grammar_hash(grammar_x) != parser_grammar_hash(grammar_y), true)
 check(parser_grammar_hash(grammar_x) == parser_grammar_hash(grammar_x2), true)
 check(arg(parser_parse(calc, 'prod, "2 * 3"), 0), 6)
-check(head(arg(parser_parse(calc, 'toplevel, "1"), 0)), 'SyntaxError)
-check(head(arg(parser_parse(syntax_parser, 'prod, "1"), 0)), 'SyntaxError)
+check(handle parser_parse(calc, 'toplevel, "1") with (Error{_, msg}, k) -> msg,
+    "no rule named toplevel")
+check(handle parser_parse(syntax_parser, 'prod, "1") with (Error{_, msg}, k) -> msg,
+    "no rule named prod")
 
 finish()
