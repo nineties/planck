@@ -237,7 +237,7 @@ Apply{Lambda{Tuple{}, Do{
                                     Tuple{ps, Apply{peg_inc, Tuple{q}}}},
                                 none}}},
                     If{Apply{equal, Tuple{e, none}},
-                        Do{Set{c, none}, Set{q, Apply{parser_fail, Tuple{ps, q}}}}, Do{
+                        Do{Set{c, none}, Apply{parser_fail, Tuple{ps, q}}}, Do{
                         Apply{vector_push,
                             Tuple{m, Apply{parser_text, Tuple{ps, start, q}}}},
                         Apply{vector_push, Tuple{m, e}},
@@ -1518,7 +1518,7 @@ Def{peg_token_embed, Lambda{Tuple{ps, p}, Do{
                 Set{q,
                     Apply{parser_call_rule,
                         Tuple{ps, r, Apply{int_add, Tuple{q, 2}}}}},
-                If{Apply{int_lt, Tuple{q, 0}}, Apply{parser_fail, Tuple{ps, p}}, Do{
+                If{Apply{equal, Tuple{q, none}}, Apply{parser_fail, Tuple{ps, p}}, Do{
                     Set{v, Apply{parser_value, Tuple{ps}}},
                     Set{q, Apply{parser_skip_ws, Tuple{ps, q}}},
                     Set{q,
@@ -1529,7 +1529,7 @@ Def{peg_token_embed, Lambda{Tuple{ps, p}, Do{
                                 false},
                             Apply{int_add, Tuple{q, 2}},
                             Apply{parser_fail, Tuple{ps, q}}}},
-                    If{Apply{int_lt, Tuple{q, 0}}, -1, Do{
+                    If{Apply{equal, Tuple{q, none}}, none, Do{
                         Apply{parser_set_value, Tuple{ps, Apply{mexpr, Tuple{Quote{Quote}, Tuple{v}}}}},
                         q}}}}}},
             Apply{parser_fail, Tuple{ps, p}}}},
@@ -2833,7 +2833,7 @@ peg_def_arm(f, ps0, g, e0) := {
 "   follow it "
 peg_token_special(ps, p) := {
     q := parser_call_rule(ps, 'def_arm, p)
-    if (q < 0) return q
+    if (q == none) return q
     v := parser_value(ps)
     if (arg(v, 1)) {
         parser_set_value(ps, v)
