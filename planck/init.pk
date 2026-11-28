@@ -12,7 +12,6 @@ Def{none, Quote{none}}
 Def{head, mexpr_head}
 Def{arity, mexpr_arity}
 Def{arg, mexpr_arg}
-Def{mexpr, mexpr_new}
 Def{typename, type_name}
 
 " === Basic Functions === "
@@ -37,7 +36,7 @@ Defun{text, Apply{Lambda{Tuple{}, Do{
     Fusion{Lambda{Tuple{TypeOf{x, Int}}, Apply{int_to_str, Tuple{x, 10}}},
     Fusion{Lambda{Tuple{TypeOf{x, Symbol}}, Apply{sym_name, Tuple{x}}},
     Fusion{
-        Lambda{Tuple{TypeOf{x, Expr}},
+        Lambda{Tuple{TypeOf{x, MExpr}},
             Apply{str_join,
                 Tuple{Tuple{Apply{sym_name, Tuple{Apply{head, Tuple{x}}}}, "{",
                     Apply{_args_text, Tuple{x}}, "}"}}}},
@@ -62,19 +61,19 @@ Def{print,
                     Tuple{Apply{arg, Tuple{Apply{arg, Tuple{_kwrest, 0}}, 1}}}},
                 Apply{os_put, Tuple{"\n"}}}}}}
 
-Def{expr_is_head, Lambda{Tuple{e, h},
-    If{Apply{equal, Tuple{Apply{type, Tuple{e}}, Expr}},
+Def{mexpr_is_head, Lambda{Tuple{e, h},
+    If{Apply{equal, Tuple{Apply{type, Tuple{e}}, MExpr}},
         Apply{equal, Tuple{Apply{head, Tuple{e}}, h}},
         false}}}
 
-Def{expr_map_args, Lambda{Tuple{f, m}, Do{
+Def{mexpr_map_args, Lambda{Tuple{f, m}, Do{
     Def{i, 0},
     Def{n, Apply{arity, Tuple{m}}},
     Def{r, Apply{array_new, Tuple{n}}},
     While{Apply{int_lt, Tuple{i, n}}, Do{
         Apply{array_set, Tuple{r, i, Apply{f, Tuple{Apply{arg, Tuple{m, i}}}}}},
         Set{i, Apply{int_add, Tuple{i, 1}}}}},
-    Apply{mexpr, Tuple{Apply{head, Tuple{m}}, r}}}}}
+    Apply{mexpr_new, Tuple{Apply{head, Tuple{m}}, r}}}}}
 
 " === Tables === "
 " A table is a Table, whose field is an array | buckets | number of entries |. "
@@ -243,7 +242,7 @@ Def{load, Apply{Lambda{Tuple{}, Do{
                     Do{Set{l, Apply{int_add, Tuple{l, 1}}}, Set{c, 1}},
                     Set{c, Apply{int_add, Tuple{c, 1}}}},
                 Set{i, Apply{int_add, Tuple{i, 1}}}}},
-            Apply{mexpr, Tuple{Quote{Loc}, Tuple{path, l, c}}}}}},
+            Apply{mexpr_new, Tuple{Quote{Loc}, Tuple{path, l, c}}}}}},
         Def{r, none},
         Def{e, none},
         Def{go, true},
@@ -260,7 +259,7 @@ Def{load, Apply{Lambda{Tuple{}, Do{
             Set{e, Apply{arg, Tuple{r, 0}}},
             If{Apply{equal, Tuple{e, Eof{}}}, Set{go, false},
             If{
-                If{Apply{equal, Tuple{Apply{type, Tuple{e}}, Expr}},
+                If{Apply{equal, Tuple{Apply{type, Tuple{e}}, MExpr}},
                     Apply{equal,
                         Tuple{Apply{head, Tuple{e}},
                             Quote{SyntaxError}}}, false},
