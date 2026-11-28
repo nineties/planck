@@ -38,8 +38,10 @@ module string {
     export ends_with(s, p) := str_len(p) <= str_len(s) and
         str_sub(s, str_len(s) - str_len(p), str_len(s)) == p
 
-    export index_of_string(s, part, from) :=
-        if (from > str_len(s)) -1 else str_find(s, part, from)
+    export index_of_string(s, part, from) := {
+        i := if (from > str_len(s)) -1 else str_find(s, part, from)
+        if (i < 0) none else i
+    }
 
     export string_repeat(s, n) := {
         r := ""
@@ -82,7 +84,7 @@ module string {
         r := []
         start := 0
         i := index_of_string(s, sep, 0)
-        while (i >= 0) {
+        while (i != none) {
             r = str_sub(s, start, i) :: r
             start = i + str_len(sep)
             i = index_of_string(s, sep, start)
