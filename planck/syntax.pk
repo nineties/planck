@@ -102,26 +102,18 @@ Def{planck_digit_value, Lambda{Tuple{c},
         Apply{int_sub, Tuple{c, Apply{int_sub, Tuple{Apply{str_ord, Tuple{"A", 0}}, 10}}}},
         99}}}}}}
 
-" integer: -?[0-9]+, 0x.., 0o.., 0b..; the value is built as a negative number "
-"   (as much as -2^30) so that it does not wrap around. "
-" A literal that does not fit in 31 bits is Apply{str_to_int, Tuple{text}}, "
-"   with the text as it is written. "
 Def{planck_token_int, Lambda{Tuple{ps, p}, Do{
     Set{p, Apply{parser_skip_ws, Tuple{ps, p}}},
     Def{q, p},
-    Def{sign, 1},
     Def{base, 10},
-    Def{v, 0},
     Def{d, 0},
-    Def{low, -1073741823},
-    Def{big, false},
     If{
         If{Apply{equal, Tuple{Apply{parser_char_at, Tuple{ps, q}}, Apply{str_ord, Tuple{"-", 0}}}},
             Apply{syntax_is_digit,
                 Tuple{
                     Apply{parser_char_at,
                         Tuple{ps, Apply{peg_inc, Tuple{q}}}}}}, false},
-        Do{Set{sign, -1}, Set{q, Apply{peg_inc, Tuple{q}}}}, none},
+        Set{q, Apply{peg_inc, Tuple{q}}}, none},
     If{Apply{syntax_is_digit, Tuple{Apply{parser_char_at, Tuple{ps, q}}}}, Do{
         If{Apply{equal, Tuple{Apply{parser_char_at, Tuple{ps, q}}, Apply{str_ord, Tuple{"0", 0}}}}, Do{
             Set{d, Apply{parser_char_at, Tuple{ps, Apply{peg_inc, Tuple{q}}}}},
@@ -136,27 +128,16 @@ Def{planck_token_int, Lambda{Tuple{ps, p}, Do{
                     Apply{equal, Tuple{d, Apply{str_ord, Tuple{"B", 0}}}}}, Set{base, 2}, none}}},
             If{Apply{not_equal, Tuple{base, 10}},
                 Set{q, Apply{int_add, Tuple{q, 2}}}, none}}, none},
-        If{Apply{equal, Tuple{sign, -1}}, Set{low, -1073741824}, none},
         Set{d, Apply{planck_digit_value, Tuple{Apply{parser_char_at, Tuple{ps, q}}}}},
-        While{Apply{int_lt, Tuple{d, base}}, Do{
-            If{
-                Apply{int_lt,
-                    Tuple{v,
-                        Apply{int_div,
-                            Tuple{Apply{int_add, Tuple{low, d}}, base}}}},
-                Set{big, true},
-                Set{v,
-                    Apply{int_sub, Tuple{Apply{int_mul, Tuple{v, base}}, d}}}},
-            Set{q, Apply{peg_inc, Tuple{q}}},
-            Set{d,
-                Apply{planck_digit_value, Tuple{Apply{parser_char_at, Tuple{ps, q}}}}}}},
-        If{big,
-            Apply{parser_set_value, Tuple{ps, QuasiQuote{
-                    Apply{str_to_int,
-                        Tuple{UnQuote{Apply{parser_text, Tuple{ps, p, q}}}}}}}},
-            Apply{parser_set_value, Tuple{ps, If{Apply{equal, Tuple{sign, -1}}, v,
-                    Apply{int_sub, Tuple{0, v}}}}}},
-        q},
+        If{Apply{int_lt, Tuple{d, base}}, Do{
+            While{Apply{int_lt, Tuple{d, base}}, Do{
+                Set{q, Apply{peg_inc, Tuple{q}}},
+                Set{d,
+                    Apply{planck_digit_value, Tuple{Apply{parser_char_at, Tuple{ps, q}}}}}}},
+            Apply{parser_set_value, Tuple{ps,
+                Apply{str_to_int, Tuple{Apply{parser_text, Tuple{ps, p, q}}}}}},
+            q},
+            Apply{parser_fail, Tuple{ps, p}}}},
         Apply{parser_fail, Tuple{ps, p}}}}}}
 
 Def{planck_escapes, Apply{table_new, Tuple{}}}
