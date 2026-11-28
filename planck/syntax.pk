@@ -428,11 +428,11 @@ Def{
     Lambda{
         Tuple{h, tag},
         If{
-            Apply{expr_is_head, Tuple{h, Quote{Lambda}}},
+            Apply{mexpr_is_head, Tuple{h, Quote{Lambda}}},
             If{
                 Apply{int_gt,
                     Tuple{Apply{arity, Tuple{Apply{arg, Tuple{h, 0}}}}, 0}},
-                Apply{expr_is_head,
+                Apply{mexpr_is_head,
                     Tuple{Apply{arg, Tuple{Apply{arg, Tuple{h, 0}}, 0}}, tag}},
                 false
             },
@@ -459,7 +459,7 @@ Defun{peg_scan,
                                 If{
                                     Apply{equal,
                                         Tuple{Apply{arity, Tuple{e}}, 1}},
-                                    Apply{expr_is_head,
+                                    Apply{mexpr_is_head,
                                         Tuple{Apply{arg, Tuple{e, 0}}, tag}},
                                     false
                                 },
@@ -733,7 +733,7 @@ Def{
         Tuple{b},
         If{
             If{
-                Apply{expr_is_head, Tuple{b, Quote{Handle}}},
+                Apply{mexpr_is_head, Tuple{b, Quote{Handle}}},
                 If{
                     Apply{equal, Tuple{Apply{arity, Tuple{b}}, 2}},
                     If{
@@ -1210,7 +1210,7 @@ Def{
     Lambda{
         Tuple{es},
         Apply{mexpr,
-            Tuple{Quote{Do}, Apply{expr_map_args, Tuple{peg_first, es}}}}}}
+            Tuple{Quote{Do}, Apply{mexpr_map_args, Tuple{peg_first, es}}}}}}
 
 " === a[i], a[i] = v and t[p -> e | ...] === "
 
@@ -1590,9 +1590,9 @@ Def{peg_if, Lambda{Tuple{c, a, b},
 " the items and the action of an alternative: Act{Seq{items...}, "
 "   Lambda{Tuple{Tuple{labels...}}, action}} "
 Def{peg_alt, Lambda{Tuple{items, act}, Do{
-    Def{labels, Apply{expr_map_args, Tuple{peg_first, items}}},
+    Def{labels, Apply{mexpr_map_args, Tuple{peg_first, items}}},
     Def{elems,
-        Apply{expr_map_args,
+        Apply{mexpr_map_args,
             Tuple{Lambda{Tuple{t}, Apply{arg, Tuple{t, 1}}}, items}}},
     Def{seq, Apply{mexpr, Tuple{Quote{Seq}, elems}}},
     If{Apply{equal, Tuple{act, Tuple{}}},
@@ -1706,7 +1706,7 @@ Def{parse_mexpr, parse}
 Set{parse, Lambda{Tuple{s}, Do{
     Set{peg_nret, 0}, Set{peg_nbrk, 0}, Set{peg_ncnt, 0},
     Def{r, Apply{parser_parse, Tuple{syntax_parser, Quote{toplevel}, s}}},
-    If{Apply{expr_is_head, Tuple{Apply{arg, Tuple{r, 0}}, Quote{SyntaxError}}},
+    If{Apply{mexpr_is_head, Tuple{Apply{arg, Tuple{r, 0}}, Quote{SyntaxError}}},
         Do{
             Def{base, Perform{Origin{}}},
             Perform{SyntaxFault{
