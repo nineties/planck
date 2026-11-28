@@ -69,20 +69,20 @@ Def{planck_scan_ident, Lambda{Tuple{ps, p, suffix}, Do{
             Set{q, Apply{peg_inc, Tuple{q}}}},
         If{suffix, Do{
             Def{c, Apply{parser_char_at, Tuple{ps, q}}},
-            If{If{Apply{equal, Tuple{c, 63}}, true,
-                  If{Apply{equal, Tuple{c, 33}},
+            If{If{Apply{equal, Tuple{c, Apply{str_ord, Tuple{"?", 0}}}}, true,
+                  If{Apply{equal, Tuple{c, Apply{str_ord, Tuple{"!", 0}}}},
                       Apply{not_equal,
                           Tuple{
                               Apply{parser_char_at,
-                                  Tuple{ps, Apply{peg_inc, Tuple{q}}}}, 61}},
+                                  Tuple{ps, Apply{peg_inc, Tuple{q}}}}, Apply{str_ord, Tuple{"=", 0}}}},
                       false}},
                 Set{q, Apply{peg_inc, Tuple{q}}}, none}}, none},
         Set{name, Apply{parser_text, Tuple{ps, p, q}}},
         If{If{Apply{table_get, Tuple{planck_reserved, name, false}}, true,
               If{Apply{equal, Tuple{q, Apply{int_add, Tuple{p, 1}}}},
-                 If{Apply{equal, Tuple{Apply{parser_char_at, Tuple{ps, p}}, 102}},
+                 If{Apply{equal, Tuple{Apply{parser_char_at, Tuple{ps, p}}, Apply{str_ord, Tuple{"f", 0}}}},
                      Apply{equal,
-                         Tuple{Apply{parser_char_at, Tuple{ps, q}}, 34}}, false},
+                         Tuple{Apply{parser_char_at, Tuple{ps, q}}, Apply{str_ord, Tuple{"\"", 0}}}}, false},
                  false}},
             Apply{parser_fail, Tuple{ps, p}},
             Do{Apply{parser_set_value, Tuple{ps, Apply{sym_intern, Tuple{name}}}}, q}}},
@@ -95,11 +95,11 @@ Def{planck_token_rule_name,
 
 Def{planck_digit_value, Lambda{Tuple{c},
     If{Apply{equal, Tuple{c, none}}, 99,
-    If{Apply{syntax_is_digit, Tuple{c}}, Apply{int_sub, Tuple{c, 48}},
-    If{If{Apply{int_le, Tuple{97, c}}, Apply{int_le, Tuple{c, 102}}, false},
-        Apply{int_sub, Tuple{c, 87}},
-    If{If{Apply{int_le, Tuple{65, c}}, Apply{int_le, Tuple{c, 70}}, false},
-        Apply{int_sub, Tuple{c, 55}},
+    If{Apply{syntax_is_digit, Tuple{c}}, Apply{int_sub, Tuple{c, Apply{str_ord, Tuple{"0", 0}}}},
+    If{If{Apply{int_le, Tuple{Apply{str_ord, Tuple{"a", 0}}, c}}, Apply{int_le, Tuple{c, Apply{str_ord, Tuple{"f", 0}}}}, false},
+        Apply{int_sub, Tuple{c, Apply{int_sub, Tuple{Apply{str_ord, Tuple{"a", 0}}, 10}}}},
+    If{If{Apply{int_le, Tuple{Apply{str_ord, Tuple{"A", 0}}, c}}, Apply{int_le, Tuple{c, Apply{str_ord, Tuple{"F", 0}}}}, false},
+        Apply{int_sub, Tuple{c, Apply{int_sub, Tuple{Apply{str_ord, Tuple{"A", 0}}, 10}}}},
         99}}}}}}
 
 " integer: -?[0-9]+, 0x.., 0o.., 0b..; the value is built as a negative number "
@@ -116,24 +116,24 @@ Def{planck_token_int, Lambda{Tuple{ps, p}, Do{
     Def{low, -1073741823},
     Def{big, false},
     If{
-        If{Apply{equal, Tuple{Apply{parser_char_at, Tuple{ps, q}}, 45}},
+        If{Apply{equal, Tuple{Apply{parser_char_at, Tuple{ps, q}}, Apply{str_ord, Tuple{"-", 0}}}},
             Apply{syntax_is_digit,
                 Tuple{
                     Apply{parser_char_at,
                         Tuple{ps, Apply{peg_inc, Tuple{q}}}}}}, false},
         Do{Set{sign, -1}, Set{q, Apply{peg_inc, Tuple{q}}}}, none},
     If{Apply{syntax_is_digit, Tuple{Apply{parser_char_at, Tuple{ps, q}}}}, Do{
-        If{Apply{equal, Tuple{Apply{parser_char_at, Tuple{ps, q}}, 48}}, Do{
+        If{Apply{equal, Tuple{Apply{parser_char_at, Tuple{ps, q}}, Apply{str_ord, Tuple{"0", 0}}}}, Do{
             Set{d, Apply{parser_char_at, Tuple{ps, Apply{peg_inc, Tuple{q}}}}},
             If{
-                If{Apply{equal, Tuple{d, 120}}, true,
-                    Apply{equal, Tuple{d, 88}}}, Set{base, 16},
+                If{Apply{equal, Tuple{d, Apply{str_ord, Tuple{"x", 0}}}}, true,
+                    Apply{equal, Tuple{d, Apply{str_ord, Tuple{"X", 0}}}}}, Set{base, 16},
             If{
-                If{Apply{equal, Tuple{d, 111}}, true,
-                    Apply{equal, Tuple{d, 79}}}, Set{base, 8},
+                If{Apply{equal, Tuple{d, Apply{str_ord, Tuple{"o", 0}}}}, true,
+                    Apply{equal, Tuple{d, Apply{str_ord, Tuple{"O", 0}}}}}, Set{base, 8},
             If{
-                If{Apply{equal, Tuple{d, 98}}, true,
-                    Apply{equal, Tuple{d, 66}}}, Set{base, 2}, none}}},
+                If{Apply{equal, Tuple{d, Apply{str_ord, Tuple{"b", 0}}}}, true,
+                    Apply{equal, Tuple{d, Apply{str_ord, Tuple{"B", 0}}}}}, Set{base, 2}, none}}},
             If{Apply{not_equal, Tuple{base, 10}},
                 Set{q, Apply{int_add, Tuple{q, 2}}}, none}}, none},
         If{Apply{equal, Tuple{sign, -1}}, Set{low, -1073741824}, none},
@@ -160,17 +160,17 @@ Def{planck_token_int, Lambda{Tuple{ps, p}, Do{
         Apply{parser_fail, Tuple{ps, p}}}}}}
 
 Def{planck_escapes, Apply{table_new, Tuple{}}}
-Apply{table_set, Tuple{planck_escapes, 48, "\0"}}
-Apply{table_set, Tuple{planck_escapes, 97, "\a"}}
-Apply{table_set, Tuple{planck_escapes, 98, "\b"}}
-Apply{table_set, Tuple{planck_escapes, 116, "\t"}}
-Apply{table_set, Tuple{planck_escapes, 110, "\n"}}
-Apply{table_set, Tuple{planck_escapes, 118, "\v"}}
-Apply{table_set, Tuple{planck_escapes, 102, "\f"}}
-Apply{table_set, Tuple{planck_escapes, 114, "\r"}}
-Apply{table_set, Tuple{planck_escapes, 34, "\""}}
-Apply{table_set, Tuple{planck_escapes, 39, "'"}}
-Apply{table_set, Tuple{planck_escapes, 92, "\\"}}
+Apply{table_set, Tuple{planck_escapes, Apply{str_ord, Tuple{"0", 0}}, "\0"}}
+Apply{table_set, Tuple{planck_escapes, Apply{str_ord, Tuple{"a", 0}}, "\a"}}
+Apply{table_set, Tuple{planck_escapes, Apply{str_ord, Tuple{"b", 0}}, "\b"}}
+Apply{table_set, Tuple{planck_escapes, Apply{str_ord, Tuple{"t", 0}}, "\t"}}
+Apply{table_set, Tuple{planck_escapes, Apply{str_ord, Tuple{"n", 0}}, "\n"}}
+Apply{table_set, Tuple{planck_escapes, Apply{str_ord, Tuple{"v", 0}}, "\v"}}
+Apply{table_set, Tuple{planck_escapes, Apply{str_ord, Tuple{"f", 0}}, "\f"}}
+Apply{table_set, Tuple{planck_escapes, Apply{str_ord, Tuple{"r", 0}}, "\r"}}
+Apply{table_set, Tuple{planck_escapes, Apply{str_ord, Tuple{"\"", 0}}, "\""}}
+Apply{table_set, Tuple{planck_escapes, Apply{str_ord, Tuple{"'", 0}}, "'"}}
+Apply{table_set, Tuple{planck_escapes, Apply{str_ord, Tuple{"\\", 0}}, "\\"}}
 
 " string: \"...\" with the planck_escapes above, in one line "
 Def{planck_token_string, none}
@@ -210,13 +210,13 @@ Apply{Lambda{Tuple{}, Do{
         Def{m, Apply{vector_new, Tuple{}}},
         Def{c, Apply{parser_char_at, Tuple{ps, q}}},
         Def{e, none},
-        If{Apply{not_equal, Tuple{Apply{parser_char_at, Tuple{ps, p}}, 34}},
+        If{Apply{not_equal, Tuple{Apply{parser_char_at, Tuple{ps, p}}, Apply{str_ord, Tuple{"\"", 0}}}},
             Apply{parser_fail, Tuple{ps, p}}, Do{
             While{
-                If{Apply{not_equal, Tuple{c, 34}},
-                    If{Apply{not_equal, Tuple{c, 10}},
+                If{Apply{not_equal, Tuple{c, Apply{str_ord, Tuple{"\"", 0}}}},
+                    If{Apply{not_equal, Tuple{c, Apply{str_ord, Tuple{"\n", 0}}}},
                         Apply{not_equal, Tuple{c, none}}, false}, false}, Do{
-                If{Apply{equal, Tuple{c, 92}}, Do{
+                If{Apply{equal, Tuple{c, Apply{str_ord, Tuple{"\\", 0}}}}, Do{
                     Set{e,
                         Apply{table_get,
                             Tuple{planck_escapes,
@@ -233,7 +233,7 @@ Apply{Lambda{Tuple{}, Do{
                     Set{q, Apply{peg_inc, Tuple{q}}}},
                 If{Apply{not_equal, Tuple{c, none}},
                     Set{c, Apply{parser_char_at, Tuple{ps, q}}}, none}}},
-            If{Apply{equal, Tuple{c, 34}},
+            If{Apply{equal, Tuple{c, Apply{str_ord, Tuple{"\"", 0}}}},
                 Do{
                     Apply{vector_push,
                         Tuple{m, Apply{parser_text, Tuple{ps, start, q}}}},
@@ -257,24 +257,24 @@ Apply{Lambda{Tuple{}, Do{
             Set{c, Apply{parser_char_at, Tuple{ps, q}}}}}},
         While{go, Do{
             If{
-                If{Apply{equal, Tuple{c, 34}}, true,
+                If{Apply{equal, Tuple{c, Apply{str_ord, Tuple{"\"", 0}}}}, true,
                     If{Apply{equal, Tuple{c, none}}, true,
-                        Apply{equal, Tuple{c, 10}}}},
+                        Apply{equal, Tuple{c, Apply{str_ord, Tuple{"\n", 0}}}}}},
                 Set{go, false},
-                If{Apply{equal, Tuple{c, 123}},
+                If{Apply{equal, Tuple{c, Apply{str_ord, Tuple{"{", 0}}}},
                     If{Apply{equal,
                             Tuple{Apply{parser_char_at,
-                                    Tuple{ps, Apply{int_add, Tuple{q, 1}}}}, 123}},
+                                    Tuple{ps, Apply{int_add, Tuple{q, 1}}}}, Apply{str_ord, Tuple{"{", 0}}}},
                         Apply{flush, Tuple{"{"}},
                         Set{go, false}},
-                    If{Apply{equal, Tuple{c, 125}},
+                    If{Apply{equal, Tuple{c, Apply{str_ord, Tuple{"}", 0}}}},
                         If{Apply{equal,
                                 Tuple{Apply{parser_char_at,
                                         Tuple{ps, Apply{int_add, Tuple{q, 1}}}},
-                                    125}},
+                                    Apply{str_ord, Tuple{"}", 0}}}},
                             Apply{flush, Tuple{"}"}},
                             Do{Set{ok, false}, Set{go, false}}},
-                        If{Apply{equal, Tuple{c, 92}},
+                        If{Apply{equal, Tuple{c, Apply{str_ord, Tuple{"\\", 0}}}},
                             Do{
                                 Set{e,
                                     Apply{table_get,
@@ -302,7 +302,7 @@ Def{planck_token_keyword, Lambda{Tuple{ps, p}, Do{
     Set{p, Apply{parser_skip_ws, Tuple{ps, p}}},
     Def{q, Apply{peg_inc, Tuple{p}}},
     If{
-        If{Apply{equal, Tuple{Apply{parser_char_at, Tuple{ps, p}}, 39}},
+        If{Apply{equal, Tuple{Apply{parser_char_at, Tuple{ps, p}}, Apply{str_ord, Tuple{"'", 0}}}},
             Apply{syntax_is_alpha, Tuple{Apply{parser_char_at, Tuple{ps, q}}}},
             false}, Do{
         While{Apply{syntax_is_alnum, Tuple{Apply{parser_char_at, Tuple{ps, q}}}},
@@ -322,10 +322,10 @@ Def{planck_token_class, Lambda{Tuple{ps, p}, Do{
     Def{spec, ""},
     Def{c, 0},
     Def{go, true},
-    If{Apply{not_equal, Tuple{Apply{parser_char_at, Tuple{ps, p}}, 91}},
+    If{Apply{not_equal, Tuple{Apply{parser_char_at, Tuple{ps, p}}, Apply{str_ord, Tuple{"[", 0}}}},
         Apply{parser_fail, Tuple{ps, p}}, Do{
         Set{q, Apply{peg_inc, Tuple{p}}},
-        If{Apply{equal, Tuple{Apply{parser_char_at, Tuple{ps, q}}, 94}},
+        If{Apply{equal, Tuple{Apply{parser_char_at, Tuple{ps, q}}, Apply{str_ord, Tuple{"^", 0}}}},
             Do{Set{neg, true}, Set{q, Apply{peg_inc, Tuple{q}}}}, none},
         While{Apply{syntax_is_blank, Tuple{Apply{parser_char_at, Tuple{ps, q}}}},
             Set{q, Apply{peg_inc, Tuple{q}}}},
@@ -334,8 +334,8 @@ Def{planck_token_class, Lambda{Tuple{ps, p}, Do{
         While{go, Do{
             Set{c, Apply{parser_char_at, Tuple{ps, q}}},
             If{Apply{equal, Tuple{c, none}}, Set{go, false},
-            If{Apply{equal, Tuple{c, 93}}, Set{go, false},
-            If{Apply{equal, Tuple{c, 92}},
+            If{Apply{equal, Tuple{c, Apply{str_ord, Tuple{"]", 0}}}}, Set{go, false},
+            If{Apply{equal, Tuple{c, Apply{str_ord, Tuple{"\\", 0}}}},
                 If{
                     Apply{equal,
                         Tuple{
@@ -349,7 +349,7 @@ Def{planck_token_class, Lambda{Tuple{ps, p}, Do{
                 Set{endp, q}}}}}}}},
         Set{spec, Apply{parser_text, Tuple{ps, start, endp}}},
         If{
-            If{Apply{equal, Tuple{Apply{parser_char_at, Tuple{ps, q}}, 93}},
+            If{Apply{equal, Tuple{Apply{parser_char_at, Tuple{ps, q}}, Apply{str_ord, Tuple{"]", 0}}}},
                 Apply{int_gt, Tuple{endp, start}}, false},
             If{Apply{equal, Tuple{Apply{parser_charset, Tuple{spec}}, none}},
                 Apply{parser_fail, Tuple{ps, p}}, Do{
@@ -821,11 +821,11 @@ Def{
             Set{p, Apply{parser_skip_ws, Tuple{ps, p}}},
             If{
                 If{
-                    Apply{equal, Tuple{Apply{parser_char_at, Tuple{ps, p}}, 102}},
+                    Apply{equal, Tuple{Apply{parser_char_at, Tuple{ps, p}}, Apply{str_ord, Tuple{"f", 0}}}},
                     Apply{equal,
                         Tuple{
                             Apply{parser_char_at,
-                                Tuple{ps, Apply{int_add, Tuple{p, 1}}}}, 34}},
+                                Tuple{ps, Apply{int_add, Tuple{p, 1}}}}, Apply{str_ord, Tuple{"\"", 0}}}},
                     false
                 },
                 Do{Apply{parser_set_value, Tuple{ps, none}}, Apply{int_add, Tuple{p, 2}}},
@@ -838,7 +838,7 @@ Defun{planck_token_istr_hole,
     Lambda{
         Tuple{ps, p},
         If{
-            Apply{equal, Tuple{Apply{parser_char_at, Tuple{ps, p}}, 123}},
+            Apply{equal, Tuple{Apply{parser_char_at, Tuple{ps, p}}, Apply{str_ord, Tuple{"{", 0}}}},
             Do{Apply{parser_set_value, Tuple{ps, "{"}}, Apply{int_add, Tuple{p, 1}}},
             Apply{parser_fail, Tuple{ps, p}}
         }
@@ -849,7 +849,7 @@ Def{
     Lambda{
         Tuple{ps, p},
         If{
-            Apply{equal, Tuple{Apply{parser_char_at, Tuple{ps, p}}, 34}},
+            Apply{equal, Tuple{Apply{parser_char_at, Tuple{ps, p}}, Apply{str_ord, Tuple{"\"", 0}}}},
             Do{Apply{parser_set_value, Tuple{ps, "\""}}, Apply{int_add, Tuple{p, 1}}},
             Apply{parser_fail, Tuple{ps, p}}
         }
@@ -1033,10 +1033,10 @@ Def{planck_token_embed, Lambda{Tuple{ps, p}, Do{
         While{Apply{syntax_is_alnum, Tuple{Apply{parser_char_at, Tuple{ps, q}}}},
             Set{q, Apply{peg_inc, Tuple{q}}}},
         If{
-            If{Apply{equal, Tuple{Apply{parser_char_at, Tuple{ps, q}}, 123}},
+            If{Apply{equal, Tuple{Apply{parser_char_at, Tuple{ps, q}}, Apply{str_ord, Tuple{"{", 0}}}},
                 Apply{equal,
                     Tuple{Apply{parser_char_at, Tuple{ps, Apply{peg_inc, Tuple{q}}}},
-                        124}}, false}, Do{
+                        Apply{str_ord, Tuple{"|", 0}}}}, false}, Do{
             Set{r,
                 Apply{sym_intern, Tuple{Apply{parser_text, Tuple{ps, p, q}}}}},
             Do{
@@ -1047,10 +1047,10 @@ Def{planck_token_embed, Lambda{Tuple{ps, p}, Do{
                     Set{v, Apply{parser_value, Tuple{ps}}},
                     Set{q, Apply{parser_skip_ws, Tuple{ps, q}}},
                     Set{q,
-                        If{If{Apply{equal, Tuple{Apply{parser_char_at, Tuple{ps, q}}, 124}},
+                        If{If{Apply{equal, Tuple{Apply{parser_char_at, Tuple{ps, q}}, Apply{str_ord, Tuple{"|", 0}}}},
                                 Apply{equal,
                                     Tuple{Apply{parser_char_at,
-                                            Tuple{ps, Apply{peg_inc, Tuple{q}}}}, 125}},
+                                            Tuple{ps, Apply{peg_inc, Tuple{q}}}}, Apply{str_ord, Tuple{"}", 0}}}},
                                 false},
                             Apply{int_add, Tuple{q, 2}},
                             Apply{parser_fail, Tuple{ps, q}}}},
@@ -1068,10 +1068,10 @@ Def{planck_token_arrow_next, Lambda{Tuple{ps, p}, Do{
     Def{c, Apply{parser_char_at, Tuple{ps, q}}},
     Def{d, Apply{parser_char_at, Tuple{ps, Apply{int_add, Tuple{q, 1}}}}},
     Apply{parser_set_value, Tuple{ps, none}},
-    If{If{Apply{equal, Tuple{c, 45}}, Apply{equal, Tuple{d, 62}}, false}, p,
+    If{If{Apply{equal, Tuple{c, Apply{str_ord, Tuple{"-", 0}}}}, Apply{equal, Tuple{d, Apply{str_ord, Tuple{">", 0}}}}, false}, p,
     If{
-        If{Apply{equal, Tuple{c, 105}},
-            If{Apply{equal, Tuple{d, 102}},
+        If{Apply{equal, Tuple{c, Apply{str_ord, Tuple{"i", 0}}}},
+            If{Apply{equal, Tuple{d, Apply{str_ord, Tuple{"f", 0}}}},
                 Apply{not,
                     Tuple{
                         Apply{syntax_is_alnum,
