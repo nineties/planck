@@ -4,7 +4,7 @@ used_libs := table_new()
 
 import_lib := (() -> {
     grammar_chain := f"{hash(unwrap(os_read_file("planck/init.pk")))}.{hash(unwrap(os_read_file("planck/peg.pk")))}.{hash(unwrap(os_read_file("planck/syntax.pk")))}"
-    grammar_state() := f"{grammar_chain}@{parser_version(syntax_parser)}"
+    grammar_state() := f"{grammar_chain}@{parser_grammar_hash(syntax_parser)}"
 
     preprocess_hook := none
 
@@ -48,7 +48,7 @@ import_lib := (() -> {
         path := f"planck/lib/{name}.pk"
         text := unwrap(os_read_file(path))
         state := grammar_state()
-        declared := parser_version(syntax_parser)
+        declared := parser_grammar_hash(syntax_parser)
         if (preprocess_hook != none) preprocess_hook(name, path, state, text)
         else {
             trees := read_preprocessed(f"planck/lib/{name}.pkm", state, text)
@@ -57,7 +57,7 @@ import_lib := (() -> {
                 for (e in trees) eval(e, env_global())
             }
         }
-        if (parser_version(syntax_parser) != declared) grammar_chain = f"{grammar_chain}:{name}={hash(text)}"
+        if (parser_grammar_hash(syntax_parser) != declared) grammar_chain = f"{grammar_chain}:{name}={hash(text)}"
         none
     }
 

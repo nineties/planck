@@ -40,10 +40,9 @@ Def{parser_char_at, none}
 Def{parser_fail, none}
 Def{parser_skip_ws, none}
 Def{parser_text, none}
-Def{parser_has_rule, none}
 Def{parser_value, none}
 Def{parser_set_value, none}
-Def{parser_version, none}
+Def{parser_grammar_hash, none}
 " A parser is made by parser_new(). Its state is hidden in the closure "
 "   below, which defines the operations that read and change it. "
 Apply{Lambda{Tuple{}, Do{
@@ -218,8 +217,8 @@ Def{peg_error_rebase, Lambda{Tuple{base, e}, Do{
     Apply{mexpr, Tuple{Quote{SyntaxError}, a}}}}},
 " === The state of a parser === ",
 " A parser is an array of its state: the rules and their ids, the number of ",
-"   the rules, the sources of the rules, the version (the number of the ",
-"   definitions), the text, its length, the farthest failure, the value, the ",
+"   the rules, the sources of the rules, the hash of the ",
+"   definitions, the text, its length, the farthest failure, the value, the ",
 "   memo and its width and text, the rows of the memo that a parse made. ",
 Def{peg_rules, Lambda{Tuple{ps}, Apply{array_get, Tuple{ps, 0}}}},
 Def{peg_set_rules, Lambda{Tuple{ps, v}, Apply{array_set, Tuple{ps, 0, v}}}},
@@ -229,8 +228,8 @@ Def{peg_nrules, Lambda{Tuple{ps}, Apply{array_get, Tuple{ps, 2}}}},
 Def{peg_set_nrules, Lambda{Tuple{ps, v}, Apply{array_set, Tuple{ps, 2, v}}}},
 Def{peg_sources, Lambda{Tuple{ps}, Apply{array_get, Tuple{ps, 3}}}},
 Def{peg_set_sources, Lambda{Tuple{ps, v}, Apply{array_set, Tuple{ps, 3, v}}}},
-Def{peg_version, Lambda{Tuple{ps}, Apply{array_get, Tuple{ps, 4}}}},
-Def{peg_set_version, Lambda{Tuple{ps, v}, Apply{array_set, Tuple{ps, 4, v}}}},
+Def{peg_grammar_hash, Lambda{Tuple{ps}, Apply{array_get, Tuple{ps, 4}}}},
+Def{peg_set_grammar_hash, Lambda{Tuple{ps, v}, Apply{array_set, Tuple{ps, 4, v}}}},
 Def{peg_src, Lambda{Tuple{ps}, Apply{array_get, Tuple{ps, 5}}}},
 Def{peg_set_src, Lambda{Tuple{ps, v}, Apply{array_set, Tuple{ps, 5, v}}}},
 Def{peg_srclen, Lambda{Tuple{ps}, Apply{array_get, Tuple{ps, 6}}}},
@@ -255,7 +254,7 @@ Def{peg_new_parser, Lambda{Tuple{}, Do{
     Apply{peg_set_ids, Tuple{ps, Apply{table_new, Tuple{}}}},
     Apply{peg_set_nrules, Tuple{ps, 0}},
     Apply{peg_set_sources, Tuple{ps, Apply{table_new, Tuple{}}}},
-    Apply{peg_set_version, Tuple{ps, 0}},
+    Apply{peg_set_grammar_hash, Tuple{ps, 0}},
     Apply{peg_set_src, Tuple{ps, ""}},
     Apply{peg_set_srclen, Tuple{ps, 0}},
     Apply{peg_set_far, Tuple{ps, 0}},
@@ -451,10 +450,7 @@ Def{peg_run_rule, Lambda{Tuple{ps, r, p, row, b}, Do{
     q}}}},
 Def{peg_call_rule, Lambda{Tuple{ps, r, p}, Do{
     Def{id, Apply{table_get, Tuple{Apply{peg_ids, Tuple{ps}}, r, none}}},
-    If{Apply{equal, Tuple{id, none}}, Do{
-        Apply{os_put, Tuple{"undefined rule: "}},
-        Apply{print, Tuple{r}},
-        Apply{os_exit, Tuple{1}}}, none},
+    If{Apply{equal, Tuple{id, none}}, -1, Do{
     Def{row, Apply{peg_row, Tuple{ps, p}}},
     Def{b, Apply{int_mul, Tuple{id, 3}}},
     Def{m, Apply{array_get, Tuple{row, b}}},
@@ -467,7 +463,7 @@ Def{peg_call_rule, Lambda{Tuple{ps, r, p}, Do{
     Do{
         Apply{peg_set_pv,
             Tuple{ps, Apply{array_get, Tuple{row, Apply{int_add, Tuple{b, 1}}}}}},
-        m}}}}}},
+        m}}}}}}}},
 Apply{table_set,
     Tuple{peg_handlers, Quote{Seq},
         Lambda{Tuple{ps, e, p}, Apply{peg_px_seq, Tuple{ps, e, p}}}}},
@@ -569,6 +565,23 @@ Apply{table_set,
         Lambda{Tuple{ps, e, p}, Apply{peg_call_rule, Tuple{ps, e, p}}}}},
 Apply{table_set,
     Tuple{peg_handlers, Function, Lambda{Tuple{ps, e, p}, Apply{e, Tuple{ps, p}}}}},
+Defun{peg_ser, Lambda{Tuple{v},
+    If{Apply{equal, Tuple{Apply{type, Tuple{v}}, String}},
+        Apply{str_join,
+            Tuple{Tuple{Apply{int_to_str, Tuple{Apply{str_len, Tuple{v}}, 10}}, "\"", v}}},
+    If{Apply{equal, Tuple{Apply{type, Tuple{v}}, Symbol}},
+        Apply{str_cat, Tuple{"'", Apply{sym_name, Tuple{v}}}},
+    If{Apply{equal, Tuple{Apply{type, Tuple{v}}, Int}},
+        Apply{int_to_str, Tuple{v, 10}},
+    If{Apply{equal, Tuple{Apply{type, Tuple{v}}, Expr}}, Do{
+        Def{r, Apply{str_cat, Tuple{"(", Apply{peg_ser, Tuple{Apply{head, Tuple{v}}}}}}},
+        Def{i, 0},
+        While{Apply{int_lt, Tuple{i, Apply{arity, Tuple{v}}}}, Do{
+            Set{r, Apply{str_join,
+                Tuple{Tuple{r, ",", Apply{peg_ser, Tuple{Apply{arg, Tuple{v, i}}}}}}}},
+            Set{i, Apply{peg_inc, Tuple{i}}}}},
+        Apply{str_cat, Tuple{r, ")"}}},
+        "?"}}}}}},
 " parser_define_rule(ps, name, e) defines or replaces the rule of the parser ps ",
 Def{_define_rule, Lambda{Tuple{ps, name, e}, Do{
     If{
@@ -589,8 +602,14 @@ Def{_define_rule, Lambda{Tuple{ps, name, e}, Do{
                 Tuple{e,
                     Apply{table_get,
                         Tuple{Apply{peg_sources, Tuple{ps}}, name, Fail{}}}}}}},
-    Apply{peg_set_version,
-        Tuple{ps, Apply{peg_inc, Tuple{Apply{peg_version, Tuple{ps}}}}}},
+    Apply{peg_set_grammar_hash,
+        Tuple{ps,
+            Apply{hash,
+                Tuple{Apply{str_join,
+                    Tuple{Tuple{Apply{int_to_str,
+                                Tuple{Apply{peg_grammar_hash, Tuple{ps}}, 10}},
+                            ":", Apply{peg_ser, Tuple{name}}, ":",
+                            Apply{peg_ser, Tuple{e}}}}}}}}},
     Apply{table_set,
         Tuple{Apply{peg_rules, Tuple{ps}}, name,
             Apply{peg_subst_prev, Tuple{Apply{peg_prepare, Tuple{e}}, old}}}},
@@ -676,10 +695,7 @@ Def{peg_parse_from, Lambda{Tuple{ps, r, s, pos}, Do{
                 Apply{peg_srclen, Tuple{ps}}},
             Tuple{Apply{peg_pv, Tuple{ps}},
                 Apply{peg_skip_ws, Tuple{ps, q}}}}}}}}},
-" the text from p up to q, and whether the parser has a rule of the name ",
 Def{peg_text, Lambda{Tuple{ps, p, q}, Apply{str_sub, Tuple{Apply{peg_src, Tuple{ps}}, p, q}}}},
-Def{peg_has_rule, Lambda{Tuple{ps, name},
-    Apply{not_equal, Tuple{Apply{table_get, Tuple{Apply{peg_ids, Tuple{ps}}, name, none}}, none}}}},
 Set{parser_new, peg_new_parser},
 Set{parser_define_rule, _define_rule},
 Set{parser_call_rule, peg_call_rule},
@@ -687,10 +703,9 @@ Set{parser_char_at, peg_char_at},
 Set{parser_fail, peg_fail},
 Set{parser_skip_ws, peg_skip_ws},
 Set{parser_text, peg_text},
-Set{parser_has_rule, peg_has_rule},
 Set{parser_value, peg_pv},
 Set{parser_set_value, peg_set_pv},
-Set{parser_version, peg_version},
+Set{parser_grammar_hash, peg_grammar_hash},
 Set{parser_charset, peg_charset},
 Set{parser_error_text, Lambda{Tuple{e, base},
     If{Apply{equal, Tuple{base, none}}, Apply{peg_error_text, Tuple{e}},
