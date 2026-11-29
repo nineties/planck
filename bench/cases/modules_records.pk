@@ -1,11 +1,18 @@
-record Point(x, y) = point
-
-module geometry {
-    export dist2(p @ Point, q @ Point) := (p.x - q.x) * (p.x - q.x) +
-        (p.y - q.y) * (p.y - q.y)
+object point {
+    init(self, x, y) := {
+        self.x = x
+        self.y = y
+    }
+    x(self) := self.x
+    y(self) := self.y
 }
 
-module counter {
+object geometry {
+    export dist2(p @ point, q @ point) := (p.x() - q.x()) * (p.x() - q.x()) +
+        (p.y() - q.y()) * (p.y() - q.y())
+}
+
+object counter {
     n := 0
     export next() := {
         n = n + 1
@@ -16,7 +23,7 @@ module counter {
 fun walk
 walk = (0, acc) -> acc
      | (n, acc) ->
-         walk(n - 1, acc + geometry.dist2(point(n, n), point(0, n * 2)) % 7 +
-         counter.next() % 3)
+         walk(n - 1, acc + geometry::dist2(point::new(n, n), point::new(0, n * 2)) % 7 +
+         counter::next() % 3)
 
 print(walk(18000, 0))

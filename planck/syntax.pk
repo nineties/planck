@@ -42,14 +42,13 @@ Apply{table_set, Tuple{planck_reserved, "handle", true}}
 Apply{table_set, Tuple{planck_reserved, "with", true}}
 Apply{table_set, Tuple{planck_reserved, "perform", true}}
 Apply{table_set, Tuple{planck_reserved, "match", true}}
-Apply{table_set, Tuple{planck_reserved, "record", true}}
 Apply{table_set, Tuple{planck_reserved, "for", true}}
 Apply{table_set, Tuple{planck_reserved, "in", true}}
 Apply{table_set, Tuple{planck_reserved, "return", true}}
 Apply{table_set, Tuple{planck_reserved, "break", true}}
 Apply{table_set, Tuple{planck_reserved, "continue", true}}
 Apply{table_set, Tuple{planck_reserved, "fun", true}}
-Apply{table_set, Tuple{planck_reserved, "module", true}}
+Apply{table_set, Tuple{planck_reserved, "object", true}}
 Apply{table_set, Tuple{planck_reserved, "export", true}}
 Apply{table_set, Tuple{planck_reserved, "macro", true}}
 Apply{table_set, Tuple{planck_reserved, "import", true}}
@@ -385,11 +384,11 @@ Def{
 
 Apply{parser_define_rule, Tuple{syntax_parser, Quote{istr_text}, planck_token_istr_text}}
 
-Def{planck_module, none}
+Def{planck_object, none}
+Def{planck_send, none}
+Def{planck_fresh, none}
 Def{planck_macro, none}
 Def{planck_import, none}
-
-Def{planck_with, none}
 
 Def{planck_destruct, none}
 
@@ -397,7 +396,6 @@ Def{planck_index_update, none}
 
 Def{planck_fresh_count, 0}
 
-Def{planck_record, none}
 Def{planck_lambda_defaults, none}
 Def{planck_guard, none}
 Def{planck_fuse, none}
@@ -660,7 +658,7 @@ unary ::= postfix
         | "!" a:unary { mexpr_new('UnQuote, Tuple{a}) }
 
 " the type after @: a name, or a field of a module (a.B) "
-type_ref ::= m:type_ref nospace(".") f:ident { `Apply{_record_get, Tuple{!m, Quote{!f}}} }
+type_ref ::= m:type_ref nospace("::") f:ident { `Apply{_member, Tuple{!m, Quote{!f}}} }
            | ident
 
 " An argument is an expression or name = expression (_Kw{'name, e}). The ones "
@@ -680,7 +678,9 @@ call_args ::= a:call_list "," k:kw_list { peg_tuple_cat(a, k) }
 
 postfix ::= f:postfix nospace("(") &(call_args ")") args:delimited(call_arg, ",") ")" { `Apply{!f, !args} }
           | x:postfix "@" t:type_ref { `TypeOf{!x, !t} }
-          | t:postfix nospace(".") f:ident { `Apply{_record_get, Tuple{!t, Quote{!f}}} }
+          | t:postfix nospace("::") f:ident { `Apply{_member, Tuple{!t, Quote{!f}}} }
+          | t:postfix nospace(".") f:ident nospace("(") &(call_args ")") args:delimited(call_arg, ",") ")" { planck_send(t, f, args) }
+          | t:postfix nospace(".") f:ident !assign_op { `Apply{_field_get, Tuple{!t, Quote{!f}}} }
           | a:postfix nospace("[") i:index "]" !assign_op { `Apply{_index_get, Tuple{!a, !i}} }
           | x:ident "..." { `Rest{!x} }
           | primary
@@ -797,13 +797,6 @@ arrow ::= lambda_ahead ps:params "->" e:arrow { planck_lambda(ps, e) }
         | lambda_ahead ps:params 'if "(" c:expr ")" "->" e:arrow { planck_guard(ps, c, e) }
         | or_expr
 
-" the fields of e with { f = v, ... } "
-with_field ::= f:ident "=" !nospace("=") e:expr { Tuple{f, e} }
-
-" a record value with some fields replaced; with can follow with "
-with_expr ::= o:with_expr 'with "{" fs:delimited1(with_field, ",") "}" { planck_with(o, fs) }
-            | postfix
-
 " the names of (a, b, ...) := e and (a, b, ...) = e: two or more "
 destruct_names ::= "(" &(ident ",") ns:delimited1(ident, ",") ")" { ns }
 
@@ -878,21 +871,18 @@ primary ::= if_expr
 
 idents ::= delimited(ident, ",")
 
-" module m { ... }: export marks the definitions that stand directly in the "
-"   body, which are the fields (planck_module) "
 module_def ::= &(postfix ":=") f:ident nospace("(") &(def_params ")") ps:delimited(def_param, ",") ")" ":=" e:expr {
                    `Defun{!f, !planck_lambda_defaults(ps, e)}
                }
              | x:ident ":=" e:expr { `Def{!x, !e} }
              | 'macro p:pattern ":=" e:expr { planck_macro(p, e) }
-             | 'record n:ident "(" fs:idents ")" "=" !nospace("=") m:ident { planck_record(n, fs, m) }
              | module_expr
 
 module_stmt ::= 'export d:module_def { `Export{!d} }
               | 'test b:block { `If{_testing, !b, none} }
               | expr
 
-module_expr ::= 'module n:ident "{" es:(module_stmt ";"?)* "}" { planck_module(n, es) }
+module_expr ::= 'object n:ident "{" es:(module_stmt ";"?)* "}" { planck_object(n, es) }
 
 " import a::b as m (x, y), import a::b (*), import a::b hiding (x, y): use of "
 "   the file a/b loads it. "
@@ -921,12 +911,12 @@ expr ::= syntax_decl
              `Set{!f, Fusion{!f, !planck_lambda(ps, e)}}
          }
        | x:target "=" !nospace("=") e:expr { `Set{!x, !e} }
+       | t:postfix nospace(".") f:ident "=" !nospace("=") e:expr { `Apply{_field_set, Tuple{!t, Quote{!f}, !e}} }
+       | t:postfix nospace(".") f:ident op:compound_op e:expr { `Apply{_field_set, Tuple{!t, Quote{!f}, Apply{!op, Tuple{Apply{_field_get, Tuple{!t, Quote{!f}}}, !e}}}} }
        | 'fun f:ident !nospace("(") { `Def{!f, none} }
        | 'macro p:pattern ":=" e:expr { planck_macro(p, e) }
        | a:postfix nospace("[") i:expr "]" "=" !nospace("=") v:expr { `Apply{_index_set, Tuple{!a, !i, !v}} }
-       | &(postfix 'with "{") w:with_expr { w }
        | union
-       | 'record n:ident "(" fs:idents ")" "=" !nospace("=") m:ident { planck_record(n, fs, m) }
        | module_expr
        | import_expr
 
@@ -1153,7 +1143,7 @@ planck_import(p, a, o) := {
             while (j < arity(ns)) {
                 x := arg(ns, j)
                 vector_push(ds,
-                    `Def{!x, Apply{_record_get, Tuple{!load, Quote{!x}}}})
+                    `Def{!x, Apply{_member, Tuple{!load, Quote{!x}}}})
                 j = j + 1
             }
         } else {
@@ -1169,16 +1159,57 @@ planck_import(p, a, o) := {
 }
 
 " the name that a definition marked export defines: x for Def{x, e}, f for "
-"   Defun{f, e}, the type for a record "
-planck_export_name(d) := if (head(d) == 'Def or head(d) == 'Defun) arg(d, 0)
-    else arg(arg(d, 1), 0)
+"   Defun{f, e} "
+planck_export_name(d) := arg(d, 0)
 
-" module n { ... }: es is the Tuple of the statements of the body, each "
-"   followed by its optional semicolon. The module is "
-" n := (() -> { statements; _module(names, values) })(). "
-planck_module(n, es) := {
+planck_is_method(s) := type(s) == MExpr and head(s) == 'Defun and mexpr_is_head(arg(s, 1), 'Lambda) and
+    arity(arg(arg(s, 1), 0)) > 0 and arg(arg(arg(s, 1), 0), 0) == 'self
+
+planck_own_fields(e, unwrap) := if (type(e) != MExpr or head(e) == 'Quote) e else {
+    r := array_new(arity(e))
+    i := 0
+    while (i < arity(e)) {
+        array_set(r, i, planck_own_fields(arg(e, i), unwrap))
+        i += 1
+    }
+    x := mexpr_new(head(e), r)
+    if (head(x) == 'Apply and arg(x, 0) == '_field_get)
+        `Apply{_own_get, Tuple{!unwrap, !arg(arg(x, 1), 0), !arg(arg(x, 1), 1)}}
+    else if (head(x) == 'Apply and arg(x, 0) == '_field_set)
+        `Apply{_own_set, Tuple{!unwrap, !arg(arg(x, 1), 0), !arg(arg(x, 1), 1), !arg(arg(x, 1), 2)}}
+    else x
+}
+
+planck_object_new(wrap, init_arity, has_init) := {
+    ps := array_new(init_arity)
+    i := 0
+    while (i < init_arity) {
+        array_set(ps, i, sym_intern(str_cat("%a", int_to_str(i, 10))))
+        i += 1
+    }
+    self := sym_intern("%self")
+    as := array_new(init_arity + 1)
+    array_set(as, 0, self)
+    i = 0
+    while (i < init_arity) {
+        array_set(as, i + 1, array_get(ps, i))
+        i += 1
+    }
+    make := `Def{!self, Apply{!wrap, Tuple{Apply{table_new, Tuple{}}}}}
+    `Lambda{!mexpr_new('Tuple, ps), Do{!make, !(if (has_init) `Apply{init, !mexpr_new('Tuple, as)} else none), !self}}
+}
+
+planck_object(n, es) := {
+    r := sym_intern("%object")
+    wrap := sym_intern("%wrap")
+    unwrap := sym_intern("%unwrap")
     blocks := vector_new()
+    vector_push(blocks, `Def{!r, Apply{type_new, Tuple{Quote{!n}}}})
+    vector_push(blocks, `Def{!n, Apply{arg, Tuple{!r, 0}}})
+    vector_push(blocks, `Def{!wrap, Apply{arg, Tuple{!r, 1}}})
+    vector_push(blocks, `Def{!unwrap, Apply{arg, Tuple{!r, 2}}})
     names := Nil{}
+    init_arity := none
     i := 0
     while (i < arity(es)) {
         s := arg(arg(es, i), 0)
@@ -1189,11 +1220,26 @@ planck_module(n, es) := {
                 names = Cons{planck_export_name(d), names}
                 s = d
             }
-        }
-        vector_push(blocks, s)
+        } else if (planck_is_method(s)) names = Cons{arg(s, 0), names}
+        if (type(s) == MExpr and head(s) == 'Defun and arg(s, 0) == 'init)
+            init_arity = arity(arg(arg(s, 1), 0)) - 1
+        vector_push(blocks, planck_own_fields(s, unwrap))
     }
-    vector_push(blocks, `Apply{_module, Tuple{Quote{!names}, !names}})
+    new := planck_object_new(wrap, if (init_arity == none) 0 else init_arity, init_arity != none)
+    vector_push(blocks, `Apply{_object, Tuple{Apply{arg, Tuple{!r, 0}}, Quote{!names}, !names, !new}})
     `Def{!n, Apply{Lambda{Tuple{}, !peg_vector_expr('Do, blocks)}, Tuple{}}}
+}
+
+planck_send(t, f, args) := {
+    s := planck_fresh()
+    as := array_new(arity(args) + 1)
+    array_set(as, 0, s)
+    i := 0
+    while (i < arity(args)) {
+        array_set(as, i + 1, arg(args, i))
+        i += 1
+    }
+    `Apply{Lambda{Tuple{!s}, Apply{Apply{_method, Tuple{!s, Quote{!f}}}, !mexpr_new('Tuple, as)}}, Tuple{!t}}
 }
 
 " === Macro === "
@@ -1320,57 +1366,10 @@ fun expand_macro
     }
 })()
 
-" e with { f = v, ... } is _with(_with(e, 'f, v), 'g, w) ... _with is defined "
-"   by record in the place of the record "
-planck_with(o, fs) := {
-    r := o
-    i := 0
-    while (i < arity(fs)) {
-        r = `Apply{_with,
-            Tuple{!r, Quote{!arg(arg(fs, i), 0)}, !arg(arg(fs, i), 1)}}
-        i = i + 1
-    }
-    r
-}
-
-" the function (d, name, v) -> a copy of the data d of the type t with the "
-"   field name replaced by v. make makes the data of t. "
-_record_with(t, make) := {
-    fs := table_get(record_fields, t, none)
-    record_with_error(t, name) := panic(f"no field {sym_name(name)} in {t}")
-    (d @ t, name, v) -> {
-        if (_record_index(d, name) == none) record_with_error(d, name)
-        args := array_new(arity(fs))
-        i := 0
-        while (i < arity(fs)) {
-            array_set(args, i,
-                mexpr_new('Quote, Tuple{if (arg(fs, i) == name) v else arg(_record_data(d), i)}))
-            i = i + 1
-        }
-        eval(mexpr_new('Apply, Tuple{mexpr_new('Quote, Tuple{make}), mexpr_new('Tuple, args)}), env_global())
-    }
-}
-
 " a variable that no program names "
 planck_fresh() := {
     planck_fresh_count = planck_fresh_count + 1
     sym_intern(str_cat("%d", int_to_str(planck_fresh_count, 10)))
-}
-
-" record T(f, ...) = make defines T (the type) and make (the function that "
-"   makes the data), and adds to _with the function "
-" that copies a data of T with a field replaced (_record_with). _with is a "
-"   variable of the place of the record, so a data "
-" is copied only where the record is declared. %record is the variable that "
-"   holds the type and make until they are named. "
-planck_record(n, fs, m) := {
-    r := sym_intern("%record")
-    `Do{
-        Def{!r, Apply{_record, Tuple{Quote{!n}, Quote{!fs}}}},
-        Def{!n, Apply{arg, Tuple{!r, 0}}},
-        Def{!m, Apply{arg, Tuple{!r, 1}}},
-        Defun{_with, Apply{_record_with, Tuple{!n, !m}}}
-    }
 }
 
 " (a, b) := e is a block that defines a and b from the elements of the tuple "

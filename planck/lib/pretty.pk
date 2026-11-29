@@ -6,18 +6,18 @@ import_lib("string")
 write_text := os_put
 line_text := text
 
-module pretty {
+object pretty {
     export quote_string(s) := {
-        b := strbuf.new()
-        strbuf.add(b, "\"")
+        b := strbuf::new()
+        strbuf::add(b, "\"")
         for (i in 0..str_len(s) - 1) {
             c := str_sub(s, i, i + 1)
-            strbuf.add(b, if (c == "\"") "\\\"" else if (c == "\\") "\\\\"
+            strbuf::add(b, if (c == "\"") "\\\"" else if (c == "\\") "\\\\"
                 else if (c == "\0") "\\0" else if (c == "\n") "\\n"
                 else if (c == "\t") "\\t" else c)
         }
-        strbuf.add(b, "\"")
-        strbuf.string(b)
+        strbuf::add(b, "\"")
+        strbuf::string(b)
     }
 
     fun is_list
@@ -41,7 +41,7 @@ module pretty {
 
     show(x) = {
         t := type(x)
-        if (t == Int) string.int_to_string(x)
+        if (t == Int) string::int_to_string(x)
         else if (t == String) quote_string(x)
         else if (t == Symbol) sym_name(x)
         else if (t == MExpr) {
@@ -84,10 +84,10 @@ module pretty {
                 else str_cat(sym_name(head(x)), "{")
             close := if (head(x) == 'Cons and is_list(x)) "]"
                 else if (head(x) == 'Tuple) ")" else "}"
-            pad := string.string_repeat(" ", indent + 2)
+            pad := string::string_repeat(" ", indent + 2)
             parts :=
                 map(e -> str_cat(pad, pp(e, indent + 2, width)), elements(x))
-            f"{open}\n{join(",\n", parts)}\n{string.string_repeat(" ", indent)}{close}"
+            f"{open}\n{join(",\n", parts)}\n{string::string_repeat(" ", indent)}{close}"
         }
     }
 
@@ -102,6 +102,6 @@ module pretty {
         write_text(end)
     }
 }
-repr := (x) -> pretty.repr_show(x)
+repr := (x) -> pretty::repr_show(x)
 
-print = pretty.print
+print = pretty::print

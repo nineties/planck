@@ -2,20 +2,20 @@
 
 import test (*)
 
-module bitset {
+object bitset {
     export new(n) := array_new(n)
     helper(i) := i + 1
     export next(i) := helper(i)
     export size := 3
 }
-check(bitset.next(1), 2)
-check(bitset.size, 3)
+check(bitset::next(1), 2)
+check(bitset::size, 3)
 
 helper := 10
 check(helper, 10)
-check(bitset.next(helper), 11)
+check(bitset::next(helper), 11)
 
-module counter {
+object counter {
     n := 0
     export start := n
     export next() := {
@@ -24,34 +24,34 @@ module counter {
     }
     export current() := n
 }
-counter.next()
-counter.next()
-check(counter.start, 0)
-check(counter.current(), 2)
+counter::next()
+counter::next()
+check(counter::start, 0)
+check(counter::current(), 2)
 
-module outer {
-    module hidden {
+object outer {
+    object hidden {
         export f(x) := x + 1
     }
-    export module inner {
-        export g(x) := hidden.f(x) * 2
+    export object inner {
+        export g(x) := hidden::f(x) * 2
     }
-    export h(x) := inner.g(x) + 1
+    export h(x) := inner::g(x) + 1
 }
-check(outer.inner.g(3), 8)
-check(outer.h(3), 9)
+check(outer::inner::g(3), 8)
+check(outer::h(3), 9)
 
-module order {
+object order {
     fun later
     export first(x) := later(x) + 1
     later(x) = x * 2
     export fact(0) := 1
     fact(n) := n * fact(n - 1)
 }
-check(order.first(5), 11)
-check(order.fact(5), 120)
+check(order::first(5), 11)
+check(order::fact(5), 120)
 
-module many {
+object many {
     export a0() := 0
     a1 := 1
     a2 := 2
@@ -121,25 +121,25 @@ module many {
     a0(n) = n + a65
     export total := a1 + a64
 }
-check(many.a0(1), 66)
-check(many.total, 65)
+check(many::a0(1), 66)
+check(many::total, 65)
 
-module again {
+object again {
     export v := 1
 }
 old_again := again
-module again {
+object again {
     export v := 2
 }
-check(Tuple{old_again.v, again.v}, Tuple{1, 2})
+check(Tuple{old_again::v, again::v}, Tuple{1, 2})
 
-module probe {
+object probe {
     export v := 1
     test {
         check(1, 2)
     }
 }
-check(type(probe), Module)
+check(_object_members(probe) != none, true)
 check(_testing, false)
 
 finish()
