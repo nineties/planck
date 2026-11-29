@@ -5,7 +5,7 @@ import_lib("table")
 import_lib("string")
 import_lib("vector")
 
-module hb_check {
+module prove_check {
     reserved := ["eval", "print", "head", "arg", "arity", "type", "length", "reverse", "range", "load", "panic", "apply", "main"]
 
     show_ty(t) := match t {
@@ -136,30 +136,30 @@ module hb_check {
 
         ds.each(d -> match d {
             DData{name, cs} -> {
-                if (datas.has(name)) hb_error::fail(f"datatype {name} is defined twice")
+                if (datas.has(name)) prove_error::fail(f"datatype {name} is defined twice")
                 datas.set(name, cs)
                 cs.each((Ctor{c, fields}) -> {
-                    if (ctor_info.has(c)) hb_error::fail(f"constructor {c} is defined twice")
+                    if (ctor_info.has(c)) prove_error::fail(f"constructor {c} is defined twice")
                     ctor_info.set(c, Tuple{name, fields})
                 })
             }
           | DVal{name, sg} -> {
-                if (sigs.has(name)) hb_error::fail(f"val {name} is given twice")
-                if (reserved.member(name)) hb_error::fail(f"{name} is a name of planck itself")
+                if (sigs.has(name)) prove_error::fail(f"val {name} is given twice")
+                if (reserved.member(name)) prove_error::fail(f"{name} is a name of planck itself")
                 match sg {
                     Sig{_, Binder{_, _, _}} -> none
-                  | _ -> hb_error::fail(f"val {name} needs a result type")
+                  | _ -> prove_error::fail(f"val {name} needs a result type")
                 }
                 sigs.set(name, sg)
                 fn_order = name :: fn_order
             }
           | DClause{name, ps, body} -> {
-                if (not(sigs.has(name))) hb_error::fail(f"{name} has no val line")
+                if (not(sigs.has(name))) prove_error::fail(f"{name} has no val line")
                 clauses.set(name, clauses.get(name, []).append([d]))
                 last_fn = name
             }
           | DDec{v} -> {
-                if (last_fn == none) hb_error::fail("decreasing needs a function before it")
+                if (last_fn == none) prove_error::fail("decreasing needs a function before it")
                 decs.set(last_fn, v)
             }
           | DLemma{_, _, _} -> { lemmas = d :: lemmas }
@@ -176,7 +176,7 @@ module hb_check {
             TyList{_} -> [Tuple{"[]", []}, Tuple{"::", [arg(ty, 0), ty]}]
           | TyData{n} -> {
                 cs := datas.get(n, none)
-                if (cs == none) hb_error::fail(f"unknown type {n}")
+                if (cs == none) prove_error::fail(f"unknown type {n}")
                 cs.map((Ctor{c, fs}) -> Tuple{c, fs})
             }
           | _ -> []
@@ -184,7 +184,7 @@ module hb_check {
 
         check_type(ty) := match ty {
             TyList{e} -> check_type(e)
-          | TyData{n} -> if (not(datas.has(n))) hb_error::fail(f"unknown type {n}")
+          | TyData{n} -> if (not(datas.has(n))) prove_error::fail(f"unknown type {n}")
           | _ -> none
         }
 
@@ -216,7 +216,7 @@ module hb_check {
         fun infer
         want(e, env, ty) := {
             t := infer(e, env, ty)
-            if (t != ty) hb_error::fail(f"type mismatch: expected {show_ty(ty)} but got {show_ty(t)}")
+            if (t != ty) prove_error::fail(f"type mismatch: expected {show_ty(ty)} but got {show_ty(t)}")
         }
         infer(e, env, ex) = match e {
             EInt{_} -> TyInt{}
@@ -224,13 +224,13 @@ module hb_check {
           | EFalse{} -> TyBool{}
           | EVar{x} -> {
                 t := env.get(x, none)
-                if (t == none) hb_error::fail(f"unbound variable {x}")
+                if (t == none) prove_error::fail(f"unbound variable {x}")
                 t
             }
           | ENil{} -> match ex {
                 TyList{_} -> ex
-              | _ -> if (ex == none) hb_error::fail("cannot tell the type of []")
-                    else hb_error::fail(f"type mismatch: expected {show_ty(ex)} but got a list")
+              | _ -> if (ex == none) prove_error::fail("cannot tell the type of []")
+                    else prove_error::fail(f"type mismatch: expected {show_ty(ex)} but got a list")
             }
           | ECons{h, t} -> {
                 ex_elem := match ex {
@@ -243,17 +243,17 @@ module hb_check {
             }
           | ECtor{c, as} -> {
                 info := ctor_info.get(c, none)
-                if (info == none) hb_error::fail(f"unknown constructor {c}")
+                if (info == none) prove_error::fail(f"unknown constructor {c}")
                 fields := arg(info, 1)
-                if (fields.length() != as.length()) hb_error::fail(f"{c} takes {fields.length()} arguments")
+                if (fields.length() != as.length()) prove_error::fail(f"{c} takes {fields.length()} arguments")
                 as.zip(fields).each((Tuple{a, ft}) -> want(a, env, ft))
                 TyData{arg(info, 0)}
             }
           | ECall{f, as} -> {
                 sg := sigs.get(f, none)
-                if (sg == none) hb_error::fail(f"unknown function {f}")
+                if (sg == none) prove_error::fail(f"unknown function {f}")
                 bs := arg(sg, 0)
-                if (bs.length() != as.length()) hb_error::fail(f"{f} takes {bs.length()} arguments")
+                if (bs.length() != as.length()) prove_error::fail(f"{f} takes {bs.length()} arguments")
                 as.zip(bs).each((Tuple{a, b}) -> want(a, env, arg(b, 1)))
                 arg(arg(sg, 1), 1)
             }
@@ -269,7 +269,7 @@ module hb_check {
                 }
                 want(a, env, ta)
                 want(b, env, ta)
-                if (op != "==" and op != "!=" and ta != TyInt{}) hb_error::fail(f"{op} compares ints only")
+                if (op != "==" and op != "!=" and ta != TyInt{}) prove_error::fail(f"{op} compares ints only")
                 TyBool{}
             }
           | ENot{a} -> {
@@ -300,13 +300,13 @@ module hb_check {
           | EMatch{scrut, arms} -> {
                 st := infer(scrut, env, none)
                 rows := arms.map((Tuple{p, _}) -> [p])
-                if (not(covers(rows, [st]))) hb_error::fail("the arms of a match do not cover every case")
+                if (not(covers(rows, [st]))) prove_error::fail("the arms of a match do not cover every case")
                 range(0, arms.length()).each(i -> range(i + 1, arms.length()).each(j -> {
-                    if (unifiable(arg(arms.nth(i), 0), arg(arms.nth(j), 0))) hb_error::fail("two arms of a match overlap")
+                    if (unifiable(arg(arms.nth(i), 0), arg(arms.nth(j), 0))) prove_error::fail("two arms of a match overlap")
                 }))
                 arm_env(p) := {
                     env2 := copy_env(env)
-                    pat_vars(p).each(x -> if (env.has(x)) hb_error::fail(f"the pattern variable {x} hides another variable"))
+                    pat_vars(p).each(x -> if (env.has(x)) prove_error::fail(f"the pattern variable {x} hides another variable"))
                     chk_pat(p, st, env2)
                     env2
                 }
@@ -320,24 +320,24 @@ module hb_check {
         chk_pat(p, ty, env) = match p {
             PVar{x} -> { env.set(x, ty) }
           | PWild{} -> none
-          | PInt{_} -> if (ty != TyInt{}) hb_error::fail(f"an int pattern for {show_ty(ty)}")
+          | PInt{_} -> if (ty != TyInt{}) prove_error::fail(f"an int pattern for {show_ty(ty)}")
           | PNil{} -> match ty {
                 TyList{_} -> none
-              | _ -> hb_error::fail(f"[] is a pattern of list, not {show_ty(ty)}")
+              | _ -> prove_error::fail(f"[] is a pattern of list, not {show_ty(ty)}")
             }
           | PCons{h, t} -> match ty {
                 TyList{e} -> {
                     chk_pat(h, e, env)
                     chk_pat(t, ty, env)
                 }
-              | _ -> hb_error::fail(f"a :: pattern for {show_ty(ty)}")
+              | _ -> prove_error::fail(f"a :: pattern for {show_ty(ty)}")
             }
           | PCtor{c, ps} -> {
                 info := ctor_info.get(c, none)
-                if (info == none) hb_error::fail(f"unknown constructor {c}")
-                if (TyData{arg(info, 0)} != ty) hb_error::fail(f"constructor {c} is not of {show_ty(ty)}")
+                if (info == none) prove_error::fail(f"unknown constructor {c}")
+                if (TyData{arg(info, 0)} != ty) prove_error::fail(f"constructor {c} is not of {show_ty(ty)}")
                 fields := arg(info, 1)
-                if (fields.length() != ps.length()) hb_error::fail(f"{c} takes {fields.length()} arguments")
+                if (fields.length() != ps.length()) prove_error::fail(f"{c} takes {fields.length()} arguments")
                 ps.zip(fields).each((Tuple{q, ft}) -> chk_pat(q, ft, env))
             }
         }
@@ -366,9 +366,9 @@ module hb_check {
             bs.each((Binder{_, _, p}) -> want(p, env0, TyBool{}))
             want(rp, env0, TyBool{})
             cs := clauses.get(f, [])
-            if (cs == []) hb_error::fail(f"{f} has no definition")
+            if (cs == []) prove_error::fail(f"{f} has no definition")
             cs.each((DClause{_, ps, body}) -> {
-                if (ps.length() != bs.length()) hb_error::fail(f"a clause of {f} takes {ps.length()} arguments but val says {bs.length()}")
+                if (ps.length() != bs.length()) prove_error::fail(f"a clause of {f} takes {ps.length()} arguments but val says {bs.length()}")
                 env := table::new()
                 ps.zip(bs).each((Tuple{p, b}) -> chk_pat(p, arg(b, 1), env))
                 want(body, env, rty)
@@ -379,9 +379,9 @@ module hb_check {
             bs := arg(sigs.get(f, none), 0)
             cs := clauses.get(f, [])
             rows := cs.map((DClause{_, ps, _}) -> ps)
-            if (not(covers(rows, bs.map((Binder{_, t, _}) -> t)))) hb_error::fail(f"the clauses of {f} do not cover every case")
+            if (not(covers(rows, bs.map((Binder{_, t, _}) -> t)))) prove_error::fail(f"the clauses of {f} do not cover every case")
             rows.each(r1 -> rows.each(r2 -> {
-                if (r1 != r2 and r1.zip(r2).all((Tuple{p, q}) -> unifiable(p, q))) hb_error::fail(f"two clauses of {f} overlap")
+                if (r1 != r2 and r1.zip(r2).all((Tuple{p, q}) -> unifiable(p, q))) prove_error::fail(f"two clauses of {f} overlap")
             }))
         })
 
@@ -401,17 +401,17 @@ module hb_check {
             EIf{c, a, b} -> split(a, ps, sub, conds.append([c])).append(split(b, ps, sub, conds.append([ENot{c}])))
           | EMatch{scrut, arms} -> match scrut {
                 EVar{x} -> {
-                    if (not(ps.any(p -> pat_vars(p).member(x)))) hb_error::fail(f"match on {x}: it must be a variable bound by the patterns of the clause")
+                    if (not(ps.any(p -> pat_vars(p).member(x)))) prove_error::fail(f"match on {x}: it must be a variable bound by the patterns of the clause")
                     arms.concat_map((Tuple{q0, body}) -> {
                         q := name_wilds(q0)
                         split(body, ps.map(p -> subst_pat(p, x, q)),
                             Tuple{x, q} :: sub.map((Tuple{v, r}) -> Tuple{v, subst_pat(r, x, q)}), conds)
                     })
                 }
-              | _ -> hb_error::fail("a match must be on a variable bound by the patterns of the clause")
+              | _ -> prove_error::fail("a match must be on a variable bound by the patterns of the clause")
             }
           | _ -> {
-                if (has_branch(e)) hb_error::fail("if and match are allowed only at the end of a clause")
+                if (has_branch(e)) prove_error::fail("if and match are allowed only at the end of a clause")
                 [Variant{ps, sub, conds, e}]
             }
         }
@@ -433,19 +433,19 @@ module hb_check {
         }
 
         fn_order.each(f -> {
-            if (reach(f).has(f)) hb_error::fail(f"{f} is mutually recursive, which is not supported")
+            if (reach(f).has(f)) prove_error::fail(f"{f} is mutually recursive, which is not supported")
             bs := arg(sigs.get(f, none), 0)
             clauses.get(f, []).each((DClause{_, ps, body}) -> split(body, ps, [], []).each((Variant{ps2, _, conds, leaf}) -> {
                 rec := calls_in(leaf).append(conds.concat_map(c -> calls_in(c))).filter((ECall{g, _}) -> g == f)
                 if (rec != []) {
                     v := decs.get(f, none)
-                    if (v == none) hb_error::fail(f"{f} is recursive and needs decreasing")
+                    if (v == none) prove_error::fail(f"{f} is recursive and needs decreasing")
                     i := bs.index_of(bs.find((Binder{x, _, _}) -> x == v))
-                    if (i == none) hb_error::fail(f"decreasing {v}: {f} has no such parameter")
+                    if (i == none) prove_error::fail(f"decreasing {v}: {f} has no such parameter")
                     smaller := proper_vars(ps2.nth(i))
                     rec.each((ECall{_, as}) -> match as.nth(i) {
-                        EVar{x} -> if (not(smaller.member(x))) hb_error::fail(f"{f}: the argument {x} of a recursive call is not smaller than {v}")
-                      | _ -> hb_error::fail(f"{f}: an argument of a recursive call is not a part of {v}")
+                        EVar{x} -> if (not(smaller.member(x))) prove_error::fail(f"{f}: the argument {x} of a recursive call is not smaller than {v}")
+                      | _ -> prove_error::fail(f"{f}: an argument of a recursive call is not a part of {v}")
                     })
                 }
             }))
@@ -503,7 +503,7 @@ module hb_check {
             })))
 
         prove(ctx, hyps, goal, what) := {
-            if (not(smt::valid(ctx, hyps, goal))) hb_error::fail(f"cannot prove {what}")
+            if (not(smt::valid(ctx, hyps, goal))) prove_error::fail(f"cannot prove {what}")
             report.push(f"proved {what}")
         }
 
@@ -566,7 +566,7 @@ module hb_check {
             bs := arg(sg, 0)
             f := match arg(sg, 1) {
                 Prop{f} -> f
-              | _ -> hb_error::fail(f"lemma {name} must end with {{formula}}")
+              | _ -> prove_error::fail(f"lemma {name} must end with {{formula}}")
             }
             env := binder_env(bs)
             bs.each((Binder{_, _, p}) -> want(p, env, TyBool{}))
@@ -578,10 +578,10 @@ module hb_check {
                 BySmt{} -> prove(ctx, preds_of(consts, ""), to_form(f, consts), f"lemma {name}")
               | Induction{v} -> {
                     vb := bs.find((Binder{x, _, _}) -> x == v)
-                    if (vb == none) hb_error::fail(f"lemma {name}: no parameter {v} to induct on")
+                    if (vb == none) prove_error::fail(f"lemma {name}: no parameter {v} to induct on")
                     vty := arg(vb, 1)
                     cases := ctors_of(vty)
-                    if (cases == []) hb_error::fail(f"lemma {name}: cannot induct on {show_ty(vty)}")
+                    if (cases == []) prove_error::fail(f"lemma {name}: cannot induct on {show_ty(vty)}")
                     others := bs.filter((Binder{x, _, _}) -> x != v)
                     cases.each((Tuple{c, fts}) -> {
                         fields := range(0, fts.length()).map(i -> TApp{f"{v}${i}", []})
@@ -597,7 +597,7 @@ module hb_check {
                             if (gvars == []) Ground{body}
                             else {
                                 trig := find_trigger(gvars, body)
-                                if (trig == none) hb_error::fail(f"lemma {name}: no term to trigger the induction hypothesis")
+                                if (trig == none) prove_error::fail(f"lemma {name}: no term to trigger the induction hypothesis")
                                 Fact{trig, if (hyps == []) body else FImp{conj(hyps), body}}
                             }
                         })
@@ -613,7 +613,7 @@ module hb_check {
             hyps := preds_of(mg, "")
             gvars := bs.map((Binder{x, _, _}) -> x)
             trig := find_trigger(gvars, goal)
-            if (trig == none) hb_error::fail(f"lemma {name}: no term to trigger it")
+            if (trig == none) prove_error::fail(f"lemma {name}: no term to trigger it")
             lemma_facts = lemma_facts.append([Fact{trig, if (hyps == []) goal else FImp{conj(hyps), goal}}])
             report.push(f"lemma {name} holds")
         })

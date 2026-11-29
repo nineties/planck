@@ -3,7 +3,7 @@
 import_lib("list")
 import_lib("table")
 
-module hb_interp {
+module prove_interp {
     export program(ds) := {
         fns := table::new()
         ds.each(d -> match d {
@@ -38,7 +38,7 @@ module hb_interp {
     fun ev
     call(fns, f, args) := {
         cs := fns.get(f, none)
-        if (cs == none) hb_error::fail(f"interp: unknown function {f}")
+        if (cs == none) prove_error::fail(f"interp: unknown function {f}")
         r := none
         found := false
         cs.each((DClause{_, ps, body}) -> {
@@ -50,7 +50,7 @@ module hb_interp {
                 }
             }
         })
-        if (not(found)) hb_error::fail(f"interp: no clause of {f} matches")
+        if (not(found)) prove_error::fail(f"interp: no clause of {f} matches")
         r
     }
 
@@ -92,7 +92,7 @@ module hb_interp {
                     }
                 }
             })
-            if (not(found)) hb_error::fail("interp: no arm of a match fits")
+            if (not(found)) prove_error::fail("interp: no arm of a match fits")
             r
         }
       | EBin{"+", a, b} -> ev(fns, a, env) + ev(fns, b, env)

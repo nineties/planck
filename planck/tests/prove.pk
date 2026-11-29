@@ -45,7 +45,7 @@ has_text(s, t) := {
     ok
 }
 
-example := unwrap(os::read_file("planck/prove/examples/compile.hb"))
+example := unwrap(os::read_file("planck/prove/examples/compile.prove"))
 
 section("sources that must be rejected")
 check(has_text(error_of("val f : n:int -> r:int{r >= 1}\nf(n) := 0\n"), "cannot prove the result type of f"), true)
@@ -90,17 +90,17 @@ path := "/tmp/prove_compile_generated.pk"
 value_path := "/tmp/prove_compile_value.pk"
 unwrap(os::write_file(path, generated))
 load(path, env_global())
-interp := hb_interp::program(decls)
+interp := prove_interp::program(decls)
 
-source_value(text) := match hb_syntax::parse(f"t() := {text}").first() {
-    DClause{_, _, body} -> hb_interp::show(hb_interp::eval_expr(interp, body))
+source_value(text) := match prove_syntax::parse(f"t() := {text}").first() {
+    DClause{_, _, body} -> prove_interp::show(prove_interp::eval_expr(interp, body))
 }
 
-planck_value(text) := match hb_syntax::parse(f"t() := {text}").first() {
+planck_value(text) := match prove_syntax::parse(f"t() := {text}").first() {
     DClause{_, _, body} -> {
-        unwrap(os::write_file(value_path, f"hb_result := {hb_emit::expr(body)}\n"))
+        unwrap(os::write_file(value_path, f"prove_result := {prove_emit::expr(body)}\n"))
         load(value_path, env_global())
-        f"{eval('hb_result, env_global())}"
+        f"{eval('prove_result, env_global())}"
     }
 }
 
@@ -140,7 +140,7 @@ check(has_text(error_of("val g : n:int -> list(int)\ng(n) := []\nval f : n:int -
 check(has_text(error_of("val f : n:int -> int\nf(n) := if (n > 0) 1\n"), "expected \"else\""), true)
 
 section("if and match: the example")
-branch := unwrap(os::read_file("planck/prove/examples/branch.hb"))
+branch := unwrap(os::read_file("planck/prove/examples/branch.prove"))
 rb := prove::compile(branch)
 check(head(rb), 'Ok)
 report_b := match rb {
@@ -164,10 +164,10 @@ check(string::concat(arg(comp_b, 1), "\n"), unwrap(os::read_file("planck/prove/e
 path_b := "/tmp/prove_branch_generated.pk"
 unwrap(os::write_file(path_b, arg(comp_b, 1)))
 load(path_b, env_global())
-interp_b := hb_interp::program(arg(comp_b, 2))
+interp_b := prove_interp::program(arg(comp_b, 2))
 
-source_value_b(text) := match hb_syntax::parse(f"t() := {text}").first() {
-    DClause{_, _, body} -> hb_interp::show(hb_interp::eval_expr(interp_b, body))
+source_value_b(text) := match prove_syntax::parse(f"t() := {text}").first() {
+    DClause{_, _, body} -> prove_interp::show(prove_interp::eval_expr(interp_b, body))
 }
 
 inputs_b := [

@@ -5,13 +5,13 @@ import_lib("string")
 import_lib("vector")
 import_lib("error")
 
-module hb_error {
-    export fail(msg) := perform HbError{msg}
+module prove_error {
+    export fail(msg) := perform ProveError{msg}
 
-    export catch(f) := handle Ok{f()} with (HbError{msg}, k) -> Err{msg}
+    export catch(f) := handle Ok{f()} with (ProveError{msg}, k) -> Err{msg}
 }
 
-module hb_syntax {
+module prove_syntax {
     keywords := ["datatype", "val", "lemma", "decreasing", "by", "induction", "smt", "and", "or", "not", "true", "false", "if", "else", "match"]
 
     is_ident_start(c) := c == 95 or string::is_alpha(c)
@@ -54,7 +54,7 @@ module hb_syntax {
                     toks.push(Tok{'op, string::char(c), i})
                     i = i + 1
                 } else {
-                    hb_error::fail(f"unexpected character {string::char(c)} at {i}")
+                    prove_error::fail(f"unexpected character {string::char(c)} at {i}")
                 }
             }
         }
@@ -79,7 +79,7 @@ module hb_syntax {
         at_kw(v) := at('id, v)
         fail_here(msg) := {
             lc := error::line_col(src, arg(peek(), 2))
-            hb_error::fail(f"{arg(lc, 0)}:{arg(lc, 1)}: {msg}")
+            prove_error::fail(f"{arg(lc, 0)}:{arg(lc, 1)}: {msg}")
         }
         expect_op(v) := if (at_op(v)) advance() else fail_here(f"expected \"{v}\"")
         expect_kw(v) := if (at_kw(v)) advance() else fail_here(f"expected \"{v}\"")
