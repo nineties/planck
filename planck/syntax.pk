@@ -64,7 +64,7 @@ Apply{table_set, Tuple{planck_reserved, "return", true}}
 Apply{table_set, Tuple{planck_reserved, "break", true}}
 Apply{table_set, Tuple{planck_reserved, "continue", true}}
 Apply{table_set, Tuple{planck_reserved, "fun", true}}
-Apply{table_set, Tuple{planck_reserved, "object", true}}
+Apply{table_set, Tuple{planck_reserved, "module", true}}
 Apply{table_set, Tuple{planck_reserved, "export", true}}
 Apply{table_set, Tuple{planck_reserved, "macro", true}}
 Apply{table_set, Tuple{planck_reserved, "import", true}}
@@ -409,7 +409,7 @@ Def{
 
 Apply{parser_define_rule, Tuple{syntax_parser, Quote{istr_text}, planck_token_istr_text}}
 
-Def{planck_object, none}
+Def{planck_module, none}
 Def{planck_send, none}
 Def{planck_fresh, none}
 Def{planck_macro, none}
@@ -911,8 +911,8 @@ module_stmt ::= 'export d:module_def { `Export{!d} }
               | 'test b:block { `If{_testing, !b, none} }
               | expr
 
-module_expr ::= 'object n:ident "@" t:type_ref "{" es:(module_stmt ";"?)* "}" { planck_object(n, t, es) }
-              | 'object n:ident "{" es:(module_stmt ";"?)* "}" { planck_object(n, none, es) }
+module_expr ::= 'module n:ident "@" t:type_ref "{" es:(module_stmt ";"?)* "}" { planck_module(n, t, es) }
+              | 'module n:ident "{" es:(module_stmt ";"?)* "}" { planck_module(n, none, es) }
 
 " import a::b as m (x, y), import a::b (*), import a::b hiding (x, y): use of "
 "   the file a/b loads it. "
@@ -1230,7 +1230,7 @@ planck_own_fields(e, unwrap) := if (type(e) != MExpr or head(e) == 'Quote) e els
     else x
 }
 
-planck_object_new(wrap, init_arity, has_init) := {
+planck_module_new(wrap, init_arity, has_init) := {
     str_cat := str_cat
     sym_intern := sym_intern
     ps := array_new(init_arity)
@@ -1251,11 +1251,11 @@ planck_object_new(wrap, init_arity, has_init) := {
     `Lambda{!mexpr_new('Tuple, ps), Do{!make, !(if (has_init) `Apply{init, !mexpr_new('Tuple, as)} else none), !self}}
 }
 
-planck_object(n, t, es) := {
+planck_module(n, t, es) := {
     sym_intern := sym_intern
     vector_new := vector_new
     vector_push := vector_push
-    r := sym_intern("%object")
+    r := sym_intern("%module")
     wrap := sym_intern("%wrap")
     unwrap := sym_intern("%unwrap")
     blocks := vector_new()
@@ -1325,8 +1325,8 @@ planck_object(n, t, es) := {
             init_arity = arity(arg(arg(s, 1), 0)) - 1
         vector_push(blocks, planck_own_fields(s, unwrap))
     }
-    new := if (t == none) planck_object_new(wrap, if (init_arity == none) 0 else init_arity, init_arity != none) else none
-    vector_push(blocks, `Apply{_object, Tuple{Apply{arg, Tuple{!r, 0}}, Quote{!names}, !planck_list_tree(names), !new}})
+    new := if (t == none) planck_module_new(wrap, if (init_arity == none) 0 else init_arity, init_arity != none) else none
+    vector_push(blocks, `Apply{_module, Tuple{Apply{arg, Tuple{!r, 0}}, Quote{!names}, !planck_list_tree(names), !new}})
     `Def{!n, Apply{Lambda{Tuple{}, !peg_vector_expr('Do, blocks)}, Tuple{}}}
 }
 
