@@ -130,9 +130,9 @@ compile(stmts) := {
     fun operand
     operand = (Num{n}) -> n
              | (Var{x, p}) -> {
-                   if (not(defined.has(sym_intern(x)))) error::at(here(p),
+                   if (not(defined.has(symbol::intern(x)))) error::at(here(p),
                        f"undefined variable {x}")
-                   sym_intern(x)
+                   symbol::intern(x)
                }
              | (Neg{e}) -> {
                    a := operand(e)
@@ -149,14 +149,14 @@ compile(stmts) := {
                }
     stmts.each((Let{x, e, p}) -> {
              a := operand(e)
-             defined.add(sym_intern(x))
-             code.push(Copy{sym_intern(x), a})
+             defined.add(symbol::intern(x))
+             code.push(Copy{symbol::intern(x), a})
          } | (Expr{e}) -> code.push(Print{operand(e)}))
     code.to_list()
 }
 
 show_operand(o) := if (type(o) == Int) string::int_to_string(o)
-    else sym_name(o)
+    else symbol::name(o)
 show_instr(Bin{d, op, a, b, _}) :=
     [show_operand(d), "=", show_operand(a), op, show_operand(b)].join(" ")
 show_instr(Copy{d, a}) := [show_operand(d), "=", show_operand(a)].join(" ")

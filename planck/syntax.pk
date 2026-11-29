@@ -63,6 +63,7 @@ Apply{table_set, Tuple{planck_reserved, "import", true}}
 " rule_name is the same without the ? and !, for the names in a grammar, where "
 "   x? is an optional x. "
 Def{planck_scan_ident, Lambda{Tuple{ps, p, suffix}, Do{
+    Def{sym_intern, sym_intern},
     Def{table_get, table_get},
     Set{p, Apply{parser_skip_ws, Tuple{ps, p}}},
     Def{q, Apply{peg_inc, Tuple{p}}},
@@ -430,6 +431,7 @@ Def{planck_continue, none}
 " The value is the value of the rule as a constant. "
 
 Def{planck_token_embed, Lambda{Tuple{ps, p}, Do{
+    Def{sym_intern, sym_intern},
     Set{p, Apply{parser_skip_ws, Tuple{ps, p}}},
     Def{q, p},
     Def{r, none},
@@ -1079,6 +1081,7 @@ planck_nil = sym_intern("%nil")
 
 " Tuple{%v1, ..., %vn} "
 planck_vars(n) := {
+    sym_intern := sym_intern
     vs := array_new(n)
     i := 1
     while (i <= n) {
@@ -1149,6 +1152,7 @@ fun reverse
 fun panic
 
 planck_import(p, a, o) := {
+    sym_name := sym_name
     vector_new := vector_new
     vector_push := vector_push
     n := arity(p)
@@ -1211,6 +1215,7 @@ planck_own_fields(e, unwrap) := if (type(e) != MExpr or head(e) == 'Quote) e els
 }
 
 planck_object_new(wrap, init_arity, has_init) := {
+    sym_intern := sym_intern
     ps := array_new(init_arity)
     i := 0
     while (i < init_arity) {
@@ -1230,6 +1235,7 @@ planck_object_new(wrap, init_arity, has_init) := {
 }
 
 planck_object(n, t, es) := {
+    sym_intern := sym_intern
     vector_new := vector_new
     vector_push := vector_push
     r := sym_intern("%object")
@@ -1445,6 +1451,7 @@ fun expand_macro
 
 " a variable that no program names "
 planck_fresh() := {
+    sym_intern := sym_intern
     planck_fresh_count = planck_fresh_count + 1
     sym_intern(str_cat("%d", int_to_str(planck_fresh_count, 10)))
 }
@@ -1600,6 +1607,7 @@ planck_pat_error(msg) := panic(f"error: {msg}")
 " a name made for the walk below: %o1, %d2, ... "
 planck_fresh_n := 0
 planck_fresh(pre) := {
+    sym_intern := sym_intern
     planck_fresh_n = planck_fresh_n + 1
     sym_intern(str_cat(pre, int_to_str(planck_fresh_n, 10)))
 }
@@ -1635,6 +1643,7 @@ planck_same_names(a, b) := {
 "   on the shared array, a 0 and a test, or a 1 and Tuple{variable, "
 "   alternatives}. "
 planck_pat_walk(p, st) := {
+    sym_name := sym_name
     vector_push := vector_push
     table_get := table_get
     table_set := table_set
@@ -1910,6 +1919,7 @@ planck_for(xs, f) := {
 }
 
 planck_grammar = (p, ds) -> {
+    sym_intern := sym_intern
     g := sym_intern("%grammar")
     n := arity(ds)
     es := array_new(n + 1)
