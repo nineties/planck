@@ -126,6 +126,8 @@ Def{peg_charset, Lambda{Tuple{s}, Do{
         If{Apply{equal, Tuple{c, Apply{ord, Tuple{"t"}}}}, peg_tab,
         If{Apply{equal, Tuple{c, Apply{ord, Tuple{"v"}}}}, Apply{ord, Tuple{"\v"}},
         If{Apply{equal, Tuple{c, peg_zero}}, Apply{ord, Tuple{"\0"}}, c}}}}}}}}}},
+    Def{table_new, table_new},
+    Def{table_set, table_set},
     Def{t, Apply{table_new, Tuple{}}},
     Def{n, Apply{str_len, Tuple{s}}},
     Def{i, 0},
@@ -290,6 +292,7 @@ Def{peg_set_row_lo, Lambda{Tuple{ps, v}, Apply{array_set, Tuple{ps, 12, v}}}},
 Def{peg_row_hi, Lambda{Tuple{ps}, Apply{array_get, Tuple{ps, 13}}}},
 Def{peg_set_row_hi, Lambda{Tuple{ps, v}, Apply{array_set, Tuple{ps, 13, v}}}},
 Def{peg_new_parser, Lambda{Tuple{}, Do{
+    Def{table_new, table_new},
     Def{ps, Apply{array_new, Tuple{14}}},
     Apply{peg_set_rules, Tuple{ps, Apply{table_new, Tuple{}}}},
     Apply{peg_set_ids, Tuple{ps, Apply{table_new, Tuple{}}}},
@@ -352,6 +355,7 @@ Def{peg_same_line, Lambda{Tuple{ps, p}, Do{
     If{Apply{equal, Tuple{c, peg_hash}}, false,
         Apply{not_equal, Tuple{c, none}}}}}}}},
 Def{peg_px_char, Lambda{Tuple{ps, t, want, p}, Do{
+    Def{table_get, table_get},
     Def{q, Apply{peg_skip_ws, Tuple{ps, p}}},
     Def{c, Apply{peg_char_at, Tuple{ps, q}}},
     If{Apply{equal, Tuple{c, none}}, Apply{peg_fail, Tuple{ps, q}},
@@ -372,14 +376,15 @@ Def{peg_px_char, Lambda{Tuple{ps, t, want, p}, Do{
 " the functions that run a parsing expression: the head of an m-expr or ",
 "   the type (String, Symbol, Function) -> function(ps, e, p) ",
 Def{peg_handlers, Apply{table_new, Tuple{}}},
-Def{peg_px, Lambda{Tuple{ps, e, p},
+Def{peg_px, Lambda{Tuple{ps, e, p}, Do{
+    Def{table_get, table_get},
     Apply{
         Apply{table_get,
             Tuple{peg_handlers,
                 If{Apply{equal, Tuple{Apply{type, Tuple{e}}, MExpr}},
                     Apply{head, Tuple{e}}, Apply{type, Tuple{e}}},
                 none}},
-        Tuple{ps, e, p}}}},
+        Tuple{ps, e, p}}}}},
 Def{peg_px_seq, Lambda{Tuple{ps, e, p}, Do{
     Def{n, Apply{arity, Tuple{e}}},
     Def{i, 0},
@@ -462,6 +467,7 @@ Def{peg_row, Lambda{Tuple{ps, p}, Do{
 Def{peg_to_memo, Lambda{Tuple{q}, If{Apply{equal, Tuple{q, none}}, false, q}}},
 Def{peg_of_memo, Lambda{Tuple{m}, If{Apply{equal, Tuple{m, false}}, none, m}}},
 Def{peg_run_rule, Lambda{Tuple{ps, r, p, row, b}, Do{
+    Def{table_get, table_get},
     Def{body, Apply{table_get, Tuple{Apply{peg_rules, Tuple{ps}}, r, none}}},
     Def{b1, Apply{int_add, Tuple{b, 1}}},
     Apply{array_set, Tuple{row, b, -2}},
@@ -487,6 +493,7 @@ Def{peg_run_rule, Lambda{Tuple{ps, r, p, row, b}, Do{
         Apply{peg_of_memo, Tuple{Apply{array_get, Tuple{row, b}}}}},
     q}}}},
 Def{peg_call_rule, Lambda{Tuple{ps, r, p}, Do{
+    Def{table_get, table_get},
     Def{id, Apply{table_get, Tuple{Apply{peg_ids, Tuple{ps}}, r, none}}},
     If{Apply{equal, Tuple{id, none}},
         Perform{Error{none,
@@ -624,6 +631,8 @@ Defun{peg_ser, Lambda{Tuple{v},
         "?"}}}}}},
 " parser_define_rule(ps, name, e) defines or replaces the rule of the parser ps ",
 Def{_define_rule, Lambda{Tuple{ps, name, e}, Do{
+    Def{table_get, table_get},
+    Def{table_set, table_set},
     If{
         Apply{equal,
             Tuple{Apply{table_get, Tuple{Apply{peg_ids, Tuple{ps}}, name, none}},
