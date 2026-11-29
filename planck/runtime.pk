@@ -14,7 +14,7 @@ _to_text(x) := show(x)
 _testing = false
 
 (_object, _object_members, _member, _method, _field_get, _field_set, _own_get, _own_set) := {
-    members := tbl_new()
+    members := table_new()
 
     fail(parts) := {
         i := 0
@@ -27,43 +27,43 @@ _testing = false
     }
 
     define(t, names, values, new) := {
-        tb := tbl_new()
-        if (new != none) tbl_set(tb, 'new, new)
+        tb := table_new()
+        if (new != none) table_set(tb, 'new, new)
         while (names != []) {
-            tbl_set(tb, list_head(names), list_head(values))
+            table_set(tb, list_head(names), list_head(values))
             names = list_tail(names)
             values = list_tail(values)
         }
-        tbl_set(members, t, tb)
+        table_set(members, t, tb)
         t
     }
 
-    members_of(t) := tbl_get(members, t, none)
+    members_of(t) := table_get(members, t, none)
 
     member(t, name) := {
-        tb := tbl_get(members, t, none)
+        tb := table_get(members, t, none)
         if (tb == none) fail(Tuple{"not an object: ", t})
-        if (tbl_has(tb, name) == false) fail(Tuple{"no member ", sym_name(name), " in ", t})
-        tbl_get(tb, name, none)
+        if (table_has(tb, name) == false) fail(Tuple{"no member ", sym_name(name), " in ", t})
+        table_get(tb, name, none)
     }
 
     method(v, name) := {
-        tb := tbl_get(members, type(v), none)
+        tb := table_get(members, type(v), none)
         if (tb == none) fail(Tuple{"no method ", sym_name(name), " for ", v})
-        if (tbl_has(tb, name) == false) fail(Tuple{"no method ", sym_name(name), " in ", type(v)})
-        tbl_get(tb, name, none)
+        if (table_has(tb, name) == false) fail(Tuple{"no method ", sym_name(name), " in ", type(v)})
+        table_get(tb, name, none)
     }
 
     outside(v, name) := fail(Tuple{"cannot access field ", sym_name(name), " of ", v, " from outside of its object"})
 
     own_get(unwrap, v, name) := {
         tb := unwrap(v)
-        if (tbl_has(tb, name) == false) fail(Tuple{"no field ", sym_name(name), " in ", v})
-        tbl_get(tb, name, none)
+        if (table_has(tb, name) == false) fail(Tuple{"no field ", sym_name(name), " in ", v})
+        table_get(tb, name, none)
     }
 
     own_set(unwrap, v, name, x) := {
-        tbl_set(unwrap(v), name, x)
+        table_set(unwrap(v), name, x)
         x
     }
 
@@ -135,7 +135,7 @@ mexpr_subst(t, f) := {
             index_check(s, i, str_len(s))
             str_sub(s, i, i + 1)
         })
-        | ((t @ Table, k) -> tbl_get(t, k, none))
+        | ((t @ Table, k) -> table_get(t, k, none))
         | ((x, f @ Function) -> mexpr_subst(x, f))
         | ((l @ List, i @ Int) -> list_get(l, i))
         | ((t @ MExpr, i @ Int) -> {
@@ -147,7 +147,7 @@ mexpr_subst(t, f) := {
     " a[i] = v is _index_set(a, i, v) "
     set := ((a @ Array, i @ Int, v) -> array_set(a, i, v))
         | ((a @ PackedArray, i @ Int, v) -> packedarray_set(a, i, v))
-        | ((t @ Table, k, v) -> tbl_set(t, k, v))
+        | ((t @ Table, k, v) -> table_set(t, k, v))
         | ((s @ String, i, v) -> immutable("a string", s, i))
         | ((l @ List, i, v) -> immutable("a list", l, i))
         | ((t @ MExpr, i, v) -> immutable(if (head(t) == 'Tuple) "a tuple" else "an M-expression", t, i))

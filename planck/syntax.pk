@@ -23,10 +23,10 @@ Apply{Lambda{Tuple{}, Do{
     Def{alpha, Apply{parser_charset, Tuple{"A-Za-z_"}}},
     Def{alnum, Apply{parser_charset, Tuple{"A-Za-z0-9_"}}},
     Def{blank, Apply{parser_charset, Tuple{" \n\t\r"}}},
-    Set{syntax_is_digit, Lambda{Tuple{c}, Apply{tbl_get, Tuple{digit, c, false}}}},
-    Set{syntax_is_alpha, Lambda{Tuple{c}, Apply{tbl_get, Tuple{alpha, c, false}}}},
-    Set{syntax_is_alnum, Lambda{Tuple{c}, Apply{tbl_get, Tuple{alnum, c, false}}}},
-    Set{syntax_is_blank, Lambda{Tuple{c}, Apply{tbl_get, Tuple{blank, c, false}}}}}}, Tuple{}}
+    Set{syntax_is_digit, Lambda{Tuple{c}, Apply{table_get, Tuple{digit, c, false}}}},
+    Set{syntax_is_alpha, Lambda{Tuple{c}, Apply{table_get, Tuple{alpha, c, false}}}},
+    Set{syntax_is_alnum, Lambda{Tuple{c}, Apply{table_get, Tuple{alnum, c, false}}}},
+    Set{syntax_is_blank, Lambda{Tuple{c}, Apply{table_get, Tuple{blank, c, false}}}}}}, Tuple{}}
 
 Def{planck_grammar, none}
 
@@ -34,26 +34,26 @@ Def{syntax_parser, Apply{parser_new, Tuple{}}}
 
 " === Tokens === "
 
-Def{planck_reserved, Apply{tbl_new, Tuple{}}}
-Apply{tbl_set, Tuple{planck_reserved, "if", true}}
-Apply{tbl_set, Tuple{planck_reserved, "else", true}}
-Apply{tbl_set, Tuple{planck_reserved, "while", true}}
-Apply{tbl_set, Tuple{planck_reserved, "and", true}}
-Apply{tbl_set, Tuple{planck_reserved, "or", true}}
-Apply{tbl_set, Tuple{planck_reserved, "handle", true}}
-Apply{tbl_set, Tuple{planck_reserved, "with", true}}
-Apply{tbl_set, Tuple{planck_reserved, "perform", true}}
-Apply{tbl_set, Tuple{planck_reserved, "match", true}}
-Apply{tbl_set, Tuple{planck_reserved, "for", true}}
-Apply{tbl_set, Tuple{planck_reserved, "in", true}}
-Apply{tbl_set, Tuple{planck_reserved, "return", true}}
-Apply{tbl_set, Tuple{planck_reserved, "break", true}}
-Apply{tbl_set, Tuple{planck_reserved, "continue", true}}
-Apply{tbl_set, Tuple{planck_reserved, "fun", true}}
-Apply{tbl_set, Tuple{planck_reserved, "object", true}}
-Apply{tbl_set, Tuple{planck_reserved, "export", true}}
-Apply{tbl_set, Tuple{planck_reserved, "macro", true}}
-Apply{tbl_set, Tuple{planck_reserved, "import", true}}
+Def{planck_reserved, Apply{table_new, Tuple{}}}
+Apply{table_set, Tuple{planck_reserved, "if", true}}
+Apply{table_set, Tuple{planck_reserved, "else", true}}
+Apply{table_set, Tuple{planck_reserved, "while", true}}
+Apply{table_set, Tuple{planck_reserved, "and", true}}
+Apply{table_set, Tuple{planck_reserved, "or", true}}
+Apply{table_set, Tuple{planck_reserved, "handle", true}}
+Apply{table_set, Tuple{planck_reserved, "with", true}}
+Apply{table_set, Tuple{planck_reserved, "perform", true}}
+Apply{table_set, Tuple{planck_reserved, "match", true}}
+Apply{table_set, Tuple{planck_reserved, "for", true}}
+Apply{table_set, Tuple{planck_reserved, "in", true}}
+Apply{table_set, Tuple{planck_reserved, "return", true}}
+Apply{table_set, Tuple{planck_reserved, "break", true}}
+Apply{table_set, Tuple{planck_reserved, "continue", true}}
+Apply{table_set, Tuple{planck_reserved, "fun", true}}
+Apply{table_set, Tuple{planck_reserved, "object", true}}
+Apply{table_set, Tuple{planck_reserved, "export", true}}
+Apply{table_set, Tuple{planck_reserved, "macro", true}}
+Apply{table_set, Tuple{planck_reserved, "import", true}}
 
 " identifier: [A-Za-z_][A-Za-z0-9_]*[?!]? except the planck_reserved words and "
 "   the f of f\"...\". "
@@ -79,7 +79,7 @@ Def{planck_scan_ident, Lambda{Tuple{ps, p, suffix}, Do{
                       false}},
                 Set{q, Apply{peg_inc, Tuple{q}}}, none}}, none},
         Set{name, Apply{parser_text, Tuple{ps, p, q}}},
-        If{If{Apply{tbl_get, Tuple{planck_reserved, name, false}}, true,
+        If{If{Apply{table_get, Tuple{planck_reserved, name, false}}, true,
               If{Apply{equal, Tuple{q, Apply{int_add, Tuple{p, 1}}}},
                  If{Apply{equal, Tuple{Apply{parser_char_at, Tuple{ps, p}}, Apply{ord, Tuple{"f"}}}},
                      Apply{equal,
@@ -141,18 +141,18 @@ Def{planck_token_int, Lambda{Tuple{ps, p}, Do{
             Apply{parser_fail, Tuple{ps, p}}}},
         Apply{parser_fail, Tuple{ps, p}}}}}}
 
-Def{planck_escapes, Apply{tbl_new, Tuple{}}}
-Apply{tbl_set, Tuple{planck_escapes, Apply{ord, Tuple{"0"}}, "\0"}}
-Apply{tbl_set, Tuple{planck_escapes, Apply{ord, Tuple{"a"}}, "\a"}}
-Apply{tbl_set, Tuple{planck_escapes, Apply{ord, Tuple{"b"}}, "\b"}}
-Apply{tbl_set, Tuple{planck_escapes, Apply{ord, Tuple{"t"}}, "\t"}}
-Apply{tbl_set, Tuple{planck_escapes, Apply{ord, Tuple{"n"}}, "\n"}}
-Apply{tbl_set, Tuple{planck_escapes, Apply{ord, Tuple{"v"}}, "\v"}}
-Apply{tbl_set, Tuple{planck_escapes, Apply{ord, Tuple{"f"}}, "\f"}}
-Apply{tbl_set, Tuple{planck_escapes, Apply{ord, Tuple{"r"}}, "\r"}}
-Apply{tbl_set, Tuple{planck_escapes, Apply{ord, Tuple{"\""}}, "\""}}
-Apply{tbl_set, Tuple{planck_escapes, Apply{ord, Tuple{"'"}}, "'"}}
-Apply{tbl_set, Tuple{planck_escapes, Apply{ord, Tuple{"\\"}}, "\\"}}
+Def{planck_escapes, Apply{table_new, Tuple{}}}
+Apply{table_set, Tuple{planck_escapes, Apply{ord, Tuple{"0"}}, "\0"}}
+Apply{table_set, Tuple{planck_escapes, Apply{ord, Tuple{"a"}}, "\a"}}
+Apply{table_set, Tuple{planck_escapes, Apply{ord, Tuple{"b"}}, "\b"}}
+Apply{table_set, Tuple{planck_escapes, Apply{ord, Tuple{"t"}}, "\t"}}
+Apply{table_set, Tuple{planck_escapes, Apply{ord, Tuple{"n"}}, "\n"}}
+Apply{table_set, Tuple{planck_escapes, Apply{ord, Tuple{"v"}}, "\v"}}
+Apply{table_set, Tuple{planck_escapes, Apply{ord, Tuple{"f"}}, "\f"}}
+Apply{table_set, Tuple{planck_escapes, Apply{ord, Tuple{"r"}}, "\r"}}
+Apply{table_set, Tuple{planck_escapes, Apply{ord, Tuple{"\""}}, "\""}}
+Apply{table_set, Tuple{planck_escapes, Apply{ord, Tuple{"'"}}, "'"}}
+Apply{table_set, Tuple{planck_escapes, Apply{ord, Tuple{"\\"}}, "\\"}}
 
 " string: \"...\" with the planck_escapes above, in one line "
 Def{planck_token_string, none}
@@ -200,7 +200,7 @@ Apply{Lambda{Tuple{}, Do{
                         Apply{not_equal, Tuple{c, none}}, false}, false}, Do{
                 If{Apply{equal, Tuple{c, Apply{ord, Tuple{"\\"}}}}, Do{
                     Set{e,
-                        Apply{tbl_get,
+                        Apply{table_get,
                             Tuple{planck_escapes,
                                 Apply{parser_char_at,
                                     Tuple{ps, Apply{peg_inc, Tuple{q}}}},
@@ -259,7 +259,7 @@ Apply{Lambda{Tuple{}, Do{
                         If{Apply{equal, Tuple{c, Apply{ord, Tuple{"\\"}}}},
                             Do{
                                 Set{e,
-                                    Apply{tbl_get,
+                                    Apply{table_get,
                                         Tuple{planck_escapes,
                                             Apply{parser_char_at,
                                                 Tuple{ps, Apply{int_add,
@@ -1216,7 +1216,7 @@ planck_object_new(wrap, init_arity, has_init) := {
         array_set(as, i + 1, array_get(ps, i))
         i += 1
     }
-    make := `Def{!self, Apply{!wrap, Tuple{Apply{tbl_new, Tuple{}}}}}
+    make := `Def{!self, Apply{!wrap, Tuple{Apply{table_new, Tuple{}}}}}
     `Lambda{!mexpr_new('Tuple, ps), Do{!make, !(if (has_init) `Apply{init, !mexpr_new('Tuple, as)} else none), !self}}
 }
 
@@ -1621,16 +1621,16 @@ planck_same_names(a, b) := {
 planck_pat_walk(p, st) := {
     if (type(p) == Symbol) {
         if (not(planck_pat_var(p))) return p
-        if (tbl_get(st[1], p, false)) planck_pat_error(
+        if (table_get(st[1], p, false)) planck_pat_error(
             str_cat("a variable of or is written more than once: ",
                 sym_name(p)))
-        if (tbl_get(st[0], p, false)) {
+        if (table_get(st[0], p, false)) {
             d := planck_fresh("%d")
             vector_push(st[2], 0)
             vector_push(st[2], `Apply{equal, Tuple{!p, !d}})
             return d
         }
-        tbl_set(st[0], p, true)
+        table_set(st[0], p, true)
         return p
     }
     if (type(p) != MExpr or head(p) == 'Quote) return p
@@ -1648,10 +1648,10 @@ planck_pat_walk(p, st) := {
         ns := planck_pat_names(both)
         i := 0
         while (i < arity(ns)) {
-            if (tbl_get(st[0], arg(ns, i), false)) planck_pat_error(
+            if (table_get(st[0], arg(ns, i), false)) planck_pat_error(
                 str_cat("a variable of a list pattern is written more than once: ",
                     sym_name(arg(ns, i))))
-            tbl_set(st[0], arg(ns, i), true)
+            table_set(st[0], arg(ns, i), true)
             i = i + 1
         }
         h := `Apply{list_head, Tuple{!t}}
@@ -1686,13 +1686,13 @@ planck_pat_walk(p, st) := {
         i = 0
         while (i < arity(ns)) {
             n := arg(ns, i)
-            if (tbl_get(st[0], n, false) and
-                not(tbl_get(st[1], n, false))) planck_pat_error(
+            if (table_get(st[0], n, false) and
+                not(table_get(st[1], n, false))) planck_pat_error(
                 str_cat("a variable of or is written more than once: ",
                     sym_name(n)))
-            if (not(tbl_get(st[1], n, false))) {
-                tbl_set(st[0], n, true)
-                tbl_set(st[1], n, true)
+            if (not(table_get(st[1], n, false))) {
+                table_set(st[0], n, true)
+                table_set(st[1], n, true)
             }
             i = i + 1
         }
@@ -1732,8 +1732,8 @@ planck_pats(ps) := {
         planck_pat_dup(planck_pat_names(ps)) == none) return Tuple{ps, none,
         Tuple{}}
     st := array_new(3)
-    st[0] = tbl_new()
-    st[1] = tbl_new()
+    st[0] = table_new()
+    st[1] = table_new()
     st[2] = vector_new()
     ps2 := planck_pat_walk(ps, st)
     all := peg_vector_expr('Tuple, st[2])
