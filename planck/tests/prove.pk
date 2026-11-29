@@ -8,6 +8,7 @@ app(x :: xs, ys) := x :: app(xs, ys)
 rev([]) := []
 rev(x :: xs) := app(rev(xs), [x])
 
+type Exp = Num{n} | Add{a, b}
 eval_dsl(Num{n}) := n
 eval_dsl(Add{a, b}) := eval_dsl(a) + eval_dsl(b)
 compile(Num{n}) := [Push{n}]
@@ -18,7 +19,7 @@ run(st, []) := st
 run(st, Push{n} :: code) := run(n :: st, code)
 run(st, AddOp{} :: code) := run(add(st), code)
 
-use app, rev, eval_dsl, compile, add, run
+use app, rev, eval_dsl over Exp, compile over Exp, add, run
 
 section("list")
 theorem app_nil(xs): app(xs, []) == xs
@@ -53,7 +54,7 @@ by induction c1 using run {
     Push{n} :: code: simp, rewrite(ih)
     AddOp{} :: code: simp, rewrite(ih)
 }
-theorem compile_ok(p, st): run(st, compile(p)) == eval_dsl(p) :: st
+theorem compile_ok(p, st) given Exp?(p): run(st, compile(p)) == eval_dsl(p) :: st
 by induction p using eval_dsl {
     Num{n}: simp
     Add{a, b}: simp, rewrite(run_append), rewrite(ih_a), rewrite(ih_b), simp

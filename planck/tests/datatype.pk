@@ -1,0 +1,24 @@
+# Copyright (C) 2026 nineties
+
+import test (*)
+import_lib("datatype")
+
+type Exp = Num{n} | Add{a, b}
+type Step = Compile{src, out} | Link{objs, out}
+
+section("predicate")
+check(Exp?(Num{1}), true)
+check(Exp?(Add{1, 2}), true)
+check(Exp?(Add{1}), false)
+check(Exp?(Link{1, 2}), false)
+check(Step?(Link{1, 2}), true)
+check(Exp?(3), false)
+
+section("keys")
+check(datatype_keys('Exp), [Tuple{'Num, 1}, Tuple{'Add, 2}])
+check(datatype_keys('Nothing), none)
+
+section("check")
+check(datatype_check("build", 'Step, [Tuple{'Link, 2}, Tuple{'Compile, 2}]), none)
+
+finish()

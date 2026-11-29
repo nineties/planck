@@ -2,6 +2,7 @@
 
 import_lib("list")
 import_lib("string")
+import_lib("datatype")
 
 pr_pat ::= a:pr_atom "::" b:pr_pat { `Apply{!planck_list_cons, Tuple{!a, !b}} }
          | pr_atom
@@ -11,6 +12,9 @@ pr_atom ::= h:ident nospace("{") args:delimited(pr_pat, ",") "}" { mexpr_new(h, 
           | ident
           | "(" p:pr_pat ")" { p }
 pr_def ::= f:ident nospace("(") ps:delimited(pr_pat, ",") ")" ":=" e:expr { Tuple{f, ps, e} }
+pr_use ::= n:ident 'over t:ident { mexpr_new('Over, Tuple{n, t}) }
+       | ident
+pr_given ::= 'given n:ident nospace("(") v:ident ")" { mexpr_new('Assume, Tuple{n, v}) }
 pr_forms ::= ds:pr_def+ { ds }
 
 pr_case ::= p:pr_pat ":" ts:delimited1(pr_tactic, ",") { mexpr_new('Case, Tuple{p, ts}) }
@@ -19,9 +23,9 @@ pr_tactic ::= 'simp { 'Simp{} }
             | 'induction v:ident 'using f:ident "{" cs:pr_case* "}" { mexpr_new('InductionUsing, Tuple{v, f, cs}) }
             | 'induction v:ident "{" cs:pr_case* "}" { mexpr_new('InductionList, Tuple{v, cs}) }
 
-expr ::= 'use ns:delimited1(ident, ",") { `Apply{prove_use, Tuple{Quote{!ns}}} }
-       | 'theorem n:ident "(" ps:delimited(ident, ",") ")" ":" l:cons_expr "==" r:cons_expr 'by ts:delimited1(pr_tactic, ",") {
-             `Def{!n, Apply{prove_theorem, Tuple{Quote{!n}, Quote{!ps}, Quote{!l}, Quote{!r}, Quote{!ts}}}}
+expr ::= 'use ns:delimited1(pr_use, ",") { `Apply{prove_use, Tuple{Quote{!ns}}} }
+       | 'theorem n:ident "(" ps:delimited(ident, ",") ")" gs:pr_given* ":" l:cons_expr "==" r:cons_expr 'by ts:delimited1(pr_tactic, ",") {
+             `Def{!n, Apply{prove_theorem, Tuple{Quote{!n}, Quote{!ps}, Quote{!gs}, Quote{!l}, Quote{!r}, Quote{!ts}}}}
          }
        | ...
 
@@ -296,6 +300,8 @@ expr ::= 'use ns:delimited1(ident, ",") { `Apply{prove_use, Tuple{Quote{!ns}}} }
     rhs_of(th) := arg(concl(th), 2)
 
     steps := 0
+    assumed := []
+    fn_types := []
     matched := 0
     tick() := {
         steps = steps + 1
@@ -363,6 +369,8 @@ expr ::= 'use ns:delimited1(ident, ",") { `Apply{prove_use, Tuple{Quote{!ns}}} }
             using := head(t) == 'InductionUsing
             v := arg(t, 0)
             fname := if (using) arg(t, 1) else none
+            fty := if (using) lookup(fn_types, fname) else none
+            if (fty != none and not(mem(Tuple{fty, arg(t, 0)}, assumed))) panic(f"prove: induction on {arg(t, 0)} using {fname} needs given {fty}?({arg(t, 0)})")
             cases := elems(arg(t, if (using) 2 else 1))
             ups := cases.map(c -> arg(c, 0))
             ctacs := cases.map(c -> elems(arg(c, 1)))
@@ -398,18 +406,41 @@ expr ::= 'use ns:delimited1(ident, ",") { `Apply{prove_use, Tuple{Quote{!ns}}} }
         }
     }
 
+    check_cover(name, ty, cls) := {
+        keys := datatype_keys(ty)
+        if (keys == none) panic(f"use: type {ty} is not declared")
+        n := arg(cls.nth(0), 0).length()
+        column(k) := cls.map(c -> arg(c, 0).nth(k))
+        pos := range(0, n).find(k -> column(k).any(p -> is_ctor(p) and mem(ctor_key(p), keys)))
+        if (pos == none) panic(f"use: {name} has no clause for a constructor of {ty}")
+        pats := column(pos)
+        if (not(pats.any(is_sym))) datatype_check(f"use: {name}", ty, pats.filter(is_ctor).map(ctor_key))
+    }
+
     prove_use := names -> {
         refresh()
-        for (name in elems(names)) {
+        for (item in elems(names)) {
+            name := if (is_sym(item)) item else arg(item, 0)
             cls := raw.filter(d -> arg(d, 0) == name).map(d -> Cl{elems(arg(d, 1)), arg(d, 2)})
             if (cls == []) panic(f"use: no definition of {name} was read after prove was loaded")
+            if (not(is_sym(item))) {
+                check_cover(name, arg(item, 1), cls)
+                fn_types = Tuple{name, arg(item, 1)} :: fn_types
+            }
             use_def(name, cls)
         }
         none
     }
 
-    prove_theorem := (name, ps, l, r, tacs) -> {
+    prove_theorem := (name, ps, gs, l, r, tacs) -> {
         gv := elems(ps)
+        assumed = elems(gs).map(g -> {
+            pname := f"{arg(g, 0)}"
+            ty := sym_intern(string::substring(pname, 0, string::length(pname) - 1))
+            if (not(string::substring(pname, string::length(pname) - 1, string::length(pname)) == "?") or datatype_keys(ty) == none) panic(f"theorem {name}: {pname} is not made by type")
+            if (not(mem(arg(g, 1), gv))) panic(f"theorem {name}: {arg(g, 1)} is not a parameter")
+            Tuple{ty, arg(g, 1)}
+        })
         if (not(valid(l)) or not(valid(r))) panic(f"theorem {name}: an expression is not supported")
         if (not(vars_of(l).append(vars_of(r)).all(x -> mem(x, gv)))) panic(f"theorem {name}: a variable is not a parameter")
         steps = 0

@@ -1,0 +1,68 @@
+# Copyright (C) 2026 nineties
+
+import_lib("list")
+import_lib("string")
+
+dt_ctor ::= h:ident nospace("{") ns:delimited(ident, ",") "}" { mexpr_new('Ctor, Tuple{h, ns}) }
+
+expr ::= 'type n:ident "=" cs:delimited1(dt_ctor, "|") {
+             `Do{Apply{datatype_declare, Tuple{Quote{!n}, Quote{!cs}}},
+                 Def{!(sym_intern(f"{n}?")), Apply{datatype_predicate, Tuple{Quote{!n}}}}}
+         }
+       | ...
+
+(datatype_declare, datatype_predicate, datatype_keys, datatype_check) := (() -> {
+    decls := []
+
+    elems(m) := {
+        r := []
+        i := arity(m) - 1
+        while (i >= 0) {
+            r = arg(m, i) :: r
+            i = i - 1
+        }
+        r
+    }
+
+    mem(x, xs) := xs.any(y -> y == x)
+
+    find_decl(name) := {
+        r := none
+        for (d in decls) if (arg(d, 0) == name) r = d
+        r
+    }
+
+    key_of(c) := Tuple{arg(c, 0), arity(arg(c, 1))}
+
+    show_ctor(c) := {
+        inner := elems(arg(c, 1)).map(x -> f"{x}").join(", ")
+        string::concat(f"{arg(c, 0)}", string::concat("{", string::concat(inner, "}")))
+    }
+
+    declare := (name, cs) -> {
+        if (find_decl(name) != none) panic(f"type: {name} is already declared")
+        ctors := elems(cs)
+        keys := ctors.map(key_of)
+        keys.each(k -> if (keys.filter(j -> j == k).length() != 1) panic(f"type: {name} declares a constructor twice"))
+        decls = Tuple{name, ctors} :: decls
+        none
+    }
+
+    keys_of := name -> {
+        d := find_decl(name)
+        if (d == none) none else arg(d, 1).map(key_of)
+    }
+
+    predicate := name -> v -> type(v) == MExpr and mem(Tuple{head(v), arity(v)}, keys_of(name))
+
+    check := (what, name, used) -> {
+        d := find_decl(name)
+        if (d == none) panic(f"{what}: type {name} is not declared")
+        missing := arg(d, 1).filter(c -> not(mem(key_of(c), used)))
+        names := missing.map(show_ctor).join(", ")
+        if (missing != []) panic(f"{what} does not handle {names} of {name}")
+        none
+    }
+
+    (declare, predicate, keys_of, check)
+})()
