@@ -1,5 +1,6 @@
 # Copyright (C) 2026 nineties
 
+import_lib("bit")
 import_lib("list")
 
 object bitset @ PackedArray {
@@ -7,15 +8,15 @@ object bitset @ PackedArray {
 
     add(self, i) := {
         w := i / 32
-        self[w] = bit_or(self[w], bit_shl(1, i % 32))
+        self[w] = bit::bor(self[w], bit::shl(1, i % 32))
     }
 
     del(self, i) := {
         w := i / 32
-        self[w] = bit_and(self[w], bit_not(bit_shl(1, i % 32)))
+        self[w] = bit::band(self[w], bit::bnot(bit::shl(1, i % 32)))
     }
 
-    has(self, i) := bit_and(self[i / 32], bit_shl(1, i % 32)) != 0
+    has(self, i) := bit::band(self[i / 32], bit::shl(1, i % 32)) != 0
 
     copy(self) := {
         r := packedarray_new_u32(packedarray_len(self))
@@ -30,7 +31,7 @@ object bitset @ PackedArray {
     union(self, src) := {
         changed := false
         for (i in 0..packedarray_len(self) - 1) {
-            w := bit_or(self[i], src[i])
+            w := bit::bor(self[i], src[i])
             if (w != self[i]) {
                 self[i] = w
                 changed = true
@@ -41,7 +42,7 @@ object bitset @ PackedArray {
 
     minus(self, src) := {
         for (i in 0..packedarray_len(self) - 1) {
-            self[i] = bit_and(self[i], bit_not(src[i]))
+            self[i] = bit::band(self[i], bit::bnot(src[i]))
         }
     }
 
@@ -55,7 +56,7 @@ object bitset @ PackedArray {
             w := self[i]
             if (w != 0) {
                 for (k in 0..31) {
-                    if (bit_and(w, bit_shl(1, k)) != 0) f(i * 32 + k)
+                    if (bit::band(w, bit::shl(1, k)) != 0) f(i * 32 + k)
                 }
             }
         }

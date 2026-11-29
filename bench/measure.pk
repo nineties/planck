@@ -1,11 +1,12 @@
 # Copyright (C) 2026 nineties
 
+import_lib("os")
 import_lib("list")
 import_lib("string")
 import_lib("table")
 
 measure_options := table::new()
-measure_args := os_argv()
+measure_args := os::argv()
 measure_i := 1
 while (measure_i < array_len(measure_args)) {
     parts := measure_args[measure_i].split("=")
@@ -21,19 +22,19 @@ measure_out := option("out")
 measure_samples_cur := f"{measure_out}/samples-cur.pk"
 
 run_checked(program, args, dir) := {
-    r := unwrap(os_run(program, args, "", dir))
+    r := unwrap(os::run(program, args, "", dir))
     if (r[0] != 0) {
         print(r[1])
         print(r[2])
         print(f"{program} stopped with status {r[0]}")
-        os_exit(1)
+        os::exit(1)
     }
     r
 }
 
 measure_once(dir, samples) := {
     run_checked(measure_planck0,
-        Tuple{f"{measure_cur}/bench/run.pk", samples, f"{os_time_ns()}"}, dir)
+        Tuple{f"{measure_cur}/bench/run.pk", samples, f"{os::time_ns()}"}, dir)
 }
 
 rounds := option("rounds").string_to_int()
@@ -62,7 +63,7 @@ for (line in (run_checked("/bin/cat", Tuple{"/proc/meminfo"}, "")[1]).split("\n"
 cpu_name = f"{cpu_name}, {(memory_kib * 10 // 1048576) // 10}.{(memory_kib * 10 // 1048576) % 10} GiB memory"
 
 os_name := ""
-for (line in unwrap(os_read_file("/etc/os-release")).split("\n")) {
+for (line in unwrap(os::read_file("/etc/os-release")).split("\n")) {
     if (line.starts_with("PRETTY_NAME=")) {
         value :=
             line.split("=").drop(1).join("=").trim()
@@ -75,7 +76,7 @@ measure_date := str_sub(date_text, 0, str_len(date_text) - 1)
 
 measure_meta := f"ref={option("ref")}\ncommit={option("commit")}\nplanck0={option("planck0")}\nnproc={cpu_count}\nos={os_name}\ncpu={cpu_name}\ndate={measure_date}\nrounds={rounds}\n"
 measure_meta_path := f"{measure_out}/meta.txt"
-os_write_file(measure_meta_path, measure_meta)
+os::write_file(measure_meta_path, measure_meta)
 
 this_run := f"{measure_out}/this-run.pk"
 this_run_md := f"{measure_out}/this-run.md"
@@ -87,24 +88,24 @@ run_checked(measure_planck0,
     Tuple{f"{measure_cur}/bench/report.pk", this_run, this_run_md}, measure_cur)
 
 append_text(path, text) := {
-    old := match os_read_file(path) {
+    old := match os::read_file(path) {
         Ok{t} -> t
       | Err{_} -> none
     }
-    os_write_file(path, str_cat(if (old == none) "" else old, text))
+    os::write_file(path, str_cat(if (old == none) "" else old, text))
 }
 
 if (option("summary") != "") {
     append_text(option("summary"),
-        f"# Benchmark {option("ref")}\n{unwrap(os_read_file(this_run_md))}")
+        f"# Benchmark {option("ref")}\n{unwrap(os::read_file(this_run_md))}")
 }
 
 if (option("results") != "") {
-    results_old := match os_read_file(option("results")) {
+    results_old := match os::read_file(option("results")) {
         Ok{t} -> t
       | Err{_} -> ""
     }
-    run_lines := unwrap(os_read_file(this_run)).split("\n")
+    run_lines := unwrap(os::read_file(this_run)).split("\n")
     recorded :=
         if (results_old.starts_with("machine(")) run_lines.drop(1)
         else run_lines
