@@ -1,0 +1,40 @@
+import_lib("prove")
+
+app([], ys) := ys
+app(x :: xs, ys) := x :: app(xs, ys)
+
+rev([]) := []
+rev(x :: xs) := app(rev(xs), [x])
+
+print(rev(rev([1, 2, 3])))
+
+use app, rev
+
+theorem app_nil(xs): app(xs, []) == xs
+by induction xs {
+    []: simp
+    x :: r: simp, rewrite(ih)
+}
+
+theorem app_assoc(a, b, c): app(app(a, b), c) == app(a, app(b, c))
+by induction a {
+    []: simp
+    x :: r: simp, rewrite(ih)
+}
+
+theorem rev_app(xs, ys): rev(app(xs, ys)) == app(rev(ys), rev(xs))
+by induction xs {
+    []: simp, rewrite(app_nil)
+    x :: r: simp, rewrite(ih), rewrite(app_assoc)
+}
+
+theorem rev_rev(xs): rev(rev(xs)) == xs
+by induction xs {
+    []: simp
+    x :: r: simp, rewrite(rev_app), rewrite(ih), simp
+}
+
+print(f"proved app_nil {prove_text(app_nil)}")
+print(f"proved app_assoc {prove_text(app_assoc)}")
+print(f"proved rev_app {prove_text(rev_app)}")
+print(f"proved rev_rev {prove_text(rev_rev)}")

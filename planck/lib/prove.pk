@@ -1,0 +1,438 @@
+# Copyright (C) 2026 nineties
+
+import_lib("list")
+import_lib("string")
+
+pr_pat ::= a:pr_atom "::" b:pr_pat { `Apply{!planck_list_cons, Tuple{!a, !b}} }
+         | pr_atom
+pr_atom ::= h:ident nospace("{") args:delimited(pr_pat, ",") "}" { mexpr_new(h, args) }
+          | "[" es:delimited(pr_pat, ",") "]" { planck_to_list(es) }
+          | integer
+          | ident
+          | "(" p:pr_pat ")" { p }
+pr_def ::= f:ident nospace("(") ps:delimited(pr_pat, ",") ")" ":=" e:expr { Tuple{f, ps, e} }
+pr_forms ::= ds:pr_def+ { ds }
+
+pr_case ::= p:pr_pat ":" ts:delimited1(pr_tactic, ",") { mexpr_new('Case, Tuple{p, ts}) }
+pr_tactic ::= 'simp { 'Simp{} }
+            | 'rewrite "(" h:ident ")" { mexpr_new('Rewrite, Tuple{h}) }
+            | 'induction v:ident 'using f:ident "{" cs:pr_case* "}" { mexpr_new('InductionUsing, Tuple{v, f, cs}) }
+            | 'induction v:ident "{" cs:pr_case* "}" { mexpr_new('InductionList, Tuple{v, cs}) }
+
+expr ::= 'use ns:delimited1(ident, ",") { `Apply{prove_use, Tuple{Quote{!ns}}} }
+       | 'theorem n:ident "(" ps:delimited(ident, ",") ")" ":" l:cons_expr "==" r:cons_expr 'by ts:delimited1(pr_tactic, ",") {
+             `Def{!n, Apply{prove_theorem, Tuple{Quote{!n}, Quote{!ps}, Quote{!l}, Quote{!r}, Quote{!ts}}}}
+         }
+       | ...
+
+(prove_use, prove_theorem, prove_text) := (() -> {
+    sym_intern := sym_intern
+    lcons := planck_list_cons
+    lnil := planck_list_new
+    builtins := ['int_add, 'int_sub, 'int_mul]
+    bad_heads := ['Lambda, 'If, 'Do, 'Def, 'Set, 'Quote, 'QuasiQuote, 'UnQuote, 'Tuple, 'Fusion, 'While, 'Range, 'Defun, 'Perform, 'Handle]
+
+    is_sym(t) := type(t) == Symbol
+    is_int(t) := type(t) == Int
+    is_mx(t) := type(t) == MExpr
+    is_apply(t) := is_mx(t) and head(t) == 'Apply and arity(t) == 2
+    is_call(t) := is_apply(t) and arg(t, 0) != lcons and arg(t, 0) != lnil
+    is_ctor(t) := is_mx(t) and not(is_call(t))
+
+    mem(x, xs) := xs.any(y -> y == x)
+    uniq(xs) := xs.foldl((acc, x) -> if (mem(x, acc)) acc else acc.append([x]), [])
+
+    elems(m) := {
+        r := []
+        i := arity(m) - 1
+        while (i >= 0) {
+            r = arg(m, i) :: r
+            i = i - 1
+        }
+        r
+    }
+
+    mk(h, xs) := {
+        a := array_new(xs.length())
+        i := 0
+        for (x in xs) {
+            array_set(a, i, x)
+            i = i + 1
+        }
+        mexpr_new(h, a)
+    }
+
+    kids(t) := if (head(t) == 'Apply) elems(arg(t, 1)) else elems(t)
+    mk_like(t, ks) := if (head(t) == 'Apply) mk('Apply, [arg(t, 0), mk('Tuple, ks)]) else mk(head(t), ks)
+    ctor_key(t) := if (head(t) == 'Apply) Tuple{arg(t, 0), arity(arg(t, 1))} else Tuple{head(t), arity(t)}
+
+    lookup(s, x) := {
+        r := none
+        for (p in s) if (arg(p, 0) == x) r = arg(p, 1)
+        r
+    }
+
+    subst(t, s) := if (is_sym(t)) {
+        v := lookup(s, t)
+        if (v == none) t else v
+    } else if (is_mx(t)) mk_like(t, kids(t).map(k -> subst(k, s))) else t
+
+    vars_of(t) := if (is_sym(t)) [t] else if (is_mx(t)) kids(t).concat_map(vars_of) else []
+    pat_vars(p) := vars_of(p).filter(x -> x != '_)
+    strict_vars(p) := if (is_mx(p)) kids(p).concat_map(vars_of).filter(x -> x != '_) else []
+
+    valid(t) := if (is_sym(t) or is_int(t)) true
+        else if (is_apply(t) and is_sym(arg(t, 0)) and is_mx(arg(t, 1)) and head(arg(t, 1)) == 'Tuple) elems(arg(t, 1)).all(valid)
+        else if (is_mx(t) and head(t) != 'Apply and not(mem(head(t), bad_heads))) elems(t).all(valid)
+        else false
+
+    rec_calls(t, name) := if (not(is_mx(t))) [] else {
+        here := if (is_call(t) and arg(t, 0) == name) [elems(arg(t, 1))] else []
+        here.append(kids(t).concat_map(k -> rec_calls(k, name)))
+    }
+
+    fun show_term
+    show_term = (t) -> if (is_int(t) or is_sym(t)) f"{t}"
+        else if (is_call(t) and arg(t, 0) == 'int_add and arity(arg(t, 1)) == 2) {
+            a := arg(arg(t, 1), 0)
+            b := arg(arg(t, 1), 1)
+            sa := if (is_apply(a) and arg(a, 0) == lcons) f"({show_term(a)})" else show_term(a)
+            sb := if (is_apply(b) and (arg(b, 0) == lcons or arg(b, 0) == 'int_add)) f"({show_term(b)})" else show_term(b)
+            f"{sa} + {sb}"
+        }
+        else if (is_apply(t) and arg(t, 0) == lcons and arity(arg(t, 1)) == 2) {
+            a := arg(arg(t, 1), 0)
+            b := arg(arg(t, 1), 1)
+            sa := if (is_apply(a) and arg(a, 0) == lcons) f"({show_term(a)})" else show_term(a)
+            f"{sa} :: {show_term(b)}"
+        }
+        else if (is_apply(t) and arg(t, 0) == lnil) "[]"
+        else if (is_apply(t)) {
+            inner := elems(arg(t, 1)).map(show_term).join(", ")
+            f"{arg(t, 0)}({inner})"
+        }
+        else {
+            inner := elems(t).map(show_term).join(", ")
+            string::concat(f"{head(t)}", string::concat("{", string::concat(inner, "}")))
+        }
+
+    kernel := (() -> {
+        tb := type_new('Thm)
+        thm_type := arg(tb, 0)
+        box := arg(tb, 1)
+        open_ := arg(tb, 2)
+        defs := []
+
+        closed(th) := {
+            p := open_(th)
+            if (arg(p, 1) != []) panic("kernel: the theorem has bound variables")
+            p
+        }
+
+        merge(a, b) := b.foldl((acc, h) -> if (mem(h, acc)) acc else acc.append([h]), a)
+
+        eq_free(h) := vars_of(arg(h, 1)).append(vars_of(arg(h, 2))).filter(v -> not(mem(v, arg(h, 0))))
+
+        refl(t) := box(Th{[], [], t, t})
+
+        symm(a) := {
+            p := closed(a)
+            box(Th{arg(p, 0), [], arg(p, 3), arg(p, 2)})
+        }
+
+        trans(a, b) := {
+            p := closed(a)
+            q := closed(b)
+            if (arg(p, 3) != arg(q, 2)) panic("kernel: trans does not connect")
+            box(Th{merge(arg(p, 0), arg(q, 0)), [], arg(p, 2), arg(q, 3)})
+        }
+
+        cong(t, ths) := {
+            ps := ths.map(closed)
+            ks := kids(t)
+            if (ks.length() != ps.length()) panic("kernel: cong arity")
+            if (not(ks.zip(ps).all(z -> arg(z, 0) == arg(arg(z, 1), 2)))) panic("kernel: cong does not connect")
+            box(Th{ps.foldl((acc, p) -> merge(acc, arg(p, 0)), []), [], t, mk_like(t, ps.map(p -> arg(p, 3)))})
+        }
+
+        inst(th, s) := {
+            p := open_(th)
+            names := s.map(x -> arg(x, 0))
+            if (arg(p, 1).length() != names.length() or not(arg(p, 1).all(v -> mem(v, names)))) panic("kernel: inst needs every bound variable")
+            box(Th{arg(p, 0), [], subst(arg(p, 2), s), subst(arg(p, 3), s)})
+        }
+
+        gen(th, xs) := {
+            p := closed(th)
+            if (arg(p, 0).any(h -> eq_free(h).any(v -> mem(v, xs)))) panic("kernel: gen over a variable of an assumption")
+            box(Th{arg(p, 0), xs, arg(p, 2), arg(p, 3)})
+        }
+
+        fun cmatch_all
+        cmatch(p, t, s) := if (is_sym(p)) Ok{Tuple{p, t} :: s}
+            else if (is_int(p)) {
+                if (is_int(t)) { if (p == t) Ok{s} else No{} }
+                else if (is_ctor(t)) No{}
+                else Stuck{}
+            }
+            else if (is_sym(t) or is_call(t)) Stuck{}
+            else if (is_int(t)) No{}
+            else if (ctor_key(p) != ctor_key(t)) No{}
+            else cmatch_all(kids(p), kids(t), s)
+
+        cmatch_all = (ps, ts, s) -> {
+            stuck := false
+            failed := false
+            for (z in ps.zip(ts)) {
+                if (not(failed)) {
+                    r := cmatch(arg(z, 0), arg(z, 1), s)
+                    if (head(r) == 'Ok) s = arg(r, 0)
+                    else if (head(r) == 'No) failed = true
+                    else stuck = true
+                }
+            }
+            if (failed) No{} else if (stuck) Stuck{} else Ok{s}
+        }
+
+        unfold_clauses([], args, t) := none
+        unfold_clauses(c :: rest, args, t) := {
+            r := if (arg(c, 0).length() == args.length()) cmatch_all(arg(c, 0), args, []) else Stuck{}
+            if (head(r) == 'Ok) box(Th{[], [], t, subst(arg(c, 1), arg(r, 0))})
+            else if (head(r) == 'No) unfold_clauses(rest, args, t)
+            else none
+        }
+
+        unfold(t) := if (not(is_call(t))) none else {
+            d := lookup(defs, arg(t, 0))
+            if (d == none) none else unfold_clauses(arg(d, 1), elems(arg(t, 1)), t)
+        }
+
+        body_ok(t, pvars, name) := if (is_sym(t)) mem(t, pvars)
+            else if (is_int(t)) true
+            else if (is_call(t)) {
+                g := arg(t, 0)
+                (g == name or mem(g, builtins) or lookup(defs, g) != none) and elems(arg(t, 1)).all(k -> body_ok(k, pvars, name))
+            }
+            else kids(t).all(k -> body_ok(k, pvars, name))
+
+        use_def(name, cls) := {
+            if (lookup(defs, name) != none) panic(f"use: {name} is already used")
+            n := arg(cls.nth(0), 0).length()
+            cls.each(c -> {
+                pvars := arg(c, 0).concat_map(pat_vars)
+                if (arg(c, 0).length() != n) panic(f"use: {name} has clauses of different arities")
+                if (not(arg(c, 0).all(valid)) or not(valid(arg(c, 1)))) panic(f"use: {name} has an expression that is not supported")
+                if (uniq(pvars).length() != pvars.length()) panic(f"use: {name} has a variable twice in the patterns of a clause")
+                if (not(body_ok(arg(c, 1), pvars, name))) panic(f"use: {name} calls a function that is not used before it")
+            })
+            ok_at(k) := cls.all(c -> {
+                sv := strict_vars(arg(c, 0).nth(k))
+                rec_calls(arg(c, 1), name).all(a -> a.length() == n and is_sym(a.nth(k)) and mem(a.nth(k), sv))
+            })
+            pos := range(0, n).find(ok_at)
+            if (pos == none) panic(f"use: {name} is not a structural recursion")
+            defs = Tuple{name, Df{pos, cls}} :: defs
+            none
+        }
+
+        rename(cp, up, m) := if (m == none) none
+            else if (is_sym(cp)) { if (is_sym(up)) Tuple{cp, up} :: m else none }
+            else if (is_int(cp)) { if (cp == up) m else none }
+            else if (is_ctor(up) and ctor_key(cp) == ctor_key(up)) kids(cp).zip(kids(up)).foldl((acc, z) -> rename(arg(z, 0), arg(z, 1), acc), m)
+            else none
+
+        clause_cases(fname) := if (fname == none) [
+            Tuple{mk('Apply, [lnil, mk('Tuple, [])]), []},
+            Tuple{mk('Apply, [lcons, mk('Tuple, ['x, 'r])]), ['r]}
+        ] else {
+            d := lookup(defs, fname)
+            if (d == none) panic(f"induction: {fname} is not used")
+            pos := arg(d, 0)
+            arg(d, 1).map(c -> {
+                p := arg(c, 0).nth(pos)
+                recs := rec_calls(arg(c, 1), fname).map(a -> a.nth(pos))
+                Tuple{p, strict_vars(p).filter(v -> mem(v, recs))}
+            })
+        }
+
+        induct(gv, v, fname, l, r, user_pats, prove_case) := {
+            rest := gv.filter(x -> x != v)
+            cases := clause_cases(fname)
+            if (user_pats.length() != cases.length()) panic("induction: the cases do not match the clauses")
+            go(i, outer) := if (i == cases.length()) outer else {
+                up := user_pats.nth(i)
+                m := rename(arg(cases.nth(i), 0), up, [])
+                if (m == none) panic("induction: a case does not match its clause")
+                uvars := vars_of(up)
+                if (mem('_, uvars)) panic("induction: write names, not _, in a case")
+                if (uvars.any(x -> mem(x, rest))) panic("induction: a name of a case is a variable of the theorem")
+                recs := arg(cases.nth(i), 1).map(c -> lookup(m, c))
+                lc := subst(l, [Tuple{v, up}])
+                rc := subst(r, [Tuple{v, up}])
+                eqs := recs.map(s -> Qn{rest, subst(l, [Tuple{v, s}]), subst(r, [Tuple{v, s}])})
+                ihs := recs.zip(eqs).map(z -> Tuple{arg(z, 0), box(Th{[arg(z, 1)], rest, arg(arg(z, 1), 1), arg(arg(z, 1), 2)})})
+                p := closed(prove_case(i, up, lc, rc, ihs))
+                if (arg(p, 2) != lc or arg(p, 3) != rc) panic("induction: a case proves another statement")
+                kept := arg(p, 0).filter(h -> not(mem(h, eqs)))
+                if (kept.any(h -> eq_free(h).any(x -> mem(x, gv)))) panic("induction: an assumption mentions a generalized variable")
+                go(i + 1, merge(outer, kept))
+            }
+            box(Th{go(0, []), gv, l, r})
+        }
+
+        concl(th) := {
+            p := open_(th)
+            Tuple{arg(p, 1), arg(p, 2), arg(p, 3)}
+        }
+        hyps_n(th) := arg(open_(th), 0).length()
+        is_thm(x) := type(x) == thm_type
+
+        (refl, symm, trans, cong, inst, gen, unfold, induct, use_def, concl, hyps_n, is_thm)
+    })()
+
+    (refl, symm, trans, cong, inst, gen, unfold, induct, use_def, concl, hyps_n, is_thm) := kernel
+
+    lhs_of(th) := arg(concl(th), 1)
+    rhs_of(th) := arg(concl(th), 2)
+
+    steps := 0
+    matched := 0
+    tick() := {
+        steps = steps + 1
+        if (steps > 200000) panic("prove: too many steps")
+    }
+
+    simp_term(t) := if (not(is_mx(t))) refl(t) else {
+        th := cong(t, kids(t).map(simp_term))
+        u := unfold(rhs_of(th))
+        if (u == none) th else {
+            tick()
+            trans(trans(th, u), simp_term(rhs_of(u)))
+        }
+    }
+
+    pmatch(vars, p, t, s) := if (s == none) none
+        else if (is_sym(p) and mem(p, vars)) {
+            b := lookup(s, p)
+            if (b == none) Tuple{p, t} :: s else if (b == t) s else none
+        }
+        else if (is_sym(p) or is_int(p)) { if (p == t) s else none }
+        else if (is_mx(t) and head(p) == head(t) and kids(p).length() == kids(t).length() and (head(p) != 'Apply or arg(p, 0) == arg(t, 0))) kids(p).zip(kids(t)).foldl((acc, z) -> pmatch(vars, arg(z, 0), arg(z, 1), acc), s)
+        else none
+
+    fun rewrite_kids
+    rewrite_term(h, t) := {
+        c := concl(h)
+        s := pmatch(arg(c, 0), arg(c, 1), t, [])
+        if (s != none) {
+            tick()
+            matched = matched + 1
+            th1 := inst(h, s)
+            trans(th1, rewrite_kids(h, rhs_of(th1)))
+        } else rewrite_kids(h, t)
+    }
+    rewrite_kids = (h, t) -> if (not(is_mx(t))) refl(t) else cong(t, kids(t).map(k -> rewrite_term(h, k)))
+
+    resolve(hs, name) := {
+        local := lookup(hs, name)
+        v := if (local != none) local else eval(name, env_global())
+        if (not(is_thm(v))) panic(f"prove: {name} is not a theorem")
+        v
+    }
+
+    fun run_tacs
+    run_tacs = ([], a, b, gv, hs) -> {
+        l := rhs_of(a)
+        r := rhs_of(b)
+        if (l != r) panic(f"prove: the goal remains: {show_term(l)} == {show_term(r)}")
+        trans(a, symm(b))
+    } | (t :: rest, a, b, gv, hs) -> {
+        l := rhs_of(a)
+        r := rhs_of(b)
+        if (head(t) == 'Simp) run_tacs(rest, trans(a, simp_term(l)), trans(b, simp_term(r)), gv, hs)
+        else if (head(t) == 'Rewrite) {
+            h := resolve(hs, arg(t, 0))
+            matched = 0
+            a2 := trans(a, rewrite_term(h, l))
+            b2 := trans(b, rewrite_term(h, r))
+            if (matched == 0) panic(f"prove: rewrite({arg(t, 0)}) matches nowhere in {show_term(l)} == {show_term(r)}")
+            run_tacs(rest, a2, b2, gv, hs)
+        }
+        else if (head(t) == 'InductionUsing or head(t) == 'InductionList) {
+            if (rest != []) panic("prove: induction must be the last tactic")
+            using := head(t) == 'InductionUsing
+            v := arg(t, 0)
+            fname := if (using) arg(t, 1) else none
+            cases := elems(arg(t, if (using) 2 else 1))
+            ups := cases.map(c -> arg(c, 0))
+            ctacs := cases.map(c -> elems(arg(c, 1)))
+            held := hs.concat_map(p -> {
+                c := concl(arg(p, 1))
+                vars_of(arg(c, 1)).append(vars_of(arg(c, 2))).filter(x -> not(mem(x, arg(c, 0))))
+            })
+            gvn := gv.filter(x -> not(mem(x, held)))
+            if (not(mem(v, gvn))) panic(f"prove: induction on {v}, which is not a variable that can be generalized")
+            prove_case := (i, up, lc, rc, ihs) -> {
+                hs2 := if (ihs.length() == 1) [Tuple{'ih, arg(ihs.nth(0), 1)}]
+                    else ihs.map(p -> Tuple{sym_intern(f"ih_{arg(p, 0)}"), arg(p, 1)})
+                gv2 := gv.filter(x -> x != v).append(uniq(vars_of(up)))
+                run_tacs(ctacs.nth(i), refl(lc), refl(rc), gv2, hs2.append(hs))
+            }
+            th := inst(induct(gvn, v, fname, l, r, ups, prove_case), gvn.map(x -> Tuple{x, x}))
+            trans(a, trans(th, symm(b)))
+        }
+        else panic("prove: unknown tactic")
+    }
+
+    texts := []
+    scanned := 0
+    raw := []
+    refresh() := {
+        all := reverse(texts)
+        fresh := all.drop(scanned)
+        scanned = all.length()
+        for (tx in fresh) {
+            r := parser_parse(syntax_parser, 'pr_forms, tx)
+            e := arg(r, 0)
+            if (is_mx(e) and head(e) == 'Tuple) raw = raw.append(elems(e))
+        }
+    }
+
+    prove_use := names -> {
+        refresh()
+        for (name in elems(names)) {
+            cls := raw.filter(d -> arg(d, 0) == name).map(d -> Cl{elems(arg(d, 1)), arg(d, 2)})
+            if (cls == []) panic(f"use: no definition of {name} was read after prove was loaded")
+            use_def(name, cls)
+        }
+        none
+    }
+
+    prove_theorem := (name, ps, l, r, tacs) -> {
+        gv := elems(ps)
+        if (not(valid(l)) or not(valid(r))) panic(f"theorem {name}: an expression is not supported")
+        if (not(vars_of(l).append(vars_of(r)).all(x -> mem(x, gv)))) panic(f"theorem {name}: a variable is not a parameter")
+        steps = 0
+        th := gen(run_tacs(elems(tacs), refl(l), refl(r), gv, []), gv)
+        if (hyps_n(th) != 0) panic(f"theorem {name}: assumptions remain")
+        th
+    }
+
+    prove_text := th -> {
+        c := concl(th)
+        vs := arg(c, 0).map(v -> f"{v}").join(", ")
+        f"({vs}): {show_term(arg(c, 1))} == {show_term(arg(c, 2))}"
+    }
+
+    old_parse := parse
+    parse = s -> {
+        r := old_parse(s)
+        e := arg(r, 0)
+        if (is_mx(e) and (head(e) == 'Defun or head(e) == 'Do)) {
+            texts = string::substring(s, 0, string::length(s) - string::length(arg(r, 1))) :: texts
+        }
+        r
+    }
+
+    (prove_use, prove_theorem, prove_text)
+})()

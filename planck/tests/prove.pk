@@ -1,0 +1,64 @@
+# Copyright (C) 2026 nineties
+
+import test (*)
+import_lib("prove")
+
+app([], ys) := ys
+app(x :: xs, ys) := x :: app(xs, ys)
+rev([]) := []
+rev(x :: xs) := app(rev(xs), [x])
+
+eval_dsl(Num{n}) := n
+eval_dsl(Add{a, b}) := eval_dsl(a) + eval_dsl(b)
+compile(Num{n}) := [Push{n}]
+compile(Add{a, b}) := app(app(compile(a), compile(b)), [AddOp{}])
+add(y :: x :: st) := x + y :: st
+add(st) := st
+run(st, []) := st
+run(st, Push{n} :: code) := run(n :: st, code)
+run(st, AddOp{} :: code) := run(add(st), code)
+
+use app, rev, eval_dsl, compile, add, run
+
+section("list")
+theorem app_nil(xs): app(xs, []) == xs
+by induction xs {
+    []: simp
+    x :: r: simp, rewrite(ih)
+}
+theorem app_assoc(a, b, c): app(app(a, b), c) == app(a, app(b, c))
+by induction a {
+    []: simp
+    x :: r: simp, rewrite(ih)
+}
+theorem rev_app(xs, ys): rev(app(xs, ys)) == app(rev(ys), rev(xs))
+by induction xs {
+    []: simp, rewrite(app_nil)
+    x :: r: simp, rewrite(ih), rewrite(app_assoc)
+}
+theorem rev_rev(xs): rev(rev(xs)) == xs
+by induction xs {
+    []: simp
+    x :: r: simp, rewrite(rev_app), rewrite(ih), simp
+}
+check(prove_text(app_nil), "(xs): app(xs, []) == xs")
+check(prove_text(app_assoc), "(a, b, c): app(app(a, b), c) == app(a, app(b, c))")
+check(prove_text(rev_app), "(xs, ys): rev(app(xs, ys)) == app(rev(ys), rev(xs))")
+check(prove_text(rev_rev), "(xs): rev(rev(xs)) == xs")
+
+section("compile")
+theorem run_append(st, c1, c2): run(st, app(c1, c2)) == run(run(st, c1), c2)
+by induction c1 using run {
+    []: simp
+    Push{n} :: code: simp, rewrite(ih)
+    AddOp{} :: code: simp, rewrite(ih)
+}
+theorem compile_ok(p, st): run(st, compile(p)) == eval_dsl(p) :: st
+by induction p using eval_dsl {
+    Num{n}: simp
+    Add{a, b}: simp, rewrite(run_append), rewrite(ih_a), rewrite(ih_b), simp
+}
+check(prove_text(run_append), "(st, c1, c2): run(st, app(c1, c2)) == run(run(st, c1), c2)")
+check(prove_text(compile_ok), "(p, st): run(st, compile(p)) == eval_dsl(p) :: st")
+
+finish()

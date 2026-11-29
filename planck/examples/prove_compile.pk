@@ -1,0 +1,38 @@
+import_lib("prove")
+
+eval_dsl(Num{n}) := n
+eval_dsl(Add{a, b}) := eval_dsl(a) + eval_dsl(b)
+
+app([], ys) := ys
+app(x :: xs, ys) := x :: app(xs, ys)
+
+compile(Num{n}) := [Push{n}]
+compile(Add{a, b}) := app(app(compile(a), compile(b)), [AddOp{}])
+
+add(y :: x :: st) := x + y :: st
+add(st) := st
+
+run(st, []) := st
+run(st, Push{n} :: code) := run(n :: st, code)
+run(st, AddOp{} :: code) := run(add(st), code)
+
+prog := Add{Num{1}, Add{Num{2}, Num{3}}}
+print(eval_dsl(prog))
+print(run([], compile(prog)))
+
+use eval_dsl, app, compile, add, run
+
+theorem run_append(st, c1, c2): run(st, app(c1, c2)) == run(run(st, c1), c2)
+by induction c1 using run {
+    []: simp
+    Push{n} :: code: simp, rewrite(ih)
+    AddOp{} :: code: simp, rewrite(ih)
+}
+print(f"proved run_append {prove_text(run_append)}")
+
+theorem compile_ok(p, st): run(st, compile(p)) == eval_dsl(p) :: st
+by induction p using eval_dsl {
+    Num{n}: simp
+    Add{a, b}: simp, rewrite(run_append), rewrite(ih_a), rewrite(ih_b), simp
+}
+print(f"proved compile_ok {prove_text(compile_ok)}")
