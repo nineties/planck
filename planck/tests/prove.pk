@@ -3,7 +3,7 @@
 import test (*)
 import_lib("os")
 import_lib("table")
-load("planck/hbar/hbar.pk", env_global())
+load("planck/prove/prove.pk", env_global())
 
 c(n) := TApp{n, []}
 f(a) := TApp{"f", [a]}
@@ -34,7 +34,7 @@ check(smt::valid(ctx1, [], FEq{f(c("a")), TApp{"g", [c("a")]}}), true)
 
 replace_once(s, a, b) := string::split(s, a).join(b)
 
-error_of(src) := match hbar::compile(src) {
+error_of(src) := match prove::compile(src) {
     Err{msg} -> msg
   | Ok{_} -> "accepted"
 }
@@ -45,7 +45,7 @@ has_text(s, t) := {
     ok
 }
 
-example := unwrap(os::read_file("planck/hbar/examples/compile.hb"))
+example := unwrap(os::read_file("planck/prove/examples/compile.hb"))
 
 section("sources that must be rejected")
 check(has_text(error_of("val f : n:int -> r:int{r >= 1}\nf(n) := 0\n"), "cannot prove the result type of f"), true)
@@ -60,7 +60,7 @@ check(has_text(error_of("val f : n:int -> int\nf(n := 1\n"), "expected"), true)
 check(has_text(error_of("val f : n:int{n >= 0} -> int\nf(n) := n\nval g : m:int -> int\ng(m) := f(m)\n"), "cannot prove the argument condition of f"), true)
 
 section("example")
-r := hbar::compile(example)
+r := prove::compile(example)
 check(head(r), 'Ok)
 report := match r {
     Ok{comp} -> arg(comp, 0)
@@ -84,10 +84,10 @@ comp := match r {
   | _ -> none
 }
 generated := arg(comp, 1)
-check(string::concat(generated, "\n"), unwrap(os::read_file("planck/hbar/examples/compile.pk")))
+check(string::concat(generated, "\n"), unwrap(os::read_file("planck/prove/examples/compile.pk")))
 decls := arg(comp, 2)
-path := "/tmp/hbar_compile_generated.pk"
-value_path := "/tmp/hbar_compile_value.pk"
+path := "/tmp/prove_compile_generated.pk"
+value_path := "/tmp/prove_compile_value.pk"
 unwrap(os::write_file(path, generated))
 load(path, env_global())
 interp := hb_interp::program(decls)
@@ -140,8 +140,8 @@ check(has_text(error_of("val g : n:int -> list(int)\ng(n) := []\nval f : n:int -
 check(has_text(error_of("val f : n:int -> int\nf(n) := if (n > 0) 1\n"), "expected \"else\""), true)
 
 section("if and match: the example")
-branch := unwrap(os::read_file("planck/hbar/examples/branch.hb"))
-rb := hbar::compile(branch)
+branch := unwrap(os::read_file("planck/prove/examples/branch.hb"))
+rb := prove::compile(branch)
 check(head(rb), 'Ok)
 report_b := match rb {
     Ok{comp} -> arg(comp, 0)
@@ -160,8 +160,8 @@ comp_b := match rb {
     Ok{x} -> x
   | _ -> none
 }
-check(string::concat(arg(comp_b, 1), "\n"), unwrap(os::read_file("planck/hbar/examples/branch.pk")))
-path_b := "/tmp/hbar_branch_generated.pk"
+check(string::concat(arg(comp_b, 1), "\n"), unwrap(os::read_file("planck/prove/examples/branch.pk")))
+path_b := "/tmp/prove_branch_generated.pk"
 unwrap(os::write_file(path_b, arg(comp_b, 1)))
 load(path_b, env_global())
 interp_b := hb_interp::program(arg(comp_b, 2))
