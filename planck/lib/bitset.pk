@@ -3,22 +3,22 @@
 import_lib("list")
 
 object bitset @ PackedArray {
-    export new(n) := packedarray_new_i32(n / 30 + 1)
+    export new(n) := packedarray_new_u32(n / 32 + 1)
 
     add(self, i) := {
-        w := i / 30
-        self[w] = bit_or(self[w], bit_shl(1, i % 30))
+        w := i / 32
+        self[w] = bit_or(self[w], bit_shl(1, i % 32))
     }
 
     del(self, i) := {
-        w := i / 30
-        self[w] = bit_and(self[w], bit_not(bit_shl(1, i % 30)))
+        w := i / 32
+        self[w] = bit_and(self[w], bit_not(bit_shl(1, i % 32)))
     }
 
-    has(self, i) := bit_and(self[i / 30], bit_shl(1, i % 30)) != 0
+    has(self, i) := bit_and(self[i / 32], bit_shl(1, i % 32)) != 0
 
     copy(self) := {
-        r := packedarray_new_i32(packedarray_len(self))
+        r := packedarray_new_u32(packedarray_len(self))
         packedarray_copy(r, 0, self, 0, packedarray_len(self))
         r
     }
@@ -54,8 +54,8 @@ object bitset @ PackedArray {
         for (i in 0..packedarray_len(self) - 1) {
             w := self[i]
             if (w != 0) {
-                for (k in 0..29) {
-                    if (bit_and(w, bit_shl(1, k)) != 0) f(i * 30 + k)
+                for (k in 0..31) {
+                    if (bit_and(w, bit_shl(1, k)) != 0) f(i * 32 + k)
                 }
             }
         }
