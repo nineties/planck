@@ -4,13 +4,13 @@ import_lib("list")
 import_lib("vector")
 
 object strbuf {
-    export new() := vector::new()
-    export add(b, s) := vector::push(b, s)
-    export string(b) := {
-        n := vector::len(b)
+    init(self) := { self.parts = vector::new() }
+    add(self, s) := self.parts.push(s)
+    string(self) := {
+        n := self.parts.len()
         if (n == 0) "" else {
             a := array_new(n)
-            for (i in 0..n - 1) array_set(a, i, vector::get(b, i))
+            for (i in 0..n - 1) array_set(a, i, self.parts.get(i))
             str_join(a)
         }
     }
@@ -91,11 +91,11 @@ object string {
         b := strbuf::new()
         first := true
         each(x -> {
-            if (not(first)) strbuf::add(b, sep)
+            if (not(first)) b.add(sep)
             first = false
-            strbuf::add(b, x)
+            b.add(x)
         }, xs)
-        strbuf::string(b)
+        b.string()
     }
 }
 
