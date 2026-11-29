@@ -347,35 +347,7 @@ Apply{parser_define_rule, Tuple{syntax_parser, Quote{string}, planck_token_strin
 Apply{parser_define_rule, Tuple{syntax_parser, Quote{keyword}, planck_token_keyword}}
 Apply{parser_define_rule, Tuple{syntax_parser, Quote{charclass}, planck_token_class}}
 
-" === Actions === "
-
-" Tuple{a, b, c} -> Cons{a, Cons{b, Cons{c, Nil{}}}} "
-Def{planck_to_list, Lambda{Tuple{t}, Do{
-    Def{i, Apply{arity, Tuple{t}}},
-    Def{r, Quote{Nil{}}},
-    While{Apply{int_gt, Tuple{i, 0}}, Do{
-        Set{i, Apply{int_sub, Tuple{i, 1}}},
-        Set{r,
-            QuasiQuote{Cons{UnQuote{Apply{arg, Tuple{t, i}}}, UnQuote{r}}}}}},
-    r}}}
-
 " === Functions of the syntax sugar === "
-
-" The functions planck_* and the rules of the syntax sugar. They come before the "
-"   grammar since the actions of its rules call them. "
-
-" a function that matches no arguments: what follows p if c -> e when no | "
-"   follows it "
-
-Def{planck_no_type, Quote{nomatch}}
-
-Def{_nomatch, Lambda{Tuple{TypeOf{_, planck_no_type}}, none}}
-
-Def{planck_g, Apply{sym_intern, Tuple{"%g"}}}
-
-" the head of a pattern p or q before planck_pats takes it away: %or{p, q} "
-
-Def{planck_or, Apply{sym_intern, Tuple{"%or"}}}
 
 " def_run is declared with ::= at the end of the file. Until then it matches "
 "   nothing. "
@@ -383,114 +355,14 @@ Def{planck_or, Apply{sym_intern, Tuple{"%or"}}}
 Apply{parser_define_rule,
     Tuple{syntax_parser, Quote{def_run}, Lambda{Tuple{ps, p}, Apply{parser_fail, Tuple{ps, p}}}}}
 
-Def{planck_ret_handler, QuasiQuote{Lambda{Tuple{Return{v}, k}, v}}}
-
-Def{planck_break_handler, QuasiQuote{Lambda{Tuple{Break{}, k}, none}}}
-
-Def{planck_continue_handler, QuasiQuote{Lambda{Tuple{Continue{}, k}, none}}}
-
-Def{
-    planck_catches,
-    Lambda{
-        Tuple{h, tag},
-        If{
-            Apply{mexpr_is_head, Tuple{h, Quote{Lambda}}},
-            If{
-                Apply{int_gt,
-                    Tuple{Apply{arity, Tuple{Apply{arg, Tuple{h, 0}}}}, 0}},
-                Apply{mexpr_is_head,
-                    Tuple{Apply{arg, Tuple{Apply{arg, Tuple{h, 0}}, 0}}, tag}},
-                false
-            },
-            false
-        }
-    }}
-
-Defun{planck_scan,
-    Lambda{
-        Tuple{e, tag},
-        Do{
-            If{
-                Apply{not_equal, Tuple{Apply{type, Tuple{e}}, MExpr}},
-                false,
-                Do{
-                    Def{h, Apply{head, Tuple{e}}},
-                    If{
-                        If{Apply{equal, Tuple{h, Quote{Quote}}}, true,
-                            Apply{equal, Tuple{h, Quote{QuasiQuote}}}},
-                        false,
-                        If{
-                            If{
-                                Apply{equal, Tuple{h, Quote{Perform}}},
-                                If{
-                                    Apply{equal,
-                                        Tuple{Apply{arity, Tuple{e}}, 1}},
-                                    Apply{mexpr_is_head,
-                                        Tuple{Apply{arg, Tuple{e, 0}}, tag}},
-                                    false
-                                },
-                                false
-                            },
-                            true,
-                            If{
-                                If{
-                                    Apply{equal, Tuple{h, Quote{Handle}}},
-                                    If{
-                                        Apply{equal,
-                                            Tuple{Apply{arity, Tuple{e}}, 2}},
-                                        Apply{planck_catches,
-                                            Tuple{
-                                                Apply{arg, Tuple{e, 1}}, tag}},
-                                        false
-                                    },
-                                    false
-                                },
-                                Apply{planck_scan,
-                                    Tuple{Apply{arg, Tuple{e, 1}}, tag}},
-                                Do{
-                                    Def{i, 0},
-                                    Def{r, false},
-                                    While{
-                                        If{
-                                            Apply{not, Tuple{r}},
-                                            Apply{int_lt,
-                                                Tuple{i,
-                                                    Apply{arity, Tuple{e}}}},
-                                            false
-                                        },
-                                        Do{
-                                            Set{r,
-                                                Apply{planck_scan,
-                                                    Tuple{
-                                                        Apply{arg,
-                                                            Tuple{e,
-                                                                i}}, tag}}},
-                                            Set{i, Apply{int_add, Tuple{i, 1}}}
-                                        }
-                                    },
-                                    r
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }}
-
 Def{planck_nret, 0}
 
 Def{planck_nbrk, 0}
 
 Def{planck_ncnt, 0}
 
-Def{
-    planck_wrap,
-    Lambda{
-        Tuple{body, tag, handler},
-        If{Apply{planck_scan, Tuple{body, tag}},
-            QuasiQuote{Handle{UnQuote{body}, UnQuote{handler}}}, body}
-    }}
+Def{planck_ret_handler, none}
+Def{planck_wrap, none}
 
 Def{
     planck_lambda,
@@ -511,390 +383,7 @@ Def{
         }
     }}
 
-" Tuple{%v1, ..., %vn} "
-
-Def{
-    planck_vars,
-    Lambda{
-        Tuple{n},
-        Do{
-            Def{vs, Apply{array_new, Tuple{n}}},
-            Def{i, 1},
-            While{
-                Apply{int_le, Tuple{i, n}},
-                Do{
-                    Apply{array_set,
-                        Tuple{vs, Apply{int_sub, Tuple{i, 1}},
-                            Apply{sym_intern,
-                                Tuple{
-                                    Apply{str_cat,
-                                        Tuple{"%v",
-                                            Apply{int_to_str,
-                                                Tuple{i, 10}}}}}}}},
-                    Set{i, Apply{int_add, Tuple{i, 1}}}
-                }
-            },
-            Apply{mexpr_new, Tuple{Quote{Tuple}, vs}}
-        }
-    }}
-
-" (p, ...) if c -> e. The function takes the arguments as %v1, ... and calls "
-"   %g with them "
-" when the parameters do not match or c is false. %g is _nomatch until "
-"   planck_fuse puts a function there. "
-
-" the parameters ps end with a rest parameter x... "
-Def{
-    planck_has_rest,
-    Lambda{
-        Tuple{ps},
-        If{
-            Apply{int_gt, Tuple{Apply{arity, Tuple{ps}}, 0}},
-            Do{
-                Def{l,
-                    Apply{arg,
-                        Tuple{ps,
-                            Apply{int_sub,
-                                Tuple{Apply{arity, Tuple{ps}}, 1}}}}},
-                If{
-                    Apply{equal, Tuple{Apply{type, Tuple{l}}, MExpr}},
-                    Apply{equal, Tuple{Apply{head, Tuple{l}}, Quote{Rest}}},
-                    false
-                }
-            },
-            false
-        }
-    }}
-
-" A function with a guard calls the functions after it with all of its "
-"   arguments again, so it has no rest parameter: "
-" the tree Rest{ps} that it gives is an error when it is compiled. "
-Def{
-    planck_guard,
-    Lambda{
-        Tuple{ps, c, e},
-        If{Apply{planck_has_rest, Tuple{ps}}, QuasiQuote{Rest{UnQuote{ps}}},
-        Do{
-            Def{vs, Apply{planck_vars, Tuple{Apply{arity, Tuple{ps}}}}},
-            Def{f,
-                Apply{planck_lambda,
-                    Tuple{ps,
-                        QuasiQuote{
-                            If{UnQuote{c}, UnQuote{e},
-                                Apply{UnQuote{planck_g}, UnQuote{vs}}}}}}},
-            QuasiQuote{
-                Apply{
-                    Lambda{
-                        Tuple{UnQuote{planck_g}},
-                        Fusion{
-                            Lambda{UnQuote{vs},
-                                Apply{Fusion{UnQuote{f}, UnQuote{planck_g}},
-                                    UnQuote{vs}}},
-                            UnQuote{planck_g}
-                        }
-                    },
-                    Tuple{_nomatch}
-                }
-            }
-        }}
-    }}
-
-" f | g: g goes in the place of the last _nomatch of the functions with a "
-"   guard in f "
-
-Defun{planck_fuse,
-    Fusion{
-        Lambda{
-            Tuple{Quote{_nomatch}, g},
-            g
-        },
-        Fusion{
-            Lambda{
-                Tuple{
-                    Apply{
-                        Lambda{Tuple{k},
-                            Fusion{Lambda{vs, Apply{Fusion{a, k2}, vs2}}, k3}},
-                        Tuple{r}}, g},
-                If{
-                    Apply{equal, Tuple{k, planck_g}},
-                    QuasiQuote{
-                        Apply{
-                            Lambda{Tuple{UnQuote{k}},
-                                Fusion{
-                                    Lambda{UnQuote{vs},
-                                        Apply{Fusion{UnQuote{a}, UnQuote{k2}},
-                                            UnQuote{vs2}}}, UnQuote{k3}}},
-                            Tuple{UnQuote{Apply{planck_fuse, Tuple{r, g}}}}
-                        }
-                    },
-                    QuasiQuote{
-                        Fusion{
-                            Apply{
-                                Lambda{Tuple{UnQuote{k}},
-                                    Fusion{
-                                        Lambda{UnQuote{vs},
-                                            Apply{
-                                                Fusion{UnQuote{a}, UnQuote{k2}},
-                                                UnQuote{vs2}}}, UnQuote{k3}}},
-                                Tuple{UnQuote{r}}
-                            },
-                            UnQuote{g}
-                        }
-                    }
-                }
-            },
-            Fusion{
-                Lambda{
-                    Tuple{Fusion{a, b}, g},
-                    QuasiQuote{
-                        Fusion{UnQuote{a},
-                            UnQuote{Apply{planck_fuse, Tuple{b, g}}}}}
-                },
-                Lambda{Tuple{f, g}, QuasiQuote{Fusion{UnQuote{f}, UnQuote{g}}}}
-            }
-        }
-    }}
-
-" t[f]: when a function in f has a guard, (_ -> '%skip) goes last with "
-"   planck_fuse, "
-" so that a part that no function applies to gives planck_skip and mexpr_subst goes "
-"   into its arguments "
-
-Def{planck_skip, Apply{sym_intern, Tuple{"%skip"}}}
-
-Defun{planck_guarded,
-    Fusion{
-        Lambda{Tuple{Fusion{_, g}}, Apply{planck_guarded, Tuple{g}}},
-        Fusion{
-            Lambda{
-                Tuple{
-                    Apply{
-                        Lambda{Tuple{k},
-                            Fusion{Lambda{_, Apply{Fusion{_, _}, _}}, _}},
-                        Tuple{_}}},
-                Apply{equal, Tuple{k, planck_g}}
-            },
-            Lambda{Tuple{_}, false}
-        }
-    }}
-
-Def{
-    _planck_rewrite,
-    Lambda{
-        Tuple{e},
-        If{
-            Apply{planck_guarded, Tuple{e}},
-            Apply{planck_fuse,
-                Tuple{e,
-                    QuasiQuote{Lambda{Tuple{_}, Quote{UnQuote{planck_skip}}}}}},
-            e
-        }
-    }}
-
-" the body without the handler of return that planck_lambda put around it "
-
-Def{
-    planck_unret,
-    Lambda{
-        Tuple{b},
-        If{
-            If{
-                Apply{mexpr_is_head, Tuple{b, Quote{Handle}}},
-                If{
-                    Apply{equal, Tuple{Apply{arity, Tuple{b}}, 2}},
-                    If{
-                        Apply{equal,
-                            Tuple{Apply{arg, Tuple{b, 1}}, planck_ret_handler}},
-                        Apply{planck_scan,
-                            Tuple{Apply{arg, Tuple{b, 0}}, Quote{Return}}},
-                        false
-                    },
-                    false
-                },
-                false
-            },
-            Apply{arg, Tuple{b, 0}},
-            b
-        }
-    }}
-
-" the functions joined by | in match, with the handlers of return taken off "
-"   their bodies, "
-" so that a return in an arm belongs to the function around the match "
-
-Defun{planck_arms,
-    Fusion{
-        Lambda{
-            Tuple{Fusion{f, g}},
-            QuasiQuote{
-                Fusion{UnQuote{Apply{planck_arms, Tuple{f}}},
-                    UnQuote{Apply{planck_arms, Tuple{g}}}}}
-        },
-        Fusion{
-            Lambda{Tuple{Lambda{ps, b}},
-                QuasiQuote{
-                    Lambda{UnQuote{ps}, UnQuote{Apply{planck_unret, Tuple{b}}}}}},
-            Fusion{
-                Lambda{
-                    Tuple{
-                        Apply{
-                            Lambda{Tuple{k},
-                                Fusion{Lambda{vs, Apply{Fusion{f, k2}, vs2}},
-                                    k3}}, Tuple{g}}},
-                    If{
-                        If{
-                            Apply{equal, Tuple{k, planck_g}},
-                            If{Apply{equal, Tuple{k2, k}},
-                                If{Apply{equal, Tuple{k3, k}},
-                                    Apply{equal, Tuple{vs2, vs}},
-                                    false}, false},
-                            false
-                        },
-                        QuasiQuote{
-                            Apply{
-                                Lambda{
-                                    Tuple{UnQuote{k}},
-                                    Fusion{
-                                        Lambda{
-                                            UnQuote{vs},
-                                            Apply{
-                                                Fusion{
-                                                    UnQuote{
-                                                        Apply{planck_arms,
-                                                            Tuple{f}}},
-                                                    UnQuote{k}}, UnQuote{vs}}
-                                        },
-                                        UnQuote{k}
-                                    }
-                                },
-                                Tuple{UnQuote{Apply{planck_arms, Tuple{g}}}}
-                            }
-                        },
-                        QuasiQuote{
-                            Apply{
-                                Lambda{Tuple{UnQuote{k}},
-                                    Fusion{
-                                        Lambda{UnQuote{vs},
-                                            Apply{
-                                                Fusion{UnQuote{f}, UnQuote{k2}},
-                                                UnQuote{vs2}}}, UnQuote{k3}}},
-                                Tuple{UnQuote{g}}}}
-                    }
-                },
-                Lambda{Tuple{f}, f}
-            }
-        }
-    }}
-
-" match s { f } is f applied to s "
-
-Def{
-    planck_match,
-    Lambda{Tuple{s, f},
-        QuasiQuote{
-            Apply{UnQuote{Apply{planck_arms, Tuple{f}}}, Tuple{UnQuote{s}}}}}}
-
-Def{
-    planck_token_istr_open,
-    Lambda{
-        Tuple{ps, p},
-        Do{
-            Set{p, Apply{parser_skip_ws, Tuple{ps, p}}},
-            If{
-                If{
-                    Apply{equal, Tuple{Apply{parser_char_at, Tuple{ps, p}}, Apply{ord, Tuple{"f"}}}},
-                    Apply{equal,
-                        Tuple{
-                            Apply{parser_char_at,
-                                Tuple{ps, Apply{int_add, Tuple{p, 1}}}}, Apply{ord, Tuple{"\""}}}},
-                    false
-                },
-                Do{Apply{parser_set_value, Tuple{ps, none}}, Apply{int_add, Tuple{p, 2}}},
-                Apply{parser_fail, Tuple{ps, p}}
-            }
-        }
-    }}
-
-Defun{planck_token_istr_hole,
-    Lambda{
-        Tuple{ps, p},
-        If{
-            Apply{equal, Tuple{Apply{parser_char_at, Tuple{ps, p}}, Apply{ord, Tuple{"{"}}}},
-            Do{Apply{parser_set_value, Tuple{ps, "{"}}, Apply{int_add, Tuple{p, 1}}},
-            Apply{parser_fail, Tuple{ps, p}}
-        }
-    }}
-
-Def{
-    planck_token_istr_close,
-    Lambda{
-        Tuple{ps, p},
-        If{
-            Apply{equal, Tuple{Apply{parser_char_at, Tuple{ps, p}}, Apply{ord, Tuple{"\""}}}},
-            Do{Apply{parser_set_value, Tuple{ps, "\""}}, Apply{int_add, Tuple{p, 1}}},
-            Apply{parser_fail, Tuple{ps, p}}
-        }
-    }}
-
-Def{
-    planck_interp,
-    Lambda{
-        Tuple{parts, last},
-        Do{
-            Def{acc, none},
-            Def{
-                seg,
-                Lambda{
-                    Tuple{x},
-                    Set{
-                        acc,
-                        If{
-                            Apply{equal, Tuple{acc, none}},
-                            x,
-                            QuasiQuote{
-                                Apply{str_cat, Tuple{UnQuote{acc}, UnQuote{x}}}}
-                        }
-                    }
-                }
-            },
-            Def{i, 0},
-            While{
-                Apply{int_lt, Tuple{i, Apply{arity, Tuple{parts}}}},
-                Do{
-                    Def{t, Apply{arg, Tuple{Apply{arg, Tuple{parts, i}}, 0}}},
-                    If{Apply{not_equal, Tuple{t, ""}},
-                        Apply{seg, Tuple{t}}, none},
-                    Apply{
-                        seg,
-                        Tuple{
-                            QuasiQuote{
-                                Apply{
-                                    _to_text,
-                                    Tuple{
-                                        UnQuote{
-                                            Apply{arg,
-                                                Tuple{
-                                                    Apply{arg,
-                                                        Tuple{parts, i}}, 2}}}}
-                                }
-                            }
-                        }
-                    },
-                    Set{i, Apply{int_add, Tuple{i, 1}}}
-                }
-            },
-            If{Apply{not_equal, Tuple{last, ""}}, Apply{seg, Tuple{last}}, none},
-            If{Apply{equal, Tuple{acc, none}}, "", acc}
-        }
-    }}
-
-Apply{parser_define_rule, Tuple{syntax_parser, Quote{istr_open}, planck_token_istr_open}}
-
 Apply{parser_define_rule, Tuple{syntax_parser, Quote{istr_text}, planck_token_istr_text}}
-
-Apply{parser_define_rule, Tuple{syntax_parser, Quote{istr_hole}, planck_token_istr_hole}}
-
-Apply{parser_define_rule, Tuple{syntax_parser, Quote{istr_close}, planck_token_istr_close}}
 
 Def{planck_module, none}
 Def{planck_macro, none}
@@ -902,102 +391,27 @@ Def{planck_import, none}
 
 Def{planck_with, none}
 
-Def{planck_names, none}
-
 Def{planck_destruct, none}
-
-Def{planck_compound, none}
 
 Def{planck_index_update, none}
 
 Def{planck_fresh_count, 0}
 
 Def{planck_record, none}
+Def{planck_lambda_defaults, none}
+Def{planck_guard, none}
+Def{planck_fuse, none}
+Def{_planck_rewrite, none}
+Def{planck_or, none}
+Def{planck_to_list, none}
+Def{planck_interp, none}
+Def{planck_arms, none}
+Def{planck_loop, none}
+Def{planck_body, none}
+Def{planck_return, none}
+Def{planck_break, none}
+Def{planck_continue, none}
 
-
-Def{
-    planck_loop,
-    Lambda{
-        Tuple{loop},
-        If{Apply{int_gt, Tuple{planck_nbrk, 0}},
-            Apply{planck_wrap, Tuple{loop, Quote{Break}, planck_break_handler}}, loop}
-    }}
-
-Def{
-    planck_body,
-    Lambda{
-        Tuple{b},
-        If{Apply{int_gt, Tuple{planck_ncnt, 0}},
-            Apply{planck_wrap, Tuple{b, Quote{Continue}, planck_continue_handler}}, b}
-    }}
-
-Def{
-    planck_while,
-    Lambda{
-        Tuple{c, b},
-        Apply{planck_loop,
-            Tuple{
-                QuasiQuote{
-                    While{UnQuote{c}, UnQuote{Apply{planck_body, Tuple{b}}}}}}}
-    }}
-
-Def{
-    planck_for_tree,
-    Lambda{
-        Tuple{x, xs, b},
-        Apply{
-            planck_loop,
-            Tuple{
-                QuasiQuote{
-                    Apply{
-                        planck_for,
-                        Tuple{UnQuote{xs},
-                            Lambda{Tuple{UnQuote{x}},
-                                UnQuote{Apply{planck_body, Tuple{b}}}}}
-                    }
-                }
-            }
-        }
-    }}
-
-Def{
-    planck_return,
-    Lambda{
-        Tuple{v},
-        Do{
-            Set{planck_nret, Apply{int_add, Tuple{planck_nret, 1}}},
-            If{
-                Apply{equal, Tuple{Apply{arity, Tuple{v}}, 0}},
-                QuasiQuote{Perform{Return{none}}},
-                QuasiQuote{
-                    Perform{
-                        Return{
-                            UnQuote{
-                                Apply{arg,
-                                    Tuple{Apply{arg, Tuple{v, 0}}, 1}}}}}}
-            }
-        }
-    }}
-
-Def{
-    planck_break,
-    Lambda{Tuple{},
-        Do{Set{planck_nbrk, Apply{int_add, Tuple{planck_nbrk, 1}}},
-            QuasiQuote{Perform{Break{}}}}}}
-
-Def{
-    planck_continue,
-    Lambda{Tuple{},
-        Do{Set{planck_ncnt, Apply{int_add, Tuple{planck_ncnt, 1}}},
-            QuasiQuote{Perform{Continue{}}}}}}
-
-" the expressions of a block "
-Def{
-    planck_block,
-    Lambda{
-        Tuple{es},
-        Apply{mexpr_new,
-            Tuple{Quote{Do}, Apply{mexpr_map_args, Tuple{peg_first, es}}}}}}
 
 " === Embedded text of a rule === "
 " name{| text |} reads the text by the rule name when the expression is "
@@ -1043,27 +457,6 @@ Def{planck_token_embed, Lambda{Tuple{ps, p}, Do{
 
 Apply{parser_define_rule, Tuple{syntax_parser, Quote{embed}, planck_token_embed}}
 
-" -> or the word if after the blanks at p, which are not consumed "
-Def{planck_token_arrow_next, Lambda{Tuple{ps, p}, Do{
-    Def{q, Apply{parser_skip_ws, Tuple{ps, p}}},
-    Def{c, Apply{parser_char_at, Tuple{ps, q}}},
-    Def{d, Apply{parser_char_at, Tuple{ps, Apply{int_add, Tuple{q, 1}}}}},
-    Apply{parser_set_value, Tuple{ps, none}},
-    If{If{Apply{equal, Tuple{c, Apply{ord, Tuple{"-"}}}}, Apply{equal, Tuple{d, Apply{ord, Tuple{">"}}}}, false}, p,
-    If{
-        If{Apply{equal, Tuple{c, Apply{ord, Tuple{"i"}}}},
-            If{Apply{equal, Tuple{d, Apply{ord, Tuple{"f"}}}},
-                Apply{not,
-                    Tuple{
-                        Apply{syntax_is_alnum,
-                            Tuple{
-                                Apply{parser_char_at,
-                                    Tuple{ps, Apply{int_add, Tuple{q, 2}}}}}}}},
-                false}, false}, p,
-        Apply{parser_fail, Tuple{ps, p}}}}}}}
-
-Apply{parser_define_rule, Tuple{syntax_parser, Quote{arrow_next}, planck_token_arrow_next}}
-
 " === Grammar of the grammar === "
 " A rule is declared with  name ::= alt | alt ...  An alternative is items and "
 "   an optional action { ... }. "
@@ -1072,26 +465,6 @@ Apply{parser_define_rule, Tuple{syntax_parser, Quote{arrow_next}, planck_token_a
 " and the expressions that an action is written with. After the switch below, "
 "   the rest of the file is read "
 " by these rules, and the rules of planck are declared with ::=. "
-
-" the functions that the actions of the declarations call "
-Def{planck_choice, Lambda{Tuple{es},
-    If{Apply{equal, Tuple{Apply{arity, Tuple{es}}, 1}},
-        Apply{peg_first, Tuple{es}},
-        Apply{mexpr_new, Tuple{Quote{Choice}, es}}}}}
-
-" (e) is e, and (e, ...) is the tuple of them "
-Def{planck_group, Lambda{Tuple{es},
-    If{Apply{equal, Tuple{Apply{arity, Tuple{es}}, 1}},
-        Apply{peg_first, Tuple{es}}, es}}}
-
-" if (c) a, or if (c) a else b when b is Tuple{Tuple{else, b}} (the value of "
-"   the option) "
-Def{planck_if, Lambda{Tuple{c, a, b},
-    If{Apply{equal, Tuple{b, Tuple{}}},
-        QuasiQuote{If{UnQuote{c}, UnQuote{a}, none}},
-        QuasiQuote{
-            If{UnQuote{c}, UnQuote{a},
-                UnQuote{Apply{arg, Tuple{Apply{arg, Tuple{b, 0}}, 1}}}}}}}}
 
 " the items and the action of an alternative: Act{Seq{items...}, "
 "   Lambda{Tuple{Tuple{labels...}}, action}} "
@@ -1119,9 +492,10 @@ Apply{parser_define_rule, Tuple{syntax_parser, Quote{syntax_decl}, Quote{
                     Apply{parser_define_rule,
                         Tuple{syntax_parser, Quote{UnQuote{n}}, Quote{UnQuote{e}}}}}}}}}}}
 
-Apply{parser_define_rule, Tuple{syntax_parser, Quote{g_choice}, Quote{
+Apply{parser_define_rule, Tuple{syntax_parser, Quote{g_choice}, Quote{Choice{
+    Act{Seq{g_alt, Not{"|"}}, Lambda{Tuple{Tuple{e, _}}, Do{e}}},
     Act{Seq{Delimited1{g_alt, "|"}},
-        Lambda{Tuple{Tuple{es}}, Do{Apply{planck_choice, Tuple{es}}}}}}}}
+        Lambda{Tuple{Tuple{es}}, Do{Apply{mexpr_new, Tuple{Quote{Choice}, es}}}}}}}}}
 
 Apply{parser_define_rule, Tuple{syntax_parser, Quote{g_alt}, Quote{Choice{
     Act{Seq{"..."}, Lambda{Tuple{Tuple{_}}, Do{Quote{Prev{}}}}},
@@ -1202,8 +576,8 @@ Apply{parser_define_rule, Tuple{syntax_parser, Quote{primary}, Quote{Choice{
     string}}}}
 
 Apply{parser_define_rule, Tuple{syntax_parser, Quote{block}, Quote{
-    Act{Seq{"{", Many{Seq{expr, Option{";"}}}, "}"},
-        Lambda{Tuple{Tuple{_, es, _}}, Apply{planck_block, Tuple{es}}}}}}}
+    Act{Seq{"{", Many{Act{Seq{expr, Option{";"}}, Lambda{Tuple{Tuple{e, _}}, Do{e}}}}, "}"},
+        Lambda{Tuple{Tuple{_, es, _}}, Do{Apply{mexpr_new, Tuple{Quote{Do}, es}}}}}}}}
 
 " === Switch to the grammar read by the rules above === "
 " The rest of the file is read by them. The M-expression reader remains as "
@@ -1226,7 +600,8 @@ Set{parse, Lambda{Tuple{s}, Do{
 
 syntax_decl ::= n:rule_name "::=" e:g_choice { `Apply{parser_define_rule, Tuple{syntax_parser, Quote{!n}, Quote{!e}}} }
 
-g_choice ::= es:delimited1(g_alt, "|") { planck_choice(es) }
+g_choice ::= e:g_alt !"|" { e }
+           | es:delimited1(g_alt, "|") { mexpr_new('Choice, es) }
 
 g_alt ::= "..." { 'Prev{} }
         | items:g_item+ act:(same block)? { planck_alt(items, act) }
@@ -1288,119 +663,14 @@ unary ::= postfix
 type_ref ::= m:type_ref nospace(".") f:ident { `Apply{_record_get, Tuple{!m, Quote{!f}}} }
            | ident
 
-" f(x, a = d1, b = d2) := e is f(x, _kwrest...) := { _kwcheck(_kwrest, "
-"   Tuple{a, b}); a := _kwarg(_kwrest, 0, 'a, () -> d1); b := ...; e }. "
-" planck_defaults(ps, e) is Tuple{parameters, body}. The parameters without a "
-"   default are not changed. "
-Def{
-    planck_is_default,
-    Lambda{
-        Tuple{x},
-        If{Apply{equal, Tuple{Apply{type, Tuple{x}}, MExpr}},
-            Apply{equal, Tuple{Apply{head, Tuple{x}}, Quote{_Default}}},
-            false}}}
-
-Def{
-    planck_defaults,
-    Lambda{
-        Tuple{ps, e},
-        Do{
-            Def{n, Apply{arity, Tuple{ps}}},
-            Def{k, 0},
-            While{
-                If{Apply{int_lt, Tuple{k, n}},
-                    Apply{not,
-                        Tuple{
-                            Apply{planck_is_default,
-                                Tuple{Apply{arg, Tuple{ps, k}}}}}}, false},
-                Set{k, Apply{int_add, Tuple{k, 1}}}},
-            If{
-                Apply{equal, Tuple{k, n}},
-                Tuple{ps, e},
-                Do{
-                    Def{plain, Apply{array_new, Tuple{Apply{int_add, Tuple{k, 1}}}}},
-                    Def{i, 0},
-                    While{
-                        Apply{int_lt, Tuple{i, k}},
-                        Do{
-                            Apply{array_set,
-                                Tuple{plain, i, Apply{arg, Tuple{ps, i}}}},
-                            Set{i, Apply{int_add, Tuple{i, 1}}}}},
-                    Apply{array_set, Tuple{plain, k, Quote{Rest{_kwrest}}}},
-                    Def{names, Apply{array_new, Tuple{Apply{int_sub, Tuple{n, k}}}}},
-                    Def{items, Apply{array_new, Tuple{Apply{int_sub, Tuple{n, k}}}}},
-                    While{
-                        Apply{int_lt, Tuple{i, n}},
-                        Do{
-                            Def{d, Apply{arg, Tuple{ps, i}}},
-                            Def{name, Apply{arg, Tuple{d, 0}}},
-                            Def{idx, Apply{int_sub, Tuple{i, k}}},
-                            Apply{array_set, Tuple{names, idx, name}},
-                            Apply{array_set, Tuple{items, idx, QuasiQuote{Def{UnQuote{name}, Apply{_kwarg, Tuple{_kwrest, UnQuote{idx}, Quote{UnQuote{name}}, Lambda{Tuple{}, UnQuote{Apply{arg, Tuple{d, 1}}}}}}}}}},
-                            Set{i, Apply{int_add, Tuple{i, 1}}}}},
-                    Def{nametuple, Apply{mexpr_new, Tuple{Quote{Tuple}, names}}},
-                    Def{all, Apply{array_new, Tuple{Apply{int_add, Tuple{Apply{int_sub, Tuple{n, k}}, 2}}}}},
-                    Apply{array_set,
-                        Tuple{all, 0,
-                            QuasiQuote{
-                                Apply{_kwcheck,
-                                    Tuple{_kwrest,
-                                        Quote{UnQuote{nametuple}}}}}}},
-                    Set{i, 0},
-                    While{
-                        Apply{int_lt, Tuple{i, Apply{int_sub, Tuple{n, k}}}},
-                        Do{
-                            Apply{array_set,
-                                Tuple{all, Apply{int_add, Tuple{i, 1}},
-                                    Apply{array_get, Tuple{items, i}}}},
-                            Set{i, Apply{int_add, Tuple{i, 1}}}}},
-                    Apply{array_set,
-                        Tuple{all, Apply{int_add, Tuple{Apply{int_sub, Tuple{n, k}}, 1}}, e}},
-                    Tuple{
-                        Apply{mexpr_new, Tuple{Quote{Tuple}, plain}},
-                        Apply{mexpr_new, Tuple{Quote{Do}, all}}}}}}}}
-
-" a lambda with the parameters of a definition, which may have defaults "
-Def{
-    planck_lambda_defaults,
-    Lambda{
-        Tuple{ps, e},
-        Do{
-            Def{r, Apply{planck_defaults, Tuple{ps, e}}},
-            Apply{planck_lambda,
-                Tuple{Apply{arg, Tuple{r, 0}}, Apply{arg, Tuple{r, 1}}}}}}}
-
-" planck_items(x, xs) is the Tuple of x and the second elements of the elements "
-"   of xs "
-Def{
-    planck_items,
-    Lambda{
-        Tuple{x, xs},
-        Do{
-            Def{r, Apply{array_new, Tuple{Apply{int_add, Tuple{Apply{arity, Tuple{xs}}, 1}}}}},
-            Def{i, 0},
-            Apply{array_set, Tuple{r, 0, x}},
-            While{
-                Apply{int_lt, Tuple{i, Apply{arity, Tuple{xs}}}},
-                Do{
-                    Apply{array_set,
-                        Tuple{r, Apply{int_add, Tuple{i, 1}},
-                            Apply{arg,
-                                Tuple{Apply{arg, Tuple{xs, i}}, 1}}}},
-                    Set{i, Apply{int_add, Tuple{i, 1}}}
-                }
-            },
-            Apply{mexpr_new, Tuple{Quote{Tuple}, r}}
-        }}}
-
 " An argument is an expression or name = expression (_Kw{'name, e}). The ones "
 "   with names come after the ones without. "
 " An expression of an argument is not an assignment: x = e at the start of an "
 "   argument is the name x. "
 call_kw ::= n:ident "=" !nospace("=") e:expr { `_Kw{Quote{!n}, !e} }
 call_pos ::= !(ident "=" !nospace("=")) e:expr { e }
-call_list ::= x:call_pos xs:("," call_pos)* { planck_items(x, xs) }
-kw_list ::= x:call_kw xs:("," call_kw)* { planck_items(x, xs) }
+call_list ::= delimited1(call_pos, ",")
+kw_list ::= delimited1(call_kw, ",")
 " the arguments as they are written: the check of the order is the lookahead "
 "   of call_args in postfix "
 call_arg ::= call_kw | call_pos
@@ -1468,7 +738,8 @@ pat_primary ::= f:ident nospace("(") args:delimited(pattern, ",") ")" { `Apply{Q
               | integer
               | string
               | "(" ")" { 'Tuple{} }
-              | "(" ps:delimited1(pattern, ",") ")" { planck_group(ps) }
+              | "(" p:pattern ")" { p }
+              | "(" ps:delimited1(pattern, ",") ")" { ps }
               | "[" ps:delimited(pattern, ",") "]" { planck_to_list(ps) }
 
 pat_postfix ::= x:pat_postfix "@" t:type_ref { `TypeOf{!x, !t} }
@@ -1513,6 +784,9 @@ pattern ::= a:pat_and 'or b:pattern { mexpr_new(planck_or, Tuple{a, b}) }
 "   follow, "
 " since every text of a pattern is also a text of an expression. The rule "
 "   keeps the result for the position. "
+" -> or the word if, which are not consumed "
+arrow_next ::= &("->" | 'if)
+
 params ::= "(" ps:delimited(pattern, ",") ")" &arrow_next { ps }
          | p:pattern { Tuple{p} }
 
@@ -1531,7 +805,7 @@ with_expr ::= o:with_expr 'with "{" fs:delimited1(with_field, ",") "}" { planck_
             | postfix
 
 " the names of (a, b, ...) := e and (a, b, ...) = e: two or more "
-destruct_names ::= "(" a:ident "," bs:delimited1(ident, ",") ")" { Tuple{a, bs} }
+destruct_names ::= "(" &(ident ",") ns:delimited1(ident, ",") ")" { ns }
 
 " the left side of x := e and x = e: a name, or !x which is replaced by the "
 "   name inside a quasi-quote "
@@ -1542,8 +816,8 @@ target ::= ident
 "   with a default value name = expression (_Default{name, e}). "
 def_default ::= n:ident "=" !nospace("=") e:expr { `_Default{!n, !e} }
 def_plain ::= !(ident "=" !nospace("=")) p:pattern { p }
-def_plain_list ::= x:def_plain xs:("," def_plain)* { planck_items(x, xs) }
-def_default_list ::= x:def_default xs:("," def_default)* { planck_items(x, xs) }
+def_plain_list ::= delimited1(def_plain, ",")
+def_default_list ::= delimited1(def_default, ",")
 def_param ::= def_default | pattern
 def_params ::= a:def_plain_list "," d:def_default_list { peg_tuple_cat(a, d) }
              | def_default_list
@@ -1556,7 +830,7 @@ branch ::= &(postfix ":=") f:ident nospace("(") &(def_params ")") ps:delimited(d
            }
          | ns:destruct_names ":=" e:branch { planck_destruct('Def, ns, e) }
          | ns:destruct_names "=" !nospace("=") e:branch { planck_destruct('Set, ns, e) }
-         | x:ident op:compound_op e:branch { planck_compound(x, op, e) }
+         | x:ident op:compound_op e:branch { `Set{!x, Apply{!op, Tuple{!x, !e}}} }
          | a:postfix nospace("[") i:expr "]" op:compound_op v:branch { planck_index_update(a, i, op, v) }
          | x:target ":=" e:branch { `Def{!x, !e} }
          | &(postfix "=" !nospace("=")) f:ident nospace("(") ps:delimited(pattern, ",") ")" "=" !nospace("=") e:branch {
@@ -1567,35 +841,38 @@ branch ::= &(postfix ":=") f:ident nospace("(") &(def_params ")") ps:delimited(d
 
 " the condition is in parentheses, the branches are branch. "
 " else belongs to the nearest if, since the branch takes it first. "
-if_expr ::= 'if "(" c:expr ")" a:branch b:('else branch)? { planck_if(c, a, b) }
+if_expr ::= 'if "(" c:expr ")" a:branch 'else b:branch { `If{!c, !a, !b} }
+          | 'if "(" c:expr ")" a:branch { `If{!c, !a, none} }
 
 " a function with a guard passes its arguments on to the functions after its | "
 " when the guard is false (planck_fuse) "
 union ::= f:arrow "|" g:union { planck_fuse(f, g) }
         | arrow
 
-sugar_primary ::= 'match s:or_expr "{" f:union "}" { planck_match(s, f) }
+" match s { f } is f applied to s "
+sugar_primary ::= 'match s:or_expr "{" f:union "}" { `Apply{!planck_arms(f), Tuple{!s}} }
                 | 'return v:(same arrow)? { planck_return(v) }
                 | 'break { planck_break() }
                 | 'continue { planck_continue() }
-                | 'for "(" x:pattern 'in xs:expr ")" b:expr { planck_for_tree(x, xs, b) }
+                | 'for "(" x:pattern 'in xs:expr ")" b:expr { planck_loop(`Apply{planck_for, Tuple{!xs, Lambda{Tuple{!x}, !planck_body(b)}}}) }
 
-block ::= "{" es:(expr ";"?)* "}" { planck_block(es) }
+block ::= "{" es:(e:expr ";"? { e })* "}" { mexpr_new('Do, es) }
 
 primary ::= if_expr
-          | 'while "(" c:expr ")" b:expr { planck_while(c, b) }
+          | 'while "(" c:expr ")" b:expr { planck_loop(`While{!c, !planck_body(b)}) }
           | 'handle b:expr 'with h:union { `Handle{!b, !h} }
           | 'perform v:unary { `Perform{!v} }
           | 'grammar "(" p:expr ")" "{" ds:(syntax_decl ";"?)* "}" { planck_grammar(p, ds) }
           | block
           | embed
           | h:ident nospace("{") args:delimited(expr, ",") "}" { mexpr_new(h, args) }
-          | istr_open parts:(istr_text istr_hole expr "}")* last:istr_text istr_close { planck_interp(parts, last) }
+          | "f" nospace("\"") parts:(istr_text nospace("{") expr "}")* last:istr_text nospace("\"") { planck_interp(parts, last) }
           | ident
           | integer
           | string
           | "(" ")" { 'Tuple{} }
-          | "(" es:delimited1(expr, ",") ")" { planck_group(es) }
+          | "(" e:expr ")" { e }
+          | "(" es:delimited1(expr, ",") ")" { es }
           | "[" es:delimited(expr, ",") "]" { planck_to_list(es) }
           | sugar_primary
 
@@ -1637,7 +914,7 @@ expr ::= syntax_decl
          }
        | ns:destruct_names ":=" e:expr { planck_destruct('Def, ns, e) }
        | ns:destruct_names "=" !nospace("=") e:expr { planck_destruct('Set, ns, e) }
-       | x:ident op:compound_op e:expr { planck_compound(x, op, e) }
+       | x:ident op:compound_op e:expr { `Set{!x, Apply{!op, Tuple{!x, !e}}} }
        | a:postfix nospace("[") i:expr "]" op:compound_op v:expr { planck_index_update(a, i, op, v) }
        | x:target ":=" e:expr { `Def{!x, !e} }
        | &(postfix "=" !nospace("=")) f:ident nospace("(") ps:delimited(pattern, ",") ")" "=" !nospace("=") e:expr {
@@ -1656,6 +933,199 @@ expr ::= syntax_decl
 " a top-level expression ends with ; or a newline, or another expression "
 "   follows "
 toplevel ::= e:expr (";" | !same | &expr) { e }
+
+planck_break_handler := 'Lambda{Tuple{Break{}, k}, none}
+planck_continue_handler := 'Lambda{Tuple{Continue{}, k}, none}
+planck_ret_handler = 'Lambda{Tuple{Return{v}, k}, v}
+
+planck_loop = loop -> if (planck_nbrk > 0) planck_wrap(loop, 'Break, planck_break_handler) else loop
+planck_body = b -> if (planck_ncnt > 0) planck_wrap(b, 'Continue, planck_continue_handler) else b
+
+" f(x, a = d1, b = d2) := e is f(x, _kwrest...) := { _kwcheck(_kwrest, "
+"   Tuple{a, b}); a := _kwarg(_kwrest, 0, 'a, () -> d1); b := ...; e }. "
+" planck_defaults(ps, e) is Tuple{parameters, body}. The parameters without a "
+"   default are not changed. "
+planck_is_default := x -> type(x) == MExpr and head(x) == '_Default
+
+planck_defaults := (ps, e) -> {
+    n := arity(ps)
+    k := 0
+    while (k < n and not(planck_is_default(arg(ps, k)))) k += 1
+    if (k == n) Tuple{ps, e} else {
+        plain := array_new(k + 1)
+        i := 0
+        while (i < k) {
+            array_set(plain, i, arg(ps, i))
+            i += 1
+        }
+        array_set(plain, k, 'Rest{_kwrest})
+        names := array_new(n - k)
+        items := array_new(n - k)
+        while (i < n) {
+            d := arg(ps, i)
+            name := arg(d, 0)
+            idx := i - k
+            array_set(names, idx, name)
+            array_set(items, idx, `Def{!name, Apply{_kwarg, Tuple{_kwrest, !idx, Quote{!name}, Lambda{Tuple{}, !arg(d, 1)}}}})
+            i += 1
+        }
+        nametuple := mexpr_new('Tuple, names)
+        all := array_new(n - k + 2)
+        array_set(all, 0, `Apply{_kwcheck, Tuple{_kwrest, Quote{!nametuple}}})
+        i = 0
+        while (i < n - k) {
+            array_set(all, i + 1, array_get(items, i))
+            i += 1
+        }
+        array_set(all, n - k + 1, e)
+        Tuple{mexpr_new('Tuple, plain), mexpr_new('Do, all)}
+    }
+}
+
+" a lambda with the parameters of a definition, which may have defaults "
+planck_lambda_defaults = (ps, e) -> {
+    r := planck_defaults(ps, e)
+    planck_lambda(arg(r, 0), arg(r, 1))
+}
+
+planck_catches(h, tag) := mexpr_is_head(h, 'Lambda) and arity(arg(h, 0)) > 0 and
+    mexpr_is_head(arg(arg(h, 0), 0), tag)
+
+planck_scan(e, tag) := if (type(e) != MExpr) false else {
+    h := head(e)
+    if (h == 'Quote or h == 'QuasiQuote) false
+    else if (h == 'Perform and arity(e) == 1 and mexpr_is_head(arg(e, 0), tag)) true
+    else if (h == 'Handle and arity(e) == 2 and planck_catches(arg(e, 1), tag)) planck_scan(arg(e, 1), tag)
+    else {
+        i := 0
+        r := false
+        while (not(r) and i < arity(e)) {
+            r = planck_scan(arg(e, i), tag)
+            i += 1
+        }
+        r
+    }
+}
+
+planck_wrap(body, tag, handler) := if (planck_scan(body, tag)) `Handle{!body, !handler} else body
+
+planck_return(v) := {
+    planck_nret += 1
+    if (arity(v) == 0) `Perform{Return{none}} else `Perform{Return{!arg(arg(v, 0), 1)}}
+}
+
+planck_break() := {
+    planck_nbrk += 1
+    `Perform{Break{}}
+}
+
+planck_continue() := {
+    planck_ncnt += 1
+    `Perform{Continue{}}
+}
+
+" Tuple{a, b, c} -> Cons{a, Cons{b, Cons{c, Nil{}}}} "
+planck_to_list(t) := {
+    i := arity(t)
+    r := 'Nil{}
+    while (i > 0) {
+        i -= 1
+        r = `Cons{!arg(t, i), !r}
+    }
+    r
+}
+
+planck_interp(parts, last) := {
+    acc := none
+    seg(x) := acc = if (acc == none) x else `Apply{str_cat, Tuple{!acc, !x}}
+    i := 0
+    while (i < arity(parts)) {
+        t := arg(arg(parts, i), 0)
+        if (t != "") seg(t)
+        seg(`Apply{_to_text, Tuple{!arg(arg(parts, i), 2)}})
+        i += 1
+    }
+    if (last != "") seg(last)
+    if (acc == none) "" else acc
+}
+
+" a function that matches no arguments: what follows p if c -> e when no | "
+"   follows it "
+planck_no_type := 'nomatch
+_nomatch(_ @ planck_no_type) := none
+
+planck_g := sym_intern("%g")
+
+" the head of a pattern p or q before planck_pats takes it away: %or{p, q} "
+planck_or = sym_intern("%or")
+
+" Tuple{%v1, ..., %vn} "
+planck_vars(n) := {
+    vs := array_new(n)
+    i := 1
+    while (i <= n) {
+        array_set(vs, i - 1, sym_intern(str_cat("%v", int_to_str(i, 10))))
+        i += 1
+    }
+    mexpr_new('Tuple, vs)
+}
+
+" (p, ...) if c -> e. The function takes the arguments as %v1, ... and calls "
+"   %g with them "
+" when the parameters do not match or c is false. %g is _nomatch until "
+"   planck_fuse puts a function there. "
+
+" the parameters ps end with a rest parameter x... "
+planck_has_rest(ps) := {
+    n := arity(ps)
+    n > 0 and type(arg(ps, n - 1)) == MExpr and head(arg(ps, n - 1)) == 'Rest
+}
+
+" A function with a guard calls the functions after it with all of its "
+"   arguments again, so it has no rest parameter: "
+" the tree Rest{ps} that it gives is an error when it is compiled. "
+planck_guard(ps, c, e) := if (planck_has_rest(ps)) `Rest{!ps} else {
+    vs := planck_vars(arity(ps))
+    f := planck_lambda(ps, `If{!c, !e, Apply{!planck_g, !vs}})
+    `Apply{Lambda{Tuple{!planck_g}, Fusion{Lambda{!vs, Apply{Fusion{!f, !planck_g}, !vs}}, !planck_g}}, Tuple{_nomatch}}
+}
+
+" f | g: g goes in the place of the last _nomatch of the functions with a "
+"   guard in f "
+planck_fuse('_nomatch, g) := g
+planck_fuse(Apply{Lambda{Tuple{k}, Fusion{Lambda{vs, Apply{Fusion{a, k2}, vs2}}, k3}}, Tuple{r}}, g) :=
+    if (k == planck_g)
+        `Apply{Lambda{Tuple{!k}, Fusion{Lambda{!vs, Apply{Fusion{!a, !k2}, !vs2}}, !k3}}, Tuple{!planck_fuse(r, g)}}
+    else `Fusion{Apply{Lambda{Tuple{!k}, Fusion{Lambda{!vs, Apply{Fusion{!a, !k2}, !vs2}}, !k3}}, Tuple{!r}}, !g}
+planck_fuse(Fusion{a, b}, g) := `Fusion{!a, !planck_fuse(b, g)}
+planck_fuse(f, g) := `Fusion{!f, !g}
+
+" t[f]: when a function in f has a guard, (_ -> '%skip) goes last with "
+"   planck_fuse, "
+" so that a part that no function applies to gives planck_skip and mexpr_subst goes "
+"   into its arguments "
+planck_skip := sym_intern("%skip")
+
+planck_guarded(Fusion{_, g}) := planck_guarded(g)
+planck_guarded(Apply{Lambda{Tuple{k}, Fusion{Lambda{_, Apply{Fusion{_, _}, _}}, _}}, Tuple{_}}) := k == planck_g
+planck_guarded(_) := false
+
+_planck_rewrite(e) := if (planck_guarded(e)) planck_fuse(e, `Lambda{Tuple{_}, Quote{!planck_skip}}) else e
+
+" the body without the handler of return that planck_lambda put around it "
+planck_unret(b) := if (mexpr_is_head(b, 'Handle) and arity(b) == 2 and arg(b, 1) == planck_ret_handler and
+    planck_scan(arg(b, 0), 'Return)) arg(b, 0) else b
+
+" the functions joined by | in match, with the handlers of return taken off "
+"   their bodies, "
+" so that a return in an arm belongs to the function around the match "
+planck_arms(Fusion{f, g}) := `Fusion{!planck_arms(f), !planck_arms(g)}
+planck_arms(Lambda{ps, b}) := `Lambda{!ps, !planck_unret(b)}
+planck_arms(Apply{Lambda{Tuple{k}, Fusion{Lambda{vs, Apply{Fusion{f, k2}, vs2}}, k3}}, Tuple{g}}) :=
+    if (k == planck_g and k2 == k and k3 == k and vs2 == vs)
+        `Apply{Lambda{Tuple{!k}, Fusion{Lambda{!vs, Apply{Fusion{!planck_arms(f), !k}, !vs}}, !k}}, Tuple{!planck_arms(g)}}
+    else `Apply{Lambda{Tuple{!k}, Fusion{Lambda{!vs, Apply{Fusion{!f, !k2}, !vs2}}, !k3}}, Tuple{!g}}
+planck_arms(f) := f
 
 fun reverse
 fun panic
@@ -1881,14 +1351,6 @@ _record_with(t, make) := {
     }
 }
 
-" the names of (a, b, ...): Tuple{a, b, ...} "
-planck_names(a, bs) := {
-    names := array_new(arity(bs) + 1)
-    array_set(names, 0, a)
-    array_copy(names, 1, mexpr_args(bs), 0, arity(bs))
-    mexpr_new('Tuple, names)
-}
-
 " a variable that no program names "
 planck_fresh() := {
     planck_fresh_count = planck_fresh_count + 1
@@ -1914,8 +1376,7 @@ planck_record(n, fs, m) := {
 " (a, b) := e is a block that defines a and b from the elements of the tuple "
 "   e, and (a, b) = e "
 " assigns them. kind is Def or Set. "
-planck_destruct(kind, ns, e) := {
-    names := planck_names(arg(ns, 0), arg(ns, 1))
+planck_destruct(kind, names, e) := {
     t := planck_fresh()
     items := array_new(arity(names) + 1)
     array_set(items, 0, `Def{!t, !e})
@@ -1936,10 +1397,6 @@ _destructure(t, i, n) := {
     }
     arg(t, i)
 }
-
-" x += e is x = x + e, and likewise for the other operators; op is the "
-"   function of the operator "
-planck_compound(x, op, e) := `Set{!x, Apply{!op, Tuple{!x, !e}}}
 
 " a[i] += e is a[i] = a[i] + e, in which a and i are evaluated once "
 planck_index_update(a, i, op, v) := {
