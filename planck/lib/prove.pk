@@ -12,7 +12,8 @@ pr_atom ::= h:ident nospace("{") args:delimited(pr_pat, ",") "}" { mexpr_new(h, 
           | ident
           | "(" p:pr_pat ")" { p }
 pr_def ::= f:ident nospace("(") ps:delimited(pr_pat, ",") ")" ":=" e:expr { Tuple{f, ps, e} }
-pr_use ::= n:ident 'over t:ident { mexpr_new('Over, Tuple{n, t}) }
+pr_use ::= n:ident 'over t:ident 'at k:integer { mexpr_new('Over, Tuple{n, t, k}) }
+       | n:ident 'over t:ident { mexpr_new('Over, Tuple{n, t}) }
        | ident
 pr_given ::= 'given n:ident nospace("(") v:ident ")" { mexpr_new('Assume, Tuple{n, v}) }
 pr_forms ::= ds:pr_def+ { ds }
@@ -406,14 +407,13 @@ expr ::= 'use ns:delimited1(pr_use, ",") { `Apply{prove_use, Tuple{Quote{!ns}}} 
         }
     }
 
-    check_cover(name, ty, cls) := {
+    check_cover(name, ty, at, cls) := {
         keys := datatype_keys(ty)
         if (keys == none) panic(f"use: type {ty} is not declared")
+        if (at == none) panic(f"use: {name} over {ty} needs at, the position of the argument")
         n := arg(cls.nth(0), 0).length()
-        column(k) := cls.map(c -> arg(c, 0).nth(k))
-        pos := range(0, n).find(k -> column(k).any(p -> is_ctor(p) and mem(ctor_key(p), keys)))
-        if (pos == none) panic(f"use: {name} has no clause for a constructor of {ty}")
-        pats := column(pos)
+        if (at < 1 or at > n) panic(f"use: {name} has no argument {at}")
+        pats := cls.map(c -> arg(c, 0).nth(at - 1))
         if (not(pats.any(is_sym))) datatype_check(f"use: {name}", ty, pats.filter(is_ctor).map(ctor_key))
     }
 
@@ -424,7 +424,7 @@ expr ::= 'use ns:delimited1(pr_use, ",") { `Apply{prove_use, Tuple{Quote{!ns}}} 
             cls := raw.filter(d -> arg(d, 0) == name).map(d -> Cl{elems(arg(d, 1)), arg(d, 2)})
             if (cls == []) panic(f"use: no definition of {name} was read after prove was loaded")
             if (not(is_sym(item))) {
-                check_cover(name, arg(item, 1), cls)
+                check_cover(name, arg(item, 1), if (arity(item) == 3) arg(item, 2) else none, cls)
                 fn_types = Tuple{name, arg(item, 1)} :: fn_types
             }
             use_def(name, cls)
