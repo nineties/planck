@@ -9,22 +9,19 @@ line_text := text
 object pretty {
     export quote_string(s) := {
         b := strbuf::new()
-        strbuf::add(b, "\"")
+        b.add("\"")
         for (i in 0..str_len(s) - 1) {
             c := str_sub(s, i, i + 1)
-            strbuf::add(b, if (c == "\"") "\\\"" else if (c == "\\") "\\\\"
+            b.add(if (c == "\"") "\\\"" else if (c == "\\") "\\\\"
                 else if (c == "\0") "\\0" else if (c == "\n") "\\n"
                 else if (c == "\t") "\\t" else c)
         }
-        strbuf::add(b, "\"")
-        strbuf::string(b)
+        b.add("\"")
+        b.string()
     }
 
-    fun is_list
-    is_list = (Nil{}) -> true | (_ :: xs) -> is_list(xs) | (_) -> false
-
     fun list_elems
-    list_elems = (Nil{}) -> [] | (x :: xs) -> x :: list_elems(xs)
+    list_elems = ([]) -> [] | (x :: xs) -> x :: list_elems(xs)
 
     export args_of(x) := {
         r := []
@@ -36,7 +33,7 @@ object pretty {
         r
     }
 
-    elements(x) := if (head(x) == 'Cons and is_list(x)) list_elems(x)
+    elements(x) := if (type(x) == List) list_elems(x)
         else args_of(x)
 
     show(x) = {
@@ -44,13 +41,12 @@ object pretty {
         if (t == Int) string::int_to_string(x)
         else if (t == String) quote_string(x)
         else if (t == Symbol) sym_name(x)
-        else if (t == MExpr) {
+        else if (t == MExpr or t == List) {
             if (x == []) "[]"
-            else if (head(x) == 'Cons and
-                is_list(x)) f"[{join(", ", map(show, list_elems(x)))}]"
+            else if (type(x) == List) f"[{list_elems(x).map(show).join(", ")}]"
             else if (head(x) ==
-                'Tuple) f"({join(", ", map(show, args_of(x)))})"
-            else f"{sym_name(head(x))}{{{join(", ", map(show, args_of(x)))}}}"
+                'Tuple) f"({args_of(x).map(show).join(", ")})"
+            else f"{sym_name(head(x))}{{{args_of(x).map(show).join(", ")}}}"
         }
         else if (t == Array) "<array>"
         else if (t == Type) sym_name(typename(x))
@@ -64,11 +60,10 @@ object pretty {
     repr_show(x) = {
         t := type(x)
         if (t == Symbol) str_cat("'", sym_name(x))
-        else if (t == MExpr) {
+        else if (t == MExpr or t == List) {
             if (x == []) "[]"
-            else if (head(x) == 'Cons and
-                is_list(x)) f"[{join(", ", map(repr_show, list_elems(x)))}]"
-            else f"{sym_name(head(x))}{{{join(", ", map(repr_show, args_of(x)))}}}"
+            else if (type(x) == List) f"[{list_elems(x).map(repr_show).join(", ")}]"
+            else f"{sym_name(head(x))}{{{args_of(x).map(repr_show).join(", ")}}}"
         }
         else show(x)
     }
@@ -76,18 +71,18 @@ object pretty {
 
     pp(x, indent, width) := {
         flat := show(x)
-        if (indent + str_len(flat) <= width or type(x) != MExpr or
+        if (indent + str_len(flat) <= width or (type(x) != MExpr and type(x) != List) or
             x == []) flat
         else {
-            open := if (head(x) == 'Cons and is_list(x)) "["
+            open := if (type(x) == List) "["
                 else if (head(x) == 'Tuple) "("
                 else str_cat(sym_name(head(x)), "{")
-            close := if (head(x) == 'Cons and is_list(x)) "]"
+            close := if (type(x) == List) "]"
                 else if (head(x) == 'Tuple) ")" else "}"
-            pad := string::string_repeat(" ", indent + 2)
+            pad := " ".string_repeat(indent + 2)
             parts :=
-                map(e -> str_cat(pad, pp(e, indent + 2, width)), elements(x))
-            f"{open}\n{join(",\n", parts)}\n{string::string_repeat(" ", indent)}{close}"
+                elements(x).map(e -> str_cat(pad, pp(e, indent + 2, width)))
+            f"{open}\n{parts.join(",\n")}\n{" ".string_repeat(indent)}{close}"
         }
     }
 
@@ -97,7 +92,7 @@ object pretty {
         t := type(x)
         if (t == String) write_text(x)
         else if (t == Int or t == Symbol or
-            t == MExpr) write_text(if (pretty) text(x, 60) else show(x))
+            t == MExpr or t == List) write_text(if (pretty) text(x, 60) else show(x))
         else write_text(line_text(x))
         write_text(end)
     }

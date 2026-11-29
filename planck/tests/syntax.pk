@@ -49,8 +49,8 @@ check(tree("F{1, x}"), 'F{1, x})
 check(tree("()"), 'Tuple{})
 check(tree("(1)"), 1)
 check(tree("(1, x)"), 'Tuple{1, x})
-check(tree("[1, 2]"), 'Cons{1, Cons{2, Nil{}}})
-check(tree("[]"), 'Nil{})
+check(tree("[1, 2]"), 'Apply{list_cons, Tuple{1, Apply{list_cons, Tuple{2, Apply{list_new, Tuple{}}}}}})
+check(tree("[]"), 'Apply{list_new, Tuple{}})
 
 check(tree("1 + 2 * 3"), 'Apply{int_add, Tuple{1, Apply{int_mul, Tuple{2, 3}}}})
 check(tree("(1 + 2) * 3"),
@@ -138,33 +138,32 @@ check(head(tree("n if n > 0 -> 1")), 'SyntaxError)
 check(head(tree("{ sign(x) if x > 0 := 1 }")), 'SyntaxError)
 check(tree("perform E{x}"), 'Perform{E{x}})
 
-check(tree("x :: xs"), 'Cons{x, xs})
-check(tree("1 :: 2 :: []"), 'Cons{1, Cons{2, Nil{}}})
+check(tree("x :: xs"), 'Apply{list_cons, Tuple{x, xs}})
+check(tree("1 :: 2 :: []"), 'Apply{list_cons, Tuple{1, Apply{list_cons, Tuple{2, Apply{list_new, Tuple{}}}}}})
 check(tree("a + 1 :: b * 2"),
-    'Cons{Apply{int_add, Tuple{a, 1}}, Apply{int_mul, Tuple{b, 2}}})
-check(tree("a :: b == c :: d"), 'Apply{equal, Tuple{Cons{a, b}, Cons{c, d}}})
-check(tree("a :: b - 1"), 'Cons{a, Apply{int_sub, Tuple{b, 1}}})
-check(tree("(a :: b) :: c"), 'Cons{Cons{a, b}, c})
+    'Apply{list_cons, Tuple{Apply{int_add, Tuple{a, 1}}, Apply{int_mul, Tuple{b, 2}}}})
+check(tree("a :: b == c :: d"), 'Apply{equal, Tuple{Apply{list_cons, Tuple{a, b}}, Apply{list_cons, Tuple{c, d}}}})
+check(tree("a :: b - 1"), 'Apply{list_cons, Tuple{a, Apply{int_sub, Tuple{b, 1}}}})
+check(tree("(a :: b) :: c"), 'Apply{list_cons, Tuple{Apply{list_cons, Tuple{a, b}}, c}})
 
 check(tree("0..3"), 'Range{0, 3})
 check(tree("a .. b"), 'Range{a, b})
 check(tree("a + 1..b * 2"),
     'Range{Apply{int_add, Tuple{a, 1}}, Apply{int_mul, Tuple{b, 2}}})
 check(tree("a..b == c..d"), 'Apply{equal, Tuple{Range{a, b}, Range{c, d}}})
-check(tree("x :: 1..2"), 'Cons{x, Range{1, 2}})
+check(tree("x :: 1..2"), 'Apply{list_cons, Tuple{x, Range{1, 2}}})
 check(tree("f(0..n, 1)"), 'Apply{f, Tuple{Range{0, n}, 1}})
 check(tree("for (i in 0..3) f(i)"),
     'Apply{planck_for, Tuple{Range{0, 3}, Lambda{Tuple{i}, Apply{f, Tuple{i}}}}})
 check(tree("s[1..2]"), 'Apply{_index_get, Tuple{s, Range{1, 2}}})
-check(tree("f(a :: b, c)"), 'Apply{f, Tuple{Cons{a, b}, c}})
-check(tree("[a :: b]"), 'Cons{Cons{a, b}, Nil{}})
-check(tree("(x :: xs) -> x"), 'Lambda{Tuple{Cons{x, xs}}, x})
-check(tree("x :: xs -> x"), 'Lambda{Tuple{Cons{x, xs}}, x})
-check(tree("(x :: y :: r, n) -> x"), 'Lambda{Tuple{Cons{x, Cons{y, r}}, n}, x})
-check(tree("(x :: Nil{}) -> x | (x :: xs) -> xs"),
-    'Fusion{Lambda{Tuple{Cons{x, Nil{}}}, x}, Lambda{Tuple{Cons{x, xs}}, xs}})
-check(tree("f(x :: xs) := x"),
-    'Defun{f, Lambda{Tuple{Cons{x, xs}}, x}})
+check(tree("f(a :: b, c)"), 'Apply{f, Tuple{Apply{list_cons, Tuple{a, b}}, c}})
+check(tree("[a :: b]"), 'Apply{list_cons, Tuple{Apply{list_cons, Tuple{a, b}}, Apply{list_new, Tuple{}}}})
+check(((x :: xs) -> x)([1, 2]), 1)
+check((x :: xs -> xs)([1, 2]), [2])
+check(((x :: y :: r, n) -> y)([1, 2, 3], 0), 2)
+check(((x :: []) -> x | (x :: xs) -> xs)([1]), 1)
+check(((x :: []) -> x | (x :: xs) -> xs)([1, 2]), [2])
+check((([a, b]) -> b)([1, 2]), 2)
 check(tree("xs ::= ident"),
     'Apply{parser_define_rule, Tuple{syntax_parser, Quote{xs}, Quote{ident}}})
 
@@ -195,11 +194,11 @@ i := 0
 while (i < 5) { i = i + 1; n = n + i }
 check(n, 15)
 fun last
-last = (x :: Nil{}) -> x | (x :: xs) -> last(xs)
+last = (x :: []) -> x | (x :: xs) -> last(xs)
 check(last(1 :: 2 :: 3 :: []), 3)
 check(1 :: 2 :: [], [1, 2])
 fun sum
-sum = (Nil{}) -> 0 | (x :: xs) -> x + sum(xs)
+sum = ([]) -> 0 | (x :: xs) -> x + sum(xs)
 check(sum(1 :: 2 :: 3 :: []), 6)
 count := 0
 if (count == 0) count = 10 else count = 20
@@ -228,7 +227,7 @@ check(false or 3 > 2, true)
 add3(a, b, c) := a + b + c
 check(add3(1, 2, 3), 6)
 fun len
-len = (Nil{}) -> 0 | (Cons{_, xs}) -> 1 + len(xs)
+len = ([]) -> 0 | (_ :: xs) -> 1 + len(xs)
 check(len([1, 2, 3]), 3)
 x := 5
 check(`F{!x, x}, 'F{5, x})
@@ -242,9 +241,6 @@ check(tree("match x { 1 -> 2 }"), 'Apply{Lambda{Tuple{1}, 2}, Tuple{x}})
 check(tree("match f(x) + 1 { y -> y | _ -> 0 }"),
     'Apply{Fusion{Lambda{Tuple{y}, y}, Lambda{Tuple{_}, 0}},
         Tuple{Apply{int_add, Tuple{Apply{f, Tuple{x}}, 1}}}})
-check(tree("match l {\n  x :: xs -> x\n| Nil{} -> 0\n}"),
-    'Apply{Fusion{Lambda{Tuple{Cons{x, xs}}, x}, Lambda{Tuple{Nil{}}, 0}},
-        Tuple{l}})
 check(tree("match x {\n  -1 -> 1\n| ((a, b)) -> a\n}"),
     'Apply{Fusion{Lambda{Tuple{-1}, 1}, Lambda{Tuple{Tuple{a, b}}, a}},
         Tuple{x}})
@@ -274,7 +270,8 @@ tree_eval = (e) -> match e {
   | Mul{a, b} -> tree_eval(a) * tree_eval(b)
 }
 check(tree_eval(Add{Num{2}, Mul{Num{3}, Neg{Num{4}}}}), -10)
-check(match [1, 2] { x :: xs -> x | Nil{} -> 0 }, 1)
+check(match [1, 2] { x :: xs -> x | [] -> 0 }, 1)
+check(match [] { x :: xs -> x | [] -> 0 }, 0)
 check(match 'a { 'a -> 1 | 'b -> 2 }, 1)
 k := 3
 check(
@@ -580,8 +577,8 @@ check(total, 6)
 for (x in []) total = 100
 check(total, 6)
 vv := vector::new()
-vector::push(vv, 10)
-vector::push(vv, 20)
+vv.push(10)
+vv.push(20)
 for (x in vv) total = total + x
 check(total, 36)
 for (Tuple{a, b} in [Tuple{1, 2}, Tuple{3, 4}]) total = total + a * b
@@ -614,19 +611,19 @@ tv := table::new()
 tv["a"] = 1
 tv["b"] = 2
 tv["c"] = 3
-check(list::sum(map(kv -> kv[1], collect(tv))), 6)
-check(length(collect(tv)), 3)
-check(member("b", map(kv -> kv[0], collect(tv))), true)
-check(length(collect(table::new())), 0)
+check(collect(tv).map(kv -> kv[1]).sum(), 6)
+check(collect(tv).length(), 3)
+check(collect(tv).map(kv -> kv[0]).member("b"), true)
+check(collect(table::new()).length(), 0)
 bv := vector::new()
-vector::push(bv, 1)
-vector::push(bv, 2)
+bv.push(1)
+bv.push(2)
 check(collect(bv), [1, 2])
 check(collect(vector::new()), [])
 grow := vector::new()
-vector::push(grow, 1)
-for (x in grow) if (x < 4) vector::push(grow, x + 1)
-check(vector::to_list(grow), [1, 2, 3, 4])
+grow.push(1)
+for (x in grow) if (x < 4) grow.push(x + 1)
+check(grow.to_list(), [1, 2, 3, 4])
 object countdown {
     init(self, n) := {
         self.n = n
@@ -670,7 +667,7 @@ for (x in nat::new()) {
 check(nat_sum, 55)
 pairs := []
 for (x in countdown::new(2)) for (y in countdown::new(2)) pairs = Tuple{x, y} :: pairs
-check(length(pairs), 4)
+check(pairs.length(), 4)
 find_first(p, xs) := {
     for (x in xs) {
         if (p(x)) return x
@@ -707,10 +704,10 @@ while (i < 10) {
     odd = odd + i
 }
 check(odd, 25)
-evens := Nil{}
+evens := []
 for (x in range(0, 8)) {
     if (x % 2 == 1) continue
-    evens = Cons{x, evens}
+    evens = x :: evens
 }
 check(evens, [6, 4, 2, 0])
 tsum := 0
@@ -751,11 +748,11 @@ while (true) {
 }
 check(log, 9)
 skip_neg(xs) := {
-    r := Nil{}
+    r := []
     for (x in xs) {
         match x { n if (n < 0) -> continue | _ -> none }
         if (x == 99) return r
-        r = Cons{x, r}
+        r = x :: r
     }
     r
 }
@@ -794,7 +791,7 @@ check(outer(), 11)
 by_match(x) := match x { 0 -> return "zero" | _ -> "other" }
 check(by_match(0), "zero")
 check(by_match(1), "other")
-check(map(x -> { if (x > 1) return x * 2; x }, [1, 2, 3]), [1, 4, 6])
+check([1, 2, 3].map(x -> { if (x > 1) return x * 2; x }), [1, 4, 6])
 ask() := {
     r := perform Ask{}
     if (r > 0) return r * 2
@@ -827,8 +824,7 @@ check(tree("{ f(x) := x }"),
 check(tree("{ a := 1; f() := { a }; f() }"),
     'Do{Def{a, 1}, Defun{f, Lambda{Tuple{}, Do{a}}},
         Apply{f, Tuple{}}})
-check(tree("{ f(x :: xs) := x }"),
-    'Do{Defun{f, Lambda{Tuple{Cons{x, xs}}, x}}})
+check({ lf4(x :: xs) := x; lf4([4]) }, 4)
 check(tree("{ f() := { return 1 } }"),
     `Do{
         Defun{f, Lambda{Tuple{}, Handle{Do{Perform{Return{1}}}, !rh}}}})
@@ -844,7 +840,6 @@ check(tree("{ fun f; f(x) = x }"),
     'Do{Def{f, none}, Set{f, Fusion{f, Lambda{Tuple{x}, x}}}})
 check(tree("f(x, y) = x + y"),
     'Set{f, Fusion{f, Lambda{Tuple{x, y}, Apply{int_add, Tuple{x, y}}}}})
-check(tree("f(x :: xs) = x"), 'Set{f, Fusion{f, Lambda{Tuple{Cons{x, xs}}, x}}})
 check(tree("f() = { return 1 }"),
     `Set{f, Fusion{f, Lambda{Tuple{}, Handle{Do{Perform{Return{1}}}, !rh}}}})
 check(tree("f = (x) -> x"), 'Set{f, Lambda{Tuple{x}, x}})
@@ -904,10 +899,9 @@ fun_def(n) = n
 check(Tuple{fun_def(0), fun_def(3)}, Tuple{10, 3})
 
 check({
-    fun fb
-    fb(Nil{}) = 0
-    fb(x :: xs) = x + fb(xs)
-    fb([1, 2, 3])
+    fbl([]) := 0
+    fbl(x :: xs) := x + fbl(xs)
+    fbl([1, 2, 3])
 }, 6)
 fun fun_gd
 fun_gd = (n) if (n > 0) -> 1
@@ -944,7 +938,7 @@ check(find_in([1, 2, 3], 5), false)
 parse_sum(toks) := {
     pos := 0
     fun sum
-    peek() := if (pos < length(toks)) list::nth(toks, pos) else "eof"
+    peek() := if (pos < toks.length()) toks.nth(pos) else "eof"
     atom() := {
         t := peek()
         pos = pos + 1
@@ -1185,10 +1179,7 @@ check(tree("-a -> a"), 'Lambda{Tuple{Apply{Quote{int_sub}, Tuple{0, a}}}, a})
 check(tree("-1 -> a"), 'Lambda{Tuple{-1}, a})
 check(tree("f(x, 1) -> x"), 'Lambda{Tuple{Apply{Quote{f}, Tuple{x, 1}}}, x})
 check(tree("f() -> 0"), 'Lambda{Tuple{Apply{Quote{f}, Tuple{}}}, 0})
-check(tree("[a, b + 1] -> a"),
-    'Lambda{Tuple{Cons{a, Cons{Apply{Quote{int_add}, Tuple{b, 1}}, Nil{}}}}, a})
-check(tree("a + 1 :: b -> a"),
-    'Lambda{Tuple{Cons{Apply{Quote{int_add}, Tuple{a, 1}}, b}}, a})
+check(([a, 2] -> a)([1, 2]), 1)
 check(tree("a == b -> a"),
     'Lambda{Tuple{Apply{Quote{equal}, Tuple{a, b}}}, a})
 check(tree("a < b + 1 -> a"),
@@ -1245,8 +1236,6 @@ check(match '(-x) { -a -> a | _ -> 0 }, 'x)
 check(match '(not(p)) { not(a) -> a | _ -> 0 }, 'p)
 check(match '(p and q) { If{a, 'true, b} -> 1 | a and b -> b | _ -> 0 }, 'q)
 check(match '(a < b) { x > y -> 1 | x < y -> 2 | _ -> 0 }, 2)
-check(match '(a :: b) { x :: y -> y | _ -> 0 }, 'b)
-check(match '[1, 2] { [x] -> 1 | [x, y] -> y | _ -> 0 }, 2)
 check(match [1, 2] { [x, y] -> x + y | _ -> 0 }, 3)
 check(match '(x + 1) { a@Int + b@Int -> 0 | _ -> 1 }, 1)
 check(match 'F{1 + x} { F{a + b @ Symbol} -> b | _ -> 0 }, 'x)
@@ -1285,7 +1274,7 @@ check(tree("a\n[1, 2]"), 'a)
 check(rest("a\n[1, 2]"), "[1, 2]")
 check(tree("a [1]"), 'a)
 check(rest("a [1]"), "[1]")
-check(tree("{ a\n[1] }"), 'Do{a, Cons{1, Nil{}}})
+check(tree("{ a\n[1] }"), 'Do{a, Apply{list_cons, Tuple{1, Apply{list_new, Tuple{}}}}})
 check(head(tree("f(a [1])")), 'SyntaxError)
 
 ia := array_new(3)
@@ -1306,7 +1295,7 @@ it["a"] = it["a"] + 10
 check(it["a"], 11)
 check(it['b], 2)
 check(it["z"], none)
-check(table::get(it, "a", 0), 11)
+check(it.get("a", 0), 11)
 fk := x -> x
 it[fk] = 3
 check(it[fk], 3)

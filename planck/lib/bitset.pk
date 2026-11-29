@@ -2,57 +2,57 @@
 
 import_lib("list")
 
-object bitset {
+object bitset @ PackedArray {
     export new(n) := packedarray_new_i32(n / 30 + 1)
 
-    export add(s, i) := {
+    add(self, i) := {
         w := i / 30
-        s[w] = bit_or(s[w], bit_shl(1, i % 30))
+        self[w] = bit_or(self[w], bit_shl(1, i % 30))
     }
 
-    export del(s, i) := {
+    del(self, i) := {
         w := i / 30
-        s[w] = bit_and(s[w], bit_not(bit_shl(1, i % 30)))
+        self[w] = bit_and(self[w], bit_not(bit_shl(1, i % 30)))
     }
 
-    export has(s, i) := bit_and(s[i / 30], bit_shl(1, i % 30)) != 0
+    has(self, i) := bit_and(self[i / 30], bit_shl(1, i % 30)) != 0
 
-    export copy(s) := {
-        r := packedarray_new_i32(packedarray_len(s))
-        packedarray_copy(r, 0, s, 0, packedarray_len(s))
+    copy(self) := {
+        r := packedarray_new_i32(packedarray_len(self))
+        packedarray_copy(r, 0, self, 0, packedarray_len(self))
         r
     }
 
-    clear(s) := {
-        for (i in 0..packedarray_len(s) - 1) s[i] = 0
+    clear(self) := {
+        for (i in 0..packedarray_len(self) - 1) self[i] = 0
     }
 
-    export union(dst, src) := {
+    union(self, src) := {
         changed := false
-        for (i in 0..packedarray_len(dst) - 1) {
-            w := bit_or(dst[i], src[i])
-            if (w != dst[i]) {
-                dst[i] = w
+        for (i in 0..packedarray_len(self) - 1) {
+            w := bit_or(self[i], src[i])
+            if (w != self[i]) {
+                self[i] = w
                 changed = true
             }
         }
         changed
     }
 
-    export minus(dst, src) := {
-        for (i in 0..packedarray_len(dst) - 1) {
-            dst[i] = bit_and(dst[i], bit_not(src[i]))
+    minus(self, src) := {
+        for (i in 0..packedarray_len(self) - 1) {
+            self[i] = bit_and(self[i], bit_not(src[i]))
         }
     }
 
-    export equal(a, b) := {
-        for (i in 0..packedarray_len(a) - 1) if (a[i] != b[i]) return false
+    equal(self, b) := {
+        for (i in 0..packedarray_len(self) - 1) if (self[i] != b[i]) return false
         true
     }
 
-    export each(s, f) := {
-        for (i in 0..packedarray_len(s) - 1) {
-            w := s[i]
+    each(self, f) := {
+        for (i in 0..packedarray_len(self) - 1) {
+            w := self[i]
             if (w != 0) {
                 for (k in 0..29) {
                     if (bit_and(w, bit_shl(1, k)) != 0) f(i * 30 + k)
@@ -61,15 +61,15 @@ object bitset {
         }
     }
 
-    export to_list(s) := {
+    to_list(self) := {
         r := []
-        each(s, x -> { r = x :: r })
+        self.each(x -> { r = x :: r })
         reverse(r)
     }
 
-    export count(s) := {
+    count(self) := {
         n := 0
-        each(s, _ -> { n = n + 1 })
+        self.each(_ -> { n = n + 1 })
         n
     }
 }

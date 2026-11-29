@@ -2,7 +2,7 @@
 
 import_lib("list")
 
-object table {
+object table @ Table {
     export new := table_new
     export get := table_get
     export set := table_set
@@ -11,25 +11,25 @@ object table {
 
     export has := table_has
 
-    export items(tb @ Table) := {
+    items(self) := {
         r := []
-        for (kv in tb) r = kv :: r
+        for (kv in self) r = kv :: r
         r
     }
 
-    export keys(t) := map((kv) -> arg(kv, 0), items(t))
-    export values(t) := map((kv) -> arg(kv, 1), items(t))
+    keys(self) := self.items().map((kv) -> arg(kv, 0))
+    values(self) := self.items().map((kv) -> arg(kv, 1))
 }
 
 object set {
-    export new() := table::new()
-    export add(s, x) := table::set(s, x, true)
-    export has(s, x) := table::has(s, x)
-    export len(s) := table::len(s)
-    export to_list(s) := table::keys(s)
+    init(self) := { self.t = table::new() }
+    add(self, x) := self.t.set(x, true)
+    has(self, x) := self.t.has(x)
+    len(self) := self.t.len()
+    to_list(self) := self.t.keys()
     export from_list(xs) := {
-        s := new()
-        each(x -> add(s, x), xs)
+        s := set::new()
+        xs.each(x -> s.add(x))
         s
     }
 }

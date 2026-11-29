@@ -1,71 +1,82 @@
 # Copyright (C) 2026 nineties
 
-object list {
-    export foldl(f, acc, Nil{}) := acc
-    foldl(f, acc, x :: xs) := foldl(f, f(acc, x), xs)
+object list @ List {
+    export foldl([], f, acc) := acc
+    foldl(x :: xs, f, acc) := xs.foldl(f, f(acc, x))
 
-    export foldr(f, init, xs) := foldl((acc, x) -> f(x, acc), init, reverse(xs))
+    foldr(self, f, init) := reverse(self).foldl((acc, x) -> f(x, acc), init)
 
-    export length(xs) := foldl((n, _) -> n + 1, 0, xs)
+    length(self) := self.foldl((n, _) -> n + 1, 0)
 
-    export append(xs, ys) := foldl((acc, x) -> x :: acc, ys, reverse(xs))
+    append(self, ys) := reverse(self).foldl((acc, x) -> x :: acc, ys)
 
-    export concat(xss) := foldr((xs, acc) -> append(xs, acc), [], xss)
+    concat(self) := self.foldr((xs, acc) -> xs.append(acc), [])
 
-    export map(f, xs) := reverse(foldl((acc, x) -> f(x) :: acc, [], xs))
+    map(self, f) := reverse(self.foldl((acc, x) -> f(x) :: acc, []))
 
-    export filter(p, xs) :=
-        reverse(foldl((acc, x) -> if (p(x)) x :: acc else acc, [], xs))
+    filter(self, p) :=
+        reverse(self.foldl((acc, x) -> if (p(x)) x :: acc else acc, []))
 
-    export concat_map(f, xs) := concat(map(f, xs))
+    concat_map(self, f) := self.map(f).concat()
 
-    export each(f, xs) := foldl((_, x) -> f(x), none, xs)
+    each(self, f) := self.foldl((_, x) -> f(x), none)
 
-    export sum(xs) := foldl((a, b) -> a + b, 0, xs)
+    sum(self) := self.foldl((a, b) -> a + b, 0)
 
-    export nth(Nil{}, i) := panic("nth: index out of range")
-    nth(x :: xs, i) := if (i == 0) x else nth(xs, i - 1)
+    export nth([], i) := panic("nth: index out of range")
+    nth(x :: xs, i) := if (i == 0) x else xs.nth(i - 1)
 
-    export last(Nil{}) := panic("last: empty list")
-    last(x :: Nil{}) := x
-    last(_ :: xs) := last(xs)
+    export last([]) := panic("last: empty list")
+    last(x :: []) := x
+    last(_ :: xs) := xs.last()
 
-    export take(xs, n) := {
+    take(self, n) := {
         fun go
         go = (_, 0, acc) -> reverse(acc)
-            | (Nil{}, _, acc) -> reverse(acc)
+            | ([], _, acc) -> reverse(acc)
             | (x :: r, n, acc) -> go(r, n - 1, x :: acc)
-        go(xs, n, [])
+        go(self, n, [])
     }
 
     export drop(xs, 0) := xs
-    drop(Nil{}, _) := []
-    drop(_ :: r, n) := drop(r, n - 1)
+    drop([], _) := []
+    drop(_ :: r, n) := r.drop(n - 1)
 
-    export find(p, Nil{}) := none
-    find(p, x :: xs) := if (p(x)) x else find(p, xs)
+    export find([], p) := none
+    find(x :: xs, p) := if (p(x)) x else xs.find(p)
 
-    export any(p, Nil{}) := false
-    any(p, x :: xs) := if (p(x)) true else any(p, xs)
+    export any([], p) := false
+    any(x :: xs, p) := if (p(x)) true else xs.any(p)
 
-    export all(p, Nil{}) := true
-    all(p, x :: xs) := if (p(x)) all(p, xs) else false
+    export all([], p) := true
+    all(x :: xs, p) := if (p(x)) xs.all(p) else false
 
-    export member(x, xs) := any(y -> y == x, xs)
+    member(self, x) := self.any(y -> y == x)
 
-    export index_of(x, xs) := {
+    index_of(self, x) := {
         fun go
-        go = (Nil{}, i) -> none
+        go = ([], i) -> none
             | (y :: ys, i) -> if (y == x) i else go(ys, i + 1)
-        go(xs, 0)
+        go(self, 0)
     }
 
-    export zip(xs, ys) := {
+    join(self, sep) := {
+        parts := []
+        first := true
+        self.each(x -> {
+            if (not(first)) parts = sep :: parts
+            first = false
+            parts = x :: parts
+        })
+        str_join(reverse(parts).list_to_array())
+    }
+
+    zip(self, ys) := {
         fun go
-        go = (Nil{}, _, acc) -> reverse(acc)
-            | (_, Nil{}, acc) -> reverse(acc)
+        go = ([], _, acc) -> reverse(acc)
+            | (_, [], acc) -> reverse(acc)
             | (x :: xs, y :: ys, acc) -> go(xs, ys, Tuple{x, y} :: acc)
-        go(xs, ys, [])
+        go(self, ys, [])
     }
 
     export range(a, b) := {
@@ -78,43 +89,34 @@ object list {
         r
     }
 
-    export list_to_array(xs) := {
-        a := array_new(length(xs))
+    list_to_array(self) := {
+        a := array_new(self.length())
         i := 0
-        for (x in xs) {
+        for (x in self) {
             array_set(a, i, x)
             i = i + 1
         }
         a
     }
 
-    export sort(less, xs) := {
+    sort(self, less) := {
         prepend := (acc, x) -> x :: acc
         fun merge
-        merge = (Nil{}, ys, acc) -> foldl(prepend, acc, ys)
-               | (xs, Nil{}, acc) -> foldl(prepend, acc, xs)
+        merge = ([], ys, acc) -> ys.foldl(prepend, acc)
+               | (xs, [], acc) -> xs.foldl(prepend, acc)
                | (x :: xs, y :: ys, acc) ->
                     if (less(y, x)) merge(x :: xs, ys, y :: acc)
                         else merge(xs, y :: ys, x :: acc)
         fun go
         go = (xs) -> {
-            n := length(xs)
+            n := xs.length()
             if (n < 2) xs else {
                 h := n / 2
-                reverse(merge(go(take(xs, h)), go(drop(xs, h)), []))
+                reverse(merge(go(xs.take(h)), go(xs.drop(h)), []))
             }
         }
-        go(xs)
+        go(self)
     }
 }
 
-foldl := list::foldl
-length := list::length
-append := list::append
-map := list::map
-filter := list::filter
-concat_map := list::concat_map
-each := list::each
-find := list::find
-member := list::member
 range := list::range

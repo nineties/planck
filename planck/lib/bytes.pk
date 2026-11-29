@@ -4,58 +4,59 @@ import_lib("list")
 import_lib("vector")
 
 object bytes {
-    export new() := vector::new()
-    export len(b) := vector::len(b)
+    init(self) := { self.v = vector::new() }
+    len(self) := self.v.len()
 
-    export u8(b, n) := vector::push(b, bit_and(n, 255))
+    u8(self, n) := self.v.push(bit_and(n, 255))
 
-    export u16(b, n) := {
-        u8(b, n)
-        u8(b, bit_sar(n, 8))
+    u16(self, n) := {
+        self.u8(n)
+        self.u8(bit_sar(n, 8))
     }
 
-    export u32(b, n) := {
-        u8(b, n)
-        u8(b, bit_sar(n, 8))
-        u8(b, bit_sar(n, 16))
-        u8(b, bit_sar(n, 24))
+    u32(self, n) := {
+        self.u8(n)
+        self.u8(bit_sar(n, 8))
+        self.u8(bit_sar(n, 16))
+        self.u8(bit_sar(n, 24))
     }
 
-    export u64(b, n) := {
-        u32(b, n)
-        u32(b, bit_sar(n, 32))
+    u64(self, n) := {
+        self.u32(n)
+        self.u32(bit_sar(n, 32))
     }
 
-    export string(b, s) := {
-        for (i in 0..str_len(s) - 1) u8(b, str_ord(s, i))
+    string(self, s) := {
+        for (i in 0..str_len(s) - 1) self.u8(str_ord(s, i))
     }
 
-    export zeros(b, n) := {
-        for (_ in 1..n) u8(b, 0)
+    zeros(self, n) := {
+        for (_ in 1..n) self.u8(0)
     }
 
-    export align(b, a) := {
-        while (len(b) % a != 0) u8(b, 0)
+    align(self, a) := {
+        while (self.len() % a != 0) self.u8(0)
     }
 
-    export append(b, c) := {
-        for (x in c) u8(b, x)
+    append(self, c) := {
+        for (x in c.v) self.u8(x)
     }
 
-    export get(b, i) := vector::get(b, i)
-    export set(b, i, n) := vector::set(b, i, bit_and(n, 255))
+    get(self, i) := self.v.get(i)
+    to_list(self) := self.v.to_list()
+    set(self, i, n) := self.v.set(i, bit_and(n, 255))
 
-    export set_u32(b, at, n) := {
-        set(b, at, n)
-        set(b, at + 1, bit_sar(n, 8))
-        set(b, at + 2, bit_sar(n, 16))
-        set(b, at + 3, bit_sar(n, 24))
+    set_u32(self, at, n) := {
+        self.set(at, n)
+        self.set(at + 1, bit_sar(n, 8))
+        self.set(at + 2, bit_sar(n, 16))
+        self.set(at + 3, bit_sar(n, 24))
     }
 
-    export to_u8(b) := {
-        n := len(b)
+    to_u8(self) := {
+        n := self.len()
         a := packedarray_new_u8(n)
-        for (i in 0..n - 1) a[i] = vector::get(b, i)
+        for (i in 0..n - 1) a[i] = self.v.get(i)
         a
     }
 }

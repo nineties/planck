@@ -4,19 +4,19 @@ import_lib("list")
 import_lib("vector")
 
 object strbuf {
-    export new() := vector::new()
-    export add(b, s) := vector::push(b, s)
-    export string(b) := {
-        n := vector::len(b)
+    init(self) := { self.parts = vector::new() }
+    add(self, s) := self.parts.push(s)
+    string(self) := {
+        n := self.parts.len()
         if (n == 0) "" else {
             a := array_new(n)
-            for (i in 0..n - 1) array_set(a, i, vector::get(b, i))
+            for (i in 0..n - 1) array_set(a, i, self.parts.get(i))
             str_join(a)
         }
     }
 }
 
-object string {
+object string @ String {
     export is_digit := syntax_is_digit
     export is_upper(c) := c >= ord("A") and c <= ord("Z")
     export is_lower(c) := c >= ord("a") and c <= ord("z")
@@ -30,18 +30,18 @@ object string {
 
     export char := str_chr
 
-    export char_at(s, i) := if (i < 0 or i >= str_len(s)) ""
-        else str_sub(s, i, i + 1)
+    char_at(self, i) := if (i < 0 or i >= str_len(self)) ""
+        else str_sub(self, i, i + 1)
 
-    export starts_with(s, p) := str_len(p) <= str_len(s) and
-        str_sub(s, 0, str_len(p)) == p
-    export ends_with(s, p) := str_len(p) <= str_len(s) and
-        str_sub(s, str_len(s) - str_len(p), str_len(s)) == p
+    starts_with(self, p) := str_len(p) <= str_len(self) and
+        str_sub(self, 0, str_len(p)) == p
+    ends_with(self, p) := str_len(p) <= str_len(self) and
+        str_sub(self, str_len(self) - str_len(p), str_len(self)) == p
 
-    export string_repeat(s, n) := {
+    string_repeat(self, n) := {
         r := ""
         while (n > 0) {
-            r = str_cat(r, s)
+            r = str_cat(r, self)
             n = n - 1
         }
         r
@@ -51,52 +51,39 @@ object string {
 
     export string_less(a, b) := string_cmp(a, b) < 0
 
-    export trim(s) := {
+    trim(self) := {
         i := 0
-        j := str_len(s)
-        while (i < j and is_space(str_ord(s, i))) i = i + 1
-        while (j > i and is_space(str_ord(s, j - 1))) j = j - 1
-        str_sub(s, i, j)
+        j := str_len(self)
+        while (i < j and is_space(str_ord(self, i))) i = i + 1
+        while (j > i and is_space(str_ord(self, j - 1))) j = j - 1
+        str_sub(self, i, j)
     }
 
     export int_to_string(n) := int_to_str(n, 10)
 
-    export string_to_int(s) := {
-        n := str_len(s)
-        neg := n > 0 and str_ord(s, 0) == ord("-")
+    string_to_int(self) := {
+        n := str_len(self)
+        neg := n > 0 and str_ord(self, 0) == ord("-")
         start := if (neg) 1 else 0
         if (start >= n) return none
         v := 0
         for (i in start..n - 1) {
-            if (not(is_digit(str_ord(s, i)))) return none
-            v = v * 10 - (str_ord(s, i) - ord("0"))
+            if (not(is_digit(str_ord(self, i)))) return none
+            v = v * 10 - (str_ord(self, i) - ord("0"))
         }
         if (neg) v else 0 - v
     }
 
-    export split(s, sep) := {
+    split(self, sep) := {
         if (str_len(sep) == 0) panic("split: empty separator")
         r := []
         start := 0
-        i := str_find(s, sep, 0)
+        i := str_find(self, sep, 0)
         while (i != none) {
-            r = str_sub(s, start, i) :: r
+            r = str_sub(self, start, i) :: r
             start = i + str_len(sep)
-            i = str_find(s, sep, start)
+            i = str_find(self, sep, start)
         }
-        reverse(str_sub(s, start, str_len(s)) :: r)
-    }
-
-    export join(sep, xs) := {
-        b := strbuf::new()
-        first := true
-        each(x -> {
-            if (not(first)) strbuf::add(b, sep)
-            first = false
-            strbuf::add(b, x)
-        }, xs)
-        strbuf::string(b)
+        reverse(str_sub(self, start, str_len(self)) :: r)
     }
 }
-
-join := string::join

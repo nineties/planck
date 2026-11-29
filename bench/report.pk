@@ -53,11 +53,11 @@ cell(name, ref, k, show) := {
 }
 
 table_lines(title, k, show, only_cases) := {
-    head := string.join(" | ", ref_names)
-    sep := string.join("|", list.map(r -> "---:", ref_names))
-    body := list.map(name -> f"| {name} | {string.join(" | ", list.map(ref -> cell(name, ref, k, show), ref_names))} |", only_cases)
+    head := ref_names.join(" | ")
+    sep := list.map(r -> "---:", ref_names).join("|")
+    body := list.map(name -> f"| {name} | {list.map(ref -> cell(name, ref, k, show), ref_names).join(" | ")} |", only_cases)
     header := [f"## {title}\n", f"| benchmark | {head} |", f"|---|{sep}|"]
-    string.join("\n", list.append(list.append(header, body), [""]))
+    list.append(list.append(header, body), [""]).join("\n")
 }
 
 cases_without_startup := list.filter(name -> name != "startup", case_names)
@@ -69,18 +69,18 @@ run_line(label) := {
 
 runs := list.map(run_line, ref_names)
 
-text := string.join("\n", [
+text := [
     "## Machine\n",
     f"Every version is measured on the same machine: {or_dash(machine_text)}.\n",
     "## Versions\n",
     "Each column of the tables below is one measured version, named by its tag or branch and the short commit. The commit is in this table.\n",
     "| version | commit | date | planck0 |",
     "|---|---|---|---|",
-    string.join("\n", runs),
+    runs.join("\n"),
     "",
     table_lines("Time per benchmark (seconds, median)", 0, seconds, case_names),
     table_lines("Allocated memory per benchmark (MiB)", 1, mebibytes,
         cases_without_startup),
     ""
-])
+].join("\n")
 os_write_file(out_path, text)
