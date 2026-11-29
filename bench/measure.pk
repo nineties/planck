@@ -4,17 +4,16 @@ import_lib("list")
 import_lib("string")
 import_lib("table")
 
-measure_options := table.new()
+measure_options := table::new()
 measure_args := os_argv()
 measure_i := 1
 while (measure_i < array_len(measure_args)) {
-    parts := string.split(measure_args[measure_i], "=")
-    table.set(measure_options, list.nth(parts, 0),
-        list.drop(parts, 1).join("="))
+    parts := measure_args[measure_i].split("=")
+    measure_options.set(parts.nth(0), parts.drop(1).join("="))
     measure_i = measure_i + 1
 }
 
-option(key) := table.get(measure_options, key, "")
+option(key) := measure_options.get(key, "")
 
 measure_planck0 := option("planck0_bin")
 measure_cur := option("cur")
@@ -37,39 +36,36 @@ measure_once(dir, samples) := {
         Tuple{f"{measure_cur}/bench/run.pk", samples, f"{os_time_ns()}"}, dir)
 }
 
-rounds := string.string_to_int(option("rounds"))
+rounds := option("rounds").string_to_int()
 r := 0
 while (r < rounds) {
     measure_once(measure_cur, measure_samples_cur)
     r = r + 1
 }
 
-cpuinfo := string.split(run_checked("/bin/cat", Tuple{"/proc/cpuinfo"}, "")[1], "\n")
+cpuinfo := (run_checked("/bin/cat", Tuple{"/proc/cpuinfo"}, "")[1]).split("\n")
 cpu_name := ""
 cpu_count := 0
 for (line in cpuinfo) {
-    if (string.starts_with(line, "processor")) cpu_count = cpu_count + 1
-    if (cpu_name == "" and string.starts_with(line, "model name")) {
-        cpu_name = string.trim(list.nth(string.split(line, ":"), 1))
+    if (line.starts_with("processor")) cpu_count = cpu_count + 1
+    if (cpu_name == "" and line.starts_with("model name")) {
+        cpu_name = line.split(":").nth(1).trim()
     }
 }
 
 memory_kib := 0
-for (line in string.split(run_checked("/bin/cat", Tuple{"/proc/meminfo"}, "")[1], "\n")) {
-    if (string.starts_with(line, "MemTotal:")) {
-        memory_kib = string.string_to_int(
-            list.nth(
-                string.split(string.trim(list.nth(string.split(line, ":"), 1)),
-                    " "), 0))
+for (line in (run_checked("/bin/cat", Tuple{"/proc/meminfo"}, "")[1]).split("\n")) {
+    if (line.starts_with("MemTotal:")) {
+        memory_kib = line.split(":").nth(1).trim().split(" ").nth(0).string_to_int()
     }
 }
 cpu_name = f"{cpu_name}, {(memory_kib * 10 // 1048576) // 10}.{(memory_kib * 10 // 1048576) % 10} GiB memory"
 
 os_name := ""
-for (line in string.split(unwrap(os_read_file("/etc/os-release")), "\n")) {
-    if (string.starts_with(line, "PRETTY_NAME=")) {
+for (line in unwrap(os_read_file("/etc/os-release")).split("\n")) {
+    if (line.starts_with("PRETTY_NAME=")) {
         value :=
-            string.trim(list.drop(string.split(line, "="), 1).join("="))
+            line.split("=").drop(1).join("=").trim()
         os_name = str_sub(value, 1, str_len(value) - 1)
     }
 }
@@ -108,9 +104,9 @@ if (option("results") != "") {
         Ok{t} -> t
       | Err{_} -> ""
     }
-    run_lines := string.split(unwrap(os_read_file(this_run)), "\n")
+    run_lines := unwrap(os_read_file(this_run)).split("\n")
     recorded :=
-        if (string.starts_with(results_old, "machine(")) list.drop(run_lines, 1)
+        if (results_old.starts_with("machine(")) run_lines.drop(1)
         else run_lines
     append_text(option("results"), recorded.join("\n"))
     run_checked(measure_planck0,
