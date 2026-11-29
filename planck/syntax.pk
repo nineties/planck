@@ -1,6 +1,11 @@
 " Syntax of planck "
 " Copyright (C) 2026 nineties "
 
+Defun{lfirst, Lambda{Tuple{Cons{x, _}}, x}}
+Defun{lrest, Lambda{Tuple{Cons{_, xs}}, xs}}
+Defun{planck_list_tree, Lambda{Tuple{Nil{}}, Quote{Nil{}}}}
+Defun{planck_list_tree, Lambda{Tuple{Cons{x, xs}}, QuasiQuote{Cons{UnQuote{x}, UnQuote{Apply{planck_list_tree, Tuple{xs}}}}}}}
+
 " The grammar is defined with the packrat parser of planck/peg.pk. The trees "
 "   are the m-exprs "
 " that eval takes, e.g. a + b is Apply{int_add, Tuple{a, b}}. M-expressions "
@@ -1228,7 +1233,7 @@ planck_object(n, t, es) := {
         vector_push(blocks, planck_own_fields(s, unwrap))
     }
     new := if (t == none) planck_object_new(wrap, if (init_arity == none) 0 else init_arity, init_arity != none) else none
-    vector_push(blocks, `Apply{_object, Tuple{Apply{arg, Tuple{!r, 0}}, Quote{!names}, !names, !new}})
+    vector_push(blocks, `Apply{_object, Tuple{Apply{arg, Tuple{!r, 0}}, Quote{!names}, !planck_list_tree(names), !new}})
     `Def{!n, Apply{Lambda{Tuple{}, !peg_vector_expr('Do, blocks)}, Tuple{}}}
 }
 
@@ -1313,9 +1318,9 @@ fun expand_macro
         r := expand_macro_args(e, 0, 1)
         ys := reverse(macro_exports)
         macros = saved
-        while (head(ys) == 'Cons) {
-            macros = Fusion{arg(ys, 0), macros}
-            ys = arg(ys, 1)
+        while (ys != Nil{}) {
+            macros = Fusion{lfirst(ys), macros}
+            ys = lrest(ys)
         }
         macro_exports = saved_exports
         r

@@ -20,9 +20,6 @@ object pretty {
         b.string()
     }
 
-    fun is_list
-    is_list = (Nil{}) -> true | (_ :: xs) -> is_list(xs) | (_) -> false
-
     fun list_elems
     list_elems = (Nil{}) -> [] | (x :: xs) -> x :: list_elems(xs)
 
@@ -36,7 +33,7 @@ object pretty {
         r
     }
 
-    elements(x) := if (head(x) == 'Cons and is_list(x)) list_elems(x)
+    elements(x) := if (type(x) == List) list_elems(x)
         else args_of(x)
 
     show(x) = {
@@ -46,8 +43,7 @@ object pretty {
         else if (t == Symbol) sym_name(x)
         else if (t == MExpr or t == List) {
             if (x == []) "[]"
-            else if (head(x) == 'Cons and
-                is_list(x)) f"[{list_elems(x).map(show).join(", ")}]"
+            else if (type(x) == List) f"[{list_elems(x).map(show).join(", ")}]"
             else if (head(x) ==
                 'Tuple) f"({args_of(x).map(show).join(", ")})"
             else f"{sym_name(head(x))}{{{args_of(x).map(show).join(", ")}}}"
@@ -66,8 +62,7 @@ object pretty {
         if (t == Symbol) str_cat("'", sym_name(x))
         else if (t == MExpr or t == List) {
             if (x == []) "[]"
-            else if (head(x) == 'Cons and
-                is_list(x)) f"[{list_elems(x).map(repr_show).join(", ")}]"
+            else if (type(x) == List) f"[{list_elems(x).map(repr_show).join(", ")}]"
             else f"{sym_name(head(x))}{{{args_of(x).map(repr_show).join(", ")}}}"
         }
         else show(x)
@@ -79,10 +74,10 @@ object pretty {
         if (indent + str_len(flat) <= width or (type(x) != MExpr and type(x) != List) or
             x == []) flat
         else {
-            open := if (head(x) == 'Cons and is_list(x)) "["
+            open := if (type(x) == List) "["
                 else if (head(x) == 'Tuple) "("
                 else str_cat(sym_name(head(x)), "{")
-            close := if (head(x) == 'Cons and is_list(x)) "]"
+            close := if (type(x) == List) "]"
                 else if (head(x) == 'Tuple) ")" else "}"
             pad := " ".string_repeat(indent + 2)
             parts :=
@@ -97,7 +92,7 @@ object pretty {
         t := type(x)
         if (t == String) write_text(x)
         else if (t == Int or t == Symbol or
-            t == MExpr) write_text(if (pretty) text(x, 60) else show(x))
+            t == MExpr or t == List) write_text(if (pretty) text(x, 60) else show(x))
         else write_text(line_text(x))
         write_text(end)
     }

@@ -29,10 +29,10 @@ _testing = false
     define(t, names, values, new) := {
         tb := table_new()
         if (new != none) table_set(tb, 'new, new)
-        while (head(names) == 'Cons) {
-            table_set(tb, arg(names, 0), arg(values, 0))
-            names = arg(names, 1)
-            values = arg(values, 1)
+        while (names != Nil{}) {
+            table_set(tb, lfirst(names), lfirst(values))
+            names = lrest(names)
+            values = lrest(values)
         }
         table_set(members, t, tb)
         t
@@ -107,12 +107,12 @@ mexpr_subst(t, f) := {
     list_get(xs, i) := {
         ys := xs
         n := i
-        while (n > 0 and head(ys) == 'Cons) {
-            ys = arg(ys, 1)
+        while (n > 0 and ys != Nil{}) {
+            ys = lrest(ys)
             n -= 1
         }
-        if (i < 0 or head(ys) != 'Cons) index_error(xs, i)
-        arg(ys, 0)
+        if (i < 0 or ys == Nil{}) index_error(xs, i)
+        lfirst(ys)
     }
 
     immutable(kind, a, i) := fail(Tuple{"cannot assign to an element of ", kind, ", which is immutable: ", a, " at ", i})
@@ -152,9 +152,9 @@ mexpr_subst(t, f) := {
 " a list, from the first element to the end "
 _iter(Cons{x, xs}) := {
     cur := Cons{x, xs}
-    (end) -> if (head(cur) == 'Cons) {
-        h := arg(cur, 0)
-        cur = arg(cur, 1)
+    (end) -> if (cur != Nil{}) {
+        h := lfirst(cur)
+        cur = lrest(cur)
         h
     } else end
 }
@@ -261,9 +261,9 @@ _iter(tb @ Table) := table_iter(tb)
 
 reverse(xs) := {
     r := Nil{}
-    while (head(xs) == 'Cons) {
-        r = Cons{arg(xs, 0), r}
-        xs = arg(xs, 1)
+    while (xs != Nil{}) {
+        r = Cons{lfirst(xs), r}
+        xs = lrest(xs)
     }
     r
 }
