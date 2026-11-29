@@ -29,10 +29,10 @@ _testing = false
     define(t, names, values, new) := {
         tb := table_new()
         if (new != none) table_set(tb, 'new, new)
-        while (names != Nil{}) {
-            table_set(tb, lfirst(names), lfirst(values))
-            names = lrest(names)
-            values = lrest(values)
+        while (names != []) {
+            table_set(tb, list_head(names), list_head(values))
+            names = list_tail(names)
+            values = list_tail(values)
         }
         table_set(members, t, tb)
         t
@@ -75,7 +75,16 @@ mexpr_subst(t, f) := {
     go(x) := {
         y := g(x)
         if (y != planck_skip) return y
-        if (type(x) == MExpr or type(x) == List) {
+        if (type(x) == List) {
+            acc := []
+            ys := x
+            while (ys != []) {
+                acc = go(list_head(ys)) :: acc
+                ys = list_tail(ys)
+            }
+            return reverse(acc)
+        }
+        if (type(x) == MExpr) {
             r := array_new(arity(x))
             i := 0
             while (i < arity(x)) {
@@ -107,12 +116,12 @@ mexpr_subst(t, f) := {
     list_get(xs, i) := {
         ys := xs
         n := i
-        while (n > 0 and ys != Nil{}) {
-            ys = lrest(ys)
+        while (n > 0 and ys != []) {
+            ys = list_tail(ys)
             n -= 1
         }
-        if (i < 0 or ys == Nil{}) index_error(xs, i)
-        lfirst(ys)
+        if (i < 0 or ys == []) index_error(xs, i)
+        list_head(ys)
     }
 
     immutable(kind, a, i) := fail(Tuple{"cannot assign to an element of ", kind, ", which is immutable: ", a, " at ", i})
@@ -128,8 +137,7 @@ mexpr_subst(t, f) := {
         })
         | ((t @ Table, k) -> table_get(t, k, none))
         | ((x, f @ Function) -> mexpr_subst(x, f))
-        | ((Cons{x, xs}, i @ Int) -> list_get(Cons{x, xs}, i))
-        | ((Nil{}, i @ Int) -> index_error(Nil{}, i))
+        | ((l @ List, i @ Int) -> list_get(l, i))
         | ((t @ MExpr, i @ Int) -> {
             index_check(t, i, arity(t))
             arg(t, i)
@@ -141,26 +149,25 @@ mexpr_subst(t, f) := {
         | ((a @ PackedArray, i @ Int, v) -> packedarray_set(a, i, v))
         | ((t @ Table, k, v) -> table_set(t, k, v))
         | ((s @ String, i, v) -> immutable("a string", s, i))
-        | ((Cons{x, xs}, i, v) -> immutable("a list", Cons{x, xs}, i))
-        | ((Nil{}, i, v) -> immutable("a list", Nil{}, i))
+        | ((l @ List, i, v) -> immutable("a list", l, i))
         | ((t @ MExpr, i, v) -> immutable(if (head(t) == 'Tuple) "a tuple" else "an M-expression", t, i))
         | ((a, i, v) -> fail(Tuple{"no index assignment for ", a, " and ", i}))
 
     (get, set)
 }
 
-" a list, from the first element to the end "
-_iter(Cons{x, xs}) := {
-    cur := Cons{x, xs}
-    (end) -> if (cur != Nil{}) {
-        h := lfirst(cur)
-        cur = lrest(cur)
+# a list, from the first element to the end
+_iter(x :: xs) := {
+    cur := x :: xs
+    (end) -> if (cur != []) {
+        h := list_head(cur)
+        cur = list_tail(cur)
         h
     } else end
 }
-_iter(Nil{}) := (end) -> end
+_iter([]) := (end) -> end
 
-" a..b: the integers from a to b including b "
+# a..b: the integers from a to b including b
 _iter(Range{a, b}) := {
     i := a
     (end) -> if (i <= b) {
@@ -169,7 +176,7 @@ _iter(Range{a, b}) := {
     } else end
 }
 
-" an array, a packed array and an M-expression: the elements from 0 "
+# an array, a packed array and an M-expression: the elements from 0
 _iter(a @ Array) := {
     i := 0
     n := array_len(a)
@@ -195,8 +202,8 @@ _iter(e @ MExpr) := {
     } else end
 }
 
-" a table: Tuple{key, value} of each entry, in the order of table.items. The "
-"   table must not change while it is walked. "
+# a table: Tuple{key, value} of each entry, in the order of table.items. The
+#   table must not change while it is walked.
 _iter(tb @ Table) := table_iter(tb)
 
 " The arguments of a call with names: the rest of the parameters is a Tuple of "
@@ -260,10 +267,10 @@ _iter(tb @ Table) := table_iter(tb)
 }
 
 reverse(xs) := {
-    r := Nil{}
-    while (xs != Nil{}) {
-        r = Cons{lfirst(xs), r}
-        xs = lrest(xs)
+    r := []
+    while (xs != []) {
+        r = list_head(xs) :: r
+        xs = list_tail(xs)
     }
     r
 }

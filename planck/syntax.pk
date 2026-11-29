@@ -1,10 +1,7 @@
 " Syntax of planck "
 " Copyright (C) 2026 nineties "
 
-Defun{lfirst, Lambda{Tuple{Cons{x, _}}, x}}
-Defun{lrest, Lambda{Tuple{Cons{_, xs}}, xs}}
-Defun{planck_list_tree, Lambda{Tuple{Nil{}}, Quote{Nil{}}}}
-Defun{planck_list_tree, Lambda{Tuple{Cons{x, xs}}, QuasiQuote{Cons{UnQuote{x}, UnQuote{Apply{planck_list_tree, Tuple{xs}}}}}}}
+Defun{planck_list_tree, Lambda{Tuple{xs}, If{Apply{list_is_empty, Tuple{xs}}, Quote{Apply{list_new, Tuple{}}}, QuasiQuote{Apply{list_cons, Tuple{UnQuote{Apply{list_head, Tuple{xs}}}, UnQuote{Apply{planck_list_tree, Tuple{Apply{list_tail, Tuple{xs}}}}}}}}}}}
 
 " The grammar is defined with the packrat parser of planck/peg.pk. The trees "
 "   are the m-exprs "
@@ -406,7 +403,10 @@ Def{planck_guard, none}
 Def{planck_fuse, none}
 Def{_planck_rewrite, none}
 Def{planck_or, none}
+Def{planck_cons, none}
+Def{planck_nil, none}
 Def{planck_to_list, none}
+Def{planck_pat_list, none}
 Def{planck_interp, none}
 Def{planck_arms, none}
 Def{planck_loop, none}
@@ -705,8 +705,8 @@ add_expr ::= a:add_expr "+" b:mul_expr { `int_add(!a, !b) }
 range_expr ::= a:add_expr ".." b:add_expr { `Range{!a, !b} }
              | add_expr
 
-" x :: xs is Cons{x, xs}. It groups to the right. "
-cons_expr ::= a:add_expr "::" b:cons_expr { `Cons{!a, !b} }
+" x :: xs is list_cons(x, xs). It groups to the right. "
+cons_expr ::= a:add_expr "::" b:cons_expr { `Apply{list_cons, Tuple{!a, !b}} }
             | range_expr
 
 rel_expr ::= a:cons_expr "==" b:cons_expr { `equal(!a, !b) }
@@ -745,7 +745,7 @@ pat_primary ::= f:ident nospace("(") args:delimited(pattern, ",") ")" { `Apply{Q
               | "(" ")" { 'Tuple{} }
               | "(" p:pattern ")" { p }
               | "(" ps:delimited1(pattern, ",") ")" { ps }
-              | "[" ps:delimited(pattern, ",") "]" { planck_to_list(ps) }
+              | "[" ps:delimited(pattern, ",") "]" { planck_pat_list(ps) }
 
 pat_postfix ::= x:pat_postfix "@" t:type_ref { `TypeOf{!x, !t} }
               | x:ident "..." { `Rest{!x} }
@@ -766,7 +766,7 @@ pat_add ::= a:pat_add "+" b:pat_mul { `Apply{'int_add, Tuple{!a, !b}} }
           | a:pat_add minus b:pat_mul { `Apply{'int_sub, Tuple{!a, !b}} }
           | pat_mul
 
-pat_cons ::= a:pat_add "::" b:pat_cons { `Cons{!a, !b} }
+pat_cons ::= a:pat_add "::" b:pat_cons { mexpr_new(planck_cons, Tuple{a, b}) }
            | pat_add
 
 pat_rel ::= a:pat_cons "==" b:pat_cons { `Apply{'equal, Tuple{!a, !b}} }
@@ -1020,13 +1020,24 @@ planck_continue() := {
     `Perform{Continue{}}
 }
 
-" Tuple{a, b, c} -> Cons{a, Cons{b, Cons{c, Nil{}}}} "
+" Tuple{a, b, c} -> list_cons(a, list_cons(b, list_cons(c, list_new()))) "
 planck_to_list(t) := {
     i := arity(t)
-    r := 'Nil{}
+    r := `Apply{list_new, Tuple{}}
     while (i > 0) {
         i -= 1
-        r = `Cons{!arg(t, i), !r}
+        r = `Apply{list_cons, Tuple{!arg(t, i), !r}}
+    }
+    r
+}
+
+" Tuple{a, b} -> the pattern a :: b :: [] "
+planck_pat_list(t) := {
+    i := arity(t)
+    r := mexpr_new(planck_nil, Tuple{})
+    while (i > 0) {
+        i -= 1
+        r = mexpr_new(planck_cons, Tuple{arg(t, i), r})
     }
     r
 }
@@ -1054,6 +1065,10 @@ planck_g := sym_intern("%g")
 
 " the head of a pattern p or q before planck_pats takes it away: %or{p, q} "
 planck_or = sym_intern("%or")
+
+" the heads of the list patterns x :: xs and [] before planck_pats takes them away "
+planck_cons = sym_intern("%cons")
+planck_nil = sym_intern("%nil")
 
 " Tuple{%v1, ..., %vn} "
 planck_vars(n) := {
@@ -1215,7 +1230,50 @@ planck_object(n, t, es) := {
     vector_push(blocks, `Def{!n, Apply{arg, Tuple{!r, 0}}})
     vector_push(blocks, `Def{!wrap, Apply{arg, Tuple{!r, 1}}})
     vector_push(blocks, `Def{!unwrap, Apply{arg, Tuple{!r, 2}}})
-    names := Nil{}
+    flat := vector_new()
+    j := 0
+    while (j < arity(es)) {
+        s0 := arg(arg(es, j), 0)
+        j = j + 1
+        if (type(s0) == MExpr and head(s0) == 'Export and type(arg(s0, 0)) == MExpr and head(arg(s0, 0)) == 'Do) {
+            ds := arg(s0, 0)
+            vector_push(flat, Tuple{mexpr_new('Export, Tuple{arg(ds, 0)})})
+            k := 1
+            while (k < arity(ds)) {
+                vector_push(flat, Tuple{arg(ds, k)})
+                k = k + 1
+            }
+        } else if (type(s0) == MExpr and head(s0) == 'Do) {
+            k := 0
+            while (k < arity(s0)) {
+                vector_push(flat, Tuple{arg(s0, k)})
+                k = k + 1
+            }
+        } else vector_push(flat, Tuple{s0})
+    }
+    flatt := peg_vector_expr('Tuple, flat)
+    merged := vector_new()
+    pending := none
+    m := 0
+    while (m < arity(flatt)) {
+        s1 := arg(arg(flatt, m), 0)
+        m = m + 1
+        ex1 := type(s1) == MExpr and head(s1) == 'Export
+        d1 := if (ex1) arg(s1, 0) else s1
+        is_def := type(d1) == MExpr and head(d1) == 'Defun
+        if (pending != none and is_def and arg(pending, 1) == arg(d1, 0) and
+            (planck_guarded(arg(arg(pending, 2), 1)) or planck_guarded(arg(d1, 1)))) {
+            pending = Tuple{arg(pending, 0) or ex1, arg(d1, 0),
+                `Defun{!arg(d1, 0), !planck_fuse(arg(arg(pending, 2), 1), arg(d1, 1))}}
+        } else {
+            if (pending != none) vector_push(merged, Tuple{if (arg(pending, 0)) mexpr_new('Export, Tuple{arg(pending, 2)}) else arg(pending, 2)})
+            pending = none
+            if (is_def) pending = Tuple{ex1, arg(d1, 0), d1} else vector_push(merged, Tuple{s1})
+        }
+    }
+    if (pending != none) vector_push(merged, Tuple{if (arg(pending, 0)) mexpr_new('Export, Tuple{arg(pending, 2)}) else arg(pending, 2)})
+    es = peg_vector_expr('Tuple, merged)
+    names := []
     init_arity := none
     i := 0
     while (i < arity(es)) {
@@ -1224,10 +1282,10 @@ planck_object(n, t, es) := {
         if (type(s) == MExpr and head(s) == 'Export) {
             d := arg(s, 0)
             if (head(d) != 'Macro) {
-                names = Cons{planck_export_name(d), names}
+                names = planck_export_name(d) :: names
                 s = d
             }
-        } else if (planck_is_method(s)) names = Cons{arg(s, 0), names}
+        } else if (planck_is_method(s)) names = arg(s, 0) :: names
         if (type(s) == MExpr and head(s) == 'Defun and arg(s, 0) == 'init)
             init_arity = arity(arg(arg(s, 1), 0)) - 1
         vector_push(blocks, planck_own_fields(s, unwrap))
@@ -1273,7 +1331,7 @@ fun expand_macro
     macro_env := env_new()
     macros := e -> e
     " the macros that the module being rewritten exports, the last one first "
-    macro_exports := Nil{}
+    macro_exports := []
     eval_expanded := eval
     " a rewriting that takes more than macro_limit steps in one eval stops with "
     "   an error "
@@ -1305,7 +1363,7 @@ fun expand_macro
     expand_macro_define(m, exported) := {
         f := eval_expanded(expand_macro(arg(m, 0), 0), macro_env)
         macros = Fusion{f, macros}
-        if (exported) macro_exports = Cons{f, macro_exports}
+        if (exported) macro_exports = f :: macro_exports
         none
     }
 
@@ -1314,13 +1372,13 @@ fun expand_macro
     expand_macro_scope(e) := {
         saved := macros
         saved_exports := macro_exports
-        macro_exports = Nil{}
+        macro_exports = []
         r := expand_macro_args(e, 0, 1)
         ys := reverse(macro_exports)
         macros = saved
-        while (ys != Nil{}) {
-            macros = Fusion{lfirst(ys), macros}
-            ys = lrest(ys)
+        while (ys != []) {
+            macros = Fusion{list_head(ys), macros}
+            ys = list_tail(ys)
         }
         macro_exports = saved_exports
         r
@@ -1467,7 +1525,7 @@ planck_pat_dup(ns) := {
 
 planck_pat_has_or(p) := {
     if (type(p) != MExpr or head(p) == 'Quote) return false
-    if (head(p) == planck_or) return true
+    if (head(p) == planck_or or head(p) == planck_cons or head(p) == planck_nil) return true
     i := 0
     while (i < arity(p)) {
         if (planck_pat_has_or(arg(p, i))) return true
@@ -1489,6 +1547,9 @@ planck_or_alts(p) := {
     collect(p)
     peg_vector_expr('Tuple, found)
 }
+
+" the test that e matches the pattern p "
+planck_match(p, e) := `Apply{!planck_fuse(planck_lambda(Tuple{p}, `true), `Lambda{Tuple{_}, false}), Tuple{!e}}
 
 " the tests all true "
 planck_conj(ts) := {
@@ -1573,6 +1634,39 @@ planck_pat_walk(p, st) := {
         return p
     }
     if (type(p) != MExpr or head(p) == 'Quote) return p
+    if (head(p) == planck_nil) {
+        t := planck_fresh("%l")
+        vector_push(st[2], 0)
+        vector_push(st[2], `If{Apply{equal, Tuple{Apply{type, Tuple{!t}}, List}}, Apply{list_is_empty, Tuple{!t}}, false})
+        return t
+    }
+    if (head(p) == planck_cons) {
+        t := planck_fresh("%l")
+        hp := planck_pat_literals(arg(p, 0))
+        tp := planck_pat_literals(arg(p, 1))
+        both := Tuple{hp, tp}
+        ns := planck_pat_names(both)
+        i := 0
+        while (i < arity(ns)) {
+            if (table_get(st[0], arg(ns, i), false)) planck_pat_error(
+                str_cat("a variable of a list pattern is written more than once: ",
+                    sym_name(arg(ns, i))))
+            table_set(st[0], arg(ns, i), true)
+            i = i + 1
+        }
+        h := `Apply{list_head, Tuple{!t}}
+        tl := `Apply{list_tail, Tuple{!t}}
+        vector_push(st[2], 0)
+        vector_push(st[2], `If{Apply{equal, Tuple{Apply{type, Tuple{!t}}, List}},
+            If{Apply{list_is_empty, Tuple{!t}}, false,
+                If{!planck_match(hp, h), !planck_match(tp, tl), false}},
+            false})
+        vector_push(st[2], 1)
+        vector_push(st[2], Tuple{h, Tuple{hp}})
+        vector_push(st[2], 1)
+        vector_push(st[2], Tuple{tl, Tuple{tp}})
+        return t
+    }
     if (head(p) == planck_or) {
         ns := Tuple{}
         i := 0

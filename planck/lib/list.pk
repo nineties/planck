@@ -1,7 +1,7 @@
 # Copyright (C) 2026 nineties
 
 object list @ List {
-    export foldl(Nil{}, f, acc) := acc
+    export foldl([], f, acc) := acc
     foldl(x :: xs, f, acc) := xs.foldl(f, f(acc, x))
 
     foldr(self, f, init) := reverse(self).foldl((acc, x) -> f(x, acc), init)
@@ -23,39 +23,39 @@ object list @ List {
 
     sum(self) := self.foldl((a, b) -> a + b, 0)
 
-    export nth(Nil{}, i) := panic("nth: index out of range")
+    export nth([], i) := panic("nth: index out of range")
     nth(x :: xs, i) := if (i == 0) x else xs.nth(i - 1)
 
-    export last(Nil{}) := panic("last: empty list")
-    last(x :: Nil{}) := x
+    export last([]) := panic("last: empty list")
+    last(x :: []) := x
     last(_ :: xs) := xs.last()
 
     take(self, n) := {
         fun go
         go = (_, 0, acc) -> reverse(acc)
-            | (Nil{}, _, acc) -> reverse(acc)
+            | ([], _, acc) -> reverse(acc)
             | (x :: r, n, acc) -> go(r, n - 1, x :: acc)
         go(self, n, [])
     }
 
     export drop(xs, 0) := xs
-    drop(Nil{}, _) := []
+    drop([], _) := []
     drop(_ :: r, n) := r.drop(n - 1)
 
-    export find(Nil{}, p) := none
+    export find([], p) := none
     find(x :: xs, p) := if (p(x)) x else xs.find(p)
 
-    export any(Nil{}, p) := false
+    export any([], p) := false
     any(x :: xs, p) := if (p(x)) true else xs.any(p)
 
-    export all(Nil{}, p) := true
+    export all([], p) := true
     all(x :: xs, p) := if (p(x)) xs.all(p) else false
 
     member(self, x) := self.any(y -> y == x)
 
     index_of(self, x) := {
         fun go
-        go = (Nil{}, i) -> none
+        go = ([], i) -> none
             | (y :: ys, i) -> if (y == x) i else go(ys, i + 1)
         go(self, 0)
     }
@@ -73,8 +73,8 @@ object list @ List {
 
     zip(self, ys) := {
         fun go
-        go = (Nil{}, _, acc) -> reverse(acc)
-            | (_, Nil{}, acc) -> reverse(acc)
+        go = ([], _, acc) -> reverse(acc)
+            | (_, [], acc) -> reverse(acc)
             | (x :: xs, y :: ys, acc) -> go(xs, ys, Tuple{x, y} :: acc)
         go(self, ys, [])
     }
@@ -102,8 +102,8 @@ object list @ List {
     sort(self, less) := {
         prepend := (acc, x) -> x :: acc
         fun merge
-        merge = (Nil{}, ys, acc) -> ys.foldl(prepend, acc)
-               | (xs, Nil{}, acc) -> xs.foldl(prepend, acc)
+        merge = ([], ys, acc) -> ys.foldl(prepend, acc)
+               | (xs, [], acc) -> xs.foldl(prepend, acc)
                | (x :: xs, y :: ys, acc) ->
                     if (less(y, x)) merge(x :: xs, ys, y :: acc)
                         else merge(xs, y :: ys, x :: acc)
