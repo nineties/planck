@@ -37,7 +37,7 @@ lex(src) := {
                 j := i
                 while (j < n and string::is_digit(str_ord(src, j))) j = j + 1
                 vector::push(toks,
-                    token::new('num, string::string_to_int(str_sub(src, i, j)), i))
+                    token::new('num, str_sub(src, i, j).string_to_int(), i))
                 i = j
             }
           | c if (string::is_ident_start(c)) -> {
@@ -75,7 +75,7 @@ parse_program(toks) := {
 
     chain(next, ops) := {
         l := next()
-        while (peek().kind() == 'op and member(peek().value(), ops)) {
+        while (peek().kind() == 'op and ops.member(peek().value())) {
             t := advance()
             l = Bin{t.value(), l, next(), t.pos()}
         }
@@ -147,11 +147,11 @@ compile(stmts) := {
                    vector::push(code, Bin{t, op, a, b, p})
                    t
                }
-    each((Let{x, e, p}) -> {
+    stmts.each((Let{x, e, p}) -> {
              a := operand(e)
              defined.add(sym_intern(x))
              vector::push(code, Copy{sym_intern(x), a})
-         } | (Expr{e}) -> vector::push(code, Print{operand(e)}), stmts)
+         } | (Expr{e}) -> vector::push(code, Print{operand(e)}))
     vector::to_list(code)
 }
 
@@ -170,12 +170,12 @@ run_code(code) := {
     table::set(ops, "*", (a, b) -> a * b)
     table::set(ops, "/", (a, b) -> a / b)
     value(o) := if (type(o) == Int) o else table::get(vars, o, none)
-    each((Bin{d, op, a, b, p}) -> {
+    code.each((Bin{d, op, a, b, p}) -> {
              y := value(b)
              if (op == "/" and y == 0) error::at(here(p), "division by zero")
              table::set(vars, d, table::get(ops, op, none)(value(a), y))
          } | (Copy{d, a}) -> table::set(vars, d, value(a))
-           | (Print{a}) -> { print(f"= {value(a)}") }, code)
+           | (Print{a}) -> { print(f"= {value(a)}") })
 }
 
 calc(file, src, verbose) := {
@@ -207,7 +207,7 @@ src := unwrap(os_read_file("planck/examples/calc.txt"))
 print(src)
 calc("planck/examples/calc.txt", src, true)
 
-each(s -> {
+["1 + $", "(1 + 2", "let a = 1\na + b", "10 / (5 - 5)", "let = 3", "2 3"].each(s -> {
     print(f"--- {s}")
     calc("input", s, false)
-}, ["1 + $", "(1 + 2", "let a = 1\na + b", "10 / (5 - 5)", "let = 3", "2 3"])
+})

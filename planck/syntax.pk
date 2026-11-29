@@ -882,7 +882,8 @@ module_stmt ::= 'export d:module_def { `Export{!d} }
               | 'test b:block { `If{_testing, !b, none} }
               | expr
 
-module_expr ::= 'object n:ident "{" es:(module_stmt ";"?)* "}" { planck_object(n, es) }
+module_expr ::= 'object n:ident "@" t:type_ref "{" es:(module_stmt ";"?)* "}" { planck_object(n, t, es) }
+              | 'object n:ident "{" es:(module_stmt ";"?)* "}" { planck_object(n, none, es) }
 
 " import a::b as m (x, y), import a::b (*), import a::b hiding (x, y): use of "
 "   the file a/b loads it. "
@@ -1199,12 +1200,13 @@ planck_object_new(wrap, init_arity, has_init) := {
     `Lambda{!mexpr_new('Tuple, ps), Do{!make, !(if (has_init) `Apply{init, !mexpr_new('Tuple, as)} else none), !self}}
 }
 
-planck_object(n, es) := {
+planck_object(n, t, es) := {
     r := sym_intern("%object")
     wrap := sym_intern("%wrap")
     unwrap := sym_intern("%unwrap")
     blocks := vector_new()
-    vector_push(blocks, `Def{!r, Apply{type_new, Tuple{Quote{!n}}}})
+    vector_push(blocks, if (t == none) `Def{!r, Apply{type_new, Tuple{Quote{!n}}}}
+        else `Def{!r, Tuple{!t, none, none}})
     vector_push(blocks, `Def{!n, Apply{arg, Tuple{!r, 0}}})
     vector_push(blocks, `Def{!wrap, Apply{arg, Tuple{!r, 1}}})
     vector_push(blocks, `Def{!unwrap, Apply{arg, Tuple{!r, 2}}})
@@ -1225,7 +1227,7 @@ planck_object(n, es) := {
             init_arity = arity(arg(arg(s, 1), 0)) - 1
         vector_push(blocks, planck_own_fields(s, unwrap))
     }
-    new := planck_object_new(wrap, if (init_arity == none) 0 else init_arity, init_arity != none)
+    new := if (t == none) planck_object_new(wrap, if (init_arity == none) 0 else init_arity, init_arity != none) else none
     vector_push(blocks, `Apply{_object, Tuple{Apply{arg, Tuple{!r, 0}}, Quote{!names}, !names, !new}})
     `Def{!n, Apply{Lambda{Tuple{}, !peg_vector_expr('Do, blocks)}, Tuple{}}}
 }

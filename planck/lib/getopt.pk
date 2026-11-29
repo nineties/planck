@@ -12,8 +12,8 @@ object getopt {
         error := none
         only_rest := false
         i := from
-        by_short(c) := find(o -> arg(o, 0) == c, options)
-        by_long(s) := find(o -> arg(o, 1) == s, options)
+        by_short(c) := options.find(o -> arg(o, 0) == c)
+        by_long(s) := options.find(o -> arg(o, 1) == s)
         name_of(o) := if (arg(o, 1) != "") arg(o, 1) else arg(o, 0)
         next_value(shown) := if (i < n) {
             v := array_get(args, i)
@@ -31,9 +31,9 @@ object getopt {
             a := array_get(args, i)
             i = i + 1
             if (only_rest or a == "-" or
-                not(string::starts_with(a, "-"))) rest = a :: rest
+                not(a.starts_with("-"))) rest = a :: rest
             else if (a == "--") only_rest = true
-            else if (string::starts_with(a, "--")) {
+            else if (a.starts_with("--")) {
                 eq := str_find(a, "=", 2)
                 name := if (eq != none) str_sub(a, 2, eq)
                     else str_sub(a, 2, str_len(a))
@@ -61,7 +61,7 @@ object getopt {
         }
         if (error != none) error
         else {
-            Parsed{given, list::list_to_array(reverse(rest))}
+            Parsed{given, reverse(rest).list_to_array()}
         }
     }
 }

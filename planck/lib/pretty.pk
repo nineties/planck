@@ -47,10 +47,10 @@ object pretty {
         else if (t == MExpr) {
             if (x == []) "[]"
             else if (head(x) == 'Cons and
-                is_list(x)) f"[{join(", ", map(show, list_elems(x)))}]"
+                is_list(x)) f"[{join(", ", list_elems(x).map(show))}]"
             else if (head(x) ==
-                'Tuple) f"({join(", ", map(show, args_of(x)))})"
-            else f"{sym_name(head(x))}{{{join(", ", map(show, args_of(x)))}}}"
+                'Tuple) f"({join(", ", args_of(x).map(show))})"
+            else f"{sym_name(head(x))}{{{join(", ", args_of(x).map(show))}}}"
         }
         else if (t == Array) "<array>"
         else if (t == Type) sym_name(typename(x))
@@ -67,8 +67,8 @@ object pretty {
         else if (t == MExpr) {
             if (x == []) "[]"
             else if (head(x) == 'Cons and
-                is_list(x)) f"[{join(", ", map(repr_show, list_elems(x)))}]"
-            else f"{sym_name(head(x))}{{{join(", ", map(repr_show, args_of(x)))}}}"
+                is_list(x)) f"[{join(", ", list_elems(x).map(repr_show))}]"
+            else f"{sym_name(head(x))}{{{join(", ", args_of(x).map(repr_show))}}}"
         }
         else show(x)
     }
@@ -84,10 +84,10 @@ object pretty {
                 else str_cat(sym_name(head(x)), "{")
             close := if (head(x) == 'Cons and is_list(x)) "]"
                 else if (head(x) == 'Tuple) ")" else "}"
-            pad := string::string_repeat(" ", indent + 2)
+            pad := " ".string_repeat(indent + 2)
             parts :=
-                map(e -> str_cat(pad, pp(e, indent + 2, width)), elements(x))
-            f"{open}\n{join(",\n", parts)}\n{string::string_repeat(" ", indent)}{close}"
+                elements(x).map(e -> str_cat(pad, pp(e, indent + 2, width)))
+            f"{open}\n{join(",\n", parts)}\n{" ".string_repeat(indent)}{close}"
         }
     }
 
