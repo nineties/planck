@@ -61,7 +61,34 @@ module hb_check {
       | ECtor{_, as} -> as.concat_map(a -> calls_in(a))
       | ECons{h, t} -> calls_in(h).append(calls_in(t))
       | EBin{_, a, b} -> calls_in(a).append(calls_in(b))
+      | ECmp{_, a, b} -> calls_in(a).append(calls_in(b))
+      | EAnd{a, b} -> calls_in(a).append(calls_in(b))
+      | EOr{a, b} -> calls_in(a).append(calls_in(b))
+      | EImp{a, b} -> calls_in(a).append(calls_in(b))
+      | ENot{a} -> calls_in(a)
       | _ -> []
+    }
+
+    has_branch(e) := match e {
+        EIf{_, _, _} -> true
+      | EMatch{_, _} -> true
+      | ECall{_, as} -> as.any(a -> has_branch(a))
+      | ECtor{_, as} -> as.any(a -> has_branch(a))
+      | ECons{h, t} -> has_branch(h) or has_branch(t)
+      | EBin{_, a, b} -> has_branch(a) or has_branch(b)
+      | ECmp{_, a, b} -> has_branch(a) or has_branch(b)
+      | EAnd{a, b} -> has_branch(a) or has_branch(b)
+      | EOr{a, b} -> has_branch(a) or has_branch(b)
+      | EImp{a, b} -> has_branch(a) or has_branch(b)
+      | ENot{a} -> has_branch(a)
+      | _ -> false
+    }
+
+    subst_pat(p, x, q) := match p {
+        PVar{y} -> if (y == x) q else p
+      | PCons{h, t} -> PCons{subst_pat(h, x, q), subst_pat(t, x, q)}
+      | PCtor{c, ps} -> PCtor{c, ps.map(r -> subst_pat(r, x, q))}
+      | _ -> p
     }
 
     subterms(t) := match t {
@@ -161,6 +188,31 @@ module hb_check {
           | _ -> none
         }
 
+        wilds(n) := range(0, n).map(_ -> PWild{})
+
+        fun covers
+        covers(rows, tys) = if (rows == []) false else if (tys == []) true else {
+            ty := tys.first()
+            rest := tys.drop(1)
+            cs := ctors_of(ty)
+            if (cs == [] or rows.all(r -> is_var(norm(r.first())))) covers(rows.filter(r -> is_var(norm(r.first()))).map(r -> r.drop(1)), rest)
+            else cs.all((Tuple{c, fts}) -> {
+                n := fts.length()
+                spec := rows.concat_map(r -> match norm(r.first()) {
+                    PCtor{c2, ps} -> if (c2 == c) [ps.append(r.drop(1))] else []
+                  | _ -> [wilds(n).append(r.drop(1))]
+                })
+                covers(spec, fts.append(rest))
+            })
+        }
+
+        fun chk_pat
+        copy_env(env) := {
+            e2 := table::new()
+            env.keys().each(k -> e2.set(k, env.get(k, none)))
+            e2
+        }
+
         fun infer
         want(e, env, ty) := {
             t := infer(e, env, ty)
@@ -239,9 +291,32 @@ module hb_check {
                 want(b, env, TyBool{})
                 TyBool{}
             }
+          | EIf{c, a, b} -> {
+                want(c, env, TyBool{})
+                t := infer(a, env, ex)
+                want(b, env, t)
+                t
+            }
+          | EMatch{scrut, arms} -> {
+                st := infer(scrut, env, none)
+                rows := arms.map((Tuple{p, _}) -> [p])
+                if (not(covers(rows, [st]))) hb_error::fail("the arms of a match do not cover every case")
+                range(0, arms.length()).each(i -> range(i + 1, arms.length()).each(j -> {
+                    if (unifiable(arg(arms.nth(i), 0), arg(arms.nth(j), 0))) hb_error::fail("two arms of a match overlap")
+                }))
+                arm_env(p) := {
+                    env2 := copy_env(env)
+                    pat_vars(p).each(x -> if (env.has(x)) hb_error::fail(f"the pattern variable {x} hides another variable"))
+                    chk_pat(p, st, env2)
+                    env2
+                }
+                first := arms.first()
+                t0 := infer(arg(first, 1), arm_env(arg(first, 0)), ex)
+                arms.drop(1).each((Tuple{p, body}) -> want(body, arm_env(p), t0))
+                t0
+            }
         }
 
-        fun chk_pat
         chk_pat(p, ty, env) = match p {
             PVar{x} -> { env.set(x, ty) }
           | PWild{} -> none
@@ -300,24 +375,6 @@ module hb_check {
             })
         })
 
-        wilds(n) := range(0, n).map(_ -> PWild{})
-
-        fun covers
-        covers(rows, tys) = if (rows == []) false else if (tys == []) true else {
-            ty := tys.first()
-            rest := tys.drop(1)
-            cs := ctors_of(ty)
-            if (cs == [] or rows.all(r -> is_var(norm(r.first())))) covers(rows.filter(r -> is_var(norm(r.first()))).map(r -> r.drop(1)), rest)
-            else cs.all((Tuple{c, fts}) -> {
-                n := fts.length()
-                spec := rows.concat_map(r -> match norm(r.first()) {
-                    PCtor{c2, ps} -> if (c2 == c) [ps.append(r.drop(1))] else []
-                  | _ -> [wilds(n).append(r.drop(1))]
-                })
-                covers(spec, fts.append(rest))
-            })
-        }
-
         fn_order.each(f -> {
             bs := arg(sigs.get(f, none), 0)
             cs := clauses.get(f, [])
@@ -327,6 +384,37 @@ module hb_check {
                 if (r1 != r2 and r1.zip(r2).all((Tuple{p, q}) -> unifiable(p, q))) hb_error::fail(f"two clauses of {f} overlap")
             }))
         })
+
+        arm_wild := 0
+        name_wilds(p) := match p {
+            PWild{} -> {
+                arm_wild = arm_wild + 1
+                PVar{f"_a{arm_wild}"}
+            }
+          | PCons{h, t} -> PCons{name_wilds(h), name_wilds(t)}
+          | PCtor{c, ps} -> PCtor{c, ps.map(q -> name_wilds(q))}
+          | _ -> p
+        }
+
+        fun split
+        split(e, ps, sub, conds) = match e {
+            EIf{c, a, b} -> split(a, ps, sub, conds.append([c])).append(split(b, ps, sub, conds.append([ENot{c}])))
+          | EMatch{scrut, arms} -> match scrut {
+                EVar{x} -> {
+                    if (not(ps.any(p -> pat_vars(p).member(x)))) hb_error::fail(f"match on {x}: it must be a variable bound by the patterns of the clause")
+                    arms.concat_map((Tuple{q0, body}) -> {
+                        q := name_wilds(q0)
+                        split(body, ps.map(p -> subst_pat(p, x, q)),
+                            Tuple{x, q} :: sub.map((Tuple{v, r}) -> Tuple{v, subst_pat(r, x, q)}), conds)
+                    })
+                }
+              | _ -> hb_error::fail("a match must be on a variable bound by the patterns of the clause")
+            }
+          | _ -> {
+                if (has_branch(e)) hb_error::fail("if and match are allowed only at the end of a clause")
+                [Variant{ps, sub, conds, e}]
+            }
+        }
 
         callees(f) := clauses.get(f, []).concat_map((DClause{_, _, body}) -> calls_in(body).map((ECall{g, _}) -> g))
 
@@ -347,20 +435,20 @@ module hb_check {
         fn_order.each(f -> {
             if (reach(f).has(f)) hb_error::fail(f"{f} is mutually recursive, which is not supported")
             bs := arg(sigs.get(f, none), 0)
-            clauses.get(f, []).each((DClause{_, ps, body}) -> {
-                rec := calls_in(body).filter((ECall{g, _}) -> g == f)
+            clauses.get(f, []).each((DClause{_, ps, body}) -> split(body, ps, [], []).each((Variant{ps2, _, conds, leaf}) -> {
+                rec := calls_in(leaf).append(conds.concat_map(c -> calls_in(c))).filter((ECall{g, _}) -> g == f)
                 if (rec != []) {
                     v := decs.get(f, none)
                     if (v == none) hb_error::fail(f"{f} is recursive and needs decreasing")
                     i := bs.index_of(bs.find((Binder{x, _, _}) -> x == v))
                     if (i == none) hb_error::fail(f"decreasing {v}: {f} has no such parameter")
-                    smaller := proper_vars(ps.nth(i))
+                    smaller := proper_vars(ps2.nth(i))
                     rec.each((ECall{_, as}) -> match as.nth(i) {
                         EVar{x} -> if (not(smaller.member(x))) hb_error::fail(f"{f}: the argument {x} of a recursive call is not smaller than {v}")
                       | _ -> hb_error::fail(f"{f}: an argument of a recursive call is not a part of {v}")
                     })
                 }
-            })
+            }))
             if (decs.has(f)) report.push(f"{f} terminates by decreasing {decs.get(f, none)}")
         })
 
@@ -404,12 +492,15 @@ module hb_check {
           | PCtor{c, ps} -> TApp{c, ps.map(q -> pat_to(q, var))}
         }
 
-        def_facts := fn_order.concat_map(f -> clauses.get(f, []).map((DClause{_, ps, body}) -> {
-            m := table::new()
-            lhs := TApp{f, ps.map(p -> pat_to(p, x -> TVar{x}))}
-            ps.each(p -> pat_vars(p).each(x -> m.set(x, TVar{x})))
-            Fact{lhs, FEq{lhs, to_term(body, m)}}
-        }))
+        def_facts := fn_order.concat_map(f -> clauses.get(f, []).concat_map((DClause{_, ps, body}) ->
+            split(body, ps, [], []).map((Variant{ps2, sub, conds, leaf}) -> {
+                m := table::new()
+                ps2.each(p -> pat_vars(p).each(x -> m.set(x, TVar{x})))
+                sub.each((Tuple{x, q}) -> m.set(x, pat_to(q, y -> TVar{y})))
+                lhs := TApp{f, ps2.map(p -> pat_to(p, x -> TVar{x}))}
+                eq := FEq{lhs, to_term(leaf, m)}
+                Fact{lhs, if (conds == []) eq else FImp{conj(conds.map(c -> to_form(c, m))), eq}}
+            })))
 
         prove(ctx, hyps, goal, what) := {
             if (not(smt::valid(ctx, hyps, goal))) hb_error::fail(f"cannot prove {what}")
@@ -425,12 +516,15 @@ module hb_check {
             rn := arg(rb, 0)
             rty := arg(rb, 1)
             rp := arg(rb, 2)
-            clauses.get(f, []).each((DClause{_, ps, body}) -> {
-                pts := ps.map(p -> pat_to(p, x -> TApp{x, []}))
+            clauses.get(f, []).each((DClause{_, ps, body}) -> split(body, ps, [], []).each((Variant{ps2, sub, conds, leaf}) -> {
+                pts := ps2.map(p -> pat_to(p, x -> TApp{x, []}))
                 m := tbl(bs.zip(pts).map((Tuple{b, t}) -> Tuple{arg(b, 0), t}))
+                sub.each((Tuple{x, q}) -> m.set(x, pat_to(q, y -> TApp{y, []})))
                 pre := bs.filter((Binder{_, _, p}) -> p != ETrue{}).map((Binder{_, _, p}) -> to_form(p, m))
-                cs := calls_in(body)
-                callhyps := cs.concat_map((ECall{g, as}) -> {
+                path := conds.map(c -> to_form(c, m))
+                sites := calls_in(leaf).map(c -> Tuple{c, path, []}).append(
+                    range(0, conds.length()).concat_map(k -> calls_in(conds.nth(k)).map(c -> Tuple{c, path.take(k), path.take(k)})))
+                callhyps := sites.concat_map((Tuple{ECall{g, as}, _, guard}) -> {
                     gs := sigs.get(g, none)
                     gbs := arg(gs, 0)
                     grb := arg(gs, 1)
@@ -439,23 +533,25 @@ module hb_check {
                     if (grp == ETrue{}) [] else {
                         m2 := tbl(gbs.zip(as).map((Tuple{b, a}) -> Tuple{arg(b, 0), to_term(a, m)}))
                         m2.set(grn, TApp{g, as.map(a -> to_term(a, m))})
-                        [to_form(grp, m2)]
+                        h := to_form(grp, m2)
+                        [if (guard == []) h else FImp{conj(guard), h}]
                     }
                 })
-                cs.each((ECall{g, as}) -> {
+                sites.each((Tuple{ECall{g, as}, hold, _}) -> {
                     gs := sigs.get(g, none)
                     gbs := arg(gs, 0)
                     m2 := tbl(gbs.zip(as).map((Tuple{b, a}) -> Tuple{arg(b, 0), to_term(a, m)}))
                     gbs.each((Binder{gx, _, gp}) -> if (gp != ETrue{}) {
-                        prove(def_ctx, pre.append(callhyps), to_form(gp, m2), f"the argument condition of {g} in a clause of {f}")
+                        prove(def_ctx, pre.append(hold).append(callhyps), to_form(gp, m2), f"the argument condition of {g} in a clause of {f}")
                     })
                 })
                 if (rp != ETrue{}) {
                     m3 := tbl(bs.zip(pts).map((Tuple{b, t}) -> Tuple{arg(b, 0), t}))
-                    m3.set(rn, to_term(body, m))
-                    prove(def_ctx, pre.append(callhyps), to_form(rp, m3), f"the result type of {f}")
+                    sub.each((Tuple{x, q}) -> m3.set(x, pat_to(q, y -> TApp{y, []})))
+                    m3.set(rn, to_term(leaf, m))
+                    prove(def_ctx, pre.append(path).append(callhyps), to_form(rp, m3), f"the result type of {f}")
                 }
-            })
+            }))
         })
 
         find_trigger(vars, goal) := {

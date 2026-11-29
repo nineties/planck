@@ -12,7 +12,7 @@ module hb_error {
 }
 
 module hb_syntax {
-    keywords := ["datatype", "val", "lemma", "decreasing", "by", "induction", "smt", "and", "or", "not", "true", "false"]
+    keywords := ["datatype", "val", "lemma", "decreasing", "by", "induction", "smt", "and", "or", "not", "true", "false", "if", "else", "match"]
 
     is_ident_start(c) := c == 95 or string::is_alpha(c)
     is_ident_char(c) := c == 95 or string::is_alnum(c)
@@ -121,6 +121,28 @@ module hb_syntax {
                 advance()
                 es := sep_list("]", expr)
                 es.foldr((x, acc) -> ECons{x, acc}, ENil{})
+            } else if (at_kw("if")) {
+                advance()
+                expect_op("(")
+                c := expr()
+                expect_op(")")
+                a := expr()
+                expect_kw("else")
+                EIf{c, a, expr()}
+            } else if (at_kw("match")) {
+                advance()
+                scrut := expr()
+                expect_op("{")
+                arms := []
+                go := true
+                while (go) {
+                    p := pat()
+                    expect_op("->")
+                    arms = Tuple{p, expr()} :: arms
+                    if (at_op("|")) advance() else go = false
+                }
+                expect_op("}")
+                EMatch{scrut, reverse(arms)}
             } else if (at_kw("true")) {
                 advance()
                 ETrue{}

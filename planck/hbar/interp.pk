@@ -61,6 +61,40 @@ module hb_interp {
       | ECtor{c, as} -> VD{c, as.map(a -> ev(fns, a, env))}
       | ENil{} -> VD{"[]", []}
       | ECons{h, t} -> VD{"::", [ev(fns, h, env), ev(fns, t, env)]}
+      | ETrue{} -> true
+      | EFalse{} -> false
+      | ECmp{op, a, b} -> {
+            x := ev(fns, a, env)
+            y := ev(fns, b, env)
+            if (op == "==") x == y
+            else if (op == "!=") x != y
+            else if (op == "<") x < y
+            else if (op == "<=") x <= y
+            else if (op == ">") x > y
+            else x >= y
+        }
+      | ENot{a} -> not(ev(fns, a, env))
+      | EAnd{a, b} -> ev(fns, a, env) and ev(fns, b, env)
+      | EOr{a, b} -> ev(fns, a, env) or ev(fns, b, env)
+      | EImp{a, b} -> not(ev(fns, a, env)) or ev(fns, b, env)
+      | EIf{c, a, b} -> if (ev(fns, c, env)) ev(fns, a, env) else ev(fns, b, env)
+      | EMatch{s, arms} -> {
+            v := ev(fns, s, env)
+            r := none
+            found := false
+            arms.each((Tuple{p, body}) -> {
+                if (not(found)) {
+                    env2 := table::new()
+                    env.keys().each(k -> env2.set(k, env.get(k, none)))
+                    if (bind(p, v, env2)) {
+                        found = true
+                        r = ev(fns, body, env2)
+                    }
+                }
+            })
+            if (not(found)) hb_error::fail("interp: no arm of a match fits")
+            r
+        }
       | EBin{"+", a, b} -> ev(fns, a, env) + ev(fns, b, env)
       | EBin{"-", a, b} -> ev(fns, a, env) - ev(fns, b, env)
       | EBin{"*", a, b} -> ev(fns, a, env) * ev(fns, b, env)

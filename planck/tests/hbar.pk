@@ -122,4 +122,72 @@ inputs := [
 ]
 inputs.each(text -> check(planck_value(text), source_value(text)))
 
+section("if and match: sources that must be rejected")
+check(has_text(error_of("val f : n:int -> int\nf(n) := if (n) 1 else 2\n"), "type mismatch"), true)
+check(has_text(error_of("val f : n:int -> int\nf(n) := if (n > 0) 1 else []\n"), "type mismatch"), true)
+check(has_text(error_of("val f : n:int -> r:int{r >= 0}\nf(n) := if (n > 0) n else n\n"), "cannot prove the result type of f"), true)
+check(has_text(error_of("val f : n:int -> r:int{r >= 0}\nf(n) := if (n > 0) n else 0 - n\n"), "accepted"), true)
+check(has_text(error_of("val f : n:int -> r:int{r >= 0}\nf(n) := if (n >= 0) n else 0 - n\n"), "accepted"), true)
+check(has_text(error_of("val g : n:int{n >= 1} -> int\ng(n) := n\nval f : n:int -> int\nf(n) := if (n >= 1) g(n) else 0\n"), "accepted"), true)
+check(has_text(error_of("val g : n:int{n >= 1} -> int\ng(n) := n\nval f : n:int -> int\nf(n) := if (n >= 0) g(n) else 0\n"), "cannot prove the argument condition of g"), true)
+check(has_text(error_of("val g : n:int{n >= 1} -> int\ng(n) := n\nval f : n:int -> int\nf(n) := if (n >= 0) 0 else g(n)\n"), "cannot prove the argument condition of g"), true)
+check(has_text(error_of("val f : n:int -> int\nf(n) := 1 + (if (n > 0) 1 else 2)\n"), "only at the end"), true)
+check(has_text(error_of("datatype T = A{} | B{} | C{}\nval f : x:T -> int\nf(x) := match x {\n    A{} -> 1\n  | B{} -> 2\n}\n"), "do not cover"), true)
+check(has_text(error_of("datatype T = A{} | B{}\nval f : x:T -> int\nf(x) := match x {\n    A{} -> 1\n  | B{} -> 2\n  | _ -> 3\n}\n"), "overlap"), true)
+check(has_text(error_of("datatype T = A{} | B{}\nval f : x:T -> int\nf(x) := match x {\n    A{} -> 1\n  | B{} -> []\n}\n"), "type mismatch"), true)
+check(has_text(error_of("datatype T = A{} | B{int}\nval f : x:T -> n:int -> int\nf(x, n) := match x {\n    A{} -> 1\n  | B{n} -> n\n}\n"), "hides another variable"), true)
+check(has_text(error_of("val g : n:int -> list(int)\ng(n) := []\nval f : n:int -> int\nf(n) := match g(n) {\n    [] -> 1\n  | _ :: _ -> 2\n}\n"), "must be on a variable"), true)
+check(has_text(error_of("val f : n:int -> int\nf(n) := if (n > 0) 1\n"), "expected \"else\""), true)
+
+section("if and match: the example")
+branch := unwrap(os::read_file("planck/hbar/examples/branch.hb"))
+rb := hbar::compile(branch)
+check(head(rb), 'Ok)
+report_b := match rb {
+    Ok{comp} -> arg(comp, 0)
+  | _ -> []
+}
+check(report_b.member("lemma count_pos_le holds"), true)
+check(report_b.member("proved the result type of apply_cmd"), true)
+check(report_b.member("run_cmds terminates by decreasing cs"), true)
+check(has_text(error_of(replace_once(branch, "Dec{k} -> if (k <= n) n - k else n", "Dec{k} -> n - k")), "cannot prove the result type of apply_cmd"), true)
+check(has_text(error_of(replace_once(branch, "len2(rest) + 1", "len2(xs) + 1")), "of a recursive call"), true)
+check(has_text(error_of(replace_once(branch, "by induction xs", "by smt")), "cannot prove lemma count_pos_le"), true)
+check(has_text(error_of(replace_once(branch, "count_pos(rest) + 1 else", "count_pos(rest) + 2 else")), "cannot prove lemma count_pos_le, case ::"), true)
+
+section("if and match: generated planck agrees with the source semantics")
+comp_b := match rb {
+    Ok{x} -> x
+  | _ -> none
+}
+check(string::concat(arg(comp_b, 1), "\n"), unwrap(os::read_file("planck/hbar/examples/branch.pk")))
+path_b := "/tmp/hbar_branch_generated.pk"
+unwrap(os::write_file(path_b, arg(comp_b, 1)))
+load(path_b, env_global())
+interp_b := hb_interp::program(arg(comp_b, 2))
+
+source_value_b(text) := match hb_syntax::parse(f"t() := {text}").first() {
+    DClause{_, _, body} -> hb_interp::show(hb_interp::eval_expr(interp_b, body))
+}
+
+inputs_b := [
+    "max2(3, 5)",
+    "max2(5, 3)",
+    "max2(4, 4)",
+    "clamp(0, 10, 0 - 3)",
+    "clamp(0, 10, 4)",
+    "clamp(0, 10, 12)",
+    "len2([])",
+    "len2(1 :: 2 :: 3 :: [])",
+    "count_pos(1 :: 0 - 2 :: 3 :: 0 :: [])",
+    "apply_cmd(Inc{4}, 3)",
+    "apply_cmd(Inc{0 - 4}, 3)",
+    "apply_cmd(Dec{2}, 3)",
+    "apply_cmd(Dec{5}, 3)",
+    "apply_cmd(Reset{}, 3)",
+    "run_cmds(Inc{5} :: Dec{2} :: Dec{9} :: Inc{1} :: [], 0)",
+    "run_cmds(Inc{5} :: Reset{} :: Inc{2} :: [], 7)"
+]
+inputs_b.each(text -> check(planck_value(text), source_value_b(text)))
+
 finish()
