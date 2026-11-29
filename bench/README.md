@@ -44,7 +44,7 @@ The measuring programs need the builtins `os_time_ns`, `gc_allocated_bytes`, `gc
 | `syntax_extension` | `::=` grammar rules, `parser_parse`, extending the syntax | `examples/extend.pk`, `examples/calc.pk` |
 | `gc_alloc` | allocation of lists, tuples and arrays (garbage collector) | none |
 | `pretty_error` | `lib/pretty.pk`, `lib/error.pk` | `tests/lib.pk` |
-| `modules_records` | `module`, `export`, `record` | `tests/module.pk`, `examples/with.pk` |
+| `modules_records` | `object`, `export` | `tests/module.pk` |
 | `loops_closures` | `while`, `for`, closures with mutable state | `tests/core.pk` |
 | `getopt` | `lib/getopt.pk` | `tests/lib.pk`, `examples/greet.pk` |
 

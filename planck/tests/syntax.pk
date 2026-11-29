@@ -6,7 +6,7 @@ tree(s) := arg(parser_parse(syntax_parser, 'toplevel, s), 0)
 rest(s) := arg(parser_parse(syntax_parser, 'toplevel, s), 1)
 
 check(tree("a + b"), 'Apply{int_add, Tuple{a, b}})
-check(tree("a.b"), 'Apply{_record_get, Tuple{a, Quote{b}}})
+check(tree("a.b"), 'Apply{_field_get, Tuple{a, Quote{b}}})
 check(tree("a[1]"), 'Apply{_index_get, Tuple{a, 1}})
 check(tree("'f(x)"), 'Quote{Apply{f, Tuple{x}}})
 check(tree("(f(p)) -> p"), 'Lambda{Tuple{Apply{Quote{f}, Tuple{p}}}, p})
@@ -440,78 +440,67 @@ import_lib("pretty")
 check(f"list {[1, 2]}", "list [1, 2]")
 check(f"sym {'a} tree {F{1, "s"}}", "sym a tree F{1, \"s\"}")
 
-check(head(tree("record Tok(kind, value, pos) = tok")), 'Do)
-check(arity(tree("record Tok(kind, value, pos) = tok")), 4)
-check(head(tree("record R() = r")), 'Do)
-check(tree("t.kind"), 'Apply{_record_get, Tuple{t, Quote{kind}}})
+check(head(tree("object Tok { }")), 'Def)
+check(tree("t.kind"), 'Apply{_field_get, Tuple{t, Quote{kind}}})
 check(tree("t.a.b"),
-    'Apply{_record_get,
-        Tuple{Apply{_record_get, Tuple{t, Quote{a}}}, Quote{b}}})
-check(tree("f(x).y"), 'Apply{_record_get, Tuple{Apply{f, Tuple{x}}, Quote{y}}})
-check(tree("t.f(1)"), 'Apply{Apply{_record_get, Tuple{t, Quote{f}}}, Tuple{1}})
+    'Apply{_field_get,
+        Tuple{Apply{_field_get, Tuple{t, Quote{a}}}, Quote{b}}})
+check(tree("f(x).y"), 'Apply{_field_get, Tuple{Apply{f, Tuple{x}}, Quote{y}}})
+check(head(tree("t.f(1)")), 'Apply)
+check(tree("t::f"), 'Apply{_member, Tuple{t, Quote{f}}})
+check(tree("t::f(1)"), 'Apply{Apply{_member, Tuple{t, Quote{f}}}, Tuple{1}})
+check(tree("t.f = 1"), 'Apply{_field_set, Tuple{t, Quote{f}, 1}})
 check(tree("a.b + c.d * 2"),
     'Apply{int_add,
-        Tuple{Apply{_record_get, Tuple{a, Quote{b}}},
-            Apply{int_mul, Tuple{Apply{_record_get, Tuple{c, Quote{d}}}, 2}}}})
+        Tuple{Apply{_field_get, Tuple{a, Quote{b}}},
+            Apply{int_mul, Tuple{Apply{_field_get, Tuple{c, Quote{d}}}, 2}}}})
 check(tree("a.b == 'x"),
-    'Apply{equal, Tuple{Apply{_record_get, Tuple{a, Quote{b}}}, Quote{x}}})
-check(tree("x := t.v"), 'Def{x, Apply{_record_get, Tuple{t, Quote{v}}}})
-check(tree("F{a.b}"), 'F{Apply{_record_get, Tuple{a, Quote{b}}}})
+    'Apply{equal, Tuple{Apply{_field_get, Tuple{a, Quote{b}}}, Quote{x}}})
+check(tree("x := t.v"), 'Def{x, Apply{_field_get, Tuple{t, Quote{v}}}})
+check(tree("F{a.b}"), 'F{Apply{_field_get, Tuple{a, Quote{b}}}})
 check(head(tree("t.")), 'SyntaxError)
 check(head(tree("t.1")), 'SyntaxError)
-check(head(tree("record Tok")), 'SyntaxError)
-check(head(tree("record Tok(1) = tok")), 'SyntaxError)
-check(head(tree("record Tok(kind)")), 'SyntaxError)
-check(head(tree("record Tok(kind) = 1")), 'SyntaxError)
-check(tree("x @ a.B"), 'TypeOf{x, Apply{_record_get, Tuple{a, Quote{B}}}})
+check(head(tree("object Tok")), 'SyntaxError)
+check(tree("x @ a::B"), 'TypeOf{x, Apply{_member, Tuple{a, Quote{B}}}})
 
-record Token(kind, value, pos) = token
-record Node(op, left, right) = node
-record Rev(c, b, a) = rev
-record Fwd(a, b, c) = fwd
-tk := token('id, "abc", 3)
-check(tk.kind, 'id)
-check(tk.value, "abc")
-check(tk.pos + 1, 4)
-nd := node("+", node("*", 1, 2), 3)
-check(nd.op, "+")
-check(nd.left.op, "*")
-check(nd.left.right, 2)
-check(nd.right, 3)
-check(type(tk) == Token, true)
-check(type(nd) == Token, false)
-check(rev(1, 2, 3).a, 3)
-check(fwd(1, 2, 3).a, 1)
-getv(t) := t.value
+object token {
+    init(self, kind, value, pos) := {
+        self.kind = kind
+        self.value = value
+        self.pos = pos
+    }
+    kind(self) := self.kind
+    value(self) := self.value
+    pos(self) := self.pos
+    advance(self, n) := {
+        self.pos += n
+        self
+    }
+    hidden() := 1
+}
+object rev {
+    init(self, c, b, a) := {
+        self.c = c
+        self.b = b
+        self.a = a
+    }
+    a(self) := self.a
+}
+tk := token::new('id, "abc", 3)
+check(tk.kind(), 'id)
+check(tk.value(), "abc")
+check(tk.pos() + 1, 4)
+check(type(tk) == token, true)
+check(type(token) == token, false)
+check(rev::new(1, 2, 3).a(), 3)
+getv(t) := t.value()
 check(getv(tk), "abc")
-check(getv(token('num, 7, 0)), 7)
-check((match tk { t @ Token -> t.kind }), 'id)
-record Token(value, kind) = tok2
-check(tok2(1, 2).kind, 2)
-check(type(tok2(1, 2)) == Token, true)
-check(type(tk) == Token, false)
-check(_record_index(tok2(1, 2), 'kind), 1)
-check(_record_index(tok2(1, 2), 'value), 0)
-check(_record_index(tk, 'pos), 2)
-check(_record_index(tk, 'x), none)
-check(_record_index(3, 'x), none)
-check(_record_index(nd, 'op), 0)
-check(_record_index(rev(1, 2, 3), 'a), 2)
-check(_record_index(fwd(1, 2, 3), 'a), 0)
-check(tk.kind, 'id)
-check(_record_get(tk, 'pos), 3)
-record R0() = r0
-check(_record_index(r0(), 'x), none)
-check(arity(_record_data(r0())), 0)
+check(getv(token::new('num, 7, 0)), 7)
+check((match tk { t @ token -> t.kind() }), 'id)
+check(tk.advance(2).pos(), 5)
+check(token::kind(tk), 'id)
 check(tk == tk, true)
-check(token('id, "abc", 3) == tk, true)
-tk2 := tk with { kind = 'num, pos = 9 }
-check(tk2.kind, 'num)
-check(tk2.pos, 9)
-check(tk2.value, "abc")
-check(tk.pos, 3)
-check(type(tk2) == Token, false)
-check((tk with { pos = tk.pos + 1 }).pos, 4)
+check(tk.pos(), 5)
 
 rh := 'Lambda{Tuple{Return{v}, k}, v}
 bh := 'Lambda{Tuple{Break{}, k}, none}
@@ -590,9 +579,9 @@ for (x in [1, 2, 3]) total = total + x
 check(total, 6)
 for (x in []) total = 100
 check(total, 6)
-vv := vector.new()
-vector.push(vv, 10)
-vector.push(vv, 20)
+vv := vector::new()
+vector::push(vv, 10)
+vector::push(vv, 20)
 for (x in vv) total = total + x
 check(total, 36)
 for (Tuple{a, b} in [Tuple{1, 2}, Tuple{3, 4}]) total = total + a * b
@@ -621,35 +610,39 @@ pv := packedarray_new_u8(3)
 pv[1] = 200
 check(collect(pv), [0, 200, 0])
 check(collect(packedarray_new_u16(0)), [])
-tv := table.new()
+tv := table::new()
 tv["a"] = 1
 tv["b"] = 2
 tv["c"] = 3
-check(list.sum(map(kv -> kv[1], collect(tv))), 6)
+check(list::sum(map(kv -> kv[1], collect(tv))), 6)
 check(length(collect(tv)), 3)
 check(member("b", map(kv -> kv[0], collect(tv))), true)
-check(length(collect(table.new())), 0)
-bv := vector.new()
-vector.push(bv, 1)
-vector.push(bv, 2)
+check(length(collect(table::new())), 0)
+bv := vector::new()
+vector::push(bv, 1)
+vector::push(bv, 2)
 check(collect(bv), [1, 2])
-check(collect(vector.new()), [])
-grow := vector.new()
-vector.push(grow, 1)
-for (x in grow) if (x < 4) vector.push(grow, x + 1)
-check(vector.to_list(grow), [1, 2, 3, 4])
-record Countdown(n) = countdown
-_iter = (c @ Countdown) -> {
-    i := c.n
-    (end) -> if (i > 0) {
-        i -= 1
-        i + 1
-    } else end
-} | _iter
-check(collect(countdown(3)), [3, 2, 1])
-check(collect(countdown(0)), [])
+check(collect(vector::new()), [])
+grow := vector::new()
+vector::push(grow, 1)
+for (x in grow) if (x < 4) vector::push(grow, x + 1)
+check(vector::to_list(grow), [1, 2, 3, 4])
+object countdown {
+    init(self, n) := {
+        self.n = n
+    }
+    _iter = (c @ countdown) -> {
+        i := c.n
+        (end) -> if (i > 0) {
+            i -= 1
+            i + 1
+        } else end
+    } | _iter
+}
+check(collect(countdown::new(3)), [3, 2, 1])
+check(collect(countdown::new(0)), [])
 cd_sum := 0
-for (x in countdown(5)) {
+for (x in countdown::new(5)) {
     if (x == 4) continue
     if (x == 2) break
     cd_sum += x
@@ -659,23 +652,24 @@ cd_first(xs, k) := {
     for (x in xs) if (x < k) return x
     none
 }
-check(cd_first(countdown(9), 3), 2)
-record Nat() = nat
-_iter = (_ @ Nat) -> {
-    i := 0
-    (end) -> {
-        i += 1
-        i - 1
-    }
-} | _iter
+check(cd_first(countdown::new(9), 3), 2)
+object nat {
+    _iter = (_ @ nat) -> {
+        i := 0
+        (end) -> {
+            i += 1
+            i - 1
+        }
+    } | _iter
+}
 nat_sum := 0
-for (x in nat()) {
+for (x in nat::new()) {
     if (x > 10) break
     nat_sum += x
 }
 check(nat_sum, 55)
 pairs := []
-for (x in countdown(2)) for (y in countdown(2)) pairs = Tuple{x, y} :: pairs
+for (x in countdown::new(2)) for (y in countdown::new(2)) pairs = Tuple{x, y} :: pairs
 check(length(pairs), 4)
 find_first(p, xs) := {
     for (x in xs) {
@@ -950,7 +944,7 @@ check(find_in([1, 2, 3], 5), false)
 parse_sum(toks) := {
     pos := 0
     fun sum
-    peek() := if (pos < length(toks)) list.nth(toks, pos) else "eof"
+    peek() := if (pos < length(toks)) list::nth(toks, pos) else "eof"
     atom() := {
         t := peek()
         pos = pos + 1
@@ -1273,7 +1267,7 @@ check(tree("a[i]"), 'Apply{_index_get, Tuple{a, i}})
 check(tree("a[i][j]"),
     'Apply{_index_get, Tuple{Apply{_index_get, Tuple{a, i}}, j}})
 check(tree("f(x)[i].g"),
-    'Apply{_record_get,
+    'Apply{_field_get,
         Tuple{Apply{_index_get, Tuple{Apply{f, Tuple{x}}, i}}, Quote{g}}})
 check(tree("a[i](x)"), 'Apply{Apply{_index_get, Tuple{a, i}}, Tuple{x}})
 check(tree("-a[i]"), 'Apply{int_sub, Tuple{0, Apply{_index_get, Tuple{a, i}}}})
@@ -1305,14 +1299,14 @@ ib := array_new(2)
 ib[1] = array_new(2)
 ib[1][0] = "x"
 check(ib[1][0], "x")
-it := table.new()
+it := table::new()
 it["a"] = 1
 it['b] = 2
 it["a"] = it["a"] + 10
 check(it["a"], 11)
 check(it['b], 2)
 check(it["z"], none)
-check(table.get(it, "a", 0), 11)
+check(table::get(it, "a", 0), 11)
 fk := x -> x
 it[fk] = 3
 check(it[fk], 3)
@@ -1343,7 +1337,13 @@ index_var_test() := {
 index_var_test()
 index := 1
 check([5, 6][index], 6)
-record IP(x, y) = ip
+object ip {
+    init(self, x, y) := {
+        self.x = x
+        self.y = y
+    }
+    x(self) := self.x
+}
 not_is_a_function_test() := {
     check(not(false), true)
     not := x -> x
@@ -1364,7 +1364,7 @@ shadow_test() := {
     ne := 1
     strcat := 1
     to_text := 1
-    record_get := 1
+    field_get := 1
     define_rule := 1
     index_get := 1
     check(2 + 3 * 4 - 6 / 3 + 7 % 4, 15)
@@ -1372,7 +1372,7 @@ shadow_test() := {
     check(1 < 2 and 1 <= 1 and 2 > 1 and 2 >= 2 and 1 == 1 and 1 != 2, true)
     check(not(1 == 2), true)
     check(f"a{add}b{sub + 1}", "a1b2")
-    check(ip(3, 4).x, 3)
+    check(ip::new(3, 4).x(), 3)
     check([7, 8][index_get], 8)
 }
 shadow_test()
@@ -1461,19 +1461,6 @@ check(match ('f(1, 2, 3)) { f(a, r...) -> r }, 'Tuple{2, 3})
 check(match 'F{1, G{2, 3, 4}} { F{a, G{b, r...}} -> r }, 'Tuple{3, 4})
 check(match 'F{1, 2, 3} { F{a, _...} -> a }, 1)
 
-check(tree("p with { x = 1 }"), 'Apply{_with, Tuple{p, Quote{x}, 1}})
-check(tree("p with { x = 1, y = a + 2 }"),
-    'Apply{_with,
-        Tuple{Apply{_with, Tuple{p, Quote{x}, 1}}, Quote{y},
-            Apply{int_add, Tuple{a, 2}}}})
-check(tree("p with { x = 1 } with { y = 2 }"),
-    'Apply{_with, Tuple{Apply{_with, Tuple{p, Quote{x}, 1}}, Quote{y}, 2}})
-check(tree("f(a).b with { x = 1 }"),
-    'Apply{_with,
-        Tuple{Apply{_record_get, Tuple{Apply{f, Tuple{a}}, Quote{b}}},
-            Quote{x}, 1}})
-check(tree("r := p with { x = 1 }"),
-    'Def{r, Apply{_with, Tuple{p, Quote{x}, 1}}})
 check(tree("handle p with (E{}, k) -> 1"), 'Handle{p, Lambda{Tuple{E{}, k}, 1}})
 
 check(head(tree("(a, b) := e")), 'Do)

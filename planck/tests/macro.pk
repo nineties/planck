@@ -76,33 +76,33 @@ scoped() := {
 check(scoped(), Done{1})
 check(expand_macro('Local{1}, 0), 'Local{1})
 
-module m {
+object m {
     macro Inner{x} := `(!x + 100)
     export get() := Inner{1}
     export inside(t) := expand_macro(t, 0)
 }
-check(m.get(), 101)
-check(m.inside('Inner{5}), 'Inner{5})
+check(m::get(), 101)
+check(m::inside('Inner{5}), 'Inner{5})
 check(expand_macro('Inner{5}, 0), 'Inner{5})
 
 check(expand_macro('Outer{5}, 0), 'Outer{5})
-module n {
+object n {
     export macro Outer{x} := `(!x * 1000)
     macro Hidden{x} := `none
     export get() := Outer{2}
 }
-check(n.get(), 2000)
+check(n::get(), 2000)
 check(expand_macro('Outer{5}, 0), '(5 * 1000))
 check(expand_macro('Hidden{5}, 0), 'Hidden{5})
 check(Outer{3}, 3000)
 
-module p {
-    module q {
+object p {
+    object q {
         export macro Deep{x} := `(!x - 1)
     }
     export get() := Deep{10}
 }
-check(p.get(), 9)
+check(p::get(), 9)
 check(expand_macro('Deep{1}, 0), 'Deep{1})
 
 finish()

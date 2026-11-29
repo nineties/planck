@@ -13,69 +13,61 @@ _to_text(x) := show(x)
 "   (tools/test.pk) "
 _testing = false
 
-" the field names of each type that record declares: type -> Tuple of the "
-"   names "
-record_fields = table_new()
-_record_data = (d) -> none
+(_object, _object_members, _member, _method, _field_get, _field_set, _own_get, _own_set) := {
+    members := table_new()
 
-" _record(name, fields) is Tuple{type, make} of a new type: type_new, and "
-"   the field names are kept for t.f. The data holds Tuple{the fields}. "
-_record(name, fields) := {
-    r := type_new(name)
-    t := arg(r, 0)
-    wrap_fields := arg(r, 1)
-    unwrap_fields := arg(r, 2)
-    table_set(record_fields, t, fields)
-    _record_data = ((d @ t) -> unwrap_fields(d)) | _record_data
-    (t, eval(`Lambda{!fields, Apply{Quote{!wrap_fields}, Tuple{!fields}}}, env_global()))
-}
-
-" the index of the field name of the data t of a type that record declares, or "
-"   none "
-_record_index(t, name) := {
-    fs := table_get(record_fields, type(t), none)
-    if (fs == none) return none
-    i := 0
-    while (i < arity(fs)) {
-        if (arg(fs, i) == name) return i
-        i += 1
-    }
-    none
-}
-
-" a module value is a Module, whose field is the table that holds the names "
-"   and the values of the fields of this value "
-(Module, _module) = {
-    module_type := _record('Module, Tuple{'table})
-    make := arg(module_type, 1)
-    _module(names, values) := {
-        t := table_new()
-        while (head(names) == 'Cons) {
-            table_set(t, arg(names, 0), arg(values, 0))
-            names = arg(names, 1)
-            values = arg(values, 1)
+    fail(parts) := {
+        i := 0
+        while (i < arity(parts)) {
+            print(arg(parts, i), end = "")
+            i += 1
         }
-        make(t)
-    }
-    (arg(module_type, 0), _module)
-}
-
-_record_get(m @ Module, name) := {
-    tb := arg(_record_data(m), 0)
-    if (table_has(tb, name) == false) panic(str_cat("no field ", str_cat(sym_name(name), " in Module{}")))
-    table_get(tb, name, none)
-}
-_record_get(t, name) := {
-    i := _record_index(t, name)
-    if (i == none) {
-        os_put("no field ")
-        print(sym_name(name), end = "")
-        os_put(" in ")
-        print(t, end = "")
         os_put("\n")
         os_exit(1)
     }
-    arg(_record_data(t), i)
+
+    define(t, names, values, new) := {
+        tb := table_new()
+        if (new != none) table_set(tb, 'new, new)
+        while (head(names) == 'Cons) {
+            table_set(tb, arg(names, 0), arg(values, 0))
+            names = arg(names, 1)
+            values = arg(values, 1)
+        }
+        table_set(members, t, tb)
+        t
+    }
+
+    members_of(t) := table_get(members, t, none)
+
+    member(t, name) := {
+        tb := table_get(members, t, none)
+        if (tb == none) fail(Tuple{"not an object: ", t})
+        if (table_has(tb, name) == false) fail(Tuple{"no member ", sym_name(name), " in ", t})
+        table_get(tb, name, none)
+    }
+
+    method(v, name) := {
+        tb := table_get(members, type(v), none)
+        if (tb == none) fail(Tuple{"no method ", sym_name(name), " for ", v})
+        if (table_has(tb, name) == false) fail(Tuple{"no method ", sym_name(name), " in ", type(v)})
+        table_get(tb, name, none)
+    }
+
+    outside(v, name) := fail(Tuple{"cannot access field ", sym_name(name), " of ", v, " from outside of its object"})
+
+    own_get(unwrap, v, name) := {
+        tb := unwrap(v)
+        if (table_has(tb, name) == false) fail(Tuple{"no field ", sym_name(name), " in ", v})
+        table_get(tb, name, none)
+    }
+
+    own_set(unwrap, v, name, x) := {
+        table_set(unwrap(v), name, x)
+        x
+    }
+
+    (define, members_of, member, method, outside, (v, name, x) -> outside(v, name), own_get, own_set)
 }
 
 mexpr_subst(t, f) := {

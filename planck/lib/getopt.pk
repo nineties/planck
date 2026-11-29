@@ -4,10 +4,10 @@ import_lib("list")
 import_lib("string")
 import_lib("table")
 
-module getopt {
+object getopt {
     export parse(options, args, from) := {
         n := array_len(args)
-        given := table.new()
+        given := table::new()
         rest := []
         error := none
         only_rest := false
@@ -25,15 +25,15 @@ module getopt {
         }
         take(o, shown, attached) := if (arg(o, 2)) {
             v := if (attached != none) attached else next_value(shown)
-            if (error == none) table.set(given, name_of(o), v)
-        } else table.set(given, name_of(o), true)
+            if (error == none) table::set(given, name_of(o), v)
+        } else table::set(given, name_of(o), true)
         while (i < n and error == none) {
             a := array_get(args, i)
             i = i + 1
             if (only_rest or a == "-" or
-                not(string.starts_with(a, "-"))) rest = a :: rest
+                not(string::starts_with(a, "-"))) rest = a :: rest
             else if (a == "--") only_rest = true
-            else if (string.starts_with(a, "--")) {
+            else if (string::starts_with(a, "--")) {
                 eq := str_find(a, "=", 2)
                 name := if (eq != none) str_sub(a, 2, eq)
                     else str_sub(a, 2, str_len(a))
@@ -61,7 +61,7 @@ module getopt {
         }
         if (error != none) error
         else {
-            Parsed{given, list.list_to_array(reverse(rest))}
+            Parsed{given, list::list_to_array(reverse(rest))}
         }
     }
 }

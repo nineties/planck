@@ -8,79 +8,88 @@ import_lib("pretty")
 
 cur_file := ""
 cur_src := ""
-here(p) := error.loc_at(cur_file, cur_src, p)
+here(p) := error::loc_at(cur_file, cur_src, p)
 
-record Token(kind, value, pos) = token
+object token {
+    init(self, kind, value, pos) := {
+        self.kind = kind
+        self.value = value
+        self.pos = pos
+    }
+    kind(self) := self.kind
+    value(self) := self.value
+    pos(self) := self.pos
+}
 
 lex(src) := {
-    toks := vector.new()
+    toks := vector::new()
     n := str_len(src)
     i := 0
     while (i < n) {
         c := str_ord(src, i)
         match c {
             10 -> {
-                vector.push(toks, token('nl, "\n", i))
+                vector::push(toks, token::new('nl, "\n", i))
                 i = i + 1
             }
-          | c if (string.is_space(c)) -> { i = i + 1 }
-          | c if (string.is_digit(c)) -> {
+          | c if (string::is_space(c)) -> { i = i + 1 }
+          | c if (string::is_digit(c)) -> {
                 j := i
-                while (j < n and string.is_digit(str_ord(src, j))) j = j + 1
-                vector.push(toks,
-                    token('num, string.string_to_int(str_sub(src, i, j)), i))
+                while (j < n and string::is_digit(str_ord(src, j))) j = j + 1
+                vector::push(toks,
+                    token::new('num, string::string_to_int(str_sub(src, i, j)), i))
                 i = j
             }
-          | c if (string.is_ident_start(c)) -> {
+          | c if (string::is_ident_start(c)) -> {
                 j := i
                 while (j < n and
-                    string.is_ident_char(str_ord(src, j))) j = j + 1
-                vector.push(toks, token('id, str_sub(src, i, j), i))
+                    string::is_ident_char(str_ord(src, j))) j = j + 1
+                vector::push(toks, token::new('id, str_sub(src, i, j), i))
                 i = j
             }
-          | c if (str_find("+-*/()=", string.char(c), 0) != none) -> {
-                vector.push(toks, token('op, string.char(c), i))
+          | c if (str_find("+-*/()=", string::char(c), 0) != none) -> {
+                vector::push(toks, token::new('op, string::char(c), i))
                 i = i + 1
             }
           | _ ->
-              error.at(here(i),
-              f"unexpected character {pretty.quote_string(string.char(c))}")
+              error::at(here(i),
+              f"unexpected character {pretty::quote_string(string::char(c))}")
         }
     }
-    vector.push(toks, token('eof, "", n))
+    vector::push(toks, token::new('eof, "", n))
     toks
 }
 
 parse_program(toks) := {
     pos := 0
-    peek() := vector.get(toks, pos)
+    peek() := vector::get(toks, pos)
     advance() := {
         t := peek()
         pos = pos + 1
         t
     }
-    at(kind, v) := peek().kind == kind and peek().value == v
-    syntax_error(msg) := error.at(here(peek().pos), msg)
+    at(kind, v) := peek().kind() == kind and peek().value() == v
+    syntax_error(msg) := error::at(here(peek().pos()), msg)
     expect_op(v) := if (at('op, v)) advance()
         else syntax_error(f"expected \"{v}\"")
 
     chain(next, ops) := {
         l := next()
-        while (peek().kind == 'op and member(peek().value, ops)) {
+        while (peek().kind() == 'op and member(peek().value(), ops)) {
             t := advance()
-            l = Bin{t.value, l, next(), t.pos}
+            l = Bin{t.value(), l, next(), t.pos()}
         }
         l
     }
     fun expr
     factor() := {
         t := peek()
-        if (t.kind == 'num) {
+        if (t.kind() == 'num) {
             advance()
-            Num{t.value}
-        } else if (t.kind == 'id) {
+            Num{t.value()}
+        } else if (t.kind() == 'id) {
             advance()
-            Var{t.value, t.pos}
+            Var{t.value(), t.pos()}
         } else if (at('op, "(")) {
             advance()
             e := expr()
@@ -96,57 +105,57 @@ parse_program(toks) := {
     stmt() := if (at('id, "let")) {
         advance()
         t := peek()
-        if (t.kind != 'id) syntax_error("expected a variable name")
+        if (t.kind() != 'id) syntax_error("expected a variable name")
         advance()
         expect_op("=")
-        Let{t.value, expr(), t.pos}
+        Let{t.value(), expr(), t.pos()}
     } else Expr{expr()}
-    skip_newlines() := while (peek().kind == 'nl) advance()
+    skip_newlines() := while (peek().kind() == 'nl) advance()
 
     stmts := []
     skip_newlines()
-    while (peek().kind != 'eof) {
+    while (peek().kind() != 'eof) {
         stmts = stmt() :: stmts
-        if (peek().kind != 'eof and
-            peek().kind != 'nl) syntax_error("expected the end of the line")
+        if (peek().kind() != 'eof and
+            peek().kind() != 'nl) syntax_error("expected the end of the line")
         skip_newlines()
     }
     reverse(stmts)
 }
 
 compile(stmts) := {
-    code := vector.new()
-    defined := set.new()
-    symbol.reset()
+    code := vector::new()
+    defined := set::new()
+    symbol::reset()
     fun operand
     operand = (Num{n}) -> n
              | (Var{x, p}) -> {
-                   if (not(set.has(defined, sym_intern(x)))) error.at(here(p),
+                   if (not(set::has(defined, sym_intern(x)))) error::at(here(p),
                        f"undefined variable {x}")
                    sym_intern(x)
                }
              | (Neg{e}) -> {
                    a := operand(e)
-                   t := symbol.gensym("%t")
-                   vector.push(code, Bin{t, "-", 0, a, 0})
+                   t := symbol::gensym("%t")
+                   vector::push(code, Bin{t, "-", 0, a, 0})
                    t
                }
              | (Bin{op, l, r, p}) -> {
                    a := operand(l)
                    b := operand(r)
-                   t := symbol.gensym("%t")
-                   vector.push(code, Bin{t, op, a, b, p})
+                   t := symbol::gensym("%t")
+                   vector::push(code, Bin{t, op, a, b, p})
                    t
                }
     each((Let{x, e, p}) -> {
              a := operand(e)
-             set.add(defined, sym_intern(x))
-             vector.push(code, Copy{sym_intern(x), a})
-         } | (Expr{e}) -> vector.push(code, Print{operand(e)}), stmts)
-    vector.to_list(code)
+             set::add(defined, sym_intern(x))
+             vector::push(code, Copy{sym_intern(x), a})
+         } | (Expr{e}) -> vector::push(code, Print{operand(e)}), stmts)
+    vector::to_list(code)
 }
 
-show_operand(o) := if (type(o) == Int) string.int_to_string(o)
+show_operand(o) := if (type(o) == Int) string::int_to_string(o)
     else sym_name(o)
 show_instr(Bin{d, op, a, b, _}) :=
     join(" ", [show_operand(d), "=", show_operand(a), op, show_operand(b)])
@@ -154,31 +163,31 @@ show_instr(Copy{d, a}) := join(" ", [show_operand(d), "=", show_operand(a)])
 show_instr(Print{a}) := str_cat("print ", show_operand(a))
 
 run_code(code) := {
-    vars := table.new()
-    ops := table.new()
-    table.set(ops, "+", (a, b) -> a + b)
-    table.set(ops, "-", (a, b) -> a - b)
-    table.set(ops, "*", (a, b) -> a * b)
-    table.set(ops, "/", (a, b) -> a / b)
-    value(o) := if (type(o) == Int) o else table.get(vars, o, none)
+    vars := table::new()
+    ops := table::new()
+    table::set(ops, "+", (a, b) -> a + b)
+    table::set(ops, "-", (a, b) -> a - b)
+    table::set(ops, "*", (a, b) -> a * b)
+    table::set(ops, "/", (a, b) -> a / b)
+    value(o) := if (type(o) == Int) o else table::get(vars, o, none)
     each((Bin{d, op, a, b, p}) -> {
              y := value(b)
-             if (op == "/" and y == 0) error.at(here(p), "division by zero")
-             table.set(vars, d, table.get(ops, op, none)(value(a), y))
-         } | (Copy{d, a}) -> table.set(vars, d, value(a))
+             if (op == "/" and y == 0) error::at(here(p), "division by zero")
+             table::set(vars, d, table::get(ops, op, none)(value(a), y))
+         } | (Copy{d, a}) -> table::set(vars, d, value(a))
            | (Print{a}) -> { print(f"= {value(a)}") }, code)
 }
 
 calc(file, src, verbose) := {
     cur_file = file
     cur_src = src
-    r := error.catch(() -> {
+    r := error::catch(() -> {
         toks := lex(src)
-        if (verbose) { print(f"tokens: {vector.len(toks)}") }
+        if (verbose) { print(f"tokens: {vector::len(toks)}") }
         stmts := parse_program(toks)
         if (verbose) {
             print("syntax tree:")
-            for (st in stmts) pretty.print(st)
+            for (st in stmts) pretty::print(st)
         }
         code := compile(stmts)
         if (verbose) {
@@ -189,7 +198,7 @@ calc(file, src, verbose) := {
         run_code(code)
     })
     if (head(r) == 'Error) {
-        print(f"error: {error.show(src, arg(r, 0), arg(r, 1))}")
+        print(f"error: {error::show(src, arg(r, 0), arg(r, 1))}")
     }
 }
 

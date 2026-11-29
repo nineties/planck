@@ -2,64 +2,52 @@
 
 import_lib("list")
 
-module vector {
-    export record Vector(a) = make_vector
-
-    export new() := {
-        v := array_new(2)
-        array_set(v, 0, array_new(4))
-        array_set(v, 1, 0)
-        make_vector(v)
+object vector {
+    init(self) := {
+        self.d = array_new(4)
+        self.n = 0
     }
 
-    export len(vector @ Vector) := array_get(vector.a, 1)
+    len(self) := self.n
 
-    export push(vector @ Vector, x) := {
-        v := vector.a
-        n := array_get(v, 1)
-        d := array_get(v, 0)
+    push(self, x) := {
+        n := self.n
+        d := self.d
         if (n == array_len(d)) {
             nd := array_new(n * 2)
             array_copy(nd, 0, d, 0, n)
-            array_set(v, 0, nd)
+            self.d = nd
             d = nd
         }
         array_set(d, n, x)
-        array_set(v, 1, n + 1)
+        self.n = n + 1
         x
     }
 
-    export get(vector @ Vector, i) := {
-        v := vector.a
-        if (i < 0 or
-            i >= array_get(v, 1)) panic("vector.get: index out of range")
-        array_get(array_get(v, 0), i)
+    get(self, i) := {
+        if (i < 0 or i >= self.n) panic("vector::get: index out of range")
+        array_get(self.d, i)
     }
 
-    export set(vector @ Vector, i, x) := {
-        v := vector.a
-        if (i < 0 or
-            i >= array_get(v, 1)) panic("vector.set: index out of range")
-        array_set(array_get(v, 0), i, x)
+    set(self, i, x) := {
+        if (i < 0 or i >= self.n) panic("vector::set: index out of range")
+        array_set(self.d, i, x)
         x
     }
 
-    export pop(vector @ Vector) := {
-        v := vector.a
-        n := array_get(v, 1)
-        if (n == 0) panic("vector.pop: empty vector")
-        d := array_get(v, 0)
-        x := array_get(d, n - 1)
-        array_set(d, n - 1, none)
-        array_set(v, 1, n - 1)
+    pop(self) := {
+        n := self.n
+        if (n == 0) panic("vector::pop: empty vector")
+        x := array_get(self.d, n - 1)
+        array_set(self.d, n - 1, none)
+        self.n = n - 1
         x
     }
 
-    export to_list(vector @ Vector) := {
-        v := vector.a
+    to_list(self) := {
         r := []
-        i := array_get(v, 1) - 1
-        d := array_get(v, 0)
+        i := self.n - 1
+        d := self.d
         while (i >= 0) {
             r = array_get(d, i) :: r
             i = i - 1
@@ -68,20 +56,19 @@ module vector {
     }
 
     export from_list(xs) := {
-        v := new()
-        each(x -> push(v, x), xs)
+        v := vector::new()
+        each(x -> v.push(x), xs)
         v
     }
 
-    _iter = (vector @ Vector) -> {
-        v := vector.a
+    _iter = (v @ vector) -> {
         i := 0
-        (end) -> if (i < array_get(v, 1)) {
+        (end) -> if (i < v.n) {
             i += 1
-            array_get(array_get(v, 0), i - 1)
+            array_get(v.d, i - 1)
         } else end
     } | _iter
 
-    _index_get = (vector @ Vector, i @ Int) -> get(vector, i) | _index_get
-    _index_set = (vector @ Vector, i @ Int, x) -> set(vector, i, x) | _index_set
+    _index_get = (v @ vector, i @ Int) -> v.get(i) | _index_get
+    _index_set = (v @ vector, i @ Int, x) -> v.set(i, x) | _index_set
 }
