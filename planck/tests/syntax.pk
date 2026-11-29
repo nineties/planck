@@ -580,8 +580,8 @@ check(total, 6)
 for (x in []) total = 100
 check(total, 6)
 vv := vector::new()
-vector::push(vv, 10)
-vector::push(vv, 20)
+vv.push(10)
+vv.push(20)
 for (x in vv) total = total + x
 check(total, 36)
 for (Tuple{a, b} in [Tuple{1, 2}, Tuple{3, 4}]) total = total + a * b
@@ -614,19 +614,19 @@ tv := table::new()
 tv["a"] = 1
 tv["b"] = 2
 tv["c"] = 3
-check(list::sum(map(kv -> kv[1], collect(tv))), 6)
-check(length(collect(tv)), 3)
-check(member("b", map(kv -> kv[0], collect(tv))), true)
-check(length(collect(table::new())), 0)
+check(collect(tv).map(kv -> kv[1]).sum(), 6)
+check(collect(tv).length(), 3)
+check(collect(tv).map(kv -> kv[0]).member("b"), true)
+check(collect(table::new()).length(), 0)
 bv := vector::new()
-vector::push(bv, 1)
-vector::push(bv, 2)
+bv.push(1)
+bv.push(2)
 check(collect(bv), [1, 2])
 check(collect(vector::new()), [])
 grow := vector::new()
-vector::push(grow, 1)
-for (x in grow) if (x < 4) vector::push(grow, x + 1)
-check(vector::to_list(grow), [1, 2, 3, 4])
+grow.push(1)
+for (x in grow) if (x < 4) grow.push(x + 1)
+check(grow.to_list(), [1, 2, 3, 4])
 object countdown {
     init(self, n) := {
         self.n = n
@@ -670,7 +670,7 @@ for (x in nat::new()) {
 check(nat_sum, 55)
 pairs := []
 for (x in countdown::new(2)) for (y in countdown::new(2)) pairs = Tuple{x, y} :: pairs
-check(length(pairs), 4)
+check(pairs.length(), 4)
 find_first(p, xs) := {
     for (x in xs) {
         if (p(x)) return x
@@ -794,7 +794,7 @@ check(outer(), 11)
 by_match(x) := match x { 0 -> return "zero" | _ -> "other" }
 check(by_match(0), "zero")
 check(by_match(1), "other")
-check(map(x -> { if (x > 1) return x * 2; x }, [1, 2, 3]), [1, 4, 6])
+check([1, 2, 3].map(x -> { if (x > 1) return x * 2; x }), [1, 4, 6])
 ask() := {
     r := perform Ask{}
     if (r > 0) return r * 2
@@ -944,7 +944,7 @@ check(find_in([1, 2, 3], 5), false)
 parse_sum(toks) := {
     pos := 0
     fun sum
-    peek() := if (pos < length(toks)) list::nth(toks, pos) else "eof"
+    peek() := if (pos < toks.length()) toks.nth(pos) else "eof"
     atom() := {
         t := peek()
         pos = pos + 1
@@ -1306,7 +1306,7 @@ it["a"] = it["a"] + 10
 check(it["a"], 11)
 check(it['b], 2)
 check(it["z"], none)
-check(table::get(it, "a", 0), 11)
+check(it.get("a", 0), 11)
 fk := x -> x
 it[fk] = 3
 check(it[fk], 3)

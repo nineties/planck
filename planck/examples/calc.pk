@@ -29,14 +29,14 @@ lex(src) := {
         c := str_ord(src, i)
         match c {
             10 -> {
-                vector::push(toks, token::new('nl, "\n", i))
+                toks.push(token::new('nl, "\n", i))
                 i = i + 1
             }
           | c if (string::is_space(c)) -> { i = i + 1 }
           | c if (string::is_digit(c)) -> {
                 j := i
                 while (j < n and string::is_digit(str_ord(src, j))) j = j + 1
-                vector::push(toks,
+                toks.push(
                     token::new('num, str_sub(src, i, j).string_to_int(), i))
                 i = j
             }
@@ -44,11 +44,11 @@ lex(src) := {
                 j := i
                 while (j < n and
                     string::is_ident_char(str_ord(src, j))) j = j + 1
-                vector::push(toks, token::new('id, str_sub(src, i, j), i))
+                toks.push(token::new('id, str_sub(src, i, j), i))
                 i = j
             }
           | c if (str_find("+-*/()=", string::char(c), 0) != none) -> {
-                vector::push(toks, token::new('op, string::char(c), i))
+                toks.push(token::new('op, string::char(c), i))
                 i = i + 1
             }
           | _ ->
@@ -56,13 +56,13 @@ lex(src) := {
               f"unexpected character {pretty::quote_string(string::char(c))}")
         }
     }
-    vector::push(toks, token::new('eof, "", n))
+    toks.push(token::new('eof, "", n))
     toks
 }
 
 parse_program(toks) := {
     pos := 0
-    peek() := vector::get(toks, pos)
+    peek() := toks.get(pos)
     advance() := {
         t := peek()
         pos = pos + 1
@@ -137,44 +137,44 @@ compile(stmts) := {
              | (Neg{e}) -> {
                    a := operand(e)
                    t := symbol::gensym("%t")
-                   vector::push(code, Bin{t, "-", 0, a, 0})
+                   code.push(Bin{t, "-", 0, a, 0})
                    t
                }
              | (Bin{op, l, r, p}) -> {
                    a := operand(l)
                    b := operand(r)
                    t := symbol::gensym("%t")
-                   vector::push(code, Bin{t, op, a, b, p})
+                   code.push(Bin{t, op, a, b, p})
                    t
                }
     stmts.each((Let{x, e, p}) -> {
              a := operand(e)
              defined.add(sym_intern(x))
-             vector::push(code, Copy{sym_intern(x), a})
-         } | (Expr{e}) -> vector::push(code, Print{operand(e)}))
-    vector::to_list(code)
+             code.push(Copy{sym_intern(x), a})
+         } | (Expr{e}) -> code.push(Print{operand(e)}))
+    code.to_list()
 }
 
 show_operand(o) := if (type(o) == Int) string::int_to_string(o)
     else sym_name(o)
 show_instr(Bin{d, op, a, b, _}) :=
-    join(" ", [show_operand(d), "=", show_operand(a), op, show_operand(b)])
-show_instr(Copy{d, a}) := join(" ", [show_operand(d), "=", show_operand(a)])
+    " ".join([show_operand(d), "=", show_operand(a), op, show_operand(b)])
+show_instr(Copy{d, a}) := " ".join([show_operand(d), "=", show_operand(a)])
 show_instr(Print{a}) := str_cat("print ", show_operand(a))
 
 run_code(code) := {
     vars := table::new()
     ops := table::new()
-    table::set(ops, "+", (a, b) -> a + b)
-    table::set(ops, "-", (a, b) -> a - b)
-    table::set(ops, "*", (a, b) -> a * b)
-    table::set(ops, "/", (a, b) -> a / b)
-    value(o) := if (type(o) == Int) o else table::get(vars, o, none)
+    ops.set("+", (a, b) -> a + b)
+    ops.set("-", (a, b) -> a - b)
+    ops.set("*", (a, b) -> a * b)
+    ops.set("/", (a, b) -> a / b)
+    value(o) := if (type(o) == Int) o else vars.get(o, none)
     code.each((Bin{d, op, a, b, p}) -> {
              y := value(b)
              if (op == "/" and y == 0) error::at(here(p), "division by zero")
-             table::set(vars, d, table::get(ops, op, none)(value(a), y))
-         } | (Copy{d, a}) -> table::set(vars, d, value(a))
+             vars.set(d, ops.get(op, none)(value(a), y))
+         } | (Copy{d, a}) -> vars.set(d, value(a))
            | (Print{a}) -> { print(f"= {value(a)}") })
 }
 
@@ -183,7 +183,7 @@ calc(file, src, verbose) := {
     cur_src = src
     r := error::catch(() -> {
         toks := lex(src)
-        if (verbose) { print(f"tokens: {vector::len(toks)}") }
+        if (verbose) { print(f"tokens: {toks.len()}") }
         stmts := parse_program(toks)
         if (verbose) {
             print("syntax tree:")
