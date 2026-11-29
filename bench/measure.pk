@@ -10,7 +10,7 @@ measure_i := 1
 while (measure_i < array_len(measure_args)) {
     parts := string.split(measure_args[measure_i], "=")
     table.set(measure_options, list.nth(parts, 0),
-        string.join("=", list.drop(parts, 1)))
+        list.drop(parts, 1).join("="))
     measure_i = measure_i + 1
 }
 
@@ -69,7 +69,7 @@ os_name := ""
 for (line in string.split(unwrap(os_read_file("/etc/os-release")), "\n")) {
     if (string.starts_with(line, "PRETTY_NAME=")) {
         value :=
-            string.trim(string.join("=", list.drop(string.split(line, "="), 1)))
+            string.trim(list.drop(string.split(line, "="), 1).join("="))
         os_name = str_sub(value, 1, str_len(value) - 1)
     }
 }
@@ -112,7 +112,7 @@ if (option("results") != "") {
     recorded :=
         if (string.starts_with(results_old, "machine(")) list.drop(run_lines, 1)
         else run_lines
-    append_text(option("results"), string.join("\n", recorded))
+    append_text(option("results"), recorded.join("\n"))
     run_checked(measure_planck0,
         Tuple{f"{measure_cur}/bench/report.pk", option("results"),
             option("results_md")}, measure_cur)
