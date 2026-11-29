@@ -8,10 +8,10 @@ args := os_argv()
 in_path := args[1]
 out_path := args[2]
 
-rows := table.new()
+rows := table::new()
 case_names := []
 ref_names := []
-ref_rows := table.new()
+ref_rows := table::new()
 machine_text := ""
 
 machine(os, cpu, nproc) := {
@@ -27,13 +27,12 @@ or_dash(s) := if (s == "") "-" else s
 result(name, ref, commit, planck0, date, rounds, t, heap, gcs) := {
     label := version_label(ref, commit)
     key := f"{name}/{label}"
-    if (not(list.member(name, case_names))) case_names = list.append(
-        case_names, [name])
-    if (not(list.member(label, ref_names))) {
-        ref_names = list.append(ref_names, [label])
-        table.set(ref_rows, label, (ref, commit, planck0, date))
+    if (not(case_names.member(name))) case_names = case_names.append([name])
+    if (not(ref_names.member(label))) {
+        ref_names = ref_names.append([label])
+        ref_rows.set(label, (ref, commit, planck0, date))
     }
-    table.set(rows, key, (t, heap, gcs))
+    rows.set(key, (t, heap, gcs))
 }
 
 load(in_path, env_global())
@@ -44,7 +43,7 @@ seconds(ns) := milli((ns + 500000) // 1000000)
 mebibytes(bytes) := milli(bytes * 1000 // 1048576)
 
 cell(name, ref, k, show) := {
-    row := table.get(rows, f"{name}/{ref}", none)
+    row := rows.get(f"{name}/{ref}", none)
     if (row == none) "-"
     else {
         v := arg(row, k)
@@ -54,20 +53,20 @@ cell(name, ref, k, show) := {
 
 table_lines(title, k, show, only_cases) := {
     head := ref_names.join(" | ")
-    sep := list.map(r -> "---:", ref_names).join("|")
-    body := list.map(name -> f"| {name} | {list.map(ref -> cell(name, ref, k, show), ref_names).join(" | ")} |", only_cases)
+    sep := ref_names.map(r -> "---:").join("|")
+    body := only_cases.map(name -> f"| {name} | {ref_names.map(ref -> cell(name, ref, k, show)).join(" | ")} |")
     header := [f"## {title}\n", f"| benchmark | {head} |", f"|---|{sep}|"]
-    list.append(list.append(header, body), [""]).join("\n")
+    header.append(body).append([""]).join("\n")
 }
 
-cases_without_startup := list.filter(name -> name != "startup", case_names)
+cases_without_startup := case_names.filter(name -> name != "startup")
 
 run_line(label) := {
-    r := table.get(ref_rows, label, none)
+    r := ref_rows.get(label, none)
     f"| {label} | {commit_link(arg(r, 1))} | {str_sub(arg(r, 3), 0, 10)} | {arg(r, 2)} |"
 }
 
-runs := list.map(run_line, ref_names)
+runs := ref_names.map(run_line)
 
 text := [
     "## Machine\n",

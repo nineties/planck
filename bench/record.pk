@@ -9,50 +9,49 @@ args := os_argv()
 out_path := args[1]
 cur_path := args[2]
 
-meta := table.new()
-for (line in string.split(unwrap(os_read_file(args[3])), "\n")) {
-    parts := string.split(line, "=")
-    if (list.length(parts) > 1) table.set(meta, list.nth(parts, 0),
-        list.drop(parts, 1).join("="))
+meta := table::new()
+for (line in unwrap(os_read_file(args[3])).split("\n")) {
+    parts := line.split("=")
+    if (parts.length() > 1) meta.set(parts.nth(0), parts.drop(1).join("="))
 }
 
-acc_table := table.new()
+acc_table := table::new()
 acc_names := []
 
 sample(name, t, a, g) := {
     key := name
-    if (not(table.has(acc_table, key))) acc_names = key :: acc_names
-    table.set(acc_table, key, (t, a, g) :: table.get(acc_table, key, []))
+    if (not(acc_table.has(key))) acc_names = key :: acc_names
+    acc_table.set(key, (t, a, g) :: acc_table.get(key, []))
 }
 
 collect(path) := {
-    acc_table = table.new()
+    acc_table = table::new()
     acc_names = []
     load(path, env_global())
     (acc_table, reverse(acc_names))
 }
 
 median(xs) := {
-    sorted := list.sort((a, b) -> a < b, xs)
-    n := list.length(sorted)
-    if (n % 2 == 1) list.nth(sorted, n // 2)
-    else (list.nth(sorted, n // 2 - 1) + list.nth(sorted, n // 2)) // 2
+    sorted := xs.sort((a, b) -> a < b)
+    n := sorted.length()
+    if (n % 2 == 1) sorted.nth(n // 2)
+    else (sorted.nth(n // 2 - 1) + sorted.nth(n // 2)) // 2
 }
 
-field_median(samples, k) := median(list.map(s -> arg(s, k), samples))
+field_median(samples, k) := median(samples.map(s -> arg(s, k)))
 
-q(s) := pretty.quote_string(s)
-get_meta(k) := table.get(meta, k, "")
+q(s) := pretty::quote_string(s)
+get_meta(k) := meta.get(k, "")
 
 cur := collect(cur_path)
 cur_table := arg(cur, 0)
 names := arg(cur, 1)
 
-lines := f"machine({q(get_meta("os"))}, {q(get_meta("cpu"))}, {string.string_to_int(get_meta("nproc"))})\n"
+lines := f"machine({q(get_meta("os"))}, {q(get_meta("cpu"))}, {get_meta("nproc").string_to_int()})\n"
 for (name in names) {
-    samples := table.get(cur_table, name, [])
+    samples := cur_table.get(name, [])
     t := field_median(samples, 0)
-    line := f"result({q(name)}, {q(get_meta("ref"))}, {q(get_meta("commit"))}, {q(get_meta("planck0"))}, {q(get_meta("date"))}, {string.string_to_int(get_meta("rounds"))}, {t}, {field_median(samples, 1)}, {field_median(samples, 2)})\n"
+    line := f"result({q(name)}, {q(get_meta("ref"))}, {q(get_meta("commit"))}, {q(get_meta("planck0"))}, {q(get_meta("date"))}, {get_meta("rounds").string_to_int()}, {t}, {field_median(samples, 1)}, {field_median(samples, 2)})\n"
     lines = str_cat(lines, line)
 }
 
