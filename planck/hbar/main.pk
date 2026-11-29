@@ -1,0 +1,17 @@
+# Copyright (C) 2026 nineties
+
+import_lib("os")
+load("planck/hbar/hbar.pk", env_global())
+
+main_args := os::argv()
+main_src := unwrap(os::read_file(main_args[1]))
+match hbar::compile(main_src) {
+    Ok{c} -> {
+        if (array_len(main_args) > 2) arg(c, 0).each(l -> print(l))
+        else print(arg(c, 1))
+    }
+  | Err{msg} -> {
+        print(f"error: {msg}")
+        os::exit(1)
+    }
+}

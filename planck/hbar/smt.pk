@@ -1,0 +1,423 @@
+# Copyright (C) 2026 nineties
+
+import_lib("list")
+import_lib("table")
+import_lib("vector")
+import_lib("string")
+
+module egraph {
+    init(self, ctors) := {
+        self.ctors = ctors
+        self.parent = vector::new()
+        self.heads = vector::new()
+        self.args = vector::new()
+        self.terms = vector::new()
+        self.sizes = vector::new()
+        self.members = vector::new()
+        self.sigs = table::new()
+        self.byhead = table::new()
+        self.ints = table::new()
+        self.diseqs = []
+        self.conflict = false
+    }
+
+    find(self, i) := {
+        r := i
+        while (self.parent.get(r) != r) r = self.parent.get(r)
+        r
+    }
+
+    term_size(t) := match t {
+        TApp{_, as} -> as.foldl((n, a) -> n + term_size(a), 1)
+      | _ -> 1
+    }
+
+    mk(self, head, argids, t) := {
+        key := Sig{head, argids.map(a -> self.find(a))}
+        old := self.sigs.get(key, none)
+        if (old != none) return old
+        id := self.parent.len()
+        self.parent.push(id)
+        self.heads.push(head)
+        self.args.push(argids)
+        self.terms.push(t)
+        self.sizes.push(term_size(t))
+        self.members.push([id])
+        self.sigs.set(key, id)
+        self.byhead.set(head, id :: self.byhead.get(head, []))
+        id
+    }
+
+    add(self, t) := match t {
+        TInt{n} -> {
+            id := self.mk(f"#{n}", [], t)
+            self.ints.set(id, n)
+            id
+        }
+      | TApp{f, as} -> self.mk(f, as.map(a -> self.add(a)), t)
+    }
+
+    best(self, r) := {
+        b := self.members.get(r).foldl((acc, i) -> if (self.sizes.get(i) < self.sizes.get(acc)) i else acc,
+            self.members.get(r).first())
+        b
+    }
+
+    rep(self, c) := self.terms.get(self.best(self.find(c)))
+
+    merge(self, a, b) := {
+        ra := self.find(a)
+        rb := self.find(b)
+        if (ra != rb) {
+            self.parent.set(rb, ra)
+            self.members.set(ra, self.members.get(ra).append(self.members.get(rb)))
+            self.members.set(rb, [])
+        }
+    }
+
+    failed(self) := self.conflict
+
+    size(self) := self.parent.len()
+
+    diseq(self, a, b) := { self.diseqs = Tuple{a, b} :: self.diseqs }
+
+    int_of(self, c) := {
+        r := self.find(c)
+        found := none
+        self.members.get(r).each(i -> {
+            if (self.ints.has(i)) { found = self.ints.get(i, none) }
+        })
+        found
+    }
+
+    sweep(self) := {
+        sigs := table::new()
+        ctor_of := table::new()
+        int_of := table::new()
+        changed := false
+        n := self.parent.len()
+        i := 0
+        while (i < n) {
+            r := self.find(i)
+            h := self.heads.get(i)
+            key := Sig{h, self.args.get(i).map(a -> self.find(a))}
+            j := sigs.get(key, none)
+            if (j == none) sigs.set(key, i)
+            else if (self.find(i) != self.find(j)) {
+                self.merge(i, j)
+                changed = true
+            }
+            if (self.ctors.has(h)) {
+                o := ctor_of.get(r, none)
+                if (o == none) ctor_of.set(r, i)
+                else if (self.heads.get(o) != h) { self.conflict = true }
+                else {
+                    ao := self.args.get(o)
+                    ai := self.args.get(i)
+                    ao.zip(ai).each((Tuple{x, y}) -> {
+                        if (self.find(x) != self.find(y)) {
+                            self.merge(x, y)
+                            changed = true
+                        }
+                    })
+                }
+            }
+            if (self.ints.has(i)) {
+                o := int_of.get(r, none)
+                if (o == none) int_of.set(r, i)
+                else if (self.ints.get(o, none) != self.ints.get(i, none)) { self.conflict = true }
+            }
+            i = i + 1
+        }
+        changed
+    }
+
+    close(self) := {
+        changed := true
+        while (changed and not(self.conflict)) {
+            changed = self.sweep()
+        }
+        self.diseqs.each((Tuple{a, b}) -> {
+            if (self.find(a) == self.find(b)) { self.conflict = true }
+        })
+    }
+
+    sub_get(sub, x) := {
+        r := sub.find(p -> arg(p, 0) == x)
+        if (r == none) panic(f"unbound pattern variable {x}") else arg(r, 1)
+    }
+
+    head_of(xs) := xs.first()
+    tail_of(xs) := xs.drop(1)
+
+    match_args(self, pas, ids, sub) := if (pas == []) [sub] else {
+        subs := self.match_in(head_of(pas), head_of(ids), sub)
+        subs.concat_map(s -> self.match_args(tail_of(pas), tail_of(ids), s))
+    }
+
+    match_in(self, pat, cls, sub) := match pat {
+        TVar{x} -> {
+            old := sub.find(p -> arg(p, 0) == x)
+            if (old == none) [Tuple{x, self.find(cls)} :: sub]
+            else if (self.find(arg(old, 1)) == self.find(cls)) [sub] else []
+        }
+      | TInt{n} -> if (self.int_of(cls) == n) [sub] else []
+      | TApp{f, pas} -> {
+            nodes := self.members.get(self.find(cls)).filter(i -> self.heads.get(i) == f and self.args.get(i).length() == pas.length())
+            nodes.concat_map(i -> self.match_args(pas, self.args.get(i), sub))
+        }
+    }
+
+    match_top(self, pat) := match pat {
+        TApp{f, pas} -> {
+            nodes := self.byhead.get(f, []).filter(i -> self.args.get(i).length() == pas.length())
+            nodes.concat_map(i -> self.match_args(pas, self.args.get(i), []))
+        }
+      | _ -> []
+    }
+
+    subst_t(self, t, sub) := match t {
+        TVar{x} -> self.rep(sub_get(sub, x))
+      | TInt{_} -> t
+      | TApp{f, as} -> TApp{f, as.map(a -> self.subst_t(a, sub))}
+    }
+
+    subst_f(self, f, sub) := match f {
+        FEq{a, b} -> FEq{self.subst_t(a, sub), self.subst_t(b, sub)}
+      | FNe{a, b} -> FNe{self.subst_t(a, sub), self.subst_t(b, sub)}
+      | FLe{a, b} -> FLe{self.subst_t(a, sub), self.subst_t(b, sub)}
+      | FLt{a, b} -> FLt{self.subst_t(a, sub), self.subst_t(b, sub)}
+      | FAnd{a, b} -> FAnd{self.subst_f(a, sub), self.subst_f(b, sub)}
+      | FOr{a, b} -> FOr{self.subst_f(a, sub), self.subst_f(b, sub)}
+      | FNot{a} -> FNot{self.subst_f(a, sub)}
+      | FImp{a, b} -> FImp{self.subst_f(a, sub), self.subst_f(b, sub)}
+      | _ -> f
+    }
+}
+
+module lia {
+    gcd(a, b) := if (b == 0) a else gcd(b, a % b)
+
+    iabs(a) := if (a < 0) 0 - a else a
+
+    ceil_div(k, g) := if (k >= 0) (k + g - 1) // g else 0 - ((0 - k) // g)
+
+    add_terms([], ys) := ys
+    add_terms(xs, []) := xs
+    add_terms(Tuple{v, a} :: xs, Tuple{w, b} :: ys) :=
+        if (v == w) {
+            s := a + b
+            if (s == 0) add_terms(xs, ys) else Tuple{v, s} :: add_terms(xs, ys)
+        } else if (v < w) Tuple{v, a} :: add_terms(xs, Tuple{w, b} :: ys)
+        else Tuple{w, b} :: add_terms(Tuple{v, a} :: xs, ys)
+
+    export add_lin(Lin{k1, t1}, Lin{k2, t2}) := Lin{k1 + k2, add_terms(t1, t2)}
+    export scale(c, Lin{k, ts}) := if (c == 0) Lin{0, []}
+        else Lin{c * k, ts.map((Tuple{v, a}) -> Tuple{v, c * a})}
+
+    export is_arith(t) := match t {
+        TInt{_} -> true
+      | TApp{f, _} -> f == "+" or f == "-" or f == "neg" or f == "*"
+      | _ -> false
+    }
+
+    atom(g, t) := {
+        c := g.find(g.add(t))
+        k := g.int_of(c)
+        if (k != none) Lin{k, []} else Lin{0, [Tuple{c, 1}]}
+    }
+
+    fun lin
+    lin(g, t) = match t {
+        TInt{n} -> Lin{n, []}
+      | TApp{"+", [a, b]} -> add_lin(lin(g, a), lin(g, b))
+      | TApp{"-", [a, b]} -> add_lin(lin(g, a), scale(0 - 1, lin(g, b)))
+      | TApp{"neg", [a]} -> scale(0 - 1, lin(g, a))
+      | TApp{"*", [a, b]} -> {
+            la := lin(g, a)
+            lb := lin(g, b)
+            if (arg(la, 1) == []) scale(arg(la, 0), lb)
+            else if (arg(lb, 1) == []) scale(arg(lb, 0), la)
+            else atom(g, t)
+        }
+      | _ -> atom(g, t)
+    }
+
+    normalize(Row{k, ts}) := {
+        if (ts == []) Row{k, ts} else {
+            g := ts.foldl((acc, p) -> gcd(acc, iabs(arg(p, 1))), 0)
+            if (g <= 1) Row{k, ts}
+            else Row{ceil_div(k, g), ts.map((Tuple{v, a}) -> Tuple{v, a // g})}
+        }
+    }
+
+    row_of(l, r, extra) := match add_lin(l, scale(0 - 1, r)) {
+        Lin{k, ts} -> normalize(Row{k + extra, ts})
+    }
+
+    coef(ts, v) := {
+        p := ts.find(q -> arg(q, 0) == v)
+        if (p == none) 0 else arg(p, 1)
+    }
+
+    drop_var(ts, v) := ts.filter(p -> arg(p, 0) != v)
+
+    combine(Row{k1, t1}, Row{k2, t2}, v) := {
+        a := coef(t1, v)
+        b := 0 - coef(t2, v)
+        normalize(Row{b * k1 + a * k2,
+            add_terms(drop_var(t1, v).map((Tuple{w, c}) -> Tuple{w, b * c}),
+                drop_var(t2, v).map((Tuple{w, c}) -> Tuple{w, a * c}))})
+    }
+
+    infeasible(rows) := {
+        if (rows.any((Row{k, ts}) -> ts == [] and k > 0)) true
+        else {
+            vars := rows.concat_map((Row{_, ts}) -> ts.map(p -> arg(p, 0)))
+            if (vars == []) false else {
+                v := vars.foldl((acc, w) -> {
+                    cost(x) := rows.filter((Row{_, ts}) -> coef(ts, x) > 0).length() *
+                        rows.filter((Row{_, ts}) -> coef(ts, x) < 0).length()
+                    if (cost(w) < cost(acc)) w else acc
+                }, vars.first())
+                pos := rows.filter((Row{_, ts}) -> coef(ts, v) > 0)
+                neg := rows.filter((Row{_, ts}) -> coef(ts, v) < 0)
+                rest := rows.filter((Row{_, ts}) -> coef(ts, v) == 0)
+                if (pos.length() * neg.length() + rest.length() > 4000) false
+                else infeasible(rest.append(pos.concat_map(p -> neg.map(n -> combine(p, n, v)))))
+            }
+        }
+    }
+
+    split_ne([], rows) := infeasible(rows)
+    split_ne(Tuple{l, r} :: rest, rows) :=
+        split_ne(rest, row_of(l, r, 1) :: rows) and split_ne(rest, row_of(r, l, 1) :: rows)
+
+    export unsat(g, lits) := {
+        rows := []
+        nes := []
+        lits.each(f -> match f {
+            FLe{a, b} -> { rows = row_of(lin(g, a), lin(g, b), 0) :: rows }
+          | FLt{a, b} -> { rows = row_of(lin(g, a), lin(g, b), 1) :: rows }
+          | FEq{a, b} -> if (is_arith(a) or is_arith(b)) {
+                rows = row_of(lin(g, a), lin(g, b), 0) :: row_of(lin(g, b), lin(g, a), 0) :: rows
+            }
+          | FNe{a, b} -> if (is_arith(a) or is_arith(b)) {
+                nes = Tuple{lin(g, a), lin(g, b)} :: nes
+            }
+          | _ -> none
+        })
+        if (rows == [] and nes == []) false else split_ne(nes, rows)
+    }
+}
+
+module smt {
+    fun pos
+    fun neg
+
+    export nnf(f) := pos(f)
+
+    pos(f) = match f {
+        FImp{a, b} -> FOr{neg(a), pos(b)}
+      | FNot{a} -> neg(a)
+      | FAnd{a, b} -> FAnd{pos(a), pos(b)}
+      | FOr{a, b} -> FOr{pos(a), pos(b)}
+      | _ -> f
+    }
+
+    neg(f) = match f {
+        FEq{a, b} -> FNe{a, b}
+      | FNe{a, b} -> FEq{a, b}
+      | FLe{a, b} -> FLt{b, a}
+      | FLt{a, b} -> FLe{b, a}
+      | FAnd{a, b} -> FOr{neg(a), neg(b)}
+      | FOr{a, b} -> FAnd{neg(a), neg(b)}
+      | FNot{a} -> pos(a)
+      | FImp{a, b} -> FAnd{pos(a), neg(b)}
+      | FTrue{} -> FFalse{}
+      | FFalse{} -> FTrue{}
+    }
+
+    export array_facts() := {
+        a := TVar{"a"}
+        i := TVar{"i"}
+        j := TVar{"j"}
+        v := TVar{"v"}
+        sel := TApp{"select", [TApp{"store", [a, i, v]}, j]}
+        [Fact{sel, FOr{FAnd{FEq{i, j}, FEq{sel, v}},
+            FAnd{FNe{i, j}, FEq{sel, TApp{"select", [a, j]}}}}}]
+    }
+
+    export context(facts, ctors) := Ctx{facts.append(array_facts()), ctors, 24, 4000}
+
+    fun any_sat
+
+    solve(ctx, lits0, ors0, seen0) := {
+        g := egraph::new(arg(ctx, 1))
+        lits := []
+        ors := ors0
+        bad := false
+        seen := table::new()
+        seen0.keys().each(k -> seen.set(k, true))
+        fun ingest
+        ingest = (FAnd{a, b}) -> { ingest(a); ingest(b) }
+               | (FOr{a, b}) -> { ors = FOr{a, b} :: ors }
+               | (FTrue{}) -> none
+               | (FFalse{}) -> { bad = true }
+               | (FEq{a, b}) -> {
+                     lits = FEq{a, b} :: lits
+                     g.merge(g.add(a), g.add(b))
+                 }
+               | (FNe{a, b}) -> {
+                     lits = FNe{a, b} :: lits
+                     g.diseq(g.add(a), g.add(b))
+                 }
+               | (FLe{a, b}) -> {
+                     lits = FLe{a, b} :: lits
+                     g.add(a)
+                     g.add(b)
+                 }
+               | (FLt{a, b}) -> {
+                     lits = FLt{a, b} :: lits
+                     g.add(a)
+                     g.add(b)
+                 }
+        lits0.each(l -> ingest(l))
+        round := 0
+        go := true
+        while (go and not(bad)) {
+            g.close()
+            if (g.failed()) bad = true
+            else {
+                fresh := []
+                for (fact in arg(ctx, 0)) {
+                    for (sub in g.match_top(arg(fact, 0))) {
+                        inst := g.subst_f(arg(fact, 1), sub)
+                        if (not(seen.has(inst))) {
+                            seen.set(inst, true)
+                            fresh = inst :: fresh
+                        }
+                    }
+                }
+                round = round + 1
+                if (fresh == [] or round >= arg(ctx, 2) or seen.len() > arg(ctx, 3)) go = false
+                else fresh.each(i -> ingest(nnf(i)))
+            }
+        }
+        g.close()
+        if (bad or g.failed()) false
+        else if (lia::unsat(g, lits)) false
+        else match ors {
+            [] -> true
+          | o :: rest -> any_sat(ctx, lits, rest, o, seen)
+        }
+    }
+
+    split(ctx, lits, rest, d, seen) := solve(ctx, d :: lits, rest, seen)
+
+    any_sat = (ctx, lits, rest, FOr{a, b}, seen) ->
+        split(ctx, lits, rest, a, seen) or split(ctx, lits, rest, b, seen)
+
+    export valid(ctx, hyps, goal) :=
+        not(solve(ctx, [nnf(FAnd{hyps.foldl((a, h) -> FAnd{a, h}, FTrue{}), FNot{goal}})], [], table::new()))
+}
