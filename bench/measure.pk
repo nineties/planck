@@ -67,12 +67,12 @@ for (line in unwrap(os::read_file("/etc/os-release")).split("\n")) {
     if (line.starts_with("PRETTY_NAME=")) {
         value :=
             line.split("=").drop(1).join("=").trim()
-        os_name = str_sub(value, 1, str_len(value) - 1)
+        os_name = string::substring(value, 1, string::length(value) - 1)
     }
 }
 
 date_text := run_checked("/bin/date", Tuple{"-u", "+%Y-%m-%dT%H:%M:%SZ"}, "")[1]
-measure_date := str_sub(date_text, 0, str_len(date_text) - 1)
+measure_date := string::substring(date_text, 0, string::length(date_text) - 1)
 
 measure_meta := f"ref={option("ref")}\ncommit={option("commit")}\nplanck0={option("planck0")}\nnproc={cpu_count}\nos={os_name}\ncpu={cpu_name}\ndate={measure_date}\nrounds={rounds}\n"
 measure_meta_path := f"{measure_out}/meta.txt"
@@ -92,7 +92,7 @@ append_text(path, text) := {
         Ok{t} -> t
       | Err{_} -> none
     }
-    os::write_file(path, str_cat(if (old == none) "" else old, text))
+    os::write_file(path, string::concat(if (old == none) "" else old, text))
 }
 
 if (option("summary") != "") {

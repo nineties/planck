@@ -34,26 +34,26 @@ object getopt {
                 not(a.starts_with("-"))) rest = a :: rest
             else if (a == "--") only_rest = true
             else if (a.starts_with("--")) {
-                eq := str_find(a, "=", 2)
-                name := if (eq != none) str_sub(a, 2, eq)
-                    else str_sub(a, 2, str_len(a))
+                eq := string::find_from(a, "=", 2)
+                name := if (eq != none) string::substring(a, 2, eq)
+                    else string::substring(a, 2, string::length(a))
                 o := if (name == "") none else by_long(name)
-                shown := str_cat("--", name)
+                shown := string::concat("--", name)
                 if (o == none) error = Unknown{shown}
                 else if (eq != none and not(arg(o, 2))) error = NoValue{shown}
-                else take(o, shown, if (eq != none) str_sub(a, eq + 1, str_len(a))
+                else take(o, shown, if (eq != none) string::substring(a, eq + 1, string::length(a))
                     else none)
             } else {
                 j := 1
-                while (j < str_len(a) and error == none) {
-                    c := str_sub(a, j, j + 1)
+                while (j < string::length(a) and error == none) {
+                    c := string::substring(a, j, j + 1)
                     j = j + 1
-                    shown := str_cat("-", c)
+                    shown := string::concat("-", c)
                     o := by_short(c)
                     if (c == "" or o == none) error = Unknown{shown}
-                    else if (arg(o, 2) and j < str_len(a)) {
-                        v := str_sub(a, j, str_len(a))
-                        j = str_len(a)
+                    else if (arg(o, 2) and j < string::length(a)) {
+                        v := string::substring(a, j, string::length(a))
+                        j = string::length(a)
                         take(o, shown, v)
                     } else take(o, shown, none)
                 }

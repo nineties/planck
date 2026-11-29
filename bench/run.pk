@@ -1,5 +1,6 @@
 # Copyright (C) 2026 nineties
 
+import_lib("string")
 import_lib("os")
 import_lib("gc")
 bench_first := os::time_ns()
@@ -13,9 +14,9 @@ bench_cases :=
 bench_args := os::argv()
 
 bench_dirname(path) := {
-    i := str_len(path) - 1
-    while (i >= 0 and str_ord(path, i) != 47) i = i - 1
-    if (i < 0) "." else str_sub(path, 0, i)
+    i := string::length(path) - 1
+    while (i >= 0 and string::char_code(path, i) != 47) i = i - 1
+    if (i < 0) "." else string::substring(path, 0, i)
 }
 
 bench_dir := bench_dirname(bench_args[0])
@@ -24,7 +25,7 @@ bench_lines := ""
 bench_put_saved := os::put
 
 bench_put(s) := {
-    bench_out = str_cat(bench_out, s)
+    bench_out = string::concat(bench_out, s)
 }
 
 bench_restore() := {
@@ -46,7 +47,7 @@ bench_run(name) := {
         print(f"{name}: output differs from the expected output")
         os::exit(1)
     }
-    bench_lines = str_cat(bench_lines,
+    bench_lines = string::concat(bench_lines,
         f"sample(\"{name}\", {t1 - t0}, {a1 - a0}, {g1 - g0})\n")
 }
 
@@ -54,7 +55,7 @@ for (name in bench_cases) bench_run(name)
 
 if (array_len(bench_args) > 2) {
     startup := bench_first - bench_args[2].string_to_int()
-    bench_lines = str_cat(bench_lines,
+    bench_lines = string::concat(bench_lines,
         f"sample(\"startup\", {startup}, 0, 0)\n")
 }
 
@@ -64,4 +65,4 @@ bench_old := match os::read_file(bench_path) {
   | Err{_} -> none
 }
 os::write_file(bench_path,
-    str_cat(if (bench_old == none) "" else bench_old, bench_lines))
+    string::concat(if (bench_old == none) "" else bench_old, bench_lines))

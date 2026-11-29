@@ -24,10 +24,10 @@ object token {
 
 lex(src) := {
     toks := vector::new()
-    n := str_len(src)
+    n := string::length(src)
     i := 0
     while (i < n) {
-        c := str_ord(src, i)
+        c := string::char_code(src, i)
         match c {
             10 -> {
                 toks.push(token::new('nl, "\n", i))
@@ -36,19 +36,19 @@ lex(src) := {
           | c if (string::is_space(c)) -> { i = i + 1 }
           | c if (string::is_digit(c)) -> {
                 j := i
-                while (j < n and string::is_digit(str_ord(src, j))) j = j + 1
+                while (j < n and string::is_digit(string::char_code(src, j))) j = j + 1
                 toks.push(
-                    token::new('num, str_sub(src, i, j).string_to_int(), i))
+                    token::new('num, string::substring(src, i, j).string_to_int(), i))
                 i = j
             }
           | c if (string::is_ident_start(c)) -> {
                 j := i
                 while (j < n and
-                    string::is_ident_char(str_ord(src, j))) j = j + 1
-                toks.push(token::new('id, str_sub(src, i, j), i))
+                    string::is_ident_char(string::char_code(src, j))) j = j + 1
+                toks.push(token::new('id, string::substring(src, i, j), i))
                 i = j
             }
-          | c if (str_find("+-*/()=", string::char(c), 0) != none) -> {
+          | c if (string::find_from("+-*/()=", string::char(c), 0) != none) -> {
                 toks.push(token::new('op, string::char(c), i))
                 i = i + 1
             }
@@ -161,7 +161,7 @@ show_operand(o) := if (type(o) == Int) string::int_to_string(o)
 show_instr(Bin{d, op, a, b, _}) :=
     [show_operand(d), "=", show_operand(a), op, show_operand(b)].join(" ")
 show_instr(Copy{d, a}) := [show_operand(d), "=", show_operand(a)].join(" ")
-show_instr(Print{a}) := str_cat("print ", show_operand(a))
+show_instr(Print{a}) := string::concat("print ", show_operand(a))
 
 run_code(code) := {
     vars := table::new()

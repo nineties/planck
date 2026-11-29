@@ -1,6 +1,8 @@
 # Copyright (C) 2026 nineties
 
+import_lib("string")
 import_lib("bit")
+import_lib("os")
 
 import test (*)
 
@@ -9,9 +11,9 @@ check(s[0], "h")
 check(s[4], "o")
 check(s[1] == "e", true)
 check(type(s[2]), String)
-check(str_len(s[0]), 1)
-check(str_ord(s[3], 0), 108)
-check(str_sub(s, 1, 3), "el")
+check(string::length(s[0]), 1)
+check(string::char_code(s[3], 0), 108)
+check(string::substring(s, 1, 3), "el")
 
 check(type(1), Int)
 check(type("a"), String)
@@ -88,8 +90,8 @@ data[1] = 65
 data[2] = 0
 data[3] = 255
 data[4] = 10
-check(os_write_bytes("tmp-builtins.bin", data), Ok{none})
-back := unwrap(os_read_bytes("tmp-builtins.bin"))
+check(os::write_bytes("tmp-builtins.bin", data), Ok{none})
+back := unwrap(os::read_bytes("tmp-builtins.bin"))
 check(packedarray_len(back), 5)
 check(back[0], 0)
 check(back[1], 65)
@@ -100,29 +102,29 @@ data = packedarray_new_u8(3)
 data[0] = 97
 data[1] = 0
 data[2] = 122
-os_write_bytes("tmp-builtins.bin", data)
-back = unwrap(os_read_bytes("tmp-builtins.bin"))
+os::write_bytes("tmp-builtins.bin", data)
+back = unwrap(os::read_bytes("tmp-builtins.bin"))
 check(packedarray_len(back), 3)
 check(back[0], 97)
 check(back[1], 0)
 check(back[2], 122)
 
-os_write_file("tmp-builtins.bin", "")
-check(packedarray_len(unwrap(os_read_bytes("tmp-builtins.bin"))), 0)
-check(os_read_file("tmp-builtins.bin"), Ok{""})
-check(os_chmod("tmp-builtins.bin", 493), Ok{none})
+os::write_file("tmp-builtins.bin", "")
+check(packedarray_len(unwrap(os::read_bytes("tmp-builtins.bin"))), 0)
+check(os::read_file("tmp-builtins.bin"), Ok{""})
+check(os::chmod("tmp-builtins.bin", 493), Ok{none})
 
-check(os_read_file("tmp-no-such-file"), Err{IoError{'open, "tmp-no-such-file"}})
-check(os_read_bytes("tmp-no-such-file"),
+check(os::read_file("tmp-no-such-file"), Err{IoError{'open, "tmp-no-such-file"}})
+check(os::read_bytes("tmp-no-such-file"),
     Err{IoError{'open, "tmp-no-such-file"}})
-check(os_read_file("planck"), Err{IoError{'read, "planck"}})
-check(os_write_file("tmp-no-such-dir/x", "a"),
+check(os::read_file("planck"), Err{IoError{'read, "planck"}})
+check(os::write_file("tmp-no-such-dir/x", "a"),
     Err{IoError{'open, "tmp-no-such-dir/x"}})
-check(os_chmod("tmp-no-such-file", 493),
+check(os::chmod("tmp-no-such-file", 493),
     Err{IoError{'chmod, "tmp-no-such-file"}})
 check(unwrap(Ok{7}), 7)
 check(
-    handle unwrap(os_read_file("tmp-no-such-file")) with (Error{loc, msg}, k) ->
+    handle unwrap(os::read_file("tmp-no-such-file")) with (Error{loc, msg}, k) ->
     msg, "open: tmp-no-such-file")
 
 check(bit::band(12, 10), 8)
@@ -154,7 +156,7 @@ check(bit::sar(1024, 3), 128)
 check(bit::sar(-1073741824, 30), -1)
 check(bit::band(bit::sar(0x2345678, 8), 255), 0x56)
 
-args := os_argv()
+args := os::argv()
 check(type(args), Array)
 check(array_len(args), 3)
 check(args[0], "planck/tests/builtins.pk")
