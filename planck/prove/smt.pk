@@ -36,6 +36,11 @@ module egraph {
         key := Sig{head, argids.map(a -> self.find(a))}
         old := self.sigs.get(key, none)
         if (old != none) return old
+        canon := self.byhead.get(head, []).find(i -> self.args.get(i).map(a -> self.find(a)) == arg(key, 1))
+        if (canon != none) {
+            self.sigs.set(key, canon)
+            return canon
+        }
         id := self.parent.len()
         self.parent.push(id)
         self.heads.push(head)
@@ -80,6 +85,37 @@ module egraph {
     size(self) := self.parent.len()
 
     diseq(self, a, b) := { self.diseqs = Tuple{a, b} :: self.diseqs }
+
+    shared(self) := {
+        t := table::new()
+        n := self.parent.len()
+        i := 0
+        while (i < n) {
+            h := self.heads.get(i)
+            if (h != "+" and h != "-" and h != "neg" and h != "*" and not(self.ints.has(i))) {
+                self.args.get(i).each(a -> t.set(self.find(a), true))
+            }
+            i = i + 1
+        }
+        self.diseqs.each((Tuple{a, b}) -> {
+            t.set(self.find(a), true)
+            t.set(self.find(b), true)
+        })
+        t
+    }
+
+    consts(self) := {
+        seen := table::new()
+        out := []
+        self.ints.keys().each(i -> {
+            c := self.find(i)
+            if (not(seen.has(c))) {
+                seen.set(c, true)
+                out = out.append([Tuple{c, self.ints.get(i, none)}])
+            }
+        })
+        out
+    }
 
     int_of(self, c) := {
         r := self.find(c)
@@ -293,7 +329,7 @@ module lia {
     split_ne(Tuple{l, r} :: rest, rows) :=
         split_ne(rest, row_of(l, r, 1) :: rows) and split_ne(rest, row_of(r, l, 1) :: rows)
 
-    export unsat(g, lits) := {
+    rows_of(g, lits) := {
         rows := []
         nes := []
         lits.each(f -> match f {
@@ -307,7 +343,44 @@ module lia {
             }
           | _ -> none
         })
-        if (rows == [] and nes == []) false else split_ne(nes, rows)
+        Tuple{rows, nes}
+    }
+
+    export unsat(g, lits) := {
+        rn := rows_of(g, lits)
+        rows := arg(rn, 0)
+        nes := arg(rn, 1)
+        if (g.failed()) true
+        else if (rows == [] and nes == []) false else split_ne(nes, rows)
+    }
+
+    export implied(g, lits) := {
+        rn := rows_of(g, lits)
+        rows := arg(rn, 0)
+        nes := arg(rn, 1)
+        sh := g.shared()
+        if (g.failed()) return []
+        seen := table::new()
+        vars := []
+        rows.each((Row{_, ts}) -> ts.each(p -> {
+            v := arg(p, 0)
+            if (not(seen.has(v)) and sh.has(v)) {
+                seen.set(v, true)
+                vars = vars.append([v])
+            }
+        }))
+        vars = vars.take(10)
+        consts := g.consts().take(10)
+        below(x, y) := row_of(Lin{0, [Tuple{x, 1}]}, Lin{0, [Tuple{y, 1}]}, 1)
+        pair_eq(x, y) := split_ne(nes, below(x, y) :: rows) and split_ne(nes, below(y, x) :: rows)
+        const_eq(x, c, n) := split_ne(nes, row_of(Lin{0, [Tuple{x, 1}]}, Lin{n, []}, 1) :: rows) and
+            split_ne(nes, row_of(Lin{n, []}, Lin{0, [Tuple{x, 1}]}, 1) :: rows)
+        found := []
+        vars.each(x -> {
+            vars.each(y -> if (x < y and g.find(x) != g.find(y) and pair_eq(x, y)) { found = Tuple{x, y} :: found })
+            consts.each((Tuple{c, n}) -> if (g.find(x) != g.find(c) and const_eq(x, c, n)) { found = Tuple{x, c} :: found })
+        })
+        found
     }
 }
 
@@ -384,24 +457,39 @@ module smt {
                  }
         lits0.each(l -> ingest(l))
         round := 0
-        go := true
-        while (go and not(bad)) {
-            g.close()
-            if (g.failed()) bad = true
-            else {
-                fresh := []
-                for (fact in arg(ctx, 0)) {
-                    for (sub in g.match_top(arg(fact, 0))) {
-                        inst := g.subst_f(arg(fact, 1), sub)
-                        if (not(seen.has(inst))) {
-                            seen.set(inst, true)
-                            fresh = inst :: fresh
+        propagate := true
+        while (propagate and not(bad)) {
+            propagate = false
+            go := true
+            while (go and not(bad)) {
+                g.close()
+                if (g.failed()) bad = true
+                else {
+                    fresh := []
+                    for (fact in arg(ctx, 0)) {
+                        for (sub in g.match_top(arg(fact, 0))) {
+                            inst := g.subst_f(arg(fact, 1), sub)
+                            if (not(seen.has(inst))) {
+                                seen.set(inst, true)
+                                fresh = inst :: fresh
+                            }
                         }
                     }
+                    round = round + 1
+                    if (fresh == [] or round >= arg(ctx, 2) or seen.len() > arg(ctx, 3)) go = false
+                    else fresh.each(i -> ingest(nnf(i)))
                 }
-                round = round + 1
-                if (fresh == [] or round >= arg(ctx, 2) or seen.len() > arg(ctx, 3)) go = false
-                else fresh.each(i -> ingest(nnf(i)))
+            }
+            g.close()
+            if (not(bad) and not(g.failed())) {
+                if (lia::unsat(g, lits)) bad = true
+                else {
+                    eqs := lia::implied(g, lits)
+                    if (eqs != []) {
+                        eqs.each((Tuple{x, y}) -> g.merge(x, y))
+                        propagate = true
+                    }
+                }
             }
         }
         g.close()

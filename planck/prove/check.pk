@@ -66,6 +66,7 @@ module prove_check {
       | EOr{a, b} -> calls_in(a).append(calls_in(b))
       | EImp{a, b} -> calls_in(a).append(calls_in(b))
       | ENot{a} -> calls_in(a)
+      | ESel{_, _, a} -> calls_in(a)
       | _ -> []
     }
 
@@ -81,7 +82,96 @@ module prove_check {
       | EOr{a, b} -> has_branch(a) or has_branch(b)
       | EImp{a, b} -> has_branch(a) or has_branch(b)
       | ENot{a} -> has_branch(a)
+      | ESel{_, _, a} -> has_branch(a)
       | _ -> false
+    }
+
+    kids(e) := match e {
+        ECall{_, as} -> as
+      | ECtor{_, as} -> as
+      | ECons{h, t} -> [h, t]
+      | EBin{_, a, b} -> [a, b]
+      | ECmp{_, a, b} -> [a, b]
+      | EAnd{a, b} -> [a, b]
+      | EOr{a, b} -> [a, b]
+      | EImp{a, b} -> [a, b]
+      | ENot{a} -> [a]
+      | ESel{_, _, a} -> [a]
+      | EIf{c, a, b} -> [c, a, b]
+      | EMatch{s, _} -> [s]
+      | _ -> []
+    }
+
+    rebuild(e, ns) := match e {
+        ECall{f, _} -> ECall{f, ns}
+      | ECtor{c, _} -> ECtor{c, ns}
+      | ECons{_, _} -> ECons{ns.nth(0), ns.nth(1)}
+      | EBin{op, _, _} -> EBin{op, ns.nth(0), ns.nth(1)}
+      | ECmp{op, _, _} -> ECmp{op, ns.nth(0), ns.nth(1)}
+      | EAnd{_, _} -> EAnd{ns.nth(0), ns.nth(1)}
+      | EOr{_, _} -> EOr{ns.nth(0), ns.nth(1)}
+      | EImp{_, _} -> EImp{ns.nth(0), ns.nth(1)}
+      | ENot{_} -> ENot{ns.nth(0)}
+      | ESel{c, i, _} -> ESel{c, i, ns.nth(0)}
+      | EIf{_, a, b} -> EIf{ns.nth(0), a, b}
+      | EMatch{_, arms} -> EMatch{ns.nth(0), arms}
+      | _ -> e
+    }
+
+    names_in(e) := match e {
+        EVar{x} -> [x]
+      | EMatch{s, arms} -> names_in(s).append(arms.concat_map((Tuple{p, b}) -> pat_vars(p).append(names_in(b))))
+      | _ -> kids(e).concat_map(a -> names_in(a))
+    }
+
+    subst_e(e, x, r) := match e {
+        EVar{y} -> if (y == x) r else e
+      | EMatch{s, arms} -> EMatch{subst_e(s, x, r), arms.map((Tuple{p, b}) -> Tuple{p, subst_e(b, x, r)})}
+      | _ -> rebuild(e, kids(e).map(a -> subst_e(a, x, r)))
+    }
+
+    ctor_expr(c, as) := if (c == "[]") ENil{} else if (c == "::") ECons{as.nth(0), as.nth(1)} else ECtor{c, as}
+
+    pat_match(p, t) := match norm(p) {
+        PVar{x} -> Tuple{[], [Tuple{x, t}]}
+      | PWild{} -> Tuple{[], []}
+      | PInt{n} -> Tuple{[ECmp{"==", t, EInt{n}}], []}
+      | PCtor{c, ps} -> {
+            subs := range(0, ps.length()).map(i -> ESel{c, i, t})
+            rs := ps.zip(subs).map((Tuple{q, s}) -> pat_match(q, s))
+            Tuple{ECmp{"==", t, ctor_expr(c, subs)} :: rs.concat_map(r -> arg(r, 0)), rs.concat_map(r -> arg(r, 1))}
+        }
+    }
+
+    arm_vars(tree) := match tree {
+        EIf{_, a, b} -> arm_vars(a).append(arm_vars(b))
+      | EMatch{_, arms} -> arms.concat_map((Tuple{p, b}) -> pat_vars(p).append(arm_vars(b)))
+      | _ -> []
+    }
+
+    push(tree, k) := match tree {
+        EIf{c, a, b} -> EIf{c, push(a, k), push(b, k)}
+      | EMatch{s, arms} -> EMatch{s, arms.map((Tuple{p, b}) -> Tuple{p, push(b, k)})}
+      | _ -> k(tree)
+    }
+
+    lift(e) := {
+        ps := kids(e)
+        limit := match e {
+            EIf{_, _, _} -> 1
+          | EMatch{_, _} -> 1
+          | _ -> ps.length()
+        }
+        i := range(0, limit).find(j -> has_branch(ps.nth(j)))
+        child := ps.nth(i)
+        tree := match child {
+            EIf{_, _, _} -> child
+          | EMatch{_, _} -> child
+          | _ -> lift(child)
+        }
+        others := names_in(rebuild(e, range(0, ps.length()).map(j -> if (j == i) EInt{0} else ps.nth(j))))
+        arm_vars(tree).each(x -> if (others.member(x)) prove_error::fail(f"the pattern variable {x} is also used in another part of the same expression"))
+        push(tree, leaf -> rebuild(e, range(0, ps.length()).map(j -> if (j == i) leaf else ps.nth(j))))
     }
 
     subst_pat(p, x, q) := match p {
@@ -398,22 +488,26 @@ module prove_check {
 
         fun split
         split(e, ps, sub, conds) = match e {
-            EIf{c, a, b} -> split(a, ps, sub, conds.append([c])).append(split(b, ps, sub, conds.append([ENot{c}])))
-          | EMatch{scrut, arms} -> match scrut {
-                EVar{x} -> {
-                    if (not(ps.any(p -> pat_vars(p).member(x)))) prove_error::fail(f"match on {x}: it must be a variable bound by the patterns of the clause")
+            EIf{c, a, b} -> if (has_branch(c)) split(lift(e), ps, sub, conds)
+                else split(a, ps, sub, conds.append([c])).append(split(b, ps, sub, conds.append([ENot{c}])))
+          | EMatch{scrut, arms} -> if (has_branch(scrut)) split(lift(e), ps, sub, conds) else {
+                var_arm := match scrut {
+                    EVar{x} -> ps.any(p -> pat_vars(p).member(x))
+                  | _ -> false
+                }
+                if (var_arm) {
+                    x := arg(scrut, 0)
                     arms.concat_map((Tuple{q0, body}) -> {
                         q := name_wilds(q0)
                         split(body, ps.map(p -> subst_pat(p, x, q)),
                             Tuple{x, q} :: sub.map((Tuple{v, r}) -> Tuple{v, subst_pat(r, x, q)}), conds)
                     })
-                }
-              | _ -> prove_error::fail("a match must be on a variable bound by the patterns of the clause")
+                } else arms.concat_map((Tuple{q, body}) -> {
+                    r := pat_match(q, scrut)
+                    split(arg(r, 1).foldl((acc, bd) -> subst_e(acc, arg(bd, 0), arg(bd, 1)), body), ps, sub, conds.append(arg(r, 0)))
+                })
             }
-          | _ -> {
-                if (has_branch(e)) prove_error::fail("if and match are allowed only at the end of a clause")
-                [Variant{ps, sub, conds, e}]
-            }
+          | _ -> if (has_branch(e)) split(lift(e), ps, sub, conds) else [Variant{ps, sub, conds, e}]
         }
 
         callees(f) := clauses.get(f, []).concat_map((DClause{_, _, body}) -> calls_in(body).map((ECall{g, _}) -> g))
@@ -455,6 +549,7 @@ module prove_check {
         fun to_term
         to_term(e, m) = match e {
             EInt{n} -> TInt{n}
+          | ESel{c, i, a} -> TApp{f"sel${c}${i}", [to_term(a, m)]}
           | EVar{x} -> m.get(x, TApp{x, []})
           | ECall{f, as} -> TApp{f, as.map(a -> to_term(a, m))}
           | ECtor{c, as} -> TApp{c, as.map(a -> to_term(a, m))}
@@ -492,7 +587,15 @@ module prove_check {
           | PCtor{c, ps} -> TApp{c, ps.map(q -> pat_to(q, var))}
         }
 
-        def_facts := fn_order.concat_map(f -> clauses.get(f, []).concat_map((DClause{_, ps, body}) ->
+        sel_facts := Tuple{"::", 2} :: ctor_info.keys().map(c -> Tuple{c, arg(ctor_info.get(c, none), 1).length()}).concat_map((Tuple{c, n}) -> {
+            xs := range(0, n).map(i -> TVar{f"x{i}"})
+            range(0, n).map(i -> {
+                lhs := TApp{f"sel${c}${i}", [TApp{c, xs}]}
+                Fact{lhs, FEq{lhs, xs.nth(i)}}
+            })
+        })
+
+        def_facts := sel_facts.append(fn_order.concat_map(f -> clauses.get(f, []).concat_map((DClause{_, ps, body}) ->
             split(body, ps, [], []).map((Variant{ps2, sub, conds, leaf}) -> {
                 m := table::new()
                 ps2.each(p -> pat_vars(p).each(x -> m.set(x, TVar{x})))
@@ -500,7 +603,7 @@ module prove_check {
                 lhs := TApp{f, ps2.map(p -> pat_to(p, x -> TVar{x}))}
                 eq := FEq{lhs, to_term(leaf, m)}
                 Fact{lhs, if (conds == []) eq else FImp{conj(conds.map(c -> to_form(c, m))), eq}}
-            })))
+            }))))
 
         prove(ctx, hyps, goal, what) := {
             if (not(smt::valid(ctx, hyps, goal))) prove_error::fail(f"cannot prove {what}")
@@ -522,8 +625,13 @@ module prove_check {
                 sub.each((Tuple{x, q}) -> m.set(x, pat_to(q, y -> TApp{y, []})))
                 pre := bs.filter((Binder{_, _, p}) -> p != ETrue{}).map((Binder{_, _, p}) -> to_form(p, m))
                 path := conds.map(c -> to_form(c, m))
+                seen_sites := table::new()
                 sites := calls_in(leaf).map(c -> Tuple{c, path, []}).append(
-                    range(0, conds.length()).concat_map(k -> calls_in(conds.nth(k)).map(c -> Tuple{c, path.take(k), path.take(k)})))
+                    range(0, conds.length()).concat_map(k -> calls_in(conds.nth(k)).map(c -> Tuple{c, path.take(k), path.take(k)}))).filter(st -> {
+                    fresh := not(seen_sites.has(st))
+                    seen_sites.set(st, true)
+                    fresh
+                })
                 callhyps := sites.concat_map((Tuple{ECall{g, as}, _, guard}) -> {
                     gs := sigs.get(g, none)
                     gbs := arg(gs, 0)
