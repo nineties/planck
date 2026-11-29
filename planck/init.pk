@@ -5,6 +5,19 @@
 " programming language by leveraging its langugage extension capabilities. "
 
 " === Builtin Symbols === "
+Apply{Lambda{Tuple{}, Do{
+    Def{hide, Lambda{Tuple{n},
+        Apply{eval, Tuple{
+            Apply{mexpr_new, Tuple{Quote{Def},
+                Tuple{Apply{sym_intern, Tuple{Apply{str_cat, Tuple{"%", Apply{sym_name, Tuple{n}}}}}}, n}}},
+            Apply{env_global, Tuple{}}}}}},
+    Apply{hide, Tuple{Quote{list_new}}},
+    Apply{hide, Tuple{Quote{list_cons}}},
+    Apply{hide, Tuple{Quote{list_is_empty}}},
+    Apply{hide, Tuple{Quote{list_head}}},
+    Apply{hide, Tuple{Quote{list_tail}}},
+    Apply{hide, Tuple{Quote{str_cat}}}}}, Tuple{}}
+
 Def{true, Quote{true}}
 Def{false, Quote{false}}
 Def{none, Quote{none}}
@@ -13,7 +26,9 @@ Def{head, mexpr_head}
 Def{arity, mexpr_arity}
 Def{arg, mexpr_arg}
 Def{typename, type_name}
-Def{ord, Lambda{Tuple{s}, Apply{str_ord, Tuple{s, 0}}}}
+Def{ord, Apply{Lambda{Tuple{}, Do{
+    Def{str_ord, str_ord},
+    Lambda{Tuple{s}, Apply{str_ord, Tuple{s, 0}}}}}, Tuple{}}}
 
 " === Basic Functions === "
 " text(x) is the text of x on one line. A string is its characters, an integer "
@@ -21,6 +36,9 @@ Def{ord, Lambda{Tuple{s}, Apply{str_ord, Tuple{s, 0}}}}
 "   its arguments in braces. An array and a function are <array> and "
 "   <function>. "
 Defun{text, Apply{Lambda{Tuple{}, Do{
+    Def{sym_name, sym_name},
+    Def{str_cat, str_cat},
+    Def{str_join, str_join},
     Defun{_args_text,
         Lambda{Tuple{e}, Do{
             Def{s, ""},
@@ -56,7 +74,8 @@ Defun{text, Apply{Lambda{Tuple{}, Do{
 "   the new line (here, the first argument with a name is taken as end). "
 Def{print,
     Lambda{Tuple{x, Rest{_kwrest}},
-        Do{Apply{os_put, Tuple{Apply{text, Tuple{x}}}},
+        Do{Def{os_put, os_put},
+            Apply{os_put, Tuple{Apply{text, Tuple{x}}}},
             If{Apply{int_lt, Tuple{0, Apply{arity, Tuple{_kwrest}}}},
                 Apply{os_put,
                     Tuple{Apply{arg, Tuple{Apply{arg, Tuple{_kwrest, 0}}, 1}}}},
@@ -212,13 +231,15 @@ Def{vector_push, Lambda{Tuple{v, x}, Do{
 " === Results of files === "
 " unwrap(r) is x for Ok{x}, and performs Error{none, message} for "
 "   Err{IoError{stage, path}}. "
-Defun{unwrap,
+Defun{unwrap, Apply{Lambda{Tuple{}, Do{
+    Def{sym_name, sym_name},
+    Def{str_join, str_join},
     Lambda{Tuple{Err{e}},
     Perform{
         Error{none,
             Apply{str_join,
                 Tuple{Tuple{Apply{sym_name, Tuple{Apply{arg, Tuple{e, 0}}}}, ": ",
-                    Apply{arg, Tuple{e, 1}}}}}}}}}
+                    Apply{arg, Tuple{e, 1}}}}}}}}}}, Tuple{}}}
 Defun{unwrap, Lambda{Tuple{r}, Apply{arg, Tuple{r, 0}}}}
 
 " === Loading files === "
@@ -230,6 +251,11 @@ Defun{unwrap, Lambda{Tuple{r}, Apply{arg, Tuple{r, 0}}}}
 "   parse of planck/syntax.pk performs Origin{}, which load answers with the "
 "   position of the rest being read, and SyntaxFault{text}. "
 Def{load, Apply{Lambda{Tuple{}, Do{
+    Def{os_read_file, os_read_file},
+    Def{os_put, os_put},
+    Def{os_exit, os_exit},
+    Def{str_len, str_len},
+    Def{str_ord, str_ord},
     Lambda{Tuple{path, env}, Do{
         Def{s, Apply{unwrap, Tuple{Apply{os_read_file, Tuple{path}}}}},
         Def{s0, s},

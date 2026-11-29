@@ -1,33 +1,39 @@
 # Copyright (C) 2026 nineties
 
+import_lib("string")
+import_lib("bit")
 import_lib("list")
 import_lib("vector")
+import_lib("packedarray")
 
 object bytes {
+    string_length := string::length
+    string_char_code := string::char_code
+    packedarray_new_u8 := packedarray::new_u8
     init(self) := { self.v = vector::new() }
     len(self) := self.v.len()
 
-    u8(self, n) := self.v.push(bit_and(n, 255))
+    u8(self, n) := self.v.push(bit::band(n, 255))
 
     u16(self, n) := {
         self.u8(n)
-        self.u8(bit_sar(n, 8))
+        self.u8(bit::sar(n, 8))
     }
 
     u32(self, n) := {
         self.u8(n)
-        self.u8(bit_sar(n, 8))
-        self.u8(bit_sar(n, 16))
-        self.u8(bit_sar(n, 24))
+        self.u8(bit::sar(n, 8))
+        self.u8(bit::sar(n, 16))
+        self.u8(bit::sar(n, 24))
     }
 
     u64(self, n) := {
         self.u32(n)
-        self.u32(bit_sar(n, 32))
+        self.u32(bit::sar(n, 32))
     }
 
     string(self, s) := {
-        for (i in 0..str_len(s) - 1) self.u8(str_ord(s, i))
+        for (i in 0..string_length(s) - 1) self.u8(string_char_code(s, i))
     }
 
     zeros(self, n) := {
@@ -44,13 +50,13 @@ object bytes {
 
     get(self, i) := self.v.get(i)
     to_list(self) := self.v.to_list()
-    set(self, i, n) := self.v.set(i, bit_and(n, 255))
+    set(self, i, n) := self.v.set(i, bit::band(n, 255))
 
     set_u32(self, at, n) := {
         self.set(at, n)
-        self.set(at + 1, bit_sar(n, 8))
-        self.set(at + 2, bit_sar(n, 16))
-        self.set(at + 3, bit_sar(n, 24))
+        self.set(at + 1, bit::sar(n, 8))
+        self.set(at + 2, bit::sar(n, 16))
+        self.set(at + 3, bit::sar(n, 24))
     }
 
     to_u8(self) := {

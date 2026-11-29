@@ -1,7 +1,20 @@
 " Syntax of planck "
 " Copyright (C) 2026 nineties "
 
-Defun{planck_list_tree, Lambda{Tuple{xs}, If{Apply{list_is_empty, Tuple{xs}}, Quote{Apply{list_new, Tuple{}}}, QuasiQuote{Apply{list_cons, Tuple{UnQuote{Apply{list_head, Tuple{xs}}}, UnQuote{Apply{planck_list_tree, Tuple{Apply{list_tail, Tuple{xs}}}}}}}}}}}
+Def{planck_list_new, Apply{sym_intern, Tuple{"%list_new"}}}
+Def{planck_list_cons, Apply{sym_intern, Tuple{"%list_cons"}}}
+Def{planck_list_is_empty, Apply{sym_intern, Tuple{"%list_is_empty"}}}
+Def{planck_list_head, Apply{sym_intern, Tuple{"%list_head"}}}
+Def{planck_list_tail, Apply{sym_intern, Tuple{"%list_tail"}}}
+Def{planck_str_cat, Apply{sym_intern, Tuple{"%str_cat"}}}
+Def{planck_list_tree, none}
+Apply{Lambda{Tuple{}, Do{
+    Def{list_is_empty, list_is_empty},
+    Def{list_head, list_head},
+    Def{list_tail, list_tail},
+    Set{planck_list_tree, Lambda{Tuple{xs}, If{Apply{list_is_empty, Tuple{xs}},
+        QuasiQuote{Apply{UnQuote{planck_list_new}, Tuple{}}},
+        QuasiQuote{Apply{UnQuote{planck_list_cons}, Tuple{UnQuote{Apply{list_head, Tuple{xs}}}, UnQuote{Apply{planck_list_tree, Tuple{Apply{list_tail, Tuple{xs}}}}}}}}}}}}}, Tuple{}}
 
 " The grammar is defined with the packrat parser of planck/peg.pk. The trees "
 "   are the m-exprs "
@@ -63,6 +76,7 @@ Apply{table_set, Tuple{planck_reserved, "import", true}}
 " rule_name is the same without the ? and !, for the names in a grammar, where "
 "   x? is an optional x. "
 Def{planck_scan_ident, Lambda{Tuple{ps, p, suffix}, Do{
+    Def{sym_intern, sym_intern},
     Def{table_get, table_get},
     Set{p, Apply{parser_skip_ws, Tuple{ps, p}}},
     Def{q, Apply{peg_inc, Tuple{p}}},
@@ -106,6 +120,7 @@ Def{planck_digit_value, Lambda{Tuple{c},
         99}}}}}}
 
 Def{planck_token_int, Lambda{Tuple{ps, p}, Do{
+    Def{str_to_int, str_to_int},
     Set{p, Apply{parser_skip_ws, Tuple{ps, p}}},
     Def{q, p},
     Def{base, 10},
@@ -161,6 +176,11 @@ Def{planck_token_string, none}
 Def{planck_token_istr_text, none}
 Apply{Lambda{Tuple{}, Do{
     Def{table_get, table_get},
+    Def{vector_new, vector_new},
+    Def{vector_push, vector_push},
+    Def{vector_get, vector_get},
+    Def{vector_len, vector_len},
+    Def{str_cat, str_cat},
     Def{join, Lambda{Tuple{m}, Do{
         Def{n, Apply{vector_len, Tuple{m}}},
         Def{a, Apply{array_new, Tuple{Apply{int_add, Tuple{n, 1}}}}},
@@ -426,6 +446,7 @@ Def{planck_continue, none}
 " The value is the value of the rule as a constant. "
 
 Def{planck_token_embed, Lambda{Tuple{ps, p}, Do{
+    Def{sym_intern, sym_intern},
     Set{p, Apply{parser_skip_ws, Tuple{ps, p}}},
     Def{q, p},
     Def{r, none},
@@ -709,7 +730,7 @@ range_expr ::= a:add_expr ".." b:add_expr { `Range{!a, !b} }
              | add_expr
 
 " x :: xs is list_cons(x, xs). It groups to the right. "
-cons_expr ::= a:add_expr "::" b:cons_expr { `Apply{list_cons, Tuple{!a, !b}} }
+cons_expr ::= a:add_expr "::" b:cons_expr { `Apply{!planck_list_cons, Tuple{!a, !b}} }
             | range_expr
 
 rel_expr ::= a:cons_expr "==" b:cons_expr { `equal(!a, !b) }
@@ -1026,10 +1047,10 @@ planck_continue() := {
 " Tuple{a, b, c} -> list_cons(a, list_cons(b, list_cons(c, list_new()))) "
 planck_to_list(t) := {
     i := arity(t)
-    r := `Apply{list_new, Tuple{}}
+    r := `Apply{!planck_list_new, Tuple{}}
     while (i > 0) {
         i -= 1
-        r = `Apply{list_cons, Tuple{!arg(t, i), !r}}
+        r = `Apply{!planck_list_cons, Tuple{!arg(t, i), !r}}
     }
     r
 }
@@ -1047,7 +1068,7 @@ planck_pat_list(t) := {
 
 planck_interp(parts, last) := {
     acc := none
-    seg(x) := acc = if (acc == none) x else `Apply{str_cat, Tuple{!acc, !x}}
+    seg(x) := acc = if (acc == none) x else `Apply{!planck_str_cat, Tuple{!acc, !x}}
     i := 0
     while (i < arity(parts)) {
         t := arg(arg(parts, i), 0)
@@ -1075,6 +1096,8 @@ planck_nil = sym_intern("%nil")
 
 " Tuple{%v1, ..., %vn} "
 planck_vars(n) := {
+    str_cat := str_cat
+    sym_intern := sym_intern
     vs := array_new(n)
     i := 1
     while (i <= n) {
@@ -1145,6 +1168,9 @@ fun reverse
 fun panic
 
 planck_import(p, a, o) := {
+    sym_name := sym_name
+    vector_new := vector_new
+    vector_push := vector_push
     n := arity(p)
     file := sym_name(arg(p, 0))
     i := 1
@@ -1205,6 +1231,8 @@ planck_own_fields(e, unwrap) := if (type(e) != MExpr or head(e) == 'Quote) e els
 }
 
 planck_object_new(wrap, init_arity, has_init) := {
+    str_cat := str_cat
+    sym_intern := sym_intern
     ps := array_new(init_arity)
     i := 0
     while (i < init_arity) {
@@ -1224,6 +1252,9 @@ planck_object_new(wrap, init_arity, has_init) := {
 }
 
 planck_object(n, t, es) := {
+    sym_intern := sym_intern
+    vector_new := vector_new
+    vector_push := vector_push
     r := sym_intern("%object")
     wrap := sym_intern("%wrap")
     unwrap := sym_intern("%unwrap")
@@ -1374,6 +1405,8 @@ fun expand_macro
     " a function or module body is a scope: the macros of its inside end with it, "
     "   except the exported ones "
     expand_macro_scope(e) := {
+        list_head := list_head
+        list_tail := list_tail
         saved := macros
         saved_exports := macro_exports
         macro_exports = []
@@ -1437,6 +1470,8 @@ fun expand_macro
 
 " a variable that no program names "
 planck_fresh() := {
+    str_cat := str_cat
+    sym_intern := sym_intern
     planck_fresh_count = planck_fresh_count + 1
     sym_intern(str_cat("%d", int_to_str(planck_fresh_count, 10)))
 }
@@ -1494,6 +1529,8 @@ planck_pat_var(p) := type(p) == Symbol and p != '_ and p != 'true and
 
 " the variables of a pattern in order "
 planck_pat_names(p) := {
+    vector_new := vector_new
+    vector_push := vector_push
     found := vector_new()
     collect := none
     collect = p -> {
@@ -1540,6 +1577,8 @@ planck_pat_has_or(p) := {
 
 " the alternatives of p or q or ... "
 planck_or_alts(p) := {
+    vector_new := vector_new
+    vector_push := vector_push
     found := vector_new()
     collect := none
     collect = p -> {
@@ -1588,6 +1627,8 @@ planck_pat_error(msg) := panic(f"error: {msg}")
 " a name made for the walk below: %o1, %d2, ... "
 planck_fresh_n := 0
 planck_fresh(pre) := {
+    str_cat := str_cat
+    sym_intern := sym_intern
     planck_fresh_n = planck_fresh_n + 1
     sym_intern(str_cat(pre, int_to_str(planck_fresh_n, 10)))
 }
@@ -1623,6 +1664,9 @@ planck_same_names(a, b) := {
 "   on the shared array, a 0 and a test, or a 1 and Tuple{variable, "
 "   alternatives}. "
 planck_pat_walk(p, st) := {
+    str_cat := str_cat
+    sym_name := sym_name
+    vector_push := vector_push
     table_get := table_get
     table_set := table_set
     if (type(p) == Symbol) {
@@ -1643,7 +1687,7 @@ planck_pat_walk(p, st) := {
     if (head(p) == planck_nil) {
         t := planck_fresh("%l")
         vector_push(st[2], 0)
-        vector_push(st[2], `If{Apply{equal, Tuple{Apply{type, Tuple{!t}}, List}}, Apply{list_is_empty, Tuple{!t}}, false})
+        vector_push(st[2], `If{Apply{equal, Tuple{Apply{type, Tuple{!t}}, List}}, Apply{!planck_list_is_empty, Tuple{!t}}, false})
         return t
     }
     if (head(p) == planck_cons) {
@@ -1660,11 +1704,11 @@ planck_pat_walk(p, st) := {
             table_set(st[0], arg(ns, i), true)
             i = i + 1
         }
-        h := `Apply{list_head, Tuple{!t}}
-        tl := `Apply{list_tail, Tuple{!t}}
+        h := `Apply{!planck_list_head, Tuple{!t}}
+        tl := `Apply{!planck_list_tail, Tuple{!t}}
         vector_push(st[2], 0)
         vector_push(st[2], `If{Apply{equal, Tuple{Apply{type, Tuple{!t}}, List}},
-            If{Apply{list_is_empty, Tuple{!t}}, false,
+            If{Apply{!planck_list_is_empty, Tuple{!t}}, false,
                 If{!planck_match(hp, h), !planck_match(tp, tl), false}},
             false})
         vector_push(st[2], 1)
@@ -1734,6 +1778,7 @@ planck_pat_walk(p, st) := {
 "   ==. The test is none when "
 " there is nothing to test. wraps is for planck_wrap. "
 planck_pats(ps) := {
+    vector_new := vector_new
     if (not(planck_pat_has_or(ps)) and
         planck_pat_dup(planck_pat_names(ps)) == none) return Tuple{ps, none,
         Tuple{}}
@@ -1838,6 +1883,8 @@ parser_define_rule(syntax_parser, 'special_arm, planck_token_special)
 " Set{f, Fusion{f, p-arm | q-arm | ...}}. A guard or an or that does not apply "
 "   goes on to the next arm. "
 planck_def_run(a, rest) := {
+    vector_new := vector_new
+    vector_push := vector_push
     armarr := array_new(arity(rest) + 1)
     array_set(armarr, 0, a)
     i := 0
@@ -1894,6 +1941,7 @@ planck_for(xs, f) := {
 }
 
 planck_grammar = (p, ds) -> {
+    sym_intern := sym_intern
     g := sym_intern("%grammar")
     n := arity(ds)
     es := array_new(n + 1)

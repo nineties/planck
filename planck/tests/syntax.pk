@@ -1,5 +1,7 @@
 # Copyright (C) 2026 nineties
 
+import_lib("packedarray")
+
 import test (*)
 
 tree(s) := arg(parser_parse(syntax_parser, 'toplevel, s), 0)
@@ -40,17 +42,17 @@ check(tree("2 * 123456789012345678901234567890"),
     'Apply{int_mul, Tuple{2, 123456789012345678901234567890}})
 check(rest("123456789012345678901234567890 x"), "x")
 check(tree("\"a\\tb\\n\""), "a\tb\n")
-check(str_len(tree("\"a\\0b\"")), 3)
-check(str_ord(tree("\"a\\0b\""), 1), 0)
-check(tree("\"\\0\""), str_sub("a\0b", 1, 2))
+check(string::length(tree("\"a\\0b\"")), 3)
+check(string::char_code(tree("\"a\\0b\""), 1), 0)
+check(tree("\"\\0\""), string::substring("a\0b", 1, 2))
 check(tree("f\"a\\0b\""), tree("\"a\\0b\""))
 check(tree("\"\\\"q\\\"\""), "\"q\"")
 check(tree("F{1, x}"), 'F{1, x})
 check(tree("()"), 'Tuple{})
 check(tree("(1)"), 1)
 check(tree("(1, x)"), 'Tuple{1, x})
-check(tree("[1, 2]"), 'Apply{list_cons, Tuple{1, Apply{list_cons, Tuple{2, Apply{list_new, Tuple{}}}}}})
-check(tree("[]"), 'Apply{list_new, Tuple{}})
+check(tree("[1, 2]"), `Apply{!planck_list_cons, Tuple{1, Apply{!planck_list_cons, Tuple{2, Apply{!planck_list_new, Tuple{}}}}}})
+check(tree("[]"), `Apply{!planck_list_new, Tuple{}})
 
 check(tree("1 + 2 * 3"), 'Apply{int_add, Tuple{1, Apply{int_mul, Tuple{2, 3}}}})
 check(tree("(1 + 2) * 3"),
@@ -138,26 +140,26 @@ check(head(tree("n if n > 0 -> 1")), 'SyntaxError)
 check(head(tree("{ sign(x) if x > 0 := 1 }")), 'SyntaxError)
 check(tree("perform E{x}"), 'Perform{E{x}})
 
-check(tree("x :: xs"), 'Apply{list_cons, Tuple{x, xs}})
-check(tree("1 :: 2 :: []"), 'Apply{list_cons, Tuple{1, Apply{list_cons, Tuple{2, Apply{list_new, Tuple{}}}}}})
+check(tree("x :: xs"), `Apply{!planck_list_cons, Tuple{x, xs}})
+check(tree("1 :: 2 :: []"), `Apply{!planck_list_cons, Tuple{1, Apply{!planck_list_cons, Tuple{2, Apply{!planck_list_new, Tuple{}}}}}})
 check(tree("a + 1 :: b * 2"),
-    'Apply{list_cons, Tuple{Apply{int_add, Tuple{a, 1}}, Apply{int_mul, Tuple{b, 2}}}})
-check(tree("a :: b == c :: d"), 'Apply{equal, Tuple{Apply{list_cons, Tuple{a, b}}, Apply{list_cons, Tuple{c, d}}}})
-check(tree("a :: b - 1"), 'Apply{list_cons, Tuple{a, Apply{int_sub, Tuple{b, 1}}}})
-check(tree("(a :: b) :: c"), 'Apply{list_cons, Tuple{Apply{list_cons, Tuple{a, b}}, c}})
+    `Apply{!planck_list_cons, Tuple{Apply{int_add, Tuple{a, 1}}, Apply{int_mul, Tuple{b, 2}}}})
+check(tree("a :: b == c :: d"), `Apply{equal, Tuple{Apply{!planck_list_cons, Tuple{a, b}}, Apply{!planck_list_cons, Tuple{c, d}}}})
+check(tree("a :: b - 1"), `Apply{!planck_list_cons, Tuple{a, Apply{int_sub, Tuple{b, 1}}}})
+check(tree("(a :: b) :: c"), `Apply{!planck_list_cons, Tuple{Apply{!planck_list_cons, Tuple{a, b}}, c}})
 
 check(tree("0..3"), 'Range{0, 3})
 check(tree("a .. b"), 'Range{a, b})
 check(tree("a + 1..b * 2"),
     'Range{Apply{int_add, Tuple{a, 1}}, Apply{int_mul, Tuple{b, 2}}})
 check(tree("a..b == c..d"), 'Apply{equal, Tuple{Range{a, b}, Range{c, d}}})
-check(tree("x :: 1..2"), 'Apply{list_cons, Tuple{x, Range{1, 2}}})
+check(tree("x :: 1..2"), `Apply{!planck_list_cons, Tuple{x, Range{1, 2}}})
 check(tree("f(0..n, 1)"), 'Apply{f, Tuple{Range{0, n}, 1}})
 check(tree("for (i in 0..3) f(i)"),
     'Apply{planck_for, Tuple{Range{0, 3}, Lambda{Tuple{i}, Apply{f, Tuple{i}}}}})
 check(tree("s[1..2]"), 'Apply{_index_get, Tuple{s, Range{1, 2}}})
-check(tree("f(a :: b, c)"), 'Apply{f, Tuple{Apply{list_cons, Tuple{a, b}}, c}})
-check(tree("[a :: b]"), 'Apply{list_cons, Tuple{Apply{list_cons, Tuple{a, b}}, Apply{list_new, Tuple{}}}})
+check(tree("f(a :: b, c)"), `Apply{f, Tuple{Apply{!planck_list_cons, Tuple{a, b}}, c}})
+check(tree("[a :: b]"), `Apply{!planck_list_cons, Tuple{Apply{!planck_list_cons, Tuple{a, b}}, Apply{!planck_list_new, Tuple{}}}})
 check(((x :: xs) -> x)([1, 2]), 1)
 check((x :: xs -> xs)([1, 2]), [2])
 check(((x :: y :: r, n) -> y)([1, 2, 3], 0), 2)
@@ -370,26 +372,26 @@ check(under(3), 13)
 check(under(30), 30)
 
 check(tree("f\"a{x}b\""),
-    'Apply{str_cat,
-        Tuple{Apply{str_cat, Tuple{"a", Apply{_to_text, Tuple{x}}}}, "b"}})
+    `Apply{!planck_str_cat,
+        Tuple{Apply{!planck_str_cat, Tuple{"a", Apply{_to_text, Tuple{x}}}}, "b"}})
 check(tree("f\"{x}\""), 'Apply{_to_text, Tuple{x}})
 check(tree("f\"{x}{y}\""),
-    'Apply{str_cat,
+    `Apply{!planck_str_cat,
         Tuple{Apply{_to_text, Tuple{x}}, Apply{_to_text, Tuple{y}}}})
 check(tree("f\"{1 + 2}\""),
     'Apply{_to_text, Tuple{Apply{int_add, Tuple{1, 2}}}})
 check(tree("f\"a{f(\"q\")}\""),
-    'Apply{str_cat, Tuple{"a", Apply{_to_text, Tuple{Apply{f, Tuple{"q"}}}}}})
+    `Apply{!planck_str_cat, Tuple{"a", Apply{_to_text, Tuple{Apply{f, Tuple{"q"}}}}}})
 check(tree("f\"{ x }\""), 'Apply{_to_text, Tuple{x}})
 check(tree("f\"a\\tb\""), "a\tb")
 check(tree("f\"\""), "")
 check(tree("f\"abc\""), "abc")
 check(tree("f\"{{x}}\""), "{x}")
 check(tree("f\"{{{x}}}\""),
-    'Apply{str_cat,
-        Tuple{Apply{str_cat, Tuple{"{", Apply{_to_text, Tuple{x}}}}, "}"}})
+    `Apply{!planck_str_cat,
+        Tuple{Apply{!planck_str_cat, Tuple{"{", Apply{_to_text, Tuple{x}}}}, "}"}})
 check(tree("f\"\\\"{x}\""),
-    'Apply{str_cat, Tuple{"\"", Apply{_to_text, Tuple{x}}}})
+    `Apply{!planck_str_cat, Tuple{"\"", Apply{_to_text, Tuple{x}}}})
 check(tree("\"{x}\""), "{x}")
 check(tree("\"a { b } {{\""), "a { b } {{")
 check(head(tree("\"\\(x)\"")), 'SyntaxError)
@@ -433,6 +435,7 @@ f := x -> x + 1
 check(f(2), 3)
 check(f(n) + 1, 9)
 check(f"{f(n)}", "8")
+import_lib("string")
 import_lib("pretty")
 check(f"list {[1, 2]}", "list [1, 2]")
 check(f"sym {'a} tree {F{1, "s"}}", "sym a tree F{1, \"s\"}")
@@ -603,10 +606,10 @@ check(collect(Tuple{1, 2, 3}), [1, 2, 3])
 check(collect(Tuple{}), [])
 check(collect(Pair{1, 2}), [1, 2])
 check(collect(array_new(0)), [])
-pv := packedarray_new_u8(3)
+pv := packedarray::new_u8(3)
 pv[1] = 200
 check(collect(pv), [0, 200, 0])
-check(collect(packedarray_new_u16(0)), [])
+check(collect(packedarray::new_u16(0)), [])
 tv := table::new()
 tv["a"] = 1
 tv["b"] = 2
@@ -1274,7 +1277,7 @@ check(tree("a\n[1, 2]"), 'a)
 check(rest("a\n[1, 2]"), "[1, 2]")
 check(tree("a [1]"), 'a)
 check(rest("a [1]"), "[1]")
-check(tree("{ a\n[1] }"), 'Do{a, Apply{list_cons, Tuple{1, Apply{list_new, Tuple{}}}}})
+check(tree("{ a\n[1] }"), `Do{a, Apply{!planck_list_cons, Tuple{1, Apply{!planck_list_new, Tuple{}}}}})
 check(head(tree("f(a [1])")), 'SyntaxError)
 
 ia := array_new(3)
@@ -1586,7 +1589,7 @@ check(tree("\n  b := )\n"),
 check(parser_error_text(tree("1 +"), none), "1:4: syntax error: unexpected end of input")
 check(parser_error_text('SyntaxError{"x"}, none), "syntax error: x")
 file_error(base, s0, n) := {
-    s := str_sub(s0, n, str_len(s0))
+    s := string::substring(s0, n, string::length(s0))
     parser_error_text(tree(s), base)
 }
 check(file_error('Loc{"g.pk", 2, 1}, "a := 1\nb := 2 )\nc := 3\n", 7),
@@ -1626,7 +1629,7 @@ grammar(calc) {
     sum ::= a:sum "+" b:prod { a + b } | prod
     prod ::= a:prod "*" b:atom { a * b } | atom
     atom ::= n:num | "(" e:sum ")" { e }
-    num ::= ds:[0-9]+ { str_to_int(str_join(ds)) }
+    num ::= ds:[0-9]+ { string::parse_int(string::join_array(ds)) }
 }
 check(arg(parser_parse(calc, 'sum, "1 + 2 * (3 + 4)"), 0), 15)
 check(arg(parser_parse(calc, 'sum, "2 * 3 rest"), 1), "rest")

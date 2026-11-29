@@ -33,6 +33,8 @@
 Def{peg_inc, Lambda{Tuple{n}, Apply{int_add, Tuple{n, 1}}}}
 
 Def{peg_vector_expr, Lambda{Tuple{h, v}, Do{
+    Def{vector_len, vector_len},
+    Def{vector_get, vector_get},
     Def{n, Apply{vector_len, Tuple{v}}},
     Def{a, Apply{array_new, Tuple{n}}},
     Def{i, 0},
@@ -73,6 +75,11 @@ Def{parser_grammar_hash, none}
 " A parser is made by parser_new(). Its state is hidden in the closure "
 "   below, which defines the operations that read and change it. "
 Apply{Lambda{Tuple{}, Do{
+Def{str_len, str_len},
+Def{str_ord, str_ord},
+Def{str_sub, str_sub},
+Def{str_join, str_join},
+Def{str_cat, str_cat},
 Def{peg_ord, Lambda{Tuple{s, i},
     If{Apply{int_lt, Tuple{i, 0}}, none,
     If{Apply{int_lt, Tuple{i, Apply{str_len, Tuple{s}}}},
@@ -168,6 +175,8 @@ Def{peg_charset, Lambda{Tuple{s}, Do{
 " OneOf{\"set\"} and NoneOf{\"set\"} hold the table of the set when they are ",
 "   run ",
 Def{peg_prepare_set, Lambda{Tuple{e}, Do{
+    Def{os_put, os_put},
+    Def{os_exit, os_exit},
     Def{t, Apply{peg_charset, Tuple{Apply{arg, Tuple{e, 0}}}}},
     If{Apply{equal, Tuple{t, none}}, Do{
         Apply{os_put, Tuple{"invalid character set: "}},
@@ -407,6 +416,8 @@ Def{peg_px_choice, Lambda{Tuple{ps, e, p}, Do{
     q}}},
 " the values of e repeated while it consumes input ",
 Def{peg_px_many, Lambda{Tuple{ps, e, p}, Do{
+    Def{vector_new, vector_new},
+    Def{vector_push, vector_push},
     Def{vs, Apply{vector_new, Tuple{}}},
     Def{q, Apply{peg_px, Tuple{ps, e, p}}},
     While{If{Apply{not_equal, Tuple{q, none}}, Apply{int_gt, Tuple{q, p}}, false}, Do{
@@ -416,6 +427,8 @@ Def{peg_px_many, Lambda{Tuple{ps, e, p}, Do{
     Apply{peg_set_pv, Tuple{ps, Apply{peg_vector_expr, Tuple{Quote{Tuple}, vs}}}},
     p}}},
 Def{peg_px_delimited, Lambda{Tuple{ps, e, sep, p}, Do{
+    Def{vector_new, vector_new},
+    Def{vector_push, vector_push},
     Def{q, Apply{peg_px, Tuple{ps, e, p}}},
     Def{vs, Apply{vector_new, Tuple{}}},
     Def{r, 0},
@@ -494,6 +507,7 @@ Def{peg_run_rule, Lambda{Tuple{ps, r, p, row, b}, Do{
     q}}}},
 Def{peg_call_rule, Lambda{Tuple{ps, r, p}, Do{
     Def{table_get, table_get},
+    Def{sym_name, sym_name},
     Def{id, Apply{table_get, Tuple{Apply{peg_ids, Tuple{ps}}, r, none}}},
     If{Apply{equal, Tuple{id, none}},
         Perform{Error{none,
@@ -612,7 +626,8 @@ Apply{table_set,
         Lambda{Tuple{ps, e, p}, Apply{peg_call_rule, Tuple{ps, e, p}}}}},
 Apply{table_set,
     Tuple{peg_handlers, Function, Lambda{Tuple{ps, e, p}, Apply{e, Tuple{ps, p}}}}},
-Defun{peg_ser, Lambda{Tuple{v},
+Defun{peg_ser, Lambda{Tuple{v}, Do{
+    Def{sym_name, sym_name},
     If{Apply{equal, Tuple{Apply{type, Tuple{v}}, String}},
         Apply{str_join,
             Tuple{Tuple{Apply{int_to_str, Tuple{Apply{str_len, Tuple{v}}, 10}}, "\"", v}}},
@@ -628,7 +643,7 @@ Defun{peg_ser, Lambda{Tuple{v},
                 Tuple{Tuple{r, ",", Apply{peg_ser, Tuple{Apply{arg, Tuple{v, i}}}}}}}},
             Set{i, Apply{peg_inc, Tuple{i}}}}},
         Apply{str_cat, Tuple{r, ")"}}},
-        "?"}}}}}},
+        "?"}}}}}}},
 " parser_define_rule(ps, name, e) defines or replaces the rule of the parser ps ",
 Def{_define_rule, Lambda{Tuple{ps, name, e}, Do{
     Def{table_get, table_get},

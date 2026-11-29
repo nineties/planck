@@ -7,11 +7,12 @@ write_text := os_put
 line_text := text
 
 object pretty {
+    sym_name := sym_name
     export quote_string(s) := {
         b := strbuf::new()
         b.add("\"")
-        for (i in 0..str_len(s) - 1) {
-            c := str_sub(s, i, i + 1)
+        for (i in 0..string::length(s) - 1) {
+            c := string::substring(s, i, i + 1)
             b.add(if (c == "\"") "\\\"" else if (c == "\\") "\\\\"
                 else if (c == "\0") "\\0" else if (c == "\n") "\\n"
                 else if (c == "\t") "\\t" else c)
@@ -59,7 +60,7 @@ object pretty {
     fun repr_show
     repr_show(x) = {
         t := type(x)
-        if (t == Symbol) str_cat("'", sym_name(x))
+        if (t == Symbol) string::concat("'", sym_name(x))
         else if (t == MExpr or t == List) {
             if (x == []) "[]"
             else if (type(x) == List) f"[{list_elems(x).map(repr_show).join(", ")}]"
@@ -71,17 +72,17 @@ object pretty {
 
     pp(x, indent, width) := {
         flat := show(x)
-        if (indent + str_len(flat) <= width or (type(x) != MExpr and type(x) != List) or
+        if (indent + string::length(flat) <= width or (type(x) != MExpr and type(x) != List) or
             x == []) flat
         else {
             open := if (type(x) == List) "["
                 else if (head(x) == 'Tuple) "("
-                else str_cat(sym_name(head(x)), "{")
+                else string::concat(sym_name(head(x)), "{")
             close := if (type(x) == List) "]"
                 else if (head(x) == 'Tuple) ")" else "}"
             pad := " ".string_repeat(indent + 2)
             parts :=
-                elements(x).map(e -> str_cat(pad, pp(e, indent + 2, width)))
+                elements(x).map(e -> string::concat(pad, pp(e, indent + 2, width)))
             f"{open}\n{parts.join(",\n")}\n{" ".string_repeat(indent)}{close}"
         }
     }

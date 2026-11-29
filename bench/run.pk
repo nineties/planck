@@ -1,6 +1,9 @@
 # Copyright (C) 2026 nineties
 
-bench_first := os_time_ns()
+import_lib("string")
+import_lib("os")
+import_lib("gc")
+bench_first := os::time_ns()
 
 bench_cases :=
     ["use_libs", "recursion", "match", "partial_fusion", "list_lib",
@@ -8,45 +11,43 @@ bench_cases :=
     "effects_state", "exceptions", "macro", "gc_alloc", "pretty_error",
     "modules_records", "loops_closures", "getopt", "syntax_extension"]
 
-bench_args := os_argv()
+bench_args := os::argv()
 
 bench_dirname(path) := {
-    i := str_len(path) - 1
-    while (i >= 0 and str_ord(path, i) != 47) i = i - 1
-    if (i < 0) "." else str_sub(path, 0, i)
+    i := string::length(path) - 1
+    while (i >= 0 and string::char_code(path, i) != 47) i = i - 1
+    if (i < 0) "." else string::substring(path, 0, i)
 }
 
 bench_dir := bench_dirname(bench_args[0])
 bench_out := ""
 bench_lines := ""
-bench_put_saved := os_put
+bench_put_saved := os::put
 
 bench_put(s) := {
-    bench_out = str_cat(bench_out, s)
+    bench_out = string::concat(bench_out, s)
 }
 
 bench_restore() := {
-    os_put = bench_put_saved
     write_text = bench_put_saved
 }
 
 bench_run(name) := {
     bench_out = ""
-    os_put = bench_put
     write_text = bench_put
-    a0 := gc_allocated_bytes()
-    g0 := gc_count()
-    t0 := os_time_ns()
+    a0 := gc::allocated_bytes()
+    g0 := gc::count()
+    t0 := os::time_ns()
     load(f"{bench_dir}/cases/{name}.pk", env_global())
-    t1 := os_time_ns()
-    a1 := gc_allocated_bytes()
-    g1 := gc_count()
+    t1 := os::time_ns()
+    a1 := gc::allocated_bytes()
+    g1 := gc::count()
     bench_restore()
-    if (bench_out != unwrap(os_read_file(f"{bench_dir}/cases/{name}.out"))) {
+    if (bench_out != unwrap(os::read_file(f"{bench_dir}/cases/{name}.out"))) {
         print(f"{name}: output differs from the expected output")
-        os_exit(1)
+        os::exit(1)
     }
-    bench_lines = str_cat(bench_lines,
+    bench_lines = string::concat(bench_lines,
         f"sample(\"{name}\", {t1 - t0}, {a1 - a0}, {g1 - g0})\n")
 }
 
@@ -54,14 +55,14 @@ for (name in bench_cases) bench_run(name)
 
 if (array_len(bench_args) > 2) {
     startup := bench_first - bench_args[2].string_to_int()
-    bench_lines = str_cat(bench_lines,
+    bench_lines = string::concat(bench_lines,
         f"sample(\"startup\", {startup}, 0, 0)\n")
 }
 
 bench_path := bench_args[1]
-bench_old := match os_read_file(bench_path) {
+bench_old := match os::read_file(bench_path) {
     Ok{t} -> t
   | Err{_} -> none
 }
-os_write_file(bench_path,
-    str_cat(if (bench_old == none) "" else bench_old, bench_lines))
+os::write_file(bench_path,
+    string::concat(if (bench_old == none) "" else bench_old, bench_lines))
