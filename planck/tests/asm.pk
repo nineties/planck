@@ -6,6 +6,7 @@ import asm::ir
 import asm::regalloc
 import asm::x86_64
 import asm::elf
+import asm::ieee
 import list
 import os
 
@@ -43,7 +44,7 @@ section("allocation")
 fa := match ir::parse("func f(%a)\n  %b = add %a, 1\n  %c = call f(%b)\n  %d = add %c, %b\n  ret %d\nend\n") {
     Prog{fs, _} -> fs.nth(0)
 }
-al := match regalloc::allocate(fa, [6, 7], [3, 12]) {
+al := match regalloc::allocate(fa, [6, 7], [3, 12], [], []) {
     Alloc{locs, used, slots} -> Tuple{locs, used, slots}
 }
 check(al[0].get("a", none), Phys{6})
@@ -51,7 +52,7 @@ check(al[0].get("b", none), Phys{3})
 check(al[0].get("c", none), Phys{6})
 check(al[1], [3])
 check(al[2], 0)
-al = match regalloc::allocate(fa, [], [3]) {
+al = match regalloc::allocate(fa, [], [3], [], []) {
     Alloc{locs, used, slots} -> Tuple{locs, used, slots}
 }
 check(al[0].get("a", none), Phys{3})
@@ -261,5 +262,226 @@ check(run(program(
     [Tuple{"w", 3}, Tuple{"acc", list::range(1, n_live + 1).map(i -> 3 * i * i).sum()},
         Tuple{"back", list::range(1, n_live + 1).map(i -> 3 * i * i).sum()}],
     "func id(%x)\n  ret %x\nend\nzero cell 8\n")), 0)
+
+section("float literals")
+check(ieee::double_bits("1.5"), 0x3FF8000000000000)
+check(ieee::double_bits("0.1"), 0x3FB999999999999A)
+check(ieee::single_bits("0.1"), 0x3DCCCCCD)
+check(ieee::single_bits("3.4028235e38"), 0x7F7FFFFF)
+check(ieee::double_bits("5e-324"), 1)
+check(ieee::double_bits("-0.0"), 0x8000000000000000)
+check(ieee::double_bits("1e400"), 0x7FF0000000000000)
+check(ieee::double_bits("1.7976931348623157e308"), 0x7FEFFFFFFFFFFFFF)
+check(ieee::double_bits("-2"), 0xC000000000000000)
+check(ieee::single_bits("1e-46"), 0)
+check(ieee::single_bits("-inf"), 0xFF800000)
+check(ieee::double_bits("abc"), none)
+
+section("float arithmetic")
+check(run(program([
+    "  $a = fconst.d 1.5",
+    "  $b = fconst.d 2.25",
+    "  $c = fmul.d $a, $b",
+    "  $d = fadd.d $a, $b",
+    "  $e = fsub.d $a, $b",
+    "  $f = fdiv.d $b, $a",
+    "  $g = fsqrt.d $b",
+    "  $h = fneg.d $a",
+    "  $i = fabs.d $h",
+    "  $j = fmov $i",
+    "  %c = fbits.d $c",
+    "  %d = fbits.d $d",
+    "  %e = fbits.d $e",
+    "  %f = fbits.d $f",
+    "  %g = fbits.d $g",
+    "  %h = fbits.d $h",
+    "  %i = fbits.d $i",
+    "  %j = fbits.d $j",
+    "  $s = fconst.s 0.1",
+    "  $t = fconst.s 1.5",
+    "  $u = fconst.s 2.25",
+    "  $v = fadd.s $t, $u",
+    "  $w = fneg.s $t",
+    "  $x = fabs.s $w",
+    "  $y = fmul.s $t, $u",
+    "  $z = fsqrt.s $u",
+    "  %s = fbits.s $s",
+    "  %v = fbits.s $v",
+    "  %w = fbits.s $w",
+    "  %x = fbits.s $x",
+    "  %y = fbits.s $y",
+    "  %z = fbits.s $z"],
+    [Tuple{"c", 0x400B000000000000}, Tuple{"d", 0x400E000000000000},
+        Tuple{"e", 0xBFE8000000000000}, Tuple{"f", 0x3FF8000000000000},
+        Tuple{"g", 0x3FF8000000000000}, Tuple{"h", 0xBFF8000000000000},
+        Tuple{"i", 0x3FF8000000000000}, Tuple{"j", 0x3FF8000000000000},
+        Tuple{"s", 0x3DCCCCCD}, Tuple{"v", 0x40700000},
+        Tuple{"w", 0xBFC00000}, Tuple{"x", 0x3FC00000},
+        Tuple{"y", 0x40580000}, Tuple{"z", 0x3FC00000}], "")), 0)
+
+section("float comparison")
+fcases := [
+    Tuple{"lt", "d", "a", "b", 1}, Tuple{"le", "d", "a", "b", 1},
+    Tuple{"gt", "d", "a", "b", 0}, Tuple{"ge", "d", "a", "b", 0},
+    Tuple{"eq", "d", "a", "b", 0}, Tuple{"ne", "d", "a", "b", 1},
+    Tuple{"eq", "d", "a", "a", 1}, Tuple{"ne", "d", "a", "a", 0},
+    Tuple{"le", "d", "a", "a", 1}, Tuple{"ge", "d", "b", "a", 1},
+    Tuple{"gt", "d", "b", "a", 1}, Tuple{"lt", "d", "b", "a", 0},
+    Tuple{"eq", "d", "n", "n", 0}, Tuple{"ne", "d", "n", "n", 1},
+    Tuple{"lt", "d", "n", "a", 0}, Tuple{"le", "d", "n", "a", 0},
+    Tuple{"gt", "d", "n", "a", 0}, Tuple{"ge", "d", "a", "n", 0},
+    Tuple{"lt", "s", "a", "b", 1}, Tuple{"ge", "s", "a", "b", 0},
+    Tuple{"eq", "s", "n", "n", 0}, Tuple{"ne", "s", "a", "a", 0}]
+check(run(program([
+    "  $a = fconst.d 1.5",
+    "  $b = fconst.d 2.25",
+    "  $z = fconst.d 0.0",
+    "  $n = fdiv.d $z, $z",
+    "  $sa = fconst.s 1.5",
+    "  $sb = fconst.s 2.25",
+    "  $sz = fconst.s 0.0",
+    "  $sn = fdiv.s $sz, $sz"].append(
+    list::range(0, fcases.length()).map(i -> {
+        c := fcases.nth(i)
+        pre := if (c[1] == "s") "s" else ""
+        f"  %r{i} = fcmp.{c[0]}.{c[1]} ${pre}{c[2]}, ${pre}{c[3]}"
+    })), list::range(0, fcases.length()).map(i -> Tuple{f"r{i}", fcases.nth(i)[4]}), "")), 0)
+check(run(program([
+    "  $a = fconst.d 1.5",
+    "  $b = fconst.d 2.25",
+    "  %r = mov 0",
+    "  fbr.lt.d $a, $b, t1",
+    "  jmp u1",
+    "t1:",
+    "  %r = add %r, 1",
+    "u1:",
+    "  fbr.gt.d $a, $b, t2",
+    "  jmp u2",
+    "t2:",
+    "  %r = add %r, 10",
+    "u2:",
+    "  fbr.le.d $a, $a, t3",
+    "  jmp u3",
+    "t3:",
+    "  %r = add %r, 100",
+    "u3:"], [Tuple{"r", 101}], "")), 0)
+
+section("float conversion")
+check(run(program([
+    "  %seven = mov 7",
+    "  $a = i2f.d %seven",
+    "  %a = fbits.d $a",
+    "  $b = fconst.d -3.7",
+    "  %b = f2i.d $b",
+    "  $c = fconst.d 1e10",
+    "  %c = f2i.d $c",
+    "  %m = mov -2",
+    "  $d = i2f.s %m",
+    "  %d = fbits.s $d",
+    "  $e = fconst.d 0.1",
+    "  $e2 = f2f.d2s $e",
+    "  %e = fbits.s $e2",
+    "  $f = fconst.s 1.5",
+    "  $f2 = f2f.s2d $f",
+    "  %f = fbits.d $f2",
+    "  %bits = mov 0x3FF8000000000000",
+    "  $g = frombits.d %bits",
+    "  $h = fconst.d 1.5",
+    "  %g = fcmp.eq.d $g, $h",
+    "  %sbits = mov 0x3FC00000",
+    "  $i = frombits.s %sbits",
+    "  %i = f2i.s $i",
+    "  $j = i2f.d -5",
+    "  %j = f2i.d $j"],
+    [Tuple{"a", 0x401C000000000000}, Tuple{"b", -3}, Tuple{"c", 10000000000},
+        Tuple{"d", 0xC0000000}, Tuple{"e", 0x3DCCCCCD},
+        Tuple{"f", 0x3FF8000000000000}, Tuple{"g", 1}, Tuple{"i", 1},
+        Tuple{"j", -5}], "")), 0)
+
+section("float memory")
+check(run(program([
+    "  %p = addr buf",
+    "  $a = fconst.d 1.5",
+    "  $s = fconst.s 0.1",
+    "  fstore.d [%p], $a",
+    "  fstore.s [%p + 8], $s",
+    "  %a = load.64 [%p]",
+    "  %s = load.u32 [%p + 8]",
+    "  %ix = mov 2",
+    "  fstore.d [%p + %ix*8 + 8], $a",
+    "  $b = fload.d [%p + 24]",
+    "  $c = fload.s [%p + 8]",
+    "  %b = fbits.d $b",
+    "  %c = fbits.s $c",
+    "  %t = addr tbl",
+    "  $d = fload.d [%t]",
+    "  %d = f2i.d $d"],
+    [Tuple{"a", 0x3FF8000000000000}, Tuple{"s", 0x3DCCCCCD},
+        Tuple{"b", 0x3FF8000000000000}, Tuple{"c", 0x3DCCCCCD}, Tuple{"d", 3}],
+    "zero buf 64\ndata tbl 0, 0, 0, 0, 0, 0, 8, 64\n")), 0)
+
+section("float loops")
+check(run(program([
+    "  $x = fconst.d 1.0",
+    "  $limit = fconst.d 1000.0",
+    "  $two = fconst.d 2.0",
+    "loop:",
+    "  fbr.ge.d $x, $limit, done",
+    "  $x = fmul.d $x, $two",
+    "  jmp loop",
+    "done:",
+    "  %r = f2i.d $x",
+    "  $acc = fconst.d 0.0",
+    "  $half = fconst.d 0.5",
+    "  %i = mov 0",
+    "again:",
+    "  br.ge %i, 10, out",
+    "  $acc = fadd.d $acc, $half",
+    "  %i = add %i, 1",
+    "  jmp again",
+    "out:",
+    "  %s = f2i.d $acc"], [Tuple{"r", 1024}, Tuple{"s", 5}], "")), 0)
+
+section("float calls")
+fsum(n) := {
+    ps := list::range(1, n + 1).map(i -> f"$p{i}")
+    steps := list::range(1, n + 1).map(i ->
+        f"  $t{i} = i2f.d {i}\n  $u{i} = fmul.d $p{i}, $t{i}\n  $s{i} = fadd.d $s{i - 1}, $u{i}")
+    f"func fsum{n}({ps.join(", ")})\n  $s0 = fconst.d 0.0\n{steps.join("\n")}\n  ret $s{n}\nend\n"
+}
+fargs := list::range(1, 9).map(i -> f"$v{i}").join(", ")
+check(run(program(
+    list::range(1, 9).map(i -> f"  $v{i} = i2f.d {i}").append([
+        "  $keep = fconst.d 6.5",
+        f"  $r = call fsum8({fargs})",
+        "  %r = f2i.d $r",
+        "  $a = fconst.d 1.5",
+        "  $b = fconst.d 2.25",
+        "  $m = call fmix($a, 3, $b)",
+        "  %m = fbits.d $m",
+        "  %k = fbits.d $keep",
+        "  %w = mov 9",
+        "  $n = call fmix($m, %w, $b)",
+        "  %q = f2i.d $n",
+        "  $o = call twice($a)",
+        "  %o = fbits.d $o",
+        "  %g = addr twice",
+        "  $p = callr %g($b)",
+        "  %p = fbits.d $p"]),
+    [Tuple{"r", list::range(1, 9).map(i -> i * i).sum()},
+        Tuple{"m", 0x401B000000000000}, Tuple{"q", 63}, Tuple{"k", 0x401A000000000000},
+        Tuple{"o", 0x4008000000000000}, Tuple{"p", 0x4012000000000000}],
+    f"{fsum(8)}func fmix($x, %n, $y)\n  $t = i2f.d %n\n  $u = fmul.d $x, $t\n  $z = fadd.d $u, $y\n  ret $z\nend\nfunc twice($x)\n  $y = fadd.d $x, $x\n  ret $y\nend\n")), 0)
+
+section("float spill")
+check(run(program(
+    list::range(1, 13).map(i -> f"  $v{i} = i2f.d {i}").append([
+        "  $w = call twice($v1)"]).append(
+    ["  $acc = fconst.d 0.0"]).append(
+    list::range(1, 13).map(i -> f"  $acc = fadd.d $acc, $v{i}")).append([
+        "  %r = f2i.d $acc",
+        "  %w = f2i.d $w"]),
+    [Tuple{"r", 78}, Tuple{"w", 2}],
+    "func twice($x)\n  $y = fadd.d $x, $x\n  ret $y\nend\n")), 0)
 
 finish()

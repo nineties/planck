@@ -5,9 +5,10 @@ import list
 import string
 import table
 
-" Linear scan register allocation. allocate(f, caller_saved, callee_saved) "
-"   takes a function of asm::ir and the physical registers a machine lets it "
-"   use, and returns Alloc{locs, used_callee, slots}. locs maps the name of a "
+" Linear scan register allocation. allocate(f, caller_saved, callee_saved, "
+"   float_caller_saved, float_callee_saved) takes a function of asm::ir and "
+"   the physical registers a machine lets it use for %name and for $name, "
+"   and returns Alloc{locs, used_callee, slots}. locs maps the name of a "
 "   virtual register to Phys{n} or Slot{k}. A register that is live across a "
 "   call gets a callee saved register or a slot. A register that is never "
 "   read has no entry. "
@@ -106,11 +107,9 @@ module regalloc {
             else x :: insert(iv, rest)
     }
 
-    export allocate(f, caller_saved, callee_saved) := {
-        ivs := intervals(f).foldl((acc, iv) -> insert(iv, acc), [])
-        locs := table::new()
+    scan(ivs, caller_saved, callee_saved, first_slot, locs) := {
         used_callee := []
-        slots := 0
+        slots := first_slot
         free_caller := caller_saved
         free_callee := callee_saved
         active := []
@@ -158,6 +157,16 @@ module regalloc {
                 } else spill(iv)
             }
         }
-        Alloc{locs, reverse(used_callee), slots}
+        Tuple{reverse(used_callee), slots}
+    }
+
+    export allocate(f, caller_saved, callee_saved, float_caller_saved, float_callee_saved) := {
+        ivs := intervals(f).foldl((acc, iv) -> insert(iv, acc), [])
+        locs := table::new()
+        ints := scan(ivs.filter(iv -> not(string::starts_with(iv[0], "$"))),
+            caller_saved, callee_saved, 0, locs)
+        floats := scan(ivs.filter(iv -> string::starts_with(iv[0], "$")),
+            float_caller_saved, float_callee_saved, ints[1], locs)
+        Alloc{locs, ints[0], floats[1]}
     }
 }

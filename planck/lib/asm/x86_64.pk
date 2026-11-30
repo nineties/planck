@@ -3,6 +3,7 @@
 import asm::ir
 import bytes
 import list
+import string
 import table
 import vector
 
@@ -19,6 +20,7 @@ import vector
 module x86_64 {
     caller_saved := [6, 7, 8, 9]
     callee_saved := [3, 12, 13, 14, 15]
+    float_caller_saved := [8, 9, 10, 11, 12, 13, 14, 15]
 
     arg_regs := [7, 6, 2, 1, 8, 9]
     header_slots := 11
@@ -115,6 +117,7 @@ module x86_64 {
         labels := table::new()
         label_uses := vector::new()
         calls := vector::new()
+        consts := table::new()
 
         put(t, o) := match o {
             Imm{n} -> mov_ri(t, n)
@@ -226,6 +229,166 @@ module x86_64 {
             def(d, result)
         }
 
+        pfx(w) := if (w == "d") 242 else 243
+
+        sse_rr(prefix, w, op, reg, rm) := {
+            if (prefix != 0) u8(prefix)
+            u8(rex(w, reg, 0, rm))
+            u8(15)
+            u8(op)
+            u8(modrm(3, reg, rm))
+        }
+
+        sse_mem(prefix, op, reg, base, idx, scale, disp) :=
+            op_mem(if (prefix == 0) [] else [prefix], 0, [15, op], reg, base,
+            idx, scale, disp)
+
+        fput(t, o) := match o {
+            FReg{n} -> match cur_locs.get(n, none) {
+                Phys{r} -> if (r != t) sse_rr(0, 0, 40, t, r)
+              | Slot{k} -> sse_mem(242, 16, t, 5, none, 1, slot_disp(header_slots + k))
+              | _ -> panic(f"asm: {n} is never read")
+            }
+        }
+
+        fuse(o, scratch) := match o {
+            FReg{n} -> match cur_locs.get(n, none) {
+                Phys{r} -> r
+              | Slot{k} -> {
+                    sse_mem(242, 16, scratch, 5, none, 1, slot_disp(header_slots + k))
+                    scratch
+                }
+              | _ -> panic(f"asm: {n} is never read")
+            }
+        }
+
+        fdef(d, t) := match d {
+            FReg{n} -> match cur_locs.get(n, none) {
+                Phys{p} -> if (p != t) sse_rr(0, 0, 40, p, t)
+              | Slot{k} -> sse_mem(242, 17, t, 5, none, 1, slot_disp(header_slots + k))
+              | _ -> none
+            }
+        }
+
+        fcompare(cc, w, a, b) := {
+            x := fuse(a, 0)
+            y := fuse(b, 1)
+            if (cc == "lt" or cc == "le") sse_rr(if (w == "d") 102 else 0, 0, 46, y, x)
+            else sse_rr(if (w == "d") 102 else 0, 0, 46, x, y)
+            match cc {
+                "lt" -> op_rr(0, [15, 151], 0, 0)
+              | "gt" -> op_rr(0, [15, 151], 0, 0)
+              | "le" -> op_rr(0, [15, 147], 0, 0)
+              | "ge" -> op_rr(0, [15, 147], 0, 0)
+              | "eq" -> {
+                    op_rr(0, [15, 148], 0, 0)
+                    op_rr(0, [15, 155], 0, 1)
+                    op_rr(0, [32], 1, 0)
+                }
+              | _ -> {
+                    op_rr(0, [15, 149], 0, 0)
+                    op_rr(0, [15, 154], 0, 1)
+                    op_rr(0, [8], 1, 0)
+                }
+            }
+            op_rr(1, [15, 182], 0, 0)
+        }
+
+        float_inst(i) := match i {
+            FMov{d, a} -> {
+                fput(0, a)
+                fdef(d, 0)
+            }
+          | FConst{w, d, bits} -> {
+                key := f"{w}.{bits}"
+                consts.set(key, Tuple{w, bits})
+                u8(pfx(w))
+                u8(rex(0, 0, 0, 0))
+                u8(15)
+                u8(16)
+                u8(modrm(0, 0, 5))
+                call_to(f".fc.{key}")
+                fdef(d, 0)
+            }
+          | FBin{op, w, d, a, b} -> {
+                fput(0, a)
+                fb := fuse(b, 1)
+                sse_rr(pfx(w), 0, match op {
+                    "fadd" -> 88
+                  | "fsub" -> 92
+                  | "fmul" -> 89
+                  | _ -> 94
+                }, 0, fb)
+                fdef(d, 0)
+            }
+          | FUn{op, w, d, a} -> {
+                fa := fuse(a, 1)
+                if (op == "fsqrt") sse_rr(pfx(w), 0, 81, 0, fa)
+                else {
+                    wide := if (w == "d") 1 else 0
+                    sse_rr(102, wide, 126, fa, 0)
+                    sign := if (w == "d") 9223372036854775808 else 2147483648
+                    if (op == "fneg") {
+                        mov_ri(11, sign)
+                        op_rr(1, [49], 11, 0)
+                    } else {
+                        mov_ri(11, sign - 1)
+                        op_rr(1, [33], 11, 0)
+                    }
+                    sse_rr(102, wide, 110, 0, 0)
+                }
+                fdef(d, 0)
+            }
+          | FCmp{cc, w, d, a, b} -> {
+                fcompare(cc, w, a, b)
+                def(d, 0)
+            }
+          | FBr{cc, w, a, b, l} -> {
+                fcompare(cc, w, a, b)
+                op_rr(1, [133], 0, 0)
+                u8(15)
+                u8(133)
+                jump_to(l)
+            }
+          | I2F{w, d, a} -> {
+                r := use(a, 11)
+                sse_rr(pfx(w), 1, 42, 0, r)
+                fdef(d, 0)
+            }
+          | F2I{w, d, a} -> {
+                fa := fuse(a, 1)
+                sse_rr(pfx(w), 1, 44, 0, fa)
+                def(d, 0)
+            }
+          | FCvt{k, d, a} -> {
+                fa := fuse(a, 1)
+                sse_rr(if (k == "d2s") 242 else 243, 0, 90, 0, fa)
+                fdef(d, 0)
+            }
+          | FBits{w, d, a} -> {
+                fa := fuse(a, 1)
+                sse_rr(102, if (w == "d") 1 else 0, 126, fa, 0)
+                def(d, 0)
+            }
+          | FFromBits{w, d, a} -> {
+                put(0, a)
+                sse_rr(102, if (w == "d") 1 else 0, 110, 0, 0)
+                fdef(d, 0)
+            }
+          | FLoad{w, d, Mem{base, idx, scale, disp}} -> {
+                rb := use(base, 10)
+                ri := if (idx == none) none else use(idx, 11)
+                sse_mem(pfx(w), 16, 0, rb, ri, scale, disp)
+                fdef(d, 0)
+            }
+          | FStore{w, Mem{base, idx, scale, disp}, a} -> {
+                rb := use(base, 10)
+                ri := if (idx == none) none else use(idx, 11)
+                fput(0, a)
+                sse_mem(pfx(w), 17, 0, rb, ri, scale, disp)
+            }
+        }
+
         load_form(k) := match k {
             "u8" -> Tuple{1, [15, 182]}
           | "s8" -> Tuple{1, [15, 190]}
@@ -250,8 +413,16 @@ module x86_64 {
             u8(195)
         }
 
+        is_float_operand(o) := match o {
+            FReg{_} -> true
+          | _ -> false
+        }
+
         call(d, target, args) := {
-            n := args.length()
+            ints := args.filter(a -> not(is_float_operand(a)))
+            floats := args.filter(is_float_operand)
+            if (floats.length() > 8) panic("asm: a call takes at most 8 float arguments")
+            n := ints.length()
             k := if (n > 6) n - 6 else 0
             pad := k % 2
             match target {
@@ -259,7 +430,7 @@ module x86_64 {
               | _ -> none
             }
             if (pad == 1) op_ri([129], 5, 4, 8)
-            for (a in reverse(args)) {
+            for (a in reverse(ints)) {
                 put(0, a)
                 u8(80)
             }
@@ -267,6 +438,7 @@ module x86_64 {
                 if (r >= 8) u8(65)
                 u8(88 + r % 8)
             }
+            for (j in 0..floats.length() - 1) fput(j, floats.nth(j))
             match target {
                 Sym{s} -> {
                     u8(232)
@@ -275,7 +447,10 @@ module x86_64 {
               | _ -> op_rr(0, [255], 2, 10)
             }
             if (k + pad > 0) op_ri([129], 0, 4, 8 * (k + pad))
-            if (d != none) def(d, 0)
+            match d {
+                FReg{_} -> fdef(d, 0)
+              | _ -> if (d != none) def(d, 0)
+            }
         }
 
         inst(i) := match i {
@@ -334,9 +509,13 @@ module x86_64 {
             }
           | Call{d, target, args} -> call(d, target, args)
           | Ret{a} -> {
-                if (a == none) mov_ri(0, 0) else put(0, a)
+                match a {
+                    FReg{_} -> fput(0, a)
+                  | _ -> if (a == none) mov_ri(0, 0) else put(0, a)
+                }
                 epilogue()
             }
+          | _ -> float_inst(i)
         }
 
         emit_function(f, alloc) := match f {
@@ -353,11 +532,21 @@ module x86_64 {
                     op_rr(1, [137], 4, 5)
                     op_ri([129], 5, 4, 8 * ((total + 1) // 2 * 2))
                     for (r in used) store_slot(6 + callee_saved.index_of(r), r)
-                    np := params.length()
+                    int_params := params.filter(q -> not(string::starts_with(q, "$")))
+                    float_params := params.filter(q -> string::starts_with(q, "$"))
+                    if (float_params.length() > 8) panic(f"asm: {name} takes at most 8 float arguments")
+                    for (j in 0..float_params.length() - 1) {
+                        match cur_locs.get(float_params.nth(j), none) {
+                            Phys{r} -> sse_rr(0, 0, 40, r, j)
+                          | Slot{k} -> sse_mem(242, 17, j, 5, none, 1, slot_disp(header_slots + k))
+                          | _ -> none
+                        }
+                    }
+                    np := int_params.length()
                     for (i in 0..(if (np > 6) 6 else np) - 1) store_slot(i, arg_regs.nth(i))
                     for (i in 0..np - 1) {
                         src(t) := if (i < 6) load_slot(t, i) else load_stack_arg(t, i)
-                        match cur_locs.get(params.nth(i), none) {
+                        match cur_locs.get(int_params.nth(i), none) {
                             Phys{r} -> src(r)
                           | Slot{k} -> {
                                 src(0)
@@ -384,6 +573,13 @@ module x86_64 {
                 for (b in bs) u8(b)
             }
         }
+        for (kv in consts) {
+            while (out.len() % 8 != 0) u8(0)
+            define(f".fc.{kv[0]}")
+            bits := kv[1][1]
+            u32(bits)
+            if (kv[1][0] == "d") u32(bits // two32)
+        }
         for (c in calls.to_list()) {
             if (not(syms.has(c[1]))) panic(f"asm: {c[1]} is not defined")
             out.set_u32(c[0], (syms.get(c[1], 0) - (c[0] + 4)) % two32)
@@ -391,5 +587,6 @@ module x86_64 {
         Image{out.to_list(), syms}
     }
 
-    export machine := Machine{"x86_64", caller_saved, callee_saved, compile}
+    export machine := Machine{"x86_64", caller_saved, callee_saved,
+        float_caller_saved, [], compile}
 }

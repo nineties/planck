@@ -1,5 +1,6 @@
 # Copyright (C) 2026 nineties
 
+import asm::ieee
 import list
 import string
 import table
@@ -19,6 +20,14 @@ import vector
 "   %d = call NAME(A, ...)  /  %d = callr %f(A, ...)  /  call without %d "
 "   ret A  /  ret  /  jmp L  /  br.cc A, B, L "
 "   data NAME 1, 2, 3  /  zero NAME N   bytes outside the functions "
+" Floating point numbers are in the registers $name, apart from the integer "
+"   registers. W is d (64 bits) or s (32 bits). "
+"   $d = fmov $a  /  $d = fconst.W 1.5  /  $d = fload.W [mem]  /  fstore.W [mem], $a "
+"   $d = fadd|fsub|fmul|fdiv.W $a, $b  /  $d = fsqrt|fneg|fabs.W $a "
+"   %d = fcmp.eq|ne|lt|le|gt|ge.W $a, $b  /  fbr.cc.W $a, $b, L "
+"   $d = i2f.W A  /  %d = f2i.W $a (toward zero)  /  $d = f2f.d2s|s2d $a "
+"   %d = fbits.W $a  /  $d = frombits.W A   the bits as they are "
+"   The arguments and the result of call and ret may be $name too. "
 " The result is Prog{funcs, datas} where a function is Func{name, params, body}. "
 module ir {
     bin_ops := ["add", "sub", "mul", "div", "rem", "udiv", "urem", "and", "or",
@@ -64,6 +73,23 @@ module ir {
         ok
     }
 
+    float_heads := ["fmov", "fconst", "fadd", "fsub", "fmul", "fdiv", "fsqrt",
+        "fneg", "fabs", "fcmp", "i2f", "f2i", "f2f", "fbits", "frombits",
+        "fload", "fstore", "fbr"]
+
+    freg_of(s, ln) := {
+        s = s.trim()
+        n := string::length(s)
+        if (n < 2 or string::substring(s, 0, 1) != "$" or
+            not(is_name(string::substring(s, 1, n)))) fail(ln, f"expected a float register but got \"{s}\"")
+        FReg{s}
+    }
+
+    width_of(s, ln) := {
+        if (s != "d" and s != "s") fail(ln, f"the width is d or s but got \"{s}\"")
+        s
+    }
+
     reg_of(s, ln) := {
         s = s.trim()
         n := string::length(s)
@@ -82,6 +108,11 @@ module ir {
         }
     }
 
+    any_operand(s, ln) := {
+        s = s.trim()
+        if (string::starts_with(s, "$")) freg_of(s, ln) else operand(s, ln)
+    }
+
     name_of(s, ln) := {
         s = s.trim()
         if (not(is_name(s))) fail(ln, f"expected a name but got \"{s}\"")
@@ -90,7 +121,7 @@ module ir {
 
     split_args(s, ln) := {
         s = s.trim()
-        if (s == "") [] else s.split(",").map(x -> operand(x, ln))
+        if (s == "") [] else s.split(",").map(x -> any_operand(x, ln))
     }
 
     mem_of(s, ln) := {
@@ -151,7 +182,79 @@ module ir {
     suffix(op, prefix) := string::substring(op, string::length(prefix),
         string::length(op))
 
-    with_dest(op, d, rest, ln) := {
+    head_of(op) := {
+        dot := string::find_from(op, ".", 0)
+        if (dot == none) op else string::substring(op, 0, dot)
+    }
+
+    tail_of(op) := {
+        dot := string::find_from(op, ".", 0)
+        if (dot == none) "" else string::substring(op, dot + 1, string::length(op))
+    }
+
+    float_with_dest(op, d, rest, ln) := {
+        head := head_of(op)
+        tail := tail_of(op)
+        need_f() := match d {
+            FReg{_} -> none
+          | _ -> fail(ln, f"{op} sets a float register $x")
+        }
+        need_i() := match d {
+            Reg{_} -> none
+          | _ -> fail(ln, f"{op} sets an integer register %x")
+        }
+        two_f(f) := {
+            xs := rest.split(",")
+            if (xs.length() != 2) fail(ln, f"{op} takes two operands")
+            f(freg_of(xs.nth(0), ln), freg_of(xs.nth(1), ln))
+        }
+        if (head == "fmov") {
+            need_f()
+            FMov{d, freg_of(rest, ln)}
+        } else if (head == "fconst") {
+            need_f()
+            w := width_of(tail, ln)
+            bits := if (w == "d") ieee::double_bits(rest) else ieee::single_bits(rest)
+            if (bits == none) fail(ln, f"expected a number but got \"{rest}\"")
+            FConst{w, d, bits}
+        } else if (list::member(["fadd", "fsub", "fmul", "fdiv"], head)) {
+            need_f()
+            w := width_of(tail, ln)
+            two_f((a, b) -> FBin{head, w, d, a, b})
+        } else if (list::member(["fsqrt", "fneg", "fabs"], head)) {
+            need_f()
+            FUn{head, width_of(tail, ln), d, freg_of(rest, ln)}
+        } else if (head == "fcmp") {
+            need_i()
+            dot := string::find_from(tail, ".", 0)
+            if (dot == none) fail(ln, "fcmp is fcmp.cc.W")
+            cc := string::substring(tail, 0, dot)
+            if (not(list::member(["eq", "ne", "lt", "le", "gt", "ge"], cc))) fail(ln, f"unknown condition {cc}")
+            w := width_of(string::substring(tail, dot + 1, string::length(tail)), ln)
+            two_f((a, b) -> FCmp{cc, w, d, a, b})
+        } else if (head == "i2f") {
+            need_f()
+            I2F{width_of(tail, ln), d, operand(rest, ln)}
+        } else if (head == "f2i") {
+            need_i()
+            F2I{width_of(tail, ln), d, freg_of(rest, ln)}
+        } else if (head == "f2f") {
+            need_f()
+            if (tail != "d2s" and tail != "s2d") fail(ln, "f2f is f2f.d2s or f2f.s2d")
+            FCvt{tail, d, freg_of(rest, ln)}
+        } else if (head == "fbits") {
+            need_i()
+            FBits{width_of(tail, ln), d, freg_of(rest, ln)}
+        } else if (head == "frombits") {
+            need_f()
+            FFromBits{width_of(tail, ln), d, operand(rest, ln)}
+        } else if (head == "fload") {
+            need_f()
+            FLoad{width_of(tail, ln), d, mem_of(rest, ln)}
+        } else fail(ln, f"{op} sets no register")
+    }
+
+    int_with_dest(op, d, rest, ln) := {
         two(f) := {
             xs := rest.split(",")
             if (xs.length() != 2) fail(ln, f"{op} takes two operands")
@@ -178,6 +281,13 @@ module ir {
         } else fail(ln, f"unknown instruction {op}")
     }
 
+    with_dest(op, d, rest, ln) := if (list::member(float_heads, head_of(op))) float_with_dest(op, d, rest, ln)
+        else if (match d {
+            FReg{_} -> not(op == "call" or op == "callr")
+          | _ -> false
+        }) fail(ln, f"{op} sets an integer register %x")
+        else int_with_dest(op, d, rest, ln)
+
     no_dest(op, rest, ln) := {
         if (string::starts_with(op, "store.")) {
             k := suffix(op, "store.")
@@ -188,8 +298,27 @@ module ir {
             if (not(string::starts_with(tail, ","))) fail(ln, "a store is store.W [mem], A")
             Store{k, mem_of(string::substring(rest, 0, close + 1), ln),
                 operand(string::substring(tail, 1, string::length(tail)), ln)}
+        } else if (string::starts_with(op, "fstore.")) {
+            w := width_of(suffix(op, "fstore."), ln)
+            close := string::find_from(rest, "]", 0)
+            if (close == none) fail(ln, "a store is fstore.W [mem], $a")
+            tail := string::substring(rest, close + 1, string::length(rest)).trim()
+            if (not(string::starts_with(tail, ","))) fail(ln, "a store is fstore.W [mem], $a")
+            FStore{w, mem_of(string::substring(rest, 0, close + 1), ln),
+                freg_of(string::substring(tail, 1, string::length(tail)), ln)}
+        } else if (string::starts_with(op, "fbr.")) {
+            tail := suffix(op, "fbr.")
+            dot := string::find_from(tail, ".", 0)
+            if (dot == none) fail(ln, "a branch is fbr.cc.W $a, $b, L")
+            cc := string::substring(tail, 0, dot)
+            if (not(list::member(["eq", "ne", "lt", "le", "gt", "ge"], cc))) fail(ln, f"unknown condition {cc}")
+            w := width_of(string::substring(tail, dot + 1, string::length(tail)), ln)
+            xs := rest.split(",")
+            if (xs.length() != 3) fail(ln, "a branch is fbr.cc.W $a, $b, L")
+            FBr{cc, w, freg_of(xs.nth(0), ln), freg_of(xs.nth(1), ln),
+                name_of(xs.nth(2), ln)}
         } else if (op == "ret") {
-            if (rest == "") Ret{none} else Ret{operand(rest, ln)}
+            if (rest == "") Ret{none} else Ret{any_operand(rest, ln)}
         } else if (op == "jmp") Jmp{name_of(rest, ln)}
         else if (string::starts_with(op, "br.")) {
             cc := suffix(op, "br.")
@@ -219,7 +348,8 @@ module ir {
         if (eq != none) {
             w := split_word(string::substring(line, eq + 3,
                 string::length(line)).trim())
-            with_dest(w[0], reg_of(string::substring(line, 0, eq), ln), w[1], ln)
+            lhs := string::substring(line, 0, eq)
+            with_dest(w[0], if (string::starts_with(lhs.trim(), "$")) freg_of(lhs, ln) else reg_of(lhs, ln), w[1], ln)
         } else {
             w := split_word(line)
             no_dest(w[0], w[1], ln)
@@ -228,6 +358,7 @@ module ir {
 
     regs_of(o) := match o {
         Reg{n} -> [n]
+      | FReg{n} -> [n]
       | _ -> []
     }
 
@@ -246,6 +377,18 @@ module ir {
       | Call{_, t, args} -> regs_of(t).append(args.concat_map(regs_of))
       | Ret{a} -> if (a == none) [] else regs_of(a)
       | Br{_, a, b, _} -> regs_of(a).append(regs_of(b))
+      | FMov{_, a} -> regs_of(a)
+      | FBin{_, _, _, a, b} -> regs_of(a).append(regs_of(b))
+      | FUn{_, _, _, a} -> regs_of(a)
+      | FCmp{_, _, _, a, b} -> regs_of(a).append(regs_of(b))
+      | FBr{_, _, a, b, _} -> regs_of(a).append(regs_of(b))
+      | I2F{_, _, a} -> regs_of(a)
+      | F2I{_, _, a} -> regs_of(a)
+      | FCvt{_, _, a} -> regs_of(a)
+      | FBits{_, _, a} -> regs_of(a)
+      | FFromBits{_, _, a} -> regs_of(a)
+      | FLoad{_, _, m} -> mem_regs(m)
+      | FStore{_, m, a} -> mem_regs(m).append(regs_of(a))
       | _ -> []
     }
 
@@ -257,6 +400,17 @@ module ir {
       | Load{_, d, _} -> regs_of(d)
       | Addr{d, _} -> regs_of(d)
       | Call{d, _, _} -> if (d == none) [] else regs_of(d)
+      | FMov{d, _} -> regs_of(d)
+      | FConst{_, d, _} -> regs_of(d)
+      | FBin{_, _, d, _, _} -> regs_of(d)
+      | FUn{_, _, d, _} -> regs_of(d)
+      | FCmp{_, _, d, _, _} -> regs_of(d)
+      | I2F{_, d, _} -> regs_of(d)
+      | F2I{_, d, _} -> regs_of(d)
+      | FCvt{_, d, _} -> regs_of(d)
+      | FBits{_, d, _} -> regs_of(d)
+      | FFromBits{_, d, _} -> regs_of(d)
+      | FLoad{_, d, _} -> regs_of(d)
       | _ -> []
     }
 
@@ -282,6 +436,7 @@ module ir {
                 match i {
                     Jmp{l} -> if (not(labels.has(l))) panic(f"asm: {name}: no label {l}")
                   | Br{_, _, _, l} -> if (not(labels.has(l))) panic(f"asm: {name}: no label {l}")
+                  | FBr{_, _, _, _, l} -> if (not(labels.has(l))) panic(f"asm: {name}: no label {l}")
                   | _ -> none
                 }
             }
@@ -306,6 +461,7 @@ module ir {
                     c := call_of(w[1], ln)
                     cur = Tuple{name_of(c[0], ln), c[1].map(o -> match o {
                         Reg{n} -> n
+                      | FReg{n} -> n
                       | _ -> fail(ln, "an argument of func is a register")
                     })}
                     body = vector::new()
