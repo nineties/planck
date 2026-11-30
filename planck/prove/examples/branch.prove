@@ -1,11 +1,22 @@
+# An example in which the checker proves, without running the program, that the
+# conditions written in types (such as r:int{...}) hold for every input.
+# For instance, the result type r:int{r >= a and r >= b} of max2 says that for any integers
+# a and b, the result is at least a and at least b. The checker proves it.
+# A definition it cannot prove is rejected as an error.
+
+# Commands applied to a counter. Inc{k} adds k, Dec{k} subtracts k, Reset{} sets it back to 0.
 datatype Cmd = Inc{int} | Dec{int} | Reset{}
 
+# max2: returns the larger of two integers. The result is at least a and at least b.
 val max2 : a:int -> b:int -> r:int{r >= a and r >= b}
 max2(a, b) := if (a >= b) a else b
 
+# clamp: pushes x into the range from lo to hi. When hi >= lo, the result lies between lo and hi.
 val clamp : lo:int -> hi:int{hi >= lo} -> x:int -> r:int{r >= lo and r <= hi}
 clamp(lo, hi, x) := if (x < lo) lo else if (x > hi) hi else x
 
+# len2: the length of a list. It is never negative.
+# "decreasing xs" says that xs gets shorter at every recursive call, so the recursion always terminates.
 val len2 : xs:list(int) -> r:int{r >= 0}
 len2(xs) := match xs {
     [] -> 0
@@ -13,11 +24,14 @@ len2(xs) := match xs {
 }
 decreasing xs
 
+# count_pos: the number of positive elements in a list. It is never negative.
 val count_pos : xs:list(int) -> r:int{r >= 0}
 count_pos([]) := 0
 count_pos(x :: rest) := if (x > 0) count_pos(rest) + 1 else count_pos(rest)
 decreasing xs
 
+# apply_cmd: applies one command to a counter n with n >= 0. The result is never negative either.
+# Dec subtracts k only when k <= n, so the counter cannot go negative. Inc adds k only when k >= 0.
 val apply_cmd : c:Cmd -> n:int{n >= 0} -> r:int{r >= 0}
 apply_cmd(c, n) := match c {
     Inc{k} -> if (k >= 0) n + k else n
@@ -25,9 +39,11 @@ apply_cmd(c, n) := match c {
   | Reset{} -> 0
 }
 
+# run_cmds: applies a list of commands in order from the front. However many are applied, the counter never goes negative.
 val run_cmds : cs:list(Cmd) -> n:int{n >= 0} -> r:int{r >= 0}
 run_cmds([], n) := n
 run_cmds(c :: rest, n) := run_cmds(rest, apply_cmd(c, n))
 decreasing cs
 
+# Lemma: the number of positive elements is at most the length of the list. Proved by induction on the list.
 lemma count_pos_le : xs:list(int) -> {count_pos(xs) <= len2(xs)} by induction xs
