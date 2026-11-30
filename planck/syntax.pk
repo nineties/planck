@@ -1233,6 +1233,7 @@ planck_own_fields(e, unwrap) := if (type(e) != MExpr or head(e) == 'Quote) e els
 planck_module_new(wrap, init_arity, has_init) := {
     str_cat := str_cat
     sym_intern := sym_intern
+    table_new := table_new
     ps := array_new(init_arity)
     i := 0
     while (i < init_arity) {
@@ -1247,7 +1248,7 @@ planck_module_new(wrap, init_arity, has_init) := {
         array_set(as, i + 1, array_get(ps, i))
         i += 1
     }
-    make := `Def{!self, Apply{!wrap, Tuple{Apply{Apply{_member, Tuple{table, Quote{new}}}, Tuple{}}}}}
+    make := `Def{!self, Apply{!wrap, Tuple{Apply{Quote{!table_new}, Tuple{}}}}}
     `Lambda{!mexpr_new('Tuple, ps), Do{!make, !(if (has_init) `Apply{init, !mexpr_new('Tuple, as)} else none), !self}}
 }
 
@@ -1259,7 +1260,6 @@ planck_module(n, t, es) := {
     wrap := sym_intern("%wrap")
     unwrap := sym_intern("%unwrap")
     blocks := vector_new()
-    vector_push(blocks, `Apply{_import_lib, Tuple{"table"}})
     vector_push(blocks, if (t == none) `Def{!r, Apply{type_new, Tuple{Quote{!n}}}}
         else `Def{!r, Tuple{!t, none, none}})
     vector_push(blocks, `Def{!n, Apply{arg, Tuple{!r, 0}}})
