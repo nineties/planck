@@ -1,0 +1,278 @@
+# Copyright (C) 2026 nineties
+
+import test (*)
+import_lib("os")
+import_lib("table")
+load("planck/prove/prove.pk", env_global())
+
+c(n) := TApp{n, []}
+f(a) := TApp{"f", [a]}
+sel(a, i) := TApp{"select", [a, i]}
+st(a, i, v) := TApp{"store", [a, i, v]}
+ctx0 := smt::context([], table::new())
+
+section("euf")
+check(smt::valid(ctx0, [FEq{c("a"), c("b")}], FEq{f(c("a")), f(c("b"))}), true)
+check(smt::valid(ctx0, [], FEq{f(c("a")), f(c("b"))}), false)
+
+section("lia")
+check(smt::valid(ctx0, [FLe{TInt{1}, c("x")}, FLe{TInt{1}, c("y")}],
+    FLe{TInt{3}, TApp{"+", [TApp{"+", [c("x"), c("y")]}, TInt{1}]}}), true)
+check(smt::valid(ctx0, [FLe{TInt{1}, c("x")}], FLe{TInt{2}, c("x")}), false)
+check(smt::valid(ctx0, [FLt{TInt{0}, c("x")}], FLe{TInt{1}, c("x")}), true)
+
+section("array")
+check(smt::valid(ctx0, [], FEq{sel(st(c("a"), c("i"), c("v")), c("i")), c("v")}), true)
+check(smt::valid(ctx0, [FNe{c("i"), c("j")}],
+    FEq{sel(st(c("a"), c("i"), c("v")), c("j")), sel(c("a"), c("j"))}), true)
+check(smt::valid(ctx0, [], FEq{sel(st(c("a"), c("i"), c("v")), c("j")), sel(c("a"), c("j"))}), false)
+
+section("quantified fact")
+x := TVar{"x"}
+ctx1 := smt::context([Fact{f(x), FEq{f(x), TApp{"g", [x]}}}], table::new())
+check(smt::valid(ctx1, [], FEq{f(c("a")), TApp{"g", [c("a")]}}), true)
+
+replace_once(s, a, b) := string::split(s, a).join(b)
+
+error_of(src) := match prove::compile(src) {
+    Err{msg} -> msg
+  | Ok{_} -> "accepted"
+}
+
+has_text(s, t) := {
+    ok := string::find_from(s, t, 0) != none
+    if (not(ok)) print(f"  got: {s}")
+    ok
+}
+
+example := unwrap(os::read_file("planck/prove/examples/compile.prove"))
+
+section("sources that must be rejected")
+check(has_text(error_of("val f : n:int -> r:int{r >= 1}\nf(n) := 0\n"), "cannot prove the result type of f"), true)
+check(has_text(error_of("val f : n:int{n >= 1} -> r:int{r >= 2}\nf(n) := n + 1\n"), "accepted"), true)
+check(has_text(error_of("datatype T = Z{} | S{T}\nval f : x:T -> int\nf(Z{}) := 0\nf(S{y}) := f(S{y})\ndecreasing x\n"), "of a recursive call"), true)
+check(has_text(error_of("datatype T = Z{} | S{T}\nval f : x:T -> int\nf(Z{}) := 0\nf(S{y}) := f(y)\n"), "needs decreasing"), true)
+check(has_text(error_of("datatype T = Z{} | S{T}\nval f : x:T -> int\nf(Z{}) := 0\n"), "do not cover"), true)
+check(has_text(error_of("datatype T = Z{} | S{T}\nval f : x:T -> int\nf(Z{}) := 0\nf(S{y}) := 1\nf(z) := 2\n"), "overlap"), true)
+check(has_text(error_of("val f : n:int -> int\nf(n) := []\n"), "type mismatch"), true)
+check(has_text(error_of("val f : n:int -> int\nf(n) := g(n)\n"), "unknown function g"), true)
+check(has_text(error_of("val f : n:int -> int\nf(n := 1\n"), "expected"), true)
+check(has_text(error_of("val f : n:int{n >= 0} -> int\nf(n) := n\nval g : m:int -> int\ng(m) := f(m)\n"), "cannot prove the argument condition of f"), true)
+
+section("example")
+r := prove::compile(example)
+check(head(r), 'Ok)
+report := match r {
+    Ok{comp} -> arg(comp, 0)
+  | _ -> []
+}
+check(report.member("lemma run_append holds"), true)
+check(report.member("lemma compile_ok holds"), true)
+check(report.member("proved the result type of size_expr"), true)
+
+section("the induction step is needed")
+no_induction := replace_once(example, "by induction e", "by smt")
+check(has_text(error_of(no_induction), "cannot prove lemma compile_ok"), true)
+swapped := replace_once(example,
+    "compile_expr(Add{a, b}) := append_code(compile_expr(a), append_code(compile_expr(b), IAdd{} :: []))",
+    "compile_expr(Add{a, b}) := append_code(compile_expr(b), append_code(compile_expr(a), IAdd{} :: []))")
+check(has_text(error_of(swapped), "cannot prove lemma compile_ok, case Add"), true)
+
+section("generated planck agrees with the source semantics")
+comp := match r {
+    Ok{x} -> x
+  | _ -> none
+}
+generated := arg(comp, 1)
+check(string::concat(generated, "\n"), unwrap(os::read_file("planck/prove/examples/compile.pk")))
+decls := arg(comp, 2)
+path := "/tmp/prove_compile_generated.pk"
+value_path := "/tmp/prove_compile_value.pk"
+unwrap(os::write_file(path, generated))
+load(path, env_global())
+interp := prove_interp::program(decls)
+
+source_value(text) := match prove_syntax::parse(f"t() := {text}").first() {
+    DClause{_, _, body} -> prove_interp::show(prove_interp::eval_expr(interp, body))
+}
+
+planck_value(text) := match prove_syntax::parse(f"t() := {text}").first() {
+    DClause{_, _, body} -> {
+        unwrap(os::write_file(value_path, f"prove_result := {prove_emit::expr(body)}\n"))
+        load(value_path, env_global())
+        f"{eval('prove_result, env_global())}"
+    }
+}
+
+inputs := [
+    "eval_expr(Num{7})",
+    "eval_expr(Add{Num{1}, Mul{Num{2}, Num{3}}})",
+    "eval_expr(Mul{Add{Num{1}, Num{2}}, Add{Num{3}, Num{0 - 4}}})",
+    "size_expr(Add{Num{1}, Mul{Num{2}, Num{3}}})",
+    "compile_expr(Num{7})",
+    "compile_expr(Add{Num{1}, Mul{Num{2}, Num{3}}})",
+    "append_code(Push{1} :: [], IAdd{} :: IMul{} :: [])",
+    "step_instr(IAdd{}, [])",
+    "step_instr(IAdd{}, 7 :: [])",
+    "step_instr(IMul{}, 2 :: 3 :: 4 :: [])",
+    "run_code(compile_expr(Num{7}), [])",
+    "run_code(compile_expr(Add{Num{1}, Mul{Num{2}, Num{3}}}), 9 :: [])",
+    "run_code(compile_expr(Mul{Add{Num{1}, Num{2}}, Add{Num{3}, Num{0 - 4}}}), [])",
+    "run_code(IAdd{} :: IAdd{} :: [], 1 :: [])"
+]
+inputs.each(text -> check(planck_value(text), source_value(text)))
+
+section("if and match: sources that must be rejected")
+check(has_text(error_of("val f : n:int -> int\nf(n) := if (n) 1 else 2\n"), "type mismatch"), true)
+check(has_text(error_of("val f : n:int -> int\nf(n) := if (n > 0) 1 else []\n"), "type mismatch"), true)
+check(has_text(error_of("val f : n:int -> r:int{r >= 0}\nf(n) := if (n > 0) n else n\n"), "cannot prove the result type of f"), true)
+check(has_text(error_of("val f : n:int -> r:int{r >= 0}\nf(n) := if (n > 0) n else 0 - n\n"), "accepted"), true)
+check(has_text(error_of("val f : n:int -> r:int{r >= 0}\nf(n) := if (n >= 0) n else 0 - n\n"), "accepted"), true)
+check(has_text(error_of("val g : n:int{n >= 1} -> int\ng(n) := n\nval f : n:int -> int\nf(n) := if (n >= 1) g(n) else 0\n"), "accepted"), true)
+check(has_text(error_of("val g : n:int{n >= 1} -> int\ng(n) := n\nval f : n:int -> int\nf(n) := if (n >= 0) g(n) else 0\n"), "cannot prove the argument condition of g"), true)
+check(has_text(error_of("val g : n:int{n >= 1} -> int\ng(n) := n\nval f : n:int -> int\nf(n) := if (n >= 0) 0 else g(n)\n"), "cannot prove the argument condition of g"), true)
+check(has_text(error_of("val f : n:int -> int\nf(n) := 1 + (if (n > 0) 1 else 2)\n"), "accepted"), true)
+check(has_text(error_of("datatype T = A{} | B{} | C{}\nval f : x:T -> int\nf(x) := match x {\n    A{} -> 1\n  | B{} -> 2\n}\n"), "do not cover"), true)
+check(has_text(error_of("datatype T = A{} | B{}\nval f : x:T -> int\nf(x) := match x {\n    A{} -> 1\n  | B{} -> 2\n  | _ -> 3\n}\n"), "overlap"), true)
+check(has_text(error_of("datatype T = A{} | B{}\nval f : x:T -> int\nf(x) := match x {\n    A{} -> 1\n  | B{} -> []\n}\n"), "type mismatch"), true)
+check(has_text(error_of("datatype T = A{} | B{int}\nval f : x:T -> n:int -> int\nf(x, n) := match x {\n    A{} -> 1\n  | B{n} -> n\n}\n"), "hides another variable"), true)
+check(has_text(error_of("val g : n:int -> list(int)\ng(n) := []\nval f : n:int -> int\nf(n) := match g(n) {\n    [] -> 1\n  | _ :: _ -> 2\n}\n"), "accepted"), true)
+check(has_text(error_of("val f : n:int -> int\nf(n) := if (n > 0) 1\n"), "expected \"else\""), true)
+
+section("if and match: the example")
+branch := unwrap(os::read_file("planck/prove/examples/branch.prove"))
+rb := prove::compile(branch)
+check(head(rb), 'Ok)
+report_b := match rb {
+    Ok{comp} -> arg(comp, 0)
+  | _ -> []
+}
+check(report_b.member("lemma count_pos_le holds"), true)
+check(report_b.member("proved the result type of apply_cmd"), true)
+check(report_b.member("run_cmds terminates by decreasing cs"), true)
+check(has_text(error_of(replace_once(branch, "Dec{k} -> if (k <= n) n - k else n", "Dec{k} -> n - k")), "cannot prove the result type of apply_cmd"), true)
+check(has_text(error_of(replace_once(branch, "len2(rest) + 1", "len2(xs) + 1")), "of a recursive call"), true)
+check(has_text(error_of(replace_once(branch, "by induction xs", "by smt")), "cannot prove lemma count_pos_le"), true)
+check(has_text(error_of(replace_once(branch, "count_pos(rest) + 1 else", "count_pos(rest) + 2 else")), "cannot prove lemma count_pos_le, case ::"), true)
+
+section("if and match: generated planck agrees with the source semantics")
+comp_b := match rb {
+    Ok{x} -> x
+  | _ -> none
+}
+check(string::concat(arg(comp_b, 1), "\n"), unwrap(os::read_file("planck/prove/examples/branch.pk")))
+path_b := "/tmp/prove_branch_generated.pk"
+unwrap(os::write_file(path_b, arg(comp_b, 1)))
+load(path_b, env_global())
+interp_b := prove_interp::program(arg(comp_b, 2))
+
+source_value_b(text) := match prove_syntax::parse(f"t() := {text}").first() {
+    DClause{_, _, body} -> prove_interp::show(prove_interp::eval_expr(interp_b, body))
+}
+
+inputs_b := [
+    "max2(3, 5)",
+    "max2(5, 3)",
+    "max2(4, 4)",
+    "clamp(0, 10, 0 - 3)",
+    "clamp(0, 10, 4)",
+    "clamp(0, 10, 12)",
+    "len2([])",
+    "len2(1 :: 2 :: 3 :: [])",
+    "count_pos(1 :: 0 - 2 :: 3 :: 0 :: [])",
+    "apply_cmd(Inc{4}, 3)",
+    "apply_cmd(Inc{0 - 4}, 3)",
+    "apply_cmd(Dec{2}, 3)",
+    "apply_cmd(Dec{5}, 3)",
+    "apply_cmd(Reset{}, 3)",
+    "run_cmds(Inc{5} :: Dec{2} :: Dec{9} :: Inc{1} :: [], 0)",
+    "run_cmds(Inc{5} :: Reset{} :: Inc{2} :: [], 7)"
+]
+inputs_b.each(text -> check(planck_value(text), source_value_b(text)))
+
+section("equalities from linear arithmetic reach the congruence closure")
+check(smt::valid(ctx0, [FLe{c("x"), c("y")}, FLe{c("y"), c("x")}], FEq{f(c("x")), f(c("y"))}), true)
+check(smt::valid(ctx0, [FLe{c("x"), c("y")}], FEq{f(c("x")), f(c("y"))}), false)
+check(smt::valid(ctx0, [FLe{c("x"), TInt{3}}, FLe{TInt{3}, c("x")}], FEq{f(c("x")), f(TInt{3})}), true)
+check(smt::valid(ctx0, [FLe{c("x"), TInt{3}}, FLe{TInt{2}, c("x")}], FEq{f(c("x")), f(TInt{3})}), false)
+check(smt::valid(ctx0, [FLe{c("x"), c("y")}, FLe{c("y"), c("x")}, FNe{c("x"), c("y")}], FFalse{}), true)
+
+section("if and match inside an expression")
+nested_head := "val ex6_need : n:int{n >= 1} -> int\nex6_need(n) := n\n"
+check(has_text(error_of([nested_head, "val ex6_use : n:int -> int\nex6_use(n) := ex6_need(if (n >= 1) n else 1)\n"].join("")), "accepted"), true)
+check(has_text(error_of([nested_head, "val ex6_use : n:int -> int\nex6_use(n) := ex6_need(if (n >= 1) n else 0)\n"].join("")), "cannot prove the argument condition of ex6_need"), true)
+check(has_text(error_of("val f : n:int -> r:int{r >= 1}\nf(n) := 1 + (if (n > 0) n else 0)\n"), "accepted"), true)
+check(has_text(error_of("val f : n:int -> r:int{r >= 1}\nf(n) := 1 + (if (n > 0) n else 0 - 1)\n"), "cannot prove the result type of f"), true)
+check(has_text(error_of("val f : n:int -> int\nf(n) := if ((if (n > 0) n else 0) > 3) 1 else 2\n"), "accepted"), true)
+check(has_text(error_of("val f : n:int -> r:int{r >= 0}\nf(n) := (if (n > 0) n else 0 - n) + (if (n > 5) 1 else 0)\n"), "accepted"), true)
+check(has_text(error_of("val f : n:int -> r:int{r >= 1}\nf(n) := (if (n > 0) n else 0 - n) + (if (n > 5) 1 else 0)\n"), "cannot prove the result type of f"), true)
+check(has_text(error_of("datatype T = LeafA{} | LeafB{int}\nval f : x:T -> y:T -> int\nf(x, y) := (match x {\n    LeafA{} -> 0\n  | LeafB{n} -> n\n}) + (match y {\n    LeafA{} -> 0\n  | LeafB{n} -> n\n})\n"), "is also used in another part"), true)
+check(has_text(error_of("datatype T = LeafA{} | LeafB{int}\nval f : x:T -> y:T -> int\nf(x, y) := (match x {\n    LeafA{} -> 0\n  | LeafB{n} -> n\n}) + (match y {\n    LeafA{} -> 0\n  | LeafB{m} -> m\n})\n"), "accepted"), true)
+
+section("match on an expression")
+tail_src := [
+    "datatype T = LeafA{} | LeafB{int}\n",
+    "val ex7_single : n:int -> list(int)\nex7_single(n) := n :: []\n",
+    "val ex7_first : n:int -> r:int{r == n}\nex7_first(n) := match ex7_single(n) {\n    [] -> 0\n  | h :: _ -> h\n}\n",
+    "val ex7_mk : n:int -> T\nex7_mk(n) := if (n > 0) LeafB{n} else LeafA{}\n",
+    "val ex7_get : n:int -> r:int{r >= 0}\nex7_get(n) := match ex7_mk(n) {\n    LeafA{} -> 0\n  | LeafB{k} -> k\n}\n"
+].join("")
+check(has_text(error_of(tail_src), "accepted"), true)
+check(has_text(error_of(replace_once(tail_src, "r:int{r >= 0}", "r:int{r >= 2}")), "cannot prove the result type of ex7_get"), true)
+check(has_text(error_of(replace_once(tail_src, "LeafB{k} -> k", "LeafB{k} -> k - 2")), "cannot prove the result type of ex7_get"), true)
+check(has_text(error_of(replace_once(tail_src, "    [] -> 0\n  | h :: _ -> h", "    [] -> 0\n  | h :: _ -> h + 1")), "cannot prove the result type of ex7_first"), true)
+check(has_text(error_of(replace_once(tail_src, "    [] -> 0\n  | h :: _ -> h", "    [] -> 0")), "do not cover"), true)
+check(has_text(error_of("val g : n:int -> list(int)\ng(n) := []\nval f : xs:list(int) -> int\nf(xs) := match g(0) {\n    [] -> 1\n  | y :: ys -> f(ys)\n}\ndecreasing xs\n"), "of a recursive call"), true)
+
+section("equalities from linear arithmetic in a program")
+same_src := [
+    "val ex8_id : n:int -> int\nex8_id(n) := n\n",
+    "val ex8_same : a:int -> b:int{a <= b and b <= a} -> r:int{r == ex8_id(a)}\nex8_same(a, b) := ex8_id(b)\n"
+].join("")
+check(has_text(error_of(same_src), "accepted"), true)
+check(has_text(error_of(replace_once(same_src, "a <= b and b <= a", "a <= b")), "cannot prove the result type of ex8_same"), true)
+
+section("if and match inside an expression and match on an expression: generated planck agrees")
+full_src := [
+    tail_src,
+    "val ex6_size : xs:list(int) -> r:int{r >= 0}\nex6_size(xs) := match xs {\n    [] -> 0\n  | _ :: rest -> ex6_size(rest) + 1\n}\ndecreasing xs\n",
+    "val ex6_twice : xs:list(int) -> r:int{r >= 0}\nex6_twice(xs) := 2 * (match xs {\n    [] -> 0\n  | _ :: rest -> ex6_size(rest) + 1\n})\n",
+    "val ex6_abs_sum : a:int -> b:int -> r:int{r >= 0}\nex6_abs_sum(a, b) := (if (a >= 0) a else 0 - a) + (if (b >= 0) b else 0 - b)\n",
+    "val ex6_need : n:int{n >= 1} -> int\nex6_need(n) := n\n",
+    "val ex6_use : n:int -> int\nex6_use(n) := ex6_need(if (n >= 1) n else 1)\n",
+    "val ex8_id : n:int -> int\nex8_id(n) := n\n",
+    "val ex8_same : a:int -> b:int{a <= b and b <= a} -> r:int{r == ex8_id(a)}\nex8_same(a, b) := ex8_id(b)\n"
+].join("")
+rc := prove::compile(full_src)
+check(head(rc), 'Ok)
+comp_c := match rc {
+    Ok{x} -> x
+  | _ -> none
+}
+path_c := "/tmp/prove_nested_generated.pk"
+unwrap(os::write_file(path_c, arg(comp_c, 1)))
+load(path_c, env_global())
+interp_c := prove_interp::program(arg(comp_c, 2))
+
+source_value_c(text) := match prove_syntax::parse(f"t() := {text}").first() {
+    DClause{_, _, body} -> prove_interp::show(prove_interp::eval_expr(interp_c, body))
+}
+
+inputs_c := [
+    "ex7_first(5)",
+    "ex7_first(0 - 5)",
+    "ex7_get(4)",
+    "ex7_get(0 - 4)",
+    "ex7_get(0)",
+    "ex6_size(1 :: 2 :: 3 :: [])",
+    "ex6_twice([])",
+    "ex6_twice(7 :: 8 :: 9 :: [])",
+    "ex6_abs_sum(3, 0 - 4)",
+    "ex6_abs_sum(0 - 3, 4)",
+    "ex6_use(0 - 2)",
+    "ex6_use(6)",
+    "ex8_same(2, 2)"
+]
+inputs_c.each(text -> check(planck_value(text), source_value_c(text)))
+
+finish()

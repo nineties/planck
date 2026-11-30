@@ -1,0 +1,731 @@
+# Copyright (C) 2026 nineties
+
+import_lib("list")
+import_lib("table")
+import_lib("string")
+import_lib("vector")
+
+module prove_check {
+    reserved := ["eval", "print", "head", "arg", "arity", "type", "length", "reverse", "range", "load", "panic", "apply", "main"]
+
+    show_ty(t) := match t {
+        TyInt{} -> "int"
+      | TyBool{} -> "bool"
+      | TyList{e} -> f"list({show_ty(e)})"
+      | TyData{n} -> n
+    }
+
+    norm(p) := match p {
+        PNil{} -> PCtor{"[]", []}
+      | PCons{h, t} -> PCtor{"::", [h, t]}
+      | _ -> p
+    }
+
+    is_var(p) := match p {
+        PVar{_} -> true
+      | PWild{} -> true
+      | _ -> false
+    }
+
+    pat_vars(p) := match p {
+        PVar{x} -> [x]
+      | PCons{h, t} -> pat_vars(h).append(pat_vars(t))
+      | PCtor{_, ps} -> ps.concat_map(q -> pat_vars(q))
+      | _ -> []
+    }
+
+    proper_vars(p) := match p {
+        PCons{h, t} -> pat_vars(h).append(pat_vars(t))
+      | PCtor{_, ps} -> ps.concat_map(q -> pat_vars(q))
+      | _ -> []
+    }
+
+    unifiable(p, q) := {
+        a := norm(p)
+        b := norm(q)
+        if (is_var(a) or is_var(b)) true
+        else match a {
+            PInt{n} -> match b {
+                PInt{m} -> n == m
+              | _ -> false
+            }
+          | PCtor{c, ps} -> match b {
+                PCtor{d, qs} -> c == d and ps.zip(qs).all((Tuple{x, y}) -> unifiable(x, y))
+              | _ -> false
+            }
+        }
+    }
+
+    calls_in(e) := match e {
+        ECall{f, as} -> ECall{f, as} :: as.concat_map(a -> calls_in(a))
+      | ECtor{_, as} -> as.concat_map(a -> calls_in(a))
+      | ECons{h, t} -> calls_in(h).append(calls_in(t))
+      | EBin{_, a, b} -> calls_in(a).append(calls_in(b))
+      | ECmp{_, a, b} -> calls_in(a).append(calls_in(b))
+      | EAnd{a, b} -> calls_in(a).append(calls_in(b))
+      | EOr{a, b} -> calls_in(a).append(calls_in(b))
+      | EImp{a, b} -> calls_in(a).append(calls_in(b))
+      | ENot{a} -> calls_in(a)
+      | ESel{_, _, a} -> calls_in(a)
+      | _ -> []
+    }
+
+    has_branch(e) := match e {
+        EIf{_, _, _} -> true
+      | EMatch{_, _} -> true
+      | ECall{_, as} -> as.any(a -> has_branch(a))
+      | ECtor{_, as} -> as.any(a -> has_branch(a))
+      | ECons{h, t} -> has_branch(h) or has_branch(t)
+      | EBin{_, a, b} -> has_branch(a) or has_branch(b)
+      | ECmp{_, a, b} -> has_branch(a) or has_branch(b)
+      | EAnd{a, b} -> has_branch(a) or has_branch(b)
+      | EOr{a, b} -> has_branch(a) or has_branch(b)
+      | EImp{a, b} -> has_branch(a) or has_branch(b)
+      | ENot{a} -> has_branch(a)
+      | ESel{_, _, a} -> has_branch(a)
+      | _ -> false
+    }
+
+    kids(e) := match e {
+        ECall{_, as} -> as
+      | ECtor{_, as} -> as
+      | ECons{h, t} -> [h, t]
+      | EBin{_, a, b} -> [a, b]
+      | ECmp{_, a, b} -> [a, b]
+      | EAnd{a, b} -> [a, b]
+      | EOr{a, b} -> [a, b]
+      | EImp{a, b} -> [a, b]
+      | ENot{a} -> [a]
+      | ESel{_, _, a} -> [a]
+      | EIf{c, a, b} -> [c, a, b]
+      | EMatch{s, _} -> [s]
+      | _ -> []
+    }
+
+    rebuild(e, ns) := match e {
+        ECall{f, _} -> ECall{f, ns}
+      | ECtor{c, _} -> ECtor{c, ns}
+      | ECons{_, _} -> ECons{ns.nth(0), ns.nth(1)}
+      | EBin{op, _, _} -> EBin{op, ns.nth(0), ns.nth(1)}
+      | ECmp{op, _, _} -> ECmp{op, ns.nth(0), ns.nth(1)}
+      | EAnd{_, _} -> EAnd{ns.nth(0), ns.nth(1)}
+      | EOr{_, _} -> EOr{ns.nth(0), ns.nth(1)}
+      | EImp{_, _} -> EImp{ns.nth(0), ns.nth(1)}
+      | ENot{_} -> ENot{ns.nth(0)}
+      | ESel{c, i, _} -> ESel{c, i, ns.nth(0)}
+      | EIf{_, a, b} -> EIf{ns.nth(0), a, b}
+      | EMatch{_, arms} -> EMatch{ns.nth(0), arms}
+      | _ -> e
+    }
+
+    names_in(e) := match e {
+        EVar{x} -> [x]
+      | EMatch{s, arms} -> names_in(s).append(arms.concat_map((Tuple{p, b}) -> pat_vars(p).append(names_in(b))))
+      | _ -> kids(e).concat_map(a -> names_in(a))
+    }
+
+    subst_e(e, x, r) := match e {
+        EVar{y} -> if (y == x) r else e
+      | EMatch{s, arms} -> EMatch{subst_e(s, x, r), arms.map((Tuple{p, b}) -> Tuple{p, subst_e(b, x, r)})}
+      | _ -> rebuild(e, kids(e).map(a -> subst_e(a, x, r)))
+    }
+
+    ctor_expr(c, as) := if (c == "[]") ENil{} else if (c == "::") ECons{as.nth(0), as.nth(1)} else ECtor{c, as}
+
+    pat_match(p, t) := match norm(p) {
+        PVar{x} -> Tuple{[], [Tuple{x, t}]}
+      | PWild{} -> Tuple{[], []}
+      | PInt{n} -> Tuple{[ECmp{"==", t, EInt{n}}], []}
+      | PCtor{c, ps} -> {
+            subs := range(0, ps.length()).map(i -> ESel{c, i, t})
+            rs := ps.zip(subs).map((Tuple{q, s}) -> pat_match(q, s))
+            Tuple{ECmp{"==", t, ctor_expr(c, subs)} :: rs.concat_map(r -> arg(r, 0)), rs.concat_map(r -> arg(r, 1))}
+        }
+    }
+
+    arm_vars(tree) := match tree {
+        EIf{_, a, b} -> arm_vars(a).append(arm_vars(b))
+      | EMatch{_, arms} -> arms.concat_map((Tuple{p, b}) -> pat_vars(p).append(arm_vars(b)))
+      | _ -> []
+    }
+
+    push(tree, k) := match tree {
+        EIf{c, a, b} -> EIf{c, push(a, k), push(b, k)}
+      | EMatch{s, arms} -> EMatch{s, arms.map((Tuple{p, b}) -> Tuple{p, push(b, k)})}
+      | _ -> k(tree)
+    }
+
+    lift(e) := {
+        ps := kids(e)
+        limit := match e {
+            EIf{_, _, _} -> 1
+          | EMatch{_, _} -> 1
+          | _ -> ps.length()
+        }
+        i := range(0, limit).find(j -> has_branch(ps.nth(j)))
+        child := ps.nth(i)
+        tree := match child {
+            EIf{_, _, _} -> child
+          | EMatch{_, _} -> child
+          | _ -> lift(child)
+        }
+        others := names_in(rebuild(e, range(0, ps.length()).map(j -> if (j == i) EInt{0} else ps.nth(j))))
+        arm_vars(tree).each(x -> if (others.member(x)) prove_error::fail(f"the pattern variable {x} is also used in another part of the same expression"))
+        push(tree, leaf -> rebuild(e, range(0, ps.length()).map(j -> if (j == i) leaf else ps.nth(j))))
+    }
+
+    subst_pat(p, x, q) := match p {
+        PVar{y} -> if (y == x) q else p
+      | PCons{h, t} -> PCons{subst_pat(h, x, q), subst_pat(t, x, q)}
+      | PCtor{c, ps} -> PCtor{c, ps.map(r -> subst_pat(r, x, q))}
+      | _ -> p
+    }
+
+    subterms(t) := match t {
+        TApp{f, as} -> TApp{f, as} :: as.concat_map(a -> subterms(a))
+      | _ -> []
+    }
+
+    tvars(t) := match t {
+        TVar{x} -> [x]
+      | TApp{_, as} -> as.concat_map(a -> tvars(a))
+      | _ -> []
+    }
+
+    form_terms(f) := match f {
+        FEq{a, b} -> subterms(a).append(subterms(b))
+      | FNe{a, b} -> subterms(a).append(subterms(b))
+      | FLe{a, b} -> subterms(a).append(subterms(b))
+      | FLt{a, b} -> subterms(a).append(subterms(b))
+      | FAnd{a, b} -> form_terms(a).append(form_terms(b))
+      | FOr{a, b} -> form_terms(a).append(form_terms(b))
+      | FImp{a, b} -> form_terms(a).append(form_terms(b))
+      | FNot{a} -> form_terms(a)
+      | _ -> []
+    }
+
+    tbl(pairs) := {
+        t := table::new()
+        pairs.each((Tuple{k, v}) -> t.set(k, v))
+        t
+    }
+
+    conj(fs) := fs.foldl((a, f) -> FAnd{a, f}, FTrue{})
+
+    export run(ds) := {
+        report := vector::new()
+        datas := table::new()
+        ctor_info := table::new()
+        sigs := table::new()
+        clauses := table::new()
+        decs := table::new()
+        fn_order := []
+        lemmas := []
+        last_fn := none
+        wild := 0
+
+        ds.each(d -> match d {
+            DData{name, cs} -> {
+                if (datas.has(name)) prove_error::fail(f"datatype {name} is defined twice")
+                datas.set(name, cs)
+                cs.each((Ctor{c, fields}) -> {
+                    if (ctor_info.has(c)) prove_error::fail(f"constructor {c} is defined twice")
+                    ctor_info.set(c, Tuple{name, fields})
+                })
+            }
+          | DVal{name, sg} -> {
+                if (sigs.has(name)) prove_error::fail(f"val {name} is given twice")
+                if (reserved.member(name)) prove_error::fail(f"{name} is a name of planck itself")
+                match sg {
+                    Sig{_, Binder{_, _, _}} -> none
+                  | _ -> prove_error::fail(f"val {name} needs a result type")
+                }
+                sigs.set(name, sg)
+                fn_order = name :: fn_order
+            }
+          | DClause{name, ps, body} -> {
+                if (not(sigs.has(name))) prove_error::fail(f"{name} has no val line")
+                clauses.set(name, clauses.get(name, []).append([d]))
+                last_fn = name
+            }
+          | DDec{v} -> {
+                if (last_fn == none) prove_error::fail("decreasing needs a function before it")
+                decs.set(last_fn, v)
+            }
+          | DLemma{_, _, _} -> { lemmas = d :: lemmas }
+        })
+        fn_order = reverse(fn_order)
+        lemmas = reverse(lemmas)
+
+        all_ctors := table::new()
+        all_ctors.set("::", true)
+        all_ctors.set("[]", true)
+        for (c in ctor_info.keys()) all_ctors.set(c, true)
+
+        ctors_of(ty) := match ty {
+            TyList{_} -> [Tuple{"[]", []}, Tuple{"::", [arg(ty, 0), ty]}]
+          | TyData{n} -> {
+                cs := datas.get(n, none)
+                if (cs == none) prove_error::fail(f"unknown type {n}")
+                cs.map((Ctor{c, fs}) -> Tuple{c, fs})
+            }
+          | _ -> []
+        }
+
+        check_type(ty) := match ty {
+            TyList{e} -> check_type(e)
+          | TyData{n} -> if (not(datas.has(n))) prove_error::fail(f"unknown type {n}")
+          | _ -> none
+        }
+
+        wilds(n) := range(0, n).map(_ -> PWild{})
+
+        fun covers
+        covers(rows, tys) = if (rows == []) false else if (tys == []) true else {
+            ty := tys.first()
+            rest := tys.drop(1)
+            cs := ctors_of(ty)
+            if (cs == [] or rows.all(r -> is_var(norm(r.first())))) covers(rows.filter(r -> is_var(norm(r.first()))).map(r -> r.drop(1)), rest)
+            else cs.all((Tuple{c, fts}) -> {
+                n := fts.length()
+                spec := rows.concat_map(r -> match norm(r.first()) {
+                    PCtor{c2, ps} -> if (c2 == c) [ps.append(r.drop(1))] else []
+                  | _ -> [wilds(n).append(r.drop(1))]
+                })
+                covers(spec, fts.append(rest))
+            })
+        }
+
+        fun chk_pat
+        copy_env(env) := {
+            e2 := table::new()
+            env.keys().each(k -> e2.set(k, env.get(k, none)))
+            e2
+        }
+
+        fun infer
+        want(e, env, ty) := {
+            t := infer(e, env, ty)
+            if (t != ty) prove_error::fail(f"type mismatch: expected {show_ty(ty)} but got {show_ty(t)}")
+        }
+        infer(e, env, ex) = match e {
+            EInt{_} -> TyInt{}
+          | ETrue{} -> TyBool{}
+          | EFalse{} -> TyBool{}
+          | EVar{x} -> {
+                t := env.get(x, none)
+                if (t == none) prove_error::fail(f"unbound variable {x}")
+                t
+            }
+          | ENil{} -> match ex {
+                TyList{_} -> ex
+              | _ -> if (ex == none) prove_error::fail("cannot tell the type of []")
+                    else prove_error::fail(f"type mismatch: expected {show_ty(ex)} but got a list")
+            }
+          | ECons{h, t} -> {
+                ex_elem := match ex {
+                    TyList{x} -> x
+                  | _ -> none
+                }
+                th := infer(h, env, ex_elem)
+                want(t, env, TyList{th})
+                TyList{th}
+            }
+          | ECtor{c, as} -> {
+                info := ctor_info.get(c, none)
+                if (info == none) prove_error::fail(f"unknown constructor {c}")
+                fields := arg(info, 1)
+                if (fields.length() != as.length()) prove_error::fail(f"{c} takes {fields.length()} arguments")
+                as.zip(fields).each((Tuple{a, ft}) -> want(a, env, ft))
+                TyData{arg(info, 0)}
+            }
+          | ECall{f, as} -> {
+                sg := sigs.get(f, none)
+                if (sg == none) prove_error::fail(f"unknown function {f}")
+                bs := arg(sg, 0)
+                if (bs.length() != as.length()) prove_error::fail(f"{f} takes {bs.length()} arguments")
+                as.zip(bs).each((Tuple{a, b}) -> want(a, env, arg(b, 1)))
+                arg(arg(sg, 1), 1)
+            }
+          | EBin{_, a, b} -> {
+                want(a, env, TyInt{})
+                want(b, env, TyInt{})
+                TyInt{}
+            }
+          | ECmp{op, a, b} -> {
+                ta := match a {
+                    ENil{} -> infer(b, env, none)
+                  | _ -> infer(a, env, none)
+                }
+                want(a, env, ta)
+                want(b, env, ta)
+                if (op != "==" and op != "!=" and ta != TyInt{}) prove_error::fail(f"{op} compares ints only")
+                TyBool{}
+            }
+          | ENot{a} -> {
+                want(a, env, TyBool{})
+                TyBool{}
+            }
+          | EAnd{a, b} -> {
+                want(a, env, TyBool{})
+                want(b, env, TyBool{})
+                TyBool{}
+            }
+          | EOr{a, b} -> {
+                want(a, env, TyBool{})
+                want(b, env, TyBool{})
+                TyBool{}
+            }
+          | EImp{a, b} -> {
+                want(a, env, TyBool{})
+                want(b, env, TyBool{})
+                TyBool{}
+            }
+          | EIf{c, a, b} -> {
+                want(c, env, TyBool{})
+                t := infer(a, env, ex)
+                want(b, env, t)
+                t
+            }
+          | EMatch{scrut, arms} -> {
+                st := infer(scrut, env, none)
+                rows := arms.map((Tuple{p, _}) -> [p])
+                if (not(covers(rows, [st]))) prove_error::fail("the arms of a match do not cover every case")
+                range(0, arms.length()).each(i -> range(i + 1, arms.length()).each(j -> {
+                    if (unifiable(arg(arms.nth(i), 0), arg(arms.nth(j), 0))) prove_error::fail("two arms of a match overlap")
+                }))
+                arm_env(p) := {
+                    env2 := copy_env(env)
+                    pat_vars(p).each(x -> if (env.has(x)) prove_error::fail(f"the pattern variable {x} hides another variable"))
+                    chk_pat(p, st, env2)
+                    env2
+                }
+                first := arms.first()
+                t0 := infer(arg(first, 1), arm_env(arg(first, 0)), ex)
+                arms.drop(1).each((Tuple{p, body}) -> want(body, arm_env(p), t0))
+                t0
+            }
+        }
+
+        chk_pat(p, ty, env) = match p {
+            PVar{x} -> { env.set(x, ty) }
+          | PWild{} -> none
+          | PInt{_} -> if (ty != TyInt{}) prove_error::fail(f"an int pattern for {show_ty(ty)}")
+          | PNil{} -> match ty {
+                TyList{_} -> none
+              | _ -> prove_error::fail(f"[] is a pattern of list, not {show_ty(ty)}")
+            }
+          | PCons{h, t} -> match ty {
+                TyList{e} -> {
+                    chk_pat(h, e, env)
+                    chk_pat(t, ty, env)
+                }
+              | _ -> prove_error::fail(f"a :: pattern for {show_ty(ty)}")
+            }
+          | PCtor{c, ps} -> {
+                info := ctor_info.get(c, none)
+                if (info == none) prove_error::fail(f"unknown constructor {c}")
+                if (TyData{arg(info, 0)} != ty) prove_error::fail(f"constructor {c} is not of {show_ty(ty)}")
+                fields := arg(info, 1)
+                if (fields.length() != ps.length()) prove_error::fail(f"{c} takes {fields.length()} arguments")
+                ps.zip(fields).each((Tuple{q, ft}) -> chk_pat(q, ft, env))
+            }
+        }
+
+        datas.keys().each(n -> datas.get(n, none).each((Ctor{_, fs}) -> fs.each(t -> check_type(t))))
+
+        binder_env(bs) := {
+            env := table::new()
+            bs.each((Binder{x, t, _}) -> {
+                check_type(t)
+                env.set(x, t)
+            })
+            env
+        }
+
+        fn_order.each(f -> {
+            sg := sigs.get(f, none)
+            bs := arg(sg, 0)
+            rb := arg(sg, 1)
+            rn := arg(rb, 0)
+            rty := arg(rb, 1)
+            rp := arg(rb, 2)
+            check_type(rty)
+            env0 := binder_env(bs)
+            env0.set(rn, rty)
+            bs.each((Binder{_, _, p}) -> want(p, env0, TyBool{}))
+            want(rp, env0, TyBool{})
+            cs := clauses.get(f, [])
+            if (cs == []) prove_error::fail(f"{f} has no definition")
+            cs.each((DClause{_, ps, body}) -> {
+                if (ps.length() != bs.length()) prove_error::fail(f"a clause of {f} takes {ps.length()} arguments but val says {bs.length()}")
+                env := table::new()
+                ps.zip(bs).each((Tuple{p, b}) -> chk_pat(p, arg(b, 1), env))
+                want(body, env, rty)
+            })
+        })
+
+        fn_order.each(f -> {
+            bs := arg(sigs.get(f, none), 0)
+            cs := clauses.get(f, [])
+            rows := cs.map((DClause{_, ps, _}) -> ps)
+            if (not(covers(rows, bs.map((Binder{_, t, _}) -> t)))) prove_error::fail(f"the clauses of {f} do not cover every case")
+            rows.each(r1 -> rows.each(r2 -> {
+                if (r1 != r2 and r1.zip(r2).all((Tuple{p, q}) -> unifiable(p, q))) prove_error::fail(f"two clauses of {f} overlap")
+            }))
+        })
+
+        arm_wild := 0
+        name_wilds(p) := match p {
+            PWild{} -> {
+                arm_wild = arm_wild + 1
+                PVar{f"_a{arm_wild}"}
+            }
+          | PCons{h, t} -> PCons{name_wilds(h), name_wilds(t)}
+          | PCtor{c, ps} -> PCtor{c, ps.map(q -> name_wilds(q))}
+          | _ -> p
+        }
+
+        fun split
+        split(e, ps, sub, conds) = match e {
+            EIf{c, a, b} -> if (has_branch(c)) split(lift(e), ps, sub, conds)
+                else split(a, ps, sub, conds.append([c])).append(split(b, ps, sub, conds.append([ENot{c}])))
+          | EMatch{scrut, arms} -> if (has_branch(scrut)) split(lift(e), ps, sub, conds) else {
+                var_arm := match scrut {
+                    EVar{x} -> ps.any(p -> pat_vars(p).member(x))
+                  | _ -> false
+                }
+                if (var_arm) {
+                    x := arg(scrut, 0)
+                    arms.concat_map((Tuple{q0, body}) -> {
+                        q := name_wilds(q0)
+                        split(body, ps.map(p -> subst_pat(p, x, q)),
+                            Tuple{x, q} :: sub.map((Tuple{v, r}) -> Tuple{v, subst_pat(r, x, q)}), conds)
+                    })
+                } else arms.concat_map((Tuple{q, body}) -> {
+                    r := pat_match(q, scrut)
+                    split(arg(r, 1).foldl((acc, bd) -> subst_e(acc, arg(bd, 0), arg(bd, 1)), body), ps, sub, conds.append(arg(r, 0)))
+                })
+            }
+          | _ -> if (has_branch(e)) split(lift(e), ps, sub, conds) else [Variant{ps, sub, conds, e}]
+        }
+
+        callees(f) := clauses.get(f, []).concat_map((DClause{_, _, body}) -> calls_in(body).map((ECall{g, _}) -> g))
+
+        reach(f) := {
+            seen := table::new()
+            todo := callees(f).filter(g -> g != f)
+            while (todo != []) {
+                g := todo.first()
+                todo = todo.drop(1)
+                if (not(seen.has(g))) {
+                    seen.set(g, true)
+                    todo = todo.append(callees(g).filter(h -> h != g))
+                }
+            }
+            seen
+        }
+
+        fn_order.each(f -> {
+            if (reach(f).has(f)) prove_error::fail(f"{f} is mutually recursive, which is not supported")
+            bs := arg(sigs.get(f, none), 0)
+            clauses.get(f, []).each((DClause{_, ps, body}) -> split(body, ps, [], []).each((Variant{ps2, _, conds, leaf}) -> {
+                rec := calls_in(leaf).append(conds.concat_map(c -> calls_in(c))).filter((ECall{g, _}) -> g == f)
+                if (rec != []) {
+                    v := decs.get(f, none)
+                    if (v == none) prove_error::fail(f"{f} is recursive and needs decreasing")
+                    i := bs.index_of(bs.find((Binder{x, _, _}) -> x == v))
+                    if (i == none) prove_error::fail(f"decreasing {v}: {f} has no such parameter")
+                    smaller := proper_vars(ps2.nth(i))
+                    rec.each((ECall{_, as}) -> match as.nth(i) {
+                        EVar{x} -> if (not(smaller.member(x))) prove_error::fail(f"{f}: the argument {x} of a recursive call is not smaller than {v}")
+                      | _ -> prove_error::fail(f"{f}: an argument of a recursive call is not a part of {v}")
+                    })
+                }
+            }))
+            if (decs.has(f)) report.push(f"{f} terminates by decreasing {decs.get(f, none)}")
+        })
+
+        fun to_term
+        to_term(e, m) = match e {
+            EInt{n} -> TInt{n}
+          | ESel{c, i, a} -> TApp{f"sel${c}${i}", [to_term(a, m)]}
+          | EVar{x} -> m.get(x, TApp{x, []})
+          | ECall{f, as} -> TApp{f, as.map(a -> to_term(a, m))}
+          | ECtor{c, as} -> TApp{c, as.map(a -> to_term(a, m))}
+          | ENil{} -> TApp{"[]", []}
+          | ECons{h, t} -> TApp{"::", [to_term(h, m), to_term(t, m)]}
+          | EBin{op, a, b} -> TApp{op, [to_term(a, m), to_term(b, m)]}
+        }
+
+        fun to_form
+        to_form(e, m) = match e {
+            ETrue{} -> FTrue{}
+          | EFalse{} -> FFalse{}
+          | ECmp{"==", a, b} -> FEq{to_term(a, m), to_term(b, m)}
+          | ECmp{"!=", a, b} -> FNe{to_term(a, m), to_term(b, m)}
+          | ECmp{"<=", a, b} -> FLe{to_term(a, m), to_term(b, m)}
+          | ECmp{"<", a, b} -> FLt{to_term(a, m), to_term(b, m)}
+          | ECmp{">=", a, b} -> FLe{to_term(b, m), to_term(a, m)}
+          | ECmp{">", a, b} -> FLt{to_term(b, m), to_term(a, m)}
+          | EAnd{a, b} -> FAnd{to_form(a, m), to_form(b, m)}
+          | EOr{a, b} -> FOr{to_form(a, m), to_form(b, m)}
+          | ENot{a} -> FNot{to_form(a, m)}
+          | EImp{a, b} -> FImp{to_form(a, m), to_form(b, m)}
+        }
+
+        fun pat_to
+        pat_to(p, var) = match p {
+            PVar{x} -> var(x)
+          | PWild{} -> {
+                wild = wild + 1
+                var(f"_w{wild}")
+            }
+          | PInt{n} -> TInt{n}
+          | PNil{} -> TApp{"[]", []}
+          | PCons{h, t} -> TApp{"::", [pat_to(h, var), pat_to(t, var)]}
+          | PCtor{c, ps} -> TApp{c, ps.map(q -> pat_to(q, var))}
+        }
+
+        sel_facts := Tuple{"::", 2} :: ctor_info.keys().map(c -> Tuple{c, arg(ctor_info.get(c, none), 1).length()}).concat_map((Tuple{c, n}) -> {
+            xs := range(0, n).map(i -> TVar{f"x{i}"})
+            range(0, n).map(i -> {
+                lhs := TApp{f"sel${c}${i}", [TApp{c, xs}]}
+                Fact{lhs, FEq{lhs, xs.nth(i)}}
+            })
+        })
+
+        def_facts := sel_facts.append(fn_order.concat_map(f -> clauses.get(f, []).concat_map((DClause{_, ps, body}) ->
+            split(body, ps, [], []).map((Variant{ps2, sub, conds, leaf}) -> {
+                m := table::new()
+                ps2.each(p -> pat_vars(p).each(x -> m.set(x, TVar{x})))
+                sub.each((Tuple{x, q}) -> m.set(x, pat_to(q, y -> TVar{y})))
+                lhs := TApp{f, ps2.map(p -> pat_to(p, x -> TVar{x}))}
+                eq := FEq{lhs, to_term(leaf, m)}
+                Fact{lhs, if (conds == []) eq else FImp{conj(conds.map(c -> to_form(c, m))), eq}}
+            }))))
+
+        prove(ctx, hyps, goal, what) := {
+            if (not(smt::valid(ctx, hyps, goal))) prove_error::fail(f"cannot prove {what}")
+            report.push(f"proved {what}")
+        }
+
+        def_ctx := smt::context(def_facts, all_ctors)
+
+        fn_order.each(f -> {
+            sg := sigs.get(f, none)
+            bs := arg(sg, 0)
+            rb := arg(sg, 1)
+            rn := arg(rb, 0)
+            rty := arg(rb, 1)
+            rp := arg(rb, 2)
+            clauses.get(f, []).each((DClause{_, ps, body}) -> split(body, ps, [], []).each((Variant{ps2, sub, conds, leaf}) -> {
+                pts := ps2.map(p -> pat_to(p, x -> TApp{x, []}))
+                m := tbl(bs.zip(pts).map((Tuple{b, t}) -> Tuple{arg(b, 0), t}))
+                sub.each((Tuple{x, q}) -> m.set(x, pat_to(q, y -> TApp{y, []})))
+                pre := bs.filter((Binder{_, _, p}) -> p != ETrue{}).map((Binder{_, _, p}) -> to_form(p, m))
+                path := conds.map(c -> to_form(c, m))
+                seen_sites := table::new()
+                sites := calls_in(leaf).map(c -> Tuple{c, path, []}).append(
+                    range(0, conds.length()).concat_map(k -> calls_in(conds.nth(k)).map(c -> Tuple{c, path.take(k), path.take(k)}))).filter(st -> {
+                    fresh := not(seen_sites.has(st))
+                    seen_sites.set(st, true)
+                    fresh
+                })
+                callhyps := sites.concat_map((Tuple{ECall{g, as}, _, guard}) -> {
+                    gs := sigs.get(g, none)
+                    gbs := arg(gs, 0)
+                    grb := arg(gs, 1)
+                    grn := arg(grb, 0)
+                    grp := arg(grb, 2)
+                    if (grp == ETrue{}) [] else {
+                        m2 := tbl(gbs.zip(as).map((Tuple{b, a}) -> Tuple{arg(b, 0), to_term(a, m)}))
+                        m2.set(grn, TApp{g, as.map(a -> to_term(a, m))})
+                        h := to_form(grp, m2)
+                        [if (guard == []) h else FImp{conj(guard), h}]
+                    }
+                })
+                sites.each((Tuple{ECall{g, as}, hold, _}) -> {
+                    gs := sigs.get(g, none)
+                    gbs := arg(gs, 0)
+                    m2 := tbl(gbs.zip(as).map((Tuple{b, a}) -> Tuple{arg(b, 0), to_term(a, m)}))
+                    gbs.each((Binder{gx, _, gp}) -> if (gp != ETrue{}) {
+                        prove(def_ctx, pre.append(hold).append(callhyps), to_form(gp, m2), f"the argument condition of {g} in a clause of {f}")
+                    })
+                })
+                if (rp != ETrue{}) {
+                    m3 := tbl(bs.zip(pts).map((Tuple{b, t}) -> Tuple{arg(b, 0), t}))
+                    sub.each((Tuple{x, q}) -> m3.set(x, pat_to(q, y -> TApp{y, []})))
+                    m3.set(rn, to_term(leaf, m))
+                    prove(def_ctx, pre.append(path).append(callhyps), to_form(rp, m3), f"the result type of {f}")
+                }
+            }))
+        })
+
+        find_trigger(vars, goal) := {
+            cands := form_terms(goal).filter((TApp{h, _}) -> sigs.has(h))
+            ok := cands.filter(c -> vars.all(v -> tvars(c).member(v)))
+            if (ok == []) none else ok.first()
+        }
+
+        lemma_facts := []
+
+        lemmas.each((DLemma{name, sg, proof}) -> {
+            bs := arg(sg, 0)
+            f := match arg(sg, 1) {
+                Prop{f} -> f
+              | _ -> prove_error::fail(f"lemma {name} must end with {{formula}}")
+            }
+            env := binder_env(bs)
+            bs.each((Binder{_, _, p}) -> want(p, env, TyBool{}))
+            want(f, env, TyBool{})
+            consts := tbl(bs.map((Binder{x, _, _}) -> Tuple{x, TApp{x, []}}))
+            preds_of(m, skip) := bs.filter((Binder{x, _, p}) -> p != ETrue{} and x != skip).map((Binder{_, _, p}) -> to_form(p, m))
+            ctx := smt::context(def_facts.append(lemma_facts), all_ctors)
+            match proof {
+                BySmt{} -> prove(ctx, preds_of(consts, ""), to_form(f, consts), f"lemma {name}")
+              | Induction{v} -> {
+                    vb := bs.find((Binder{x, _, _}) -> x == v)
+                    if (vb == none) prove_error::fail(f"lemma {name}: no parameter {v} to induct on")
+                    vty := arg(vb, 1)
+                    cases := ctors_of(vty)
+                    if (cases == []) prove_error::fail(f"lemma {name}: cannot induct on {show_ty(vty)}")
+                    others := bs.filter((Binder{x, _, _}) -> x != v)
+                    cases.each((Tuple{c, fts}) -> {
+                        fields := range(0, fts.length()).map(i -> TApp{f"{v}${i}", []})
+                        cterm := TApp{c, fields}
+                        mc := tbl(bs.map((Binder{x, _, _}) -> Tuple{x, TApp{x, []}}))
+                        mc.set(v, cterm)
+                        ihs := range(0, fts.length()).filter(i -> fts.nth(i) == vty).map(i -> {
+                            mi := tbl(others.map((Binder{x, _, _}) -> Tuple{x, TVar{x}}))
+                            mi.set(v, fields.nth(i))
+                            gvars := others.map((Binder{x, _, _}) -> x)
+                            body := to_form(f, mi)
+                            hyps := preds_of(mi, v)
+                            if (gvars == []) Ground{body}
+                            else {
+                                trig := find_trigger(gvars, body)
+                                if (trig == none) prove_error::fail(f"lemma {name}: no term to trigger the induction hypothesis")
+                                Fact{trig, if (hyps == []) body else FImp{conj(hyps), body}}
+                            }
+                        })
+                        grounds := ihs.filter(h -> head(h) == 'Ground).map(h -> arg(h, 0))
+                        facts := ihs.filter(h -> head(h) == 'Fact)
+                        cctx := smt::context(def_facts.append(lemma_facts).append(facts), all_ctors)
+                        prove(cctx, preds_of(mc, "").append(grounds), to_form(f, mc), f"lemma {name}, case {c}")
+                    })
+                }
+            }
+            mg := tbl(bs.map((Binder{x, _, _}) -> Tuple{x, TVar{x}}))
+            goal := to_form(f, mg)
+            hyps := preds_of(mg, "")
+            gvars := bs.map((Binder{x, _, _}) -> x)
+            trig := find_trigger(gvars, goal)
+            if (trig == none) prove_error::fail(f"lemma {name}: no term to trigger it")
+            lemma_facts = lemma_facts.append([Fact{trig, if (hyps == []) goal else FImp{conj(hyps), goal}}])
+            report.push(f"lemma {name} holds")
+        })
+
+        Checked{report.to_list(), fn_order.map(f -> Tuple{f, clauses.get(f, [])}), sigs}
+    }
+}

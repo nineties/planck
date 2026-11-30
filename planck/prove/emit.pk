@@ -1,0 +1,109 @@
+# Copyright (C) 2026 nineties
+
+import_lib("list")
+import_lib("string")
+
+module prove_emit {
+    is_additive(op) := op == "+" or op == "-"
+
+    fun ex
+    fun tail
+    fun px
+    paren(s) := string::concat(string::concat("(", s), ")")
+
+    operand(parent, side, e) := match e {
+        EBin{op, _, _} -> match parent {
+            EBin{pop, _, _} -> if (pop == op and side == 'left or is_additive(pop) and op == "*" or
+                is_additive(pop) and is_additive(op) and side == 'left) ex(e) else paren(ex(e))
+          | _ -> paren(ex(e))
+        }
+      | ECons{_, _} -> match parent {
+            ECons{_, _} -> if (side == 'right) ex(e) else paren(ex(e))
+          | _ -> paren(ex(e))
+        }
+      | EIf{_, _, _} -> paren(ex(e))
+      | EMatch{_, _} -> paren(ex(e))
+      | _ -> ex(e)
+    }
+
+    cmp_operand(e) := match e {
+        EBin{_, _, _} -> ex(e)
+      | ECall{_, _} -> ex(e)
+      | ECtor{_, _} -> ex(e)
+      | EInt{_} -> ex(e)
+      | EVar{_} -> ex(e)
+      | ENil{} -> ex(e)
+      | _ -> paren(ex(e))
+    }
+
+    logic_operand(e) := match e {
+        ECmp{_, _, _} -> ex(e)
+      | ENot{_} -> ex(e)
+      | ETrue{} -> ex(e)
+      | EFalse{} -> ex(e)
+      | _ -> paren(ex(e))
+    }
+
+    ex(e) = match e {
+        EInt{n} -> if (n < 0) paren(f"0 - {0 - n}") else f"{n}"
+      | EVar{x} -> x
+      | ENil{} -> "[]"
+      | ECtor{c, as} -> [c, "{", as.map(ex).join(", "), "}"].join("")
+      | ECall{f, as} -> [f, "(", as.map(ex).join(", "), ")"].join("")
+      | ECons{h, t} -> [operand(e, 'left, h), " :: ", operand(e, 'right, t)].join("")
+      | EBin{op, a, b} -> [operand(e, 'left, a), f" {op} ", operand(e, 'right, b)].join("")
+      | ETrue{} -> "true"
+      | EFalse{} -> "false"
+      | ECmp{op, a, b} -> [cmp_operand(a), f" {op} ", cmp_operand(b)].join("")
+      | ENot{a} -> [ "not(", ex(a), ")"].join("")
+      | EAnd{a, b} -> [logic_operand(a), " and ", logic_operand(b)].join("")
+      | EOr{a, b} -> [logic_operand(a), " or ", logic_operand(b)].join("")
+      | EImp{a, b} -> paren([ "not(", ex(a), ") or ", logic_operand(b)].join(""))
+      | EIf{c, a, b} -> [ "if (", ex(c), ") ", ex(a), " else ", ex(b)].join("")
+      | EMatch{_, _} -> tail(e, 0)
+    }
+
+    indent(d) := range(0, d * 4).map(_ -> " ").join("")
+
+    branch(e, d) := match e {
+        EMatch{_, _} -> paren(tail(e, d))
+      | _ -> tail(e, d)
+    }
+
+    tail(e, d) = match e {
+        EIf{c, a, b} -> [ "if (", ex(c), ") ", branch(a, d), " else ", match b {
+            EIf{_, _, _} -> tail(b, d)
+          | _ -> branch(b, d)
+        }].join("")
+      | EMatch{s, arms} -> {
+            lines := range(0, arms.length()).map(i -> {
+                arm := arms.nth(i)
+                lead := if (i == 0) indent(d + 1) else string::concat(indent(d), "  | ")
+                [lead, px(arg(arm, 0)), " -> ", branch(arg(arm, 1), d + 1)].join("")
+            })
+            [ "match ", ex(s), " {\n", lines.join("\n"), "\n", indent(d), "}"].join("")
+        }
+      | _ -> ex(e)
+    }
+
+    px_head(p) := match p {
+        PCons{_, _} -> paren(px(p))
+      | _ -> px(p)
+    }
+
+    px(p) = match p {
+        PVar{x} -> x
+      | PWild{} -> "_"
+      | PInt{n} -> if (n < 0) paren(f"0 - {0 - n}") else f"{n}"
+      | PNil{} -> "[]"
+      | PCons{h, t} -> [px_head(h), " :: ", px(t)].join("")
+      | PCtor{c, ps} -> [c, "{", ps.map(px).join(", "), "}"].join("")
+    }
+
+    export expr := ex
+
+    export clause(DClause{name, ps, body}) :=
+        [name, "(", ps.map(px).join(", "), ") := ", tail(body, 0)].join("")
+
+    export program(fns) := fns.map((Tuple{_, cs}) -> cs.map(clause).join("\n")).join("\n\n")
+}

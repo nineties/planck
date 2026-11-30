@@ -1,0 +1,361 @@
+# Copyright (C) 2026 nineties
+
+import_lib("list")
+import_lib("string")
+import_lib("vector")
+import_lib("error")
+
+module prove_error {
+    export fail(msg) := perform ProveError{msg}
+
+    export catch(f) := handle Ok{f()} with (ProveError{msg}, k) -> Err{msg}
+}
+
+module prove_syntax {
+    keywords := ["datatype", "val", "lemma", "decreasing", "by", "induction", "smt", "and", "or", "not", "true", "false", "if", "else", "match"]
+
+    is_ident_start(c) := c == 95 or string::is_alpha(c)
+    is_ident_char(c) := c == 95 or string::is_alnum(c)
+
+    ops3 := ["==>"]
+    ops2 := [":=", "::", "->", "==", "!=", "<=", ">="]
+    ops1 := "+-*(){}[],:|=<>"
+
+    lex(src) := {
+        toks := vector::new()
+        n := string::length(src)
+        i := 0
+        while (i < n) {
+            c := string::char_code(src, i)
+            if (c == 35) {
+                while (i < n and string::char_code(src, i) != 10) i = i + 1
+            } else if (string::is_space(c)) {
+                i = i + 1
+            } else if (string::is_digit(c)) {
+                j := i
+                while (j < n and string::is_digit(string::char_code(src, j))) j = j + 1
+                toks.push(Tok{'num, string::substring(src, i, j).string_to_int(), i})
+                i = j
+            } else if (is_ident_start(c)) {
+                j := i
+                while (j < n and is_ident_char(string::char_code(src, j))) j = j + 1
+                toks.push(Tok{'id, string::substring(src, i, j), i})
+                i = j
+            } else {
+                s3 := string::substring(src, i, if (i + 3 < n) i + 3 else n)
+                s2 := string::substring(src, i, if (i + 2 < n) i + 2 else n)
+                if (ops3.member(s3)) {
+                    toks.push(Tok{'op, s3, i})
+                    i = i + 3
+                } else if (ops2.member(s2)) {
+                    toks.push(Tok{'op, s2, i})
+                    i = i + 2
+                } else if (string::find_from(ops1, string::char(c), 0) != none) {
+                    toks.push(Tok{'op, string::char(c), i})
+                    i = i + 1
+                } else {
+                    prove_error::fail(f"unexpected character {string::char(c)} at {i}")
+                }
+            }
+        }
+        toks.push(Tok{'eof, "", n})
+        toks
+    }
+
+    export parse(src) := {
+        toks := lex(src)
+        pos := 0
+        peek() := toks.get(pos)
+        peek2() := toks.get(if (pos + 1 < toks.len()) pos + 1 else pos)
+        advance() := {
+            t := peek()
+            pos = pos + 1
+            t
+        }
+        kind(t) := arg(t, 0)
+        text(t) := arg(t, 1)
+        at(k, v) := kind(peek()) == k and text(peek()) == v
+        at_op(v) := at('op, v)
+        at_kw(v) := at('id, v)
+        fail_here(msg) := {
+            lc := error::line_col(src, arg(peek(), 2))
+            prove_error::fail(f"{arg(lc, 0)}:{arg(lc, 1)}: {msg}")
+        }
+        expect_op(v) := if (at_op(v)) advance() else fail_here(f"expected \"{v}\"")
+        expect_kw(v) := if (at_kw(v)) advance() else fail_here(f"expected \"{v}\"")
+        ident() := {
+            t := peek()
+            if (kind(t) != 'id or keywords.member(text(t))) fail_here("expected a name")
+            advance()
+            text(t)
+        }
+        is_upper_name(s) := string::is_upper(string::char_code(s, 0))
+
+        fun expr
+        fun pat
+
+        sep_list(close, item) := {
+            r := []
+            if (not(at_op(close))) {
+                r = item() :: r
+                while (at_op(",")) {
+                    advance()
+                    r = item() :: r
+                }
+            }
+            expect_op(close)
+            reverse(r)
+        }
+
+        atom() := {
+            t := peek()
+            if (kind(t) == 'num) {
+                advance()
+                EInt{text(t)}
+            } else if (at_op("(")) {
+                advance()
+                e := expr()
+                expect_op(")")
+                e
+            } else if (at_op("[")) {
+                advance()
+                es := sep_list("]", expr)
+                es.foldr((x, acc) -> ECons{x, acc}, ENil{})
+            } else if (at_kw("if")) {
+                advance()
+                expect_op("(")
+                c := expr()
+                expect_op(")")
+                a := expr()
+                expect_kw("else")
+                EIf{c, a, expr()}
+            } else if (at_kw("match")) {
+                advance()
+                scrut := expr()
+                expect_op("{")
+                arms := []
+                go := true
+                while (go) {
+                    p := pat()
+                    expect_op("->")
+                    arms = Tuple{p, expr()} :: arms
+                    if (at_op("|")) advance() else go = false
+                }
+                expect_op("}")
+                EMatch{scrut, reverse(arms)}
+            } else if (at_kw("true")) {
+                advance()
+                ETrue{}
+            } else if (at_kw("false")) {
+                advance()
+                EFalse{}
+            } else if (kind(t) == 'id and not(keywords.member(text(t)))) {
+                name := ident()
+                if (at_op("{") and is_upper_name(name)) {
+                    advance()
+                    ECtor{name, sep_list("}", expr)}
+                } else if (at_op("(")) {
+                    advance()
+                    ECall{name, sep_list(")", expr)}
+                } else EVar{name}
+            } else fail_here("expected an expression")
+        }
+
+        unary() := if (at_op("-")) {
+            advance()
+            match unary() {
+                EInt{n} -> EInt{0 - n}
+              | e -> EBin{"-", EInt{0}, e}
+            }
+        } else atom()
+
+        chain(next, ops) := {
+            l := next()
+            while (kind(peek()) == 'op and ops.member(text(peek()))) {
+                op := text(advance())
+                l = EBin{op, l, next()}
+            }
+            l
+        }
+
+        mul() := chain(unary, ["*"])
+        add() := chain(mul, ["+", "-"])
+        cons() := {
+            l := add()
+            if (at_op("::")) {
+                advance()
+                ECons{l, cons()}
+            } else l
+        }
+        cmp() := {
+            l := cons()
+            if (kind(peek()) == 'op and ["==", "!=", "<", "<=", ">", ">="].member(text(peek()))) {
+                op := text(advance())
+                ECmp{op, l, cons()}
+            } else l
+        }
+        notx() := if (at_kw("not")) {
+            advance()
+            ENot{notx()}
+        } else cmp()
+        andx() := {
+            l := notx()
+            while (at_kw("and")) {
+                advance()
+                l = EAnd{l, notx()}
+            }
+            l
+        }
+        orx() := {
+            l := andx()
+            while (at_kw("or")) {
+                advance()
+                l = EOr{l, andx()}
+            }
+            l
+        }
+        expr() = {
+            l := orx()
+            if (at_op("==>")) {
+                advance()
+                EImp{l, expr()}
+            } else l
+        }
+
+        pat_atom() := {
+            t := peek()
+            if (kind(t) == 'num) {
+                advance()
+                PInt{text(t)}
+            } else if (at_op("-")) {
+                advance()
+                n := text(advance())
+                PInt{0 - n}
+            } else if (at_op("(")) {
+                advance()
+                p := pat()
+                expect_op(")")
+                p
+            } else if (at_op("[")) {
+                advance()
+                ps := sep_list("]", pat)
+                ps.foldr((x, acc) -> PCons{x, acc}, PNil{})
+            } else {
+                name := ident()
+                if (at_op("{") and is_upper_name(name)) {
+                    advance()
+                    PCtor{name, sep_list("}", pat)}
+                } else if (name == "_") PWild{}
+                else PVar{name}
+            }
+        }
+        pat() = {
+            l := pat_atom()
+            if (at_op("::")) {
+                advance()
+                PCons{l, pat()}
+            } else l
+        }
+
+        ty() := {
+            name := ident()
+            if (at_op("(")) {
+                advance()
+                inner := ty()
+                expect_op(")")
+                if (name != "list") fail_here("only list(T) takes a type argument")
+                TyList{inner}
+            } else if (name == "int") TyInt{} else TyData{name}
+        }
+
+        refinement() := if (at_op("{")) {
+            advance()
+            p := expr()
+            expect_op("}")
+            p
+        } else ETrue{}
+
+        binder() := {
+            name := ident()
+            expect_op(":")
+            t := ty()
+            Binder{name, t, refinement()}
+        }
+
+        is_binder_next() := kind(peek()) == 'id and kind(peek2()) == 'op and text(peek2()) == ":"
+
+        signature() := {
+            bs := []
+            result := none
+            while (result == none) {
+                if (at_op("{")) {
+                    advance()
+                    f := expr()
+                    expect_op("}")
+                    result = Prop{f}
+                } else if (is_binder_next()) {
+                    b := binder()
+                    if (at_op("->")) {
+                        advance()
+                        bs = b :: bs
+                    } else result = b
+                } else {
+                    t := ty()
+                    result = Binder{"_", t, ETrue{}}
+                }
+            }
+            Sig{reverse(bs), result}
+        }
+
+        data_decl() := {
+            advance()
+            name := ident()
+            expect_op("=")
+            ctors := []
+            go := true
+            while (go) {
+                c := ident()
+                expect_op("{")
+                fields := sep_list("}", ty)
+                ctors = Ctor{c, fields} :: ctors
+                if (at_op("|")) advance() else go = false
+            }
+            DData{name, reverse(ctors)}
+        }
+
+        decl() := if (at_kw("datatype")) data_decl()
+        else if (at_kw("val")) {
+            advance()
+            name := ident()
+            expect_op(":")
+            DVal{name, signature()}
+        } else if (at_kw("lemma")) {
+            advance()
+            name := ident()
+            expect_op(":")
+            s := signature()
+            expect_kw("by")
+            proof := if (at_kw("induction")) {
+                advance()
+                Induction{ident()}
+            } else {
+                expect_kw("smt")
+                BySmt{}
+            }
+            DLemma{name, s, proof}
+        } else if (at_kw("decreasing")) {
+            advance()
+            DDec{ident()}
+        } else {
+            name := ident()
+            expect_op("(")
+            ps := sep_list(")", pat)
+            expect_op(":=")
+            DClause{name, ps, expr()}
+        }
+
+        ds := []
+        while (kind(peek()) != 'eof) ds = decl() :: ds
+        reverse(ds)
+    }
+}
