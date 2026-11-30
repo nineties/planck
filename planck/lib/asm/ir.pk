@@ -1,0 +1,339 @@
+# Copyright (C) 2026 nineties
+
+import list
+import string
+import table
+import vector
+
+" The input of the assembler: one instruction per line, and an unlimited number "
+"   of virtual registers %name. "
+"   func f(%a, %b) ... end        a function; the arguments are %a and %b "
+"   name:                         a label of the function "
+"   %d = mov A                    A is a register or an integer "
+"   %d = add|sub|mul|div|rem|udiv|urem|and|or|xor|shl|shr|sar A, B "
+"   %d = neg|not A "
+"   %d = cmp.eq|ne|lt|le|gt|ge|ult|ule|ugt|uge A, B "
+"   %d = load.u8|s8|u16|s16|u32|s32|64 [%base + %index*scale + disp] "
+"   store.8|16|32|64 [%base + %index*scale + disp], A "
+"   %d = addr NAME                the address of a function or a data "
+"   %d = call NAME(A, ...)  /  %d = callr %f(A, ...)  /  call without %d "
+"   ret A  /  ret  /  jmp L  /  br.cc A, B, L "
+"   data NAME 1, 2, 3  /  zero NAME N   bytes outside the functions "
+" The result is Prog{funcs, datas} where a function is Func{name, params, body}. "
+module ir {
+    bin_ops := ["add", "sub", "mul", "div", "rem", "udiv", "urem", "and", "or",
+        "xor", "shl", "shr", "sar"]
+    cond_codes := ["eq", "ne", "lt", "le", "gt", "ge", "ult", "ule", "ugt",
+        "uge"]
+    load_kinds := ["u8", "s8", "u16", "s16", "u32", "s32", "64"]
+    store_kinds := ["8", "16", "32", "64"]
+
+    fail(ln, msg) := panic(f"asm: line {ln}: {msg}")
+
+    parse_int(s) := {
+        n := string::length(s)
+        neg := n > 0 and string::char_code(s, 0) == ord("-")
+        i := if (neg) 1 else 0
+        base := 10
+        if (n - i > 2 and string::substring(s, i, i + 2) == "0x") {
+            base = 16
+            i = i + 2
+        }
+        if (i >= n) return none
+        v := 0
+        while (i < n) {
+            c := string::char_code(s, i)
+            d := if (c >= ord("0") and c <= ord("9")) c - ord("0")
+                else if (c >= ord("a") and c <= ord("f")) c - ord("a") + 10
+                else if (c >= ord("A") and c <= ord("F")) c - ord("A") + 10
+                else -1
+            if (d < 0 or d >= base) return none
+            v = v * base + d
+            i = i + 1
+        }
+        if (neg) 0 - v else v
+    }
+
+    is_name(s) := {
+        n := string::length(s)
+        ok := n > 0
+        for (i in 0..n - 1) {
+            c := string::char_code(s, i)
+            if (not(string::is_alnum(c) or c == ord("_") or c == ord("."))) ok = false
+        }
+        ok
+    }
+
+    reg_of(s, ln) := {
+        s = s.trim()
+        n := string::length(s)
+        if (n < 2 or string::substring(s, 0, 1) != "%" or
+            not(is_name(string::substring(s, 1, n)))) fail(ln, f"expected a register but got \"{s}\"")
+        Reg{string::substring(s, 1, n)}
+    }
+
+    operand(s, ln) := {
+        s = s.trim()
+        if (string::starts_with(s, "%")) reg_of(s, ln)
+        else {
+            v := parse_int(s)
+            if (v == none) fail(ln, f"expected a register or an integer but got \"{s}\"")
+            Imm{v}
+        }
+    }
+
+    name_of(s, ln) := {
+        s = s.trim()
+        if (not(is_name(s))) fail(ln, f"expected a name but got \"{s}\"")
+        s
+    }
+
+    split_args(s, ln) := {
+        s = s.trim()
+        if (s == "") [] else s.split(",").map(x -> operand(x, ln))
+    }
+
+    mem_of(s, ln) := {
+        s = s.trim()
+        n := string::length(s)
+        if (n < 3 or string::substring(s, 0, 1) != "[" or
+            string::substring(s, n - 1, n) != "]") fail(ln, f"expected a memory operand but got \"{s}\"")
+        body := string::substring(s, 1, n - 1)
+        base := none
+        idx := none
+        scale := 1
+        disp := 0
+        sign := 1
+        term := ""
+        flush() := {
+            t := term.trim()
+            term = ""
+            if (t == "") return none
+            star := string::find_from(t, "*", 0)
+            if (string::starts_with(t, "%")) {
+                if (sign < 0) fail(ln, "a register cannot be subtracted")
+                if (star != none) {
+                    if (idx != none) fail(ln, "two index registers")
+                    idx = reg_of(string::substring(t, 0, star), ln)
+                    sc := parse_int(string::substring(t, star + 1,
+                        string::length(t)))
+                    if (not(list::member([1, 2, 4, 8], sc))) fail(ln, "the scale is 1, 2, 4 or 8")
+                    scale = sc
+                } else if (base == none) base = reg_of(t, ln)
+                else if (idx == none) idx = reg_of(t, ln)
+                else fail(ln, "too many registers in a memory operand")
+            } else {
+                v := parse_int(t)
+                if (v == none) fail(ln, f"bad term \"{t}\" in a memory operand")
+                disp = disp + sign * v
+            }
+        }
+        for (i in 0..string::length(body) - 1) {
+            c := string::substring(body, i, i + 1)
+            if (c == "+" or c == "-") {
+                flush()
+                sign = if (c == "-") -1 else 1
+            } else term = f"{term}{c}"
+        }
+        flush()
+        if (base == none) fail(ln, "a memory operand needs a base register")
+        Mem{base, idx, scale, disp}
+    }
+
+    call_of(rest, ln) := {
+        lp := string::find_from(rest, "(", 0)
+        n := string::length(rest)
+        if (lp == none or string::substring(rest, n - 1, n) != ")") fail(ln, "a call is written f(A, ...)")
+        Tuple{string::substring(rest, 0, lp).trim(),
+            split_args(string::substring(rest, lp + 1, n - 1), ln)}
+    }
+
+    suffix(op, prefix) := string::substring(op, string::length(prefix),
+        string::length(op))
+
+    with_dest(op, d, rest, ln) := {
+        two(f) := {
+            xs := rest.split(",")
+            if (xs.length() != 2) fail(ln, f"{op} takes two operands")
+            f(operand(xs.nth(0), ln), operand(xs.nth(1), ln))
+        }
+        if (op == "mov") Mov{d, operand(rest, ln)}
+        else if (list::member(bin_ops, op)) two((a, b) -> Bin{op, d, a, b})
+        else if (op == "neg" or op == "not") Un{op, d, operand(rest, ln)}
+        else if (string::starts_with(op, "cmp.")) {
+            cc := suffix(op, "cmp.")
+            if (not(list::member(cond_codes, cc))) fail(ln, f"unknown condition {cc}")
+            two((a, b) -> Cmp{cc, d, a, b})
+        } else if (string::starts_with(op, "load.")) {
+            k := suffix(op, "load.")
+            if (not(list::member(load_kinds, k))) fail(ln, f"unknown load kind {k}")
+            Load{k, d, mem_of(rest, ln)}
+        } else if (op == "addr") Addr{d, name_of(rest, ln)}
+        else if (op == "call") {
+            c := call_of(rest, ln)
+            Call{d, Sym{name_of(c[0], ln)}, c[1]}
+        } else if (op == "callr") {
+            c := call_of(rest, ln)
+            Call{d, reg_of(c[0], ln), c[1]}
+        } else fail(ln, f"unknown instruction {op}")
+    }
+
+    no_dest(op, rest, ln) := {
+        if (string::starts_with(op, "store.")) {
+            k := suffix(op, "store.")
+            if (not(list::member(store_kinds, k))) fail(ln, f"unknown store kind {k}")
+            close := string::find_from(rest, "]", 0)
+            if (close == none) fail(ln, "a store is store.W [mem], A")
+            tail := string::substring(rest, close + 1, string::length(rest)).trim()
+            if (not(string::starts_with(tail, ","))) fail(ln, "a store is store.W [mem], A")
+            Store{k, mem_of(string::substring(rest, 0, close + 1), ln),
+                operand(string::substring(tail, 1, string::length(tail)), ln)}
+        } else if (op == "ret") {
+            if (rest == "") Ret{none} else Ret{operand(rest, ln)}
+        } else if (op == "jmp") Jmp{name_of(rest, ln)}
+        else if (string::starts_with(op, "br.")) {
+            cc := suffix(op, "br.")
+            if (not(list::member(cond_codes, cc))) fail(ln, f"unknown condition {cc}")
+            xs := rest.split(",")
+            if (xs.length() != 3) fail(ln, "a branch is br.cc A, B, L")
+            Br{cc, operand(xs.nth(0), ln), operand(xs.nth(1), ln),
+                name_of(xs.nth(2), ln)}
+        } else if (op == "call") {
+            c := call_of(rest, ln)
+            Call{none, Sym{name_of(c[0], ln)}, c[1]}
+        } else if (op == "callr") {
+            c := call_of(rest, ln)
+            Call{none, reg_of(c[0], ln), c[1]}
+        } else fail(ln, f"unknown instruction {op}")
+    }
+
+    split_word(s) := {
+        i := string::find_from(s, " ", 0)
+        if (i == none) Tuple{s, ""}
+        else Tuple{string::substring(s, 0, i),
+            string::substring(s, i + 1, string::length(s)).trim()}
+    }
+
+    instruction(line, ln) := {
+        eq := string::find_from(line, " = ", 0)
+        if (eq != none) {
+            w := split_word(string::substring(line, eq + 3,
+                string::length(line)).trim())
+            with_dest(w[0], reg_of(string::substring(line, 0, eq), ln), w[1], ln)
+        } else {
+            w := split_word(line)
+            no_dest(w[0], w[1], ln)
+        }
+    }
+
+    regs_of(o) := match o {
+        Reg{n} -> [n]
+      | _ -> []
+    }
+
+    mem_regs(m) := match m {
+        Mem{b, x, _, _} -> regs_of(b).append(if (x == none) [] else regs_of(x))
+    }
+
+    export uses(i) := match i {
+        Mov{_, a} -> regs_of(a)
+      | Bin{_, _, a, b} -> regs_of(a).append(regs_of(b))
+      | Un{_, _, a} -> regs_of(a)
+      | Cmp{_, _, a, b} -> regs_of(a).append(regs_of(b))
+      | Load{_, _, m} -> mem_regs(m)
+      | Store{_, m, a} -> mem_regs(m).append(regs_of(a))
+      | Addr{_, _} -> []
+      | Call{_, t, args} -> regs_of(t).append(args.concat_map(regs_of))
+      | Ret{a} -> if (a == none) [] else regs_of(a)
+      | Br{_, a, b, _} -> regs_of(a).append(regs_of(b))
+      | _ -> []
+    }
+
+    export defs(i) := match i {
+        Mov{d, _} -> regs_of(d)
+      | Bin{_, d, _, _} -> regs_of(d)
+      | Un{_, d, _} -> regs_of(d)
+      | Cmp{_, d, _, _} -> regs_of(d)
+      | Load{_, d, _} -> regs_of(d)
+      | Addr{d, _} -> regs_of(d)
+      | Call{d, _, _} -> if (d == none) [] else regs_of(d)
+      | _ -> []
+    }
+
+    check_function(f) := match f {
+        Func{name, params, body} -> {
+            defined := table::new()
+            for (p in params) defined.set(p, true)
+            labels := table::new()
+            for (i in body) {
+                for (d in defs(i)) defined.set(d, true)
+                match i {
+                    Label{l} -> {
+                        if (labels.has(l)) panic(f"asm: {name}: label {l} is defined twice")
+                        labels.set(l, true)
+                    }
+                  | _ -> none
+                }
+            }
+            for (i in body) {
+                for (u in uses(i)) {
+                    if (not(defined.has(u))) panic(f"asm: {name}: register %{u} is used but never set")
+                }
+                match i {
+                    Jmp{l} -> if (not(labels.has(l))) panic(f"asm: {name}: no label {l}")
+                  | Br{_, _, _, l} -> if (not(labels.has(l))) panic(f"asm: {name}: no label {l}")
+                  | _ -> none
+                }
+            }
+            f
+        }
+    }
+
+    export parse(text) := {
+        funcs := []
+        datas := []
+        cur := none
+        body := vector::new()
+        ln := 0
+        for (raw in text.split("\n")) {
+            ln = ln + 1
+            hash := string::find_from(raw, "#", 0)
+            line := (if (hash == none) raw else string::substring(raw, 0, hash)).trim()
+            if (line == "") none
+            else if (cur == none) {
+                w := split_word(line)
+                if (w[0] == "func") {
+                    c := call_of(w[1], ln)
+                    cur = Tuple{name_of(c[0], ln), c[1].map(o -> match o {
+                        Reg{n} -> n
+                      | _ -> fail(ln, "an argument of func is a register")
+                    })}
+                    body = vector::new()
+                } else if (w[0] == "data") {
+                    p := split_word(w[1])
+                    bs := p[1].split(",").map(x -> {
+                        v := parse_int(x.trim())
+                        if (v == none or v < 0 or v > 255) fail(ln, "a byte is 0 to 255")
+                        v
+                    })
+                    datas = Data{name_of(p[0], ln), bs} :: datas
+                } else if (w[0] == "zero") {
+                    p := split_word(w[1])
+                    n := parse_int(p[1])
+                    if (n == none or n < 0) fail(ln, "zero takes a size")
+                    datas = Data{name_of(p[0], ln), list::range(0, n).map(_ -> 0)} :: datas
+                } else fail(ln, "expected func, data or zero")
+            } else if (line == "end") {
+                f := Func{cur[0], cur[1], body.to_list()}
+                funcs = check_function(f) :: funcs
+                cur = none
+            } else if (string::ends_with(line, ":") and
+                string::find_from(line, " ", 0) == none) {
+                body.push(Label{name_of(string::substring(line, 0,
+                    string::length(line) - 1), ln)})
+            } else body.push(instruction(line, ln))
+        }
+        if (cur != none) panic(f"asm: function {cur[0]} has no end")
+        Prog{reverse(funcs), reverse(datas)}
+    }
+}

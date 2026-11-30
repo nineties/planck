@@ -1,0 +1,163 @@
+# Copyright (C) 2026 nineties
+
+import asm::ir
+import list
+import string
+import table
+
+" Linear scan register allocation. allocate(f, caller_saved, callee_saved) "
+"   takes a function of asm::ir and the physical registers a machine lets it "
+"   use, and returns Alloc{locs, used_callee, slots}. locs maps the name of a "
+"   virtual register to Phys{n} or Slot{k}. A register that is live across a "
+"   call gets a callee saved register or a slot. A register that is never "
+"   read has no entry. "
+module regalloc {
+    liveness(body) := {
+        n := body.length()
+        insts := body.list_to_array()
+        labels := table::new()
+        for (i in 0..n - 1) match insts[i] {
+            Label{l} -> labels.set(l, i)
+          | _ -> none
+        }
+        succ := array_new(n)
+        use := array_new(n)
+        def := array_new(n)
+        for (i in 0..n - 1) {
+            succ[i] = match insts[i] {
+                Jmp{l} -> [labels.get(l, 0)]
+              | Br{_, _, _, l} -> if (i + 1 < n) [i + 1, labels.get(l, 0)] else [labels.get(l, 0)]
+              | Ret{_} -> []
+              | _ -> if (i + 1 < n) [i + 1] else []
+            }
+            use[i] = ir::uses(insts[i])
+            def[i] = ir::defs(insts[i])
+        }
+        live_in := array_new(n)
+        live_out := array_new(n)
+        for (i in 0..n - 1) {
+            live_in[i] = table::new()
+            live_out[i] = table::new()
+        }
+        changed := true
+        while (changed) {
+            changed = false
+            i := n - 1
+            while (i >= 0) {
+                out := table::new()
+                for (s in succ[i]) for (kv in live_in[s]) out.set(kv[0], true)
+                inn := table::new()
+                for (u in use[i]) inn.set(u, true)
+                for (kv in out) {
+                    if (not(def[i].member(kv[0]))) inn.set(kv[0], true)
+                }
+                if (out.len() != live_out[i].len() or inn.len() != live_in[i].len()) {
+                    changed = true
+                    live_out[i] = out
+                    live_in[i] = inn
+                }
+                i = i - 1
+            }
+        }
+        Tuple{insts, live_in, live_out, use, def}
+    }
+
+    intervals(f) := match f {
+        Func{_, params, body} -> {
+            lv := liveness(body)
+            n := body.length()
+            insts := lv[0]
+            live_in := lv[1]
+            live_out := lv[2]
+            use := lv[3]
+            def := lv[4]
+            starts := table::new()
+            ends := table::new()
+            touch(v, i) := {
+                if (not(starts.has(v)) or i < starts.get(v, 0)) starts.set(v, i)
+                if (not(ends.has(v)) or i > ends.get(v, 0)) ends.set(v, i)
+            }
+            for (i in 0..n - 1) {
+                for (kv in live_in[i]) touch(kv[0], i)
+                for (kv in live_out[i]) touch(kv[0], i)
+                for (d in def[i]) touch(d, i)
+                for (u in use[i]) touch(u, i)
+            }
+            for (p in params) if (starts.has(p)) starts.set(p, -1)
+            calls := []
+            for (i in 0..n - 1) match insts[i] {
+                Call{_, _, _} -> { calls = i :: calls }
+              | _ -> none
+            }
+            r := []
+            for (kv in starts) {
+                v := kv[0]
+                s := kv[1]
+                e := ends.get(v, s)
+                r = Tuple{v, s, e, calls.any(c -> s < c and e > c)} :: r
+            }
+            r
+        }
+    }
+
+    insert(iv, sorted) := match sorted {
+        [] -> [iv]
+      | x :: rest -> if (iv[1] < x[1] or iv[1] == x[1] and string::string_less(iv[0], x[0])) iv :: sorted
+            else x :: insert(iv, rest)
+    }
+
+    export allocate(f, caller_saved, callee_saved) := {
+        ivs := intervals(f).foldl((acc, iv) -> insert(iv, acc), [])
+        locs := table::new()
+        used_callee := []
+        slots := 0
+        free_caller := caller_saved
+        free_callee := callee_saved
+        active := []
+        is_callee(r) := callee_saved.member(r)
+        release(r) := if (is_callee(r)) free_callee = r :: free_callee
+            else free_caller = r :: free_caller
+        spill(iv) := {
+            locs.set(iv[0], Slot{slots})
+            slots = slots + 1
+        }
+        take(iv, r) := {
+            locs.set(iv[0], Phys{r})
+            if (is_callee(r) and not(used_callee.member(r))) used_callee = r :: used_callee
+            active = active.filter(a -> a[0] != iv[0])
+            active = iv :: active
+        }
+        for (iv in ivs) {
+            still := []
+            for (a in active) {
+                if (a[2] <= iv[1]) release(arg(locs.get(a[0], none), 0))
+                else still = a :: still
+            }
+            active = reverse(still)
+            crossing := iv[3]
+            if (free_callee != [] and (crossing or free_caller == [])) {
+                r := free_callee.first()
+                free_callee = free_callee.rest()
+                take(iv, r)
+            } else if (not(crossing) and free_caller != []) {
+                r := free_caller.first()
+                free_caller = free_caller.rest()
+                take(iv, r)
+            } else {
+                victim := none
+                for (a in active) {
+                    r := arg(locs.get(a[0], none), 0)
+                    if ((not(crossing) or is_callee(r)) and
+                        (victim == none or a[2] > victim[2])) victim = a
+                }
+                if (victim != none and victim[2] > iv[2]) {
+                    r := arg(locs.get(victim[0], none), 0)
+                    active = active.filter(a -> a[0] != victim[0])
+                    spill(victim)
+                    take(iv, r)
+                } else spill(iv)
+            }
+        }
+        Alloc{locs, reverse(used_callee), slots}
+    }
+}

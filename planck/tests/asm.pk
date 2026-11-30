@@ -1,0 +1,265 @@
+# Copyright (C) 2026 nineties
+
+import test (*)
+import asm
+import asm::ir
+import asm::regalloc
+import asm::x86_64
+import asm::elf
+import list
+import os
+
+exe := "tmp-asm.bin"
+
+run_image(im) := {
+    os::write_bytes(exe, elf::x86_64_executable(im, "main"))
+    os::chmod(exe, 493)
+    unwrap(os::run(f"./{exe}", Tuple{}, "", ""))[0]
+}
+
+run(src) := run_image(asm::assemble(x86_64::machine, src))
+
+" main returns 0 when every check holds, and the number of the first check "
+"   that does not hold otherwise "
+program(lines, checks, rest) := {
+    cs := list::range(0, checks.length()).map(i ->
+        f"  br.ne %{checks.nth(i)[0]}, {checks.nth(i)[1]}, bad{i + 1}")
+    bads := list::range(1, checks.length() + 1).map(i -> f"bad{i}:\n  ret {i}")
+    f"func main()\n{lines.join("\n")}\n{cs.join("\n")}\n  ret 0\n{bads.join("\n")}\nend\n{rest}"
+}
+
+section("input")
+p := ir::parse("# a comment\nfunc f(%a, %b)\n  %c = add %a, 0x10  # more\n  %d = load.u8 [%a + %b*4 - 8]\nloop:\n  br.lt %c, %d, loop\n  store.32 [%a], %c\n  %r = call g(%a, 5)\n  ret %r\nend\ndata x 1,2,3\nzero z 4\n")
+check(p, Prog{[Func{"f", ["a", "b"], [
+    Bin{"add", Reg{"c"}, Reg{"a"}, Imm{16}},
+    Load{"u8", Reg{"d"}, Mem{Reg{"a"}, Reg{"b"}, 4, -8}},
+    Label{"loop"},
+    Br{"lt", Reg{"c"}, Reg{"d"}, "loop"},
+    Store{"32", Mem{Reg{"a"}, none, 1, 0}, Reg{"c"}},
+    Call{Reg{"r"}, Sym{"g"}, [Reg{"a"}, Imm{5}]},
+    Ret{Reg{"r"}}]}], [Data{"x", [1, 2, 3]}, Data{"z", [0, 0, 0, 0]}]})
+
+section("allocation")
+fa := match ir::parse("func f(%a)\n  %b = add %a, 1\n  %c = call f(%b)\n  %d = add %c, %b\n  ret %d\nend\n") {
+    Prog{fs, _} -> fs.nth(0)
+}
+al := match regalloc::allocate(fa, [6, 7], [3, 12]) {
+    Alloc{locs, used, slots} -> Tuple{locs, used, slots}
+}
+check(al[0].get("a", none), Phys{6})
+check(al[0].get("b", none), Phys{3})
+check(al[0].get("c", none), Phys{6})
+check(al[1], [3])
+check(al[2], 0)
+al = match regalloc::allocate(fa, [], [3]) {
+    Alloc{locs, used, slots} -> Tuple{locs, used, slots}
+}
+check(al[0].get("a", none), Phys{3})
+check(al[0].get("b", none), Phys{3})
+check(al[0].get("c", none), Slot{0})
+check(al[2], 1)
+
+section("bytes")
+check(match asm::assemble(x86_64::machine, "func f()\n  ret 42\nend\n") {
+    Image{code, _} -> code
+}, [85, 72, 137, 229, 72, 129, 236, 96, 0, 0, 0, 72, 199, 192, 42, 0, 0, 0,
+    72, 137, 236, 93, 195, 72, 199, 192, 0, 0, 0, 0, 72, 137, 236, 93, 195])
+
+section("elf")
+os::write_bytes(exe, elf::x86_64_executable(
+    asm::assemble(x86_64::machine, "func main()\n  ret 7\nend\n"), "main"))
+back := unwrap(os::read_bytes(exe))
+check([back[0], back[1], back[2], back[3], back[4], back[5]], [127, 69, 76, 70, 2, 1])
+check(run("func main()\n  ret 7\nend\n"), 7)
+
+section("arithmetic")
+check(run(program([
+    "  %a = mov 7",
+    "  %b = mul %a, 6",
+    "  %c = sub %b, 50",
+    "  %d = add %c, %a",
+    "  %e = neg %d",
+    "  %f = not %e",
+    "  %g = xor %f, 0xff",
+    "  %h = and %g, 0xf0f",
+    "  %i = or %h, 2",
+    "  %j = mul %b, %c",
+    "  %k = sub %j, %b"],
+    [Tuple{"b", 42}, Tuple{"c", -8}, Tuple{"d", -1}, Tuple{"e", 1},
+        Tuple{"f", -2}, Tuple{"g", -255}, Tuple{"h", 3841}, Tuple{"i", 3843},
+        Tuple{"j", -336}, Tuple{"k", -378}], "")), 0)
+
+section("division")
+check(run(program([
+    "  %a = div -7, 2",
+    "  %b = rem -7, 2",
+    "  %c = div 7, -2",
+    "  %d = rem 7, -2",
+    "  %n = mov -1",
+    "  %e = udiv %n, 2",
+    "  %f = urem %n, 10",
+    "  %g = div %n, %n",
+    "  %h = mov 100",
+    "  %i = div %h, 7",
+    "  %j = rem %h, 7"],
+    [Tuple{"a", -3}, Tuple{"b", -1}, Tuple{"c", -3}, Tuple{"d", 1},
+        Tuple{"e", 9223372036854775807}, Tuple{"f", 5}, Tuple{"g", 1},
+        Tuple{"i", 14}, Tuple{"j", 2}], "")), 0)
+
+section("shifts")
+check(run(program([
+    "  %one = mov 1",
+    "  %a = shl %one, 63",
+    "  %n = mov -1",
+    "  %b = shr %n, 60",
+    "  %c = sar %a, 62",
+    "  %k = mov 5",
+    "  %d = shl 3, %k",
+    "  %e = sar -16, 2",
+    "  %f = shr %a, %k"],
+    [Tuple{"a", -9223372036854775808}, Tuple{"b", 15}, Tuple{"c", -2},
+        Tuple{"d", 96}, Tuple{"e", -4}, Tuple{"f", 288230376151711744}], "")), 0)
+
+section("immediates")
+check(run(program([
+    "  %a = mov 0x123456789abc",
+    "  %b = mov 0xffffffff",
+    "  %c = mov -2147483648",
+    "  %d = mov 0xffffffffffffffff",
+    "  %e = mov 2147483648",
+    "  %f = add %e, 0x7fffffffffff",
+    "  %g = mov -9223372036854775808"],
+    [Tuple{"a", 0x123456789abc}, Tuple{"b", 4294967295},
+        Tuple{"c", -2147483648}, Tuple{"d", -1}, Tuple{"e", 2147483648},
+        Tuple{"f", 140739635838975}, Tuple{"g", -9223372036854775808}], "")), 0)
+
+section("comparison")
+cases := [
+    Tuple{"eq", 3, 3, 1}, Tuple{"eq", 3, 4, 0}, Tuple{"ne", 3, 4, 1},
+    Tuple{"ne", 4, 4, 0}, Tuple{"lt", -1, 1, 1}, Tuple{"ult", -1, 1, 0},
+    Tuple{"le", 2, 2, 1}, Tuple{"ule", 2, 3, 1}, Tuple{"ule", -1, 1, 0},
+    Tuple{"gt", 1, -1, 1}, Tuple{"ugt", 1, -1, 0}, Tuple{"ugt", -1, 1, 1},
+    Tuple{"ge", -1, -1, 1}, Tuple{"ge", -2, -1, 0}, Tuple{"uge", -1, 1, 1},
+    Tuple{"uge", 1, -1, 0}, Tuple{"lt", 5, 5, 0}, Tuple{"le", 5, 5, 1}]
+check(run(program(list::range(0, cases.length()).map(i -> {
+    c := cases.nth(i)
+    f"  %a{i} = mov {c[1]}\n  %b{i} = mov {c[2]}\n  %r{i} = cmp.{c[0]} %a{i}, %b{i}"
+}), list::range(0, cases.length()).map(i -> Tuple{f"r{i}", cases.nth(i)[3]}), "")), 0)
+check(run(program(list::range(0, cases.length()).map(i -> {
+        c := cases.nth(i)
+        f"  %a{i} = mov {c[1]}\n  %b{i} = mov {c[2]}\n  %r{i} = mov 0\n  br.{c[0]} %a{i}, %b{i}, t{i}\n  jmp u{i}\nt{i}:\n  %r{i} = mov 1\nu{i}:"
+    }), list::range(0, cases.length()).map(i -> Tuple{f"r{i}", cases.nth(i)[3]}), "")), 0)
+
+section("loops")
+check(run(program([
+    "  %i = mov 1",
+    "  %s = mov 0",
+    "loop:",
+    "  br.gt %i, 100, done",
+    "  %s = add %s, %i",
+    "  %i = add %i, 1",
+    "  jmp loop",
+    "done:",
+    "  %r = mov %s"], [Tuple{"r", 5050}], "")), 0)
+
+section("memory")
+check(run(program([
+    "  %p = addr buf",
+    "  store.64 [%p], -2",
+    "  %a = load.u8 [%p]",
+    "  %b = load.s8 [%p]",
+    "  %c = load.u16 [%p]",
+    "  %d = load.s16 [%p]",
+    "  %e = load.u32 [%p]",
+    "  %f = load.s32 [%p]",
+    "  %g = load.64 [%p]",
+    "  store.8 [%p + 8], 0x1ff",
+    "  store.16 [%p + 10], 0x12345",
+    "  store.32 [%p + 12], -1",
+    "  %h = load.u8 [%p + 8]",
+    "  %i = load.u16 [%p + 10]",
+    "  %j = load.u32 [%p + 12]",
+    "  %k = load.u8 [%p + 9]",
+    "  %t = addr tbl",
+    "  %ix = mov 3",
+    "  %l = load.u8 [%t + %ix + 1]",
+    "  %m = load.u8 [%t + %ix*2]",
+    "  store.64 [%p + %ix*8 + 8], 77",
+    "  %n = load.64 [%p + 32]",
+    "  %o = load.s16 [%t - 8 + 8]"],
+    [Tuple{"a", 254}, Tuple{"b", -2}, Tuple{"c", 65534}, Tuple{"d", -2},
+        Tuple{"e", 4294967294}, Tuple{"f", -2}, Tuple{"g", -2},
+        Tuple{"h", 255}, Tuple{"i", 9029}, Tuple{"j", 4294967295},
+        Tuple{"k", 0}, Tuple{"l", 5}, Tuple{"m", 7}, Tuple{"n", 77},
+        Tuple{"o", 513}],
+    "zero buf 64\ndata tbl 1, 2, 3, 4, 5, 6, 7, 8\n")), 0)
+
+weighted(name, n) := {
+    ps := list::range(1, n + 1).map(i -> f"%p{i}")
+    steps := list::range(1, n + 1).map(i ->
+        f"  %t{i} = mul %p{i}, {i}\n  %s{i} = add %s{i - 1}, %t{i}")
+    f"func {name}({ps.join(", ")})\n  %s0 = mov 0\n{steps.join("\n")}\n  ret %s{n}\nend\n"
+}
+
+section("calls")
+sq_sum(n) := list::range(1, n + 1).map(i -> i * i).sum()
+call_text(name, n) := {
+    sets := list::range(1, n + 1).map(i -> f"  %v{i} = mov {i}")
+    args := list::range(1, n + 1).map(i -> f"%v{i}").join(", ")
+    Tuple{sets.join("\n"), f"call {name}({args})"}
+}
+c3 := call_text("w3", 3)
+c6 := call_text("w6", 6)
+c7 := call_text("w7", 7)
+c8 := call_text("w8", 8)
+c9 := call_text("w9", 9)
+check(run(program([
+    c3[0], c6[0], c7[0], c8[0], c9[0],
+    f"  %r3 = {c3[1]}",
+    f"  %r7 = {c7[1]}",
+    f"  %r9 = {c9[1]}",
+    f"  %r6 = {c6[1]}",
+    f"  %r8 = {c8[1]}",
+    "  %keep = add %v1, %v9"],
+    [Tuple{"r3", sq_sum(3)}, Tuple{"r6", sq_sum(6)}, Tuple{"r7", sq_sum(7)},
+        Tuple{"r8", sq_sum(8)}, Tuple{"r9", sq_sum(9)}, Tuple{"keep", 10}],
+    f"{weighted("w3", 3)}{weighted("w6", 6)}{weighted("w7", 7)}{weighted("w8", 8)}{weighted("w9", 9)}")), 0)
+
+check(run(program([
+    "  %a = mov 10",
+    "  %b = mov 20",
+    "  %c = mov 30",
+    "  %d = mov 40",
+    "  %e = mov 50",
+    "  %x = call clobber(%a)",
+    "  %sum = add %a, %b",
+    "  %sum = add %sum, %c",
+    "  %sum = add %sum, %d",
+    "  %sum = add %sum, %e"],
+    [Tuple{"sum", 150}, Tuple{"x", 87}],
+    "func clobber(%p)\n  %q1 = add %p, 1\n  %q2 = add %p, 2\n  %q3 = add %p, 3\n  %q4 = add %p, 4\n  %q5 = add %p, 5\n  %q6 = add %p, 6\n  %q7 = add %p, 7\n  %z = call id(%q1)\n  %s = add %q1, %q2\n  %s = add %s, %q3\n  %s = add %s, %q4\n  %s = add %s, %q5\n  %s = add %s, %q6\n  %s = add %s, %q7\n  %s = sub %s, %z\n  ret %s\nend\nfunc id(%x)\n  ret %x\nend\n")), 0)
+
+check(run(program([
+    "  %r = call fib(15)",
+    "  %f = addr double",
+    "  %d = callr %f(21)",
+    "  %g = addr fib",
+    "  %e = callr %g(10)"],
+    [Tuple{"r", 610}, Tuple{"d", 42}, Tuple{"e", 55}],
+    "func fib(%n)\n  br.lt %n, 2, base\n  %a = sub %n, 1\n  %x = call fib(%a)\n  %b = sub %n, 2\n  %y = call fib(%b)\n  %r = add %x, %y\n  ret %r\nbase:\n  ret %n\nend\nfunc double(%x)\n  %y = add %x, %x\n  ret %y\nend\n")), 0)
+
+section("spill")
+n_live := 14
+check(run(program(
+    list::range(1, n_live + 1).map(i -> f"  %v{i} = mov {i * 3}").append([
+        "  %w = call id(%v1)"]).append(
+    list::range(1, n_live + 1).map(i ->
+        f"  %t{i} = mul %v{i}, {i}")).append(
+    ["  %acc = mov 0"]).append(
+    list::range(1, n_live + 1).map(i -> f"  %acc = add %acc, %t{i}")).append(
+    ["  %p = addr cell", "  store.64 [%p], %acc", "  %back = load.64 [%p]"]),
+    [Tuple{"w", 3}, Tuple{"acc", list::range(1, n_live + 1).map(i -> 3 * i * i).sum()},
+        Tuple{"back", list::range(1, n_live + 1).map(i -> 3 * i * i).sum()}],
+    "func id(%x)\n  ret %x\nend\nzero cell 8\n")), 0)
+
+finish()

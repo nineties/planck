@@ -1,0 +1,53 @@
+# Copyright (C) 2026 nineties
+
+import bytes
+
+" elf::x86_64_executable(image, entry) makes a Linux x86_64 executable from "
+"   the Image of asm::x86_64: one segment that is readable, writable and "
+"   executable. It starts at the function entry with no arguments and exits "
+"   with its result as the status. The result is a packed array of bytes "
+"   that os::write_bytes takes. "
+module elf {
+    base := 4194304
+    start_at := 128
+    code_at := 144
+
+    export x86_64_executable(image, entry) := match image {
+        Image{code, symbols} -> {
+            if (not(symbols.has(entry))) panic(f"elf: {entry} is not defined")
+            out := bytes::new()
+            size := code_at + code.length()
+            for (b in [127, 69, 76, 70]) out.u8(b)
+            for (b in [2, 1, 1, 0]) out.u8(b)
+            out.zeros(8)
+            out.u16(2)
+            out.u16(62)
+            out.u32(1)
+            out.u64(base + start_at)
+            out.u64(64)
+            out.u64(0)
+            out.u32(0)
+            out.u16(64)
+            out.u16(56)
+            out.u16(1)
+            out.u16(64)
+            out.u16(0)
+            out.u16(0)
+            out.u32(1)
+            out.u32(7)
+            out.u64(0)
+            out.u64(base)
+            out.u64(base)
+            out.u64(size)
+            out.u64(size)
+            out.u64(4096)
+            out.zeros(start_at - out.len())
+            out.u8(232)
+            out.u32((code_at + symbols.get(entry, 0) - (start_at + 5)) % 4294967296)
+            for (b in [137, 199, 184, 60, 0, 0, 0, 15, 5]) out.u8(b)
+            out.zeros(code_at - out.len())
+            for (b in code) out.u8(b)
+            out.to_u8()
+        }
+    }
+}

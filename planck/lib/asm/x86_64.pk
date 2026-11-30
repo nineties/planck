@@ -1,0 +1,395 @@
+# Copyright (C) 2026 nineties
+
+import asm::ir
+import bytes
+import list
+import table
+import vector
+
+" The x86_64 machine of the assembler (System V calling convention). "
+"   machine is Machine{name, caller_saved, callee_saved, compile}. The "
+"   registers that the allocation may use are rsi rdi r8 r9 and rbx r12 r13 "
+"   r14 r15. rax rcx rdx r10 r11 are the scratch registers of the "
+"   instructions, rbp is the frame pointer. "
+"   compile(funcs, datas) takes a list of Tuple{Func, Alloc} and the Data "
+"   items and returns Image{code, symbols}: the bytes as a list of integers, "
+"   and a table from a name to its offset in the code. The functions come "
+"   first, 16 bytes aligned, and the data after them. Every jump and call is "
+"   a 32 bit displacement. "
+module x86_64 {
+    caller_saved := [6, 7, 8, 9]
+    callee_saved := [3, 12, 13, 14, 15]
+
+    arg_regs := [7, 6, 2, 1, 8, 9]
+    header_slots := 11
+    two32 := 4294967296
+
+    cc_code(cc) := match cc {
+        "eq" -> 4
+      | "ne" -> 5
+      | "lt" -> 12
+      | "ge" -> 13
+      | "le" -> 14
+      | "gt" -> 15
+      | "ult" -> 2
+      | "uge" -> 3
+      | "ule" -> 6
+      | "ugt" -> 7
+    }
+
+    fits32(n) := n >= -2147483648 and n <= 2147483647
+
+    rex(w, r, x, b) := 64 + 8 * w + 4 * (r // 8) + 2 * (x // 8) + b // 8
+
+    modrm(md, reg, rm) := 64 * md + 8 * (reg % 8) + rm % 8
+
+    scale_bits(s) := match s {
+        1 -> 0
+      | 2 -> 1
+      | 4 -> 2
+      | 8 -> 3
+    }
+
+    slot_disp(s) := -8 * (s + 1)
+
+    compile(funcs, datas) := {
+        out := bytes::new()
+        syms := table::new()
+
+        u8(n) := out.u8(n)
+        u32(n) := out.u32(n % two32)
+
+        define(name) := {
+            if (syms.has(name)) panic(f"asm: {name} is defined twice")
+            syms.set(name, out.len())
+        }
+
+        op_rr(w, ops, reg, rm) := {
+            u8(rex(w, reg, 0, rm))
+            for (o in ops) u8(o)
+            u8(modrm(3, reg, rm))
+        }
+
+        op_ri(ops, ext, rm, n) := {
+            if (not(fits32(n))) panic(f"asm: the immediate {n} does not fit in 32 bits")
+            u8(rex(1, 0, 0, rm))
+            for (o in ops) u8(o)
+            u8(modrm(3, ext, rm))
+            u32(n)
+        }
+
+        op_mem(prefix, w, ops, reg, base, idx, scale, disp) := {
+            if (not(fits32(disp))) panic(f"asm: the displacement {disp} does not fit in 32 bits")
+            for (p in prefix) u8(p)
+            u8(rex(w, reg, if (idx == none) 0 else idx, base))
+            for (o in ops) u8(o)
+            u8(modrm(2, reg, 4))
+            u8(64 * (if (idx == none) 0 else scale_bits(scale)) +
+                8 * (if (idx == none) 4 else idx % 8) + base % 8)
+            u32(disp)
+        }
+
+        mov_rr(d, s) := if (d != s) op_rr(1, [137], s, d)
+
+        mov_ri(r, n) := {
+            if (fits32(n)) op_ri([199], 0, r, n)
+            else if (n >= 0 and n < two32) {
+                u8(rex(0, 0, 0, r))
+                u8(184 + r % 8)
+                u32(n)
+            } else if (n >= -9223372036854775808 and n < 2 * two32 * two32) {
+                u8(rex(1, 0, 0, r))
+                u8(184 + r % 8)
+                m := n % (two32 * two32)
+                u32(m)
+                u32(m // two32)
+            } else panic(f"asm: the immediate {n} does not fit in 64 bits")
+        }
+
+        load_slot(r, s) := op_mem([], 1, [139], r, 5, none, 1, slot_disp(s))
+        store_slot(s, r) := op_mem([], 1, [137], r, 5, none, 1, slot_disp(s))
+        load_stack_arg(r, i) := op_mem([], 1, [139], r, 5, none, 1, 16 + 8 * (i - 6))
+
+        cur_locs := table::new()
+        cur_used := []
+        labels := table::new()
+        label_uses := vector::new()
+        calls := vector::new()
+
+        put(t, o) := match o {
+            Imm{n} -> mov_ri(t, n)
+          | Reg{n} -> match cur_locs.get(n, none) {
+                Phys{r} -> mov_rr(t, r)
+              | Slot{k} -> load_slot(t, header_slots + k)
+              | _ -> panic(f"asm: %{n} is never read")
+            }
+        }
+
+        use(o, scratch) := match o {
+            Imm{n} -> {
+                mov_ri(scratch, n)
+                scratch
+            }
+          | Reg{n} -> match cur_locs.get(n, none) {
+                Phys{r} -> r
+              | Slot{k} -> {
+                    load_slot(scratch, header_slots + k)
+                    scratch
+                }
+              | _ -> panic(f"asm: %{n} is never read")
+            }
+        }
+
+        def(d, r) := match d {
+            Reg{n} -> match cur_locs.get(n, none) {
+                Phys{p} -> mov_rr(p, r)
+              | Slot{k} -> store_slot(header_slots + k, r)
+              | _ -> none
+            }
+        }
+
+        jump_to(l) := {
+            label_uses.push(Tuple{out.len(), l})
+            u32(0)
+        }
+
+        call_to(s) := {
+            calls.push(Tuple{out.len(), s})
+            u32(0)
+        }
+
+        cmp_with(b) := match b {
+            Imm{n} if (fits32(n)) -> op_ri([129], 7, 0, n)
+          | _ -> {
+                rb := use(b, 11)
+                op_rr(1, [57], rb, 0)
+            }
+        }
+
+        binary(op, d, a, b) := {
+            result := 0
+            if (op == "div" or op == "rem" or op == "udiv" or op == "urem") {
+                put(0, a)
+                signed := op == "div" or op == "rem"
+                if (signed) {
+                    u8(72)
+                    u8(153)
+                } else op_rr(1, [49], 2, 2)
+                rb := use(b, 11)
+                op_rr(1, [247], if (signed) 7 else 6, rb)
+                if (op == "rem" or op == "urem") result = 2
+            } else if (op == "shl" or op == "shr" or op == "sar") {
+                ext := match op {
+                    "shl" -> 4
+                  | "shr" -> 5
+                  | _ -> 7
+                }
+                put(0, a)
+                match b {
+                    Imm{n} -> {
+                        op_rr(1, [193], ext, 0)
+                        u8(n % 64)
+                    }
+                  | _ -> {
+                        put(1, b)
+                        op_rr(1, [211], ext, 0)
+                    }
+                }
+            } else if (op == "mul") {
+                put(0, a)
+                rb := use(b, 11)
+                op_rr(1, [15, 175], 0, rb)
+            } else {
+                ext := match op {
+                    "add" -> 0
+                  | "or" -> 1
+                  | "and" -> 4
+                  | "sub" -> 5
+                  | _ -> 6
+                }
+                opc := match op {
+                    "add" -> 1
+                  | "or" -> 9
+                  | "and" -> 33
+                  | "sub" -> 41
+                  | _ -> 49
+                }
+                put(0, a)
+                match b {
+                    Imm{n} if (fits32(n)) -> op_ri([129], ext, 0, n)
+                  | _ -> {
+                        rb := use(b, 11)
+                        op_rr(1, [opc], rb, 0)
+                    }
+                }
+            }
+            def(d, result)
+        }
+
+        load_form(k) := match k {
+            "u8" -> Tuple{1, [15, 182]}
+          | "s8" -> Tuple{1, [15, 190]}
+          | "u16" -> Tuple{1, [15, 183]}
+          | "s16" -> Tuple{1, [15, 191]}
+          | "u32" -> Tuple{0, [139]}
+          | "s32" -> Tuple{1, [99]}
+          | _ -> Tuple{1, [139]}
+        }
+
+        store_form(k) := match k {
+            "8" -> Tuple{[], 0, 136}
+          | "16" -> Tuple{[102], 0, 137}
+          | "32" -> Tuple{[], 0, 137}
+          | _ -> Tuple{[], 1, 137}
+        }
+
+        epilogue() := {
+            for (r in cur_used) load_slot(r, 6 + callee_saved.index_of(r))
+            op_rr(1, [137], 5, 4)
+            u8(93)
+            u8(195)
+        }
+
+        call(d, target, args) := {
+            n := args.length()
+            k := if (n > 6) n - 6 else 0
+            pad := k % 2
+            match target {
+                Reg{_} -> put(10, target)
+              | _ -> none
+            }
+            if (pad == 1) op_ri([129], 5, 4, 8)
+            for (a in reverse(args)) {
+                put(0, a)
+                u8(80)
+            }
+            for (r in arg_regs.take(if (n > 6) 6 else n)) {
+                if (r >= 8) u8(65)
+                u8(88 + r % 8)
+            }
+            match target {
+                Sym{s} -> {
+                    u8(232)
+                    call_to(s)
+                }
+              | _ -> op_rr(0, [255], 2, 10)
+            }
+            if (k + pad > 0) op_ri([129], 0, 4, 8 * (k + pad))
+            if (d != none) def(d, 0)
+        }
+
+        inst(i) := match i {
+            Label{l} -> labels.set(l, out.len())
+          | Mov{d, a} -> match cur_locs.get(arg(d, 0), none) {
+                Phys{r} -> put(r, a)
+              | _ -> {
+                    put(0, a)
+                    def(d, 0)
+                }
+            }
+          | Bin{op, d, a, b} -> binary(op, d, a, b)
+          | Un{op, d, a} -> {
+                put(0, a)
+                op_rr(1, [247], if (op == "neg") 3 else 2, 0)
+                def(d, 0)
+            }
+          | Cmp{cc, d, a, b} -> {
+                put(0, a)
+                cmp_with(b)
+                op_rr(0, [15, 144 + cc_code(cc)], 0, 0)
+                op_rr(1, [15, 182], 0, 0)
+                def(d, 0)
+            }
+          | Br{cc, a, b, l} -> {
+                put(0, a)
+                cmp_with(b)
+                u8(15)
+                u8(128 + cc_code(cc))
+                jump_to(l)
+            }
+          | Jmp{l} -> {
+                u8(233)
+                jump_to(l)
+            }
+          | Load{k, d, Mem{base, idx, scale, disp}} -> {
+                rb := use(base, 10)
+                ri := if (idx == none) none else use(idx, 11)
+                form := load_form(k)
+                op_mem([], form[0], form[1], 0, rb, ri, scale, disp)
+                def(d, 0)
+            }
+          | Store{k, Mem{base, idx, scale, disp}, a} -> {
+                rb := use(base, 10)
+                ri := if (idx == none) none else use(idx, 11)
+                put(0, a)
+                form := store_form(k)
+                op_mem(form[0], form[1], [form[2]], 0, rb, ri, scale, disp)
+            }
+          | Addr{d, s} -> {
+                u8(72)
+                u8(141)
+                u8(5)
+                call_to(s)
+                def(d, 0)
+            }
+          | Call{d, target, args} -> call(d, target, args)
+          | Ret{a} -> {
+                if (a == none) mov_ri(0, 0) else put(0, a)
+                epilogue()
+            }
+        }
+
+        emit_function(f, alloc) := match f {
+            Func{name, params, body} -> match alloc {
+                Alloc{locs, used, nslots} -> {
+                    while (out.len() % 16 != 0) u8(204)
+                    define(name)
+                    cur_locs = locs
+                    cur_used = used
+                    labels = table::new()
+                    label_uses = vector::new()
+                    total := header_slots + nslots
+                    u8(85)
+                    op_rr(1, [137], 4, 5)
+                    op_ri([129], 5, 4, 8 * ((total + 1) // 2 * 2))
+                    for (r in used) store_slot(6 + callee_saved.index_of(r), r)
+                    np := params.length()
+                    for (i in 0..(if (np > 6) 6 else np) - 1) store_slot(i, arg_regs.nth(i))
+                    for (i in 0..np - 1) {
+                        src(t) := if (i < 6) load_slot(t, i) else load_stack_arg(t, i)
+                        match cur_locs.get(params.nth(i), none) {
+                            Phys{r} -> src(r)
+                          | Slot{k} -> {
+                                src(0)
+                                store_slot(header_slots + k, 0)
+                            }
+                          | _ -> none
+                        }
+                    }
+                    for (i in body) inst(i)
+                    inst(Ret{none})
+                    for (u in label_uses.to_list()) {
+                        if (not(labels.has(u[1]))) panic(f"asm: {name}: no label {u[1]}")
+                        out.set_u32(u[0], (labels.get(u[1], 0) - (u[0] + 4)) % two32)
+                    }
+                }
+            }
+        }
+
+        for (fa in funcs) emit_function(fa[0], fa[1])
+        for (d in datas) match d {
+            Data{name, bs} -> {
+                while (out.len() % 8 != 0) u8(0)
+                define(name)
+                for (b in bs) u8(b)
+            }
+        }
+        for (c in calls.to_list()) {
+            if (not(syms.has(c[1]))) panic(f"asm: {c[1]} is not defined")
+            out.set_u32(c[0], (syms.get(c[1], 0) - (c[0] + 4)) % two32)
+        }
+        Image{out.to_list(), syms}
+    }
+
+    export machine := Machine{"x86_64", caller_saved, callee_saved, compile}
+}
