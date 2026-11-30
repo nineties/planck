@@ -2,6 +2,7 @@
 
 import asm::ir
 import asm::regalloc
+import list
 import table
 
 " asm::assemble(machine, prog) returns what the machine makes of prog, the "
@@ -43,6 +44,10 @@ module asm {
         Data{name, bytes} -> {
             for (b in bytes) if (b < 0 or b > 255) panic(f"asm: {name}: a byte is 0 to 255")
             d
+        }
+      | Zero{name, size} -> {
+            if (size < 0) panic(f"asm: {name}: zero takes a size")
+            Data{name, list::range(0, size).map(_ -> 0)}
         }
     }
 

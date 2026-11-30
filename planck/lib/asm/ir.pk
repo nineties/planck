@@ -4,11 +4,10 @@ import asm::ieee
 import list
 import string
 
-" The input of the assembler is written in planck, in the text of the rule "
-"   asm: asm{| ... |} is the value Prog{funcs, datas}, and asm_body{| ... |} "
-"   is the list of the instructions of a function. The rules are declared "
-"   below with ::=. Each instruction is on a line, with an unlimited number "
-"   of virtual registers %name. "
+" The input of the assembler is written in planck: asm{| ... |} is the value "
+"   Prog{funcs, datas}. Its rules are declared below with ::= in a grammar of "
+"   their own; only the rule asm is added to syntax_parser. Each instruction "
+"   is on a line, with an unlimited number of virtual registers %name. "
 "   func f(%a, %b) ... end        a function; the arguments are %a and %b "
 "   name:                         a label of the function "
 "   %d = mov A                    A is a register or an integer "
@@ -121,8 +120,6 @@ module ir {
             q
         }
     }
-    parser_define_rule(syntax_parser, 'asm_name, (ps, p) -> scan_name(ps, parser_skip_ws(ps, p)))
-    parser_define_rule(syntax_parser, 'asm_tight_name, scan_name)
     number_bits(bits_of) := (ps, p) -> {
         q := scan_number(ps, p)
         if (q == none) none else {
@@ -133,84 +130,105 @@ module ir {
             }
         }
     }
-    parser_define_rule(syntax_parser, 'asm_double, number_bits(ieee::double_bits))
-    parser_define_rule(syntax_parser, 'asm_single, number_bits(ieee::single_bits))
+    make_grammar() := {
+        g := parser_new()
+        parser_define_rule(g, 'integer, planck_token_int)
+        parser_define_rule(g, 'same, 'Same{})
+        parser_define_rule(g, 'asm_name, (ps, p) -> scan_name(ps, parser_skip_ws(ps, p)))
+        parser_define_rule(g, 'asm_tight_name, scan_name)
+        parser_define_rule(g, 'asm_double, number_bits(ieee::double_bits))
+        parser_define_rule(g, 'asm_single, number_bits(ieee::single_bits))
+        grammar(g) {
+            asm_reg ::= "%" n:asm_tight_name { Reg{n} }
+            asm_freg ::= "$" n:asm_tight_name { FReg{string::concat("$", n)} }
+            asm_operand ::= asm_reg | v:integer { Imm{v} }
+            asm_any ::= asm_freg | asm_operand
+            asm_arg_list ::= a:asm_any "," r:asm_arg_list { a :: r }
+                           | a:asm_any { [a] }
+            asm_args ::= "(" xs:asm_arg_list? ")" { if (arity(xs) == 0) [] else arg(xs, 0) }
+
+            asm_width ::= nospace(".") w:('d | 's) { w }
+            asm_cc ::= 'eq | 'ne | 'lt | 'le | 'gt | 'ge | 'ult | 'ule | 'ugt | 'uge
+            asm_fcc ::= 'eq | 'ne | 'lt | 'le | 'gt | 'ge
+            asm_binop ::= 'add | 'sub | 'mul | 'div | 'rem | 'udiv | 'urem | 'and | 'or
+                        | 'xor | 'shl | 'shr | 'sar
+            asm_load_kind ::= "u8" | "s8" | "u16" | "s16" | "u32" | "s32" | "64"
+            asm_store_kind ::= "8" | "16" | "32" | "64"
+
+            asm_scale ::= "1" { 1 } | "2" { 2 } | "4" { 4 } | "8" { 8 }
+            asm_disp_terms ::= "+" v:integer r:asm_disp { v + r }
+                             | "-" v:integer r:asm_disp { r - v }
+            asm_disp ::= x:asm_disp_terms? { if (arity(x) == 0) 0 else arg(x, 0) }
+            asm_mem ::= "[" b:asm_reg "+" i:asm_reg "*" s:asm_scale d:asm_disp "]" { Mem{b, i, s, d} }
+                      | "[" b:asm_reg "+" i:asm_reg d:asm_disp "]" { Mem{b, i, 1, d} }
+                      | "[" b:asm_reg d:asm_disp "]" { Mem{b, none, 1, d} }
+
+            asm_int_dest ::= d:asm_reg "=" 'mov a:asm_operand { Mov{d, a} }
+                | d:asm_reg "=" op:asm_binop a:asm_operand "," b:asm_operand { Bin{op, d, a, b} }
+                | d:asm_reg "=" op:('neg | 'not) a:asm_operand { Un{op, d, a} }
+                | d:asm_reg "=" 'cmp nospace(".") cc:asm_cc a:asm_operand "," b:asm_operand { Cmp{cc, d, a, b} }
+                | d:asm_reg "=" 'load nospace(".") k:asm_load_kind m:asm_mem { Load{k, d, m} }
+                | d:asm_reg "=" 'addr n:asm_name { Addr{d, n} }
+                | d:asm_reg "=" 'fcmp nospace(".") cc:asm_fcc w:asm_width a:asm_freg "," b:asm_freg { FCmp{cc, w, d, a, b} }
+                | d:asm_reg "=" 'f2i w:asm_width a:asm_freg { F2I{w, d, a} }
+                | d:asm_reg "=" 'fbits w:asm_width a:asm_freg { FBits{w, d, a} }
+
+            asm_float_dest ::= d:asm_freg "=" 'fmov a:asm_freg { FMov{d, a} }
+                | d:asm_freg "=" 'fconst nospace(".") 'd t:asm_double { FConst{"d", d, t} }
+                | d:asm_freg "=" 'fconst nospace(".") 's t:asm_single { FConst{"s", d, t} }
+                | d:asm_freg "=" op:('fadd | 'fsub | 'fmul | 'fdiv) w:asm_width a:asm_freg "," b:asm_freg { FBin{op, w, d, a, b} }
+                | d:asm_freg "=" op:('fsqrt | 'fneg | 'fabs) w:asm_width a:asm_freg { FUn{op, w, d, a} }
+                | d:asm_freg "=" 'i2f w:asm_width a:asm_operand { I2F{w, d, a} }
+                | d:asm_freg "=" 'f2f nospace(".") k:('d2s | 's2d) a:asm_freg { FCvt{k, d, a} }
+                | d:asm_freg "=" 'frombits w:asm_width a:asm_operand { FFromBits{w, d, a} }
+                | d:asm_freg "=" 'fload w:asm_width m:asm_mem { FLoad{w, d, m} }
+
+            asm_call ::= d:(asm_reg | asm_freg) "=" 'call n:asm_name xs:asm_args { Call{d, Sym{n}, xs} }
+                | d:(asm_reg | asm_freg) "=" 'callr f:asm_reg xs:asm_args { Call{d, f, xs} }
+                | 'call n:asm_name xs:asm_args { Call{none, Sym{n}, xs} }
+                | 'callr f:asm_reg xs:asm_args { Call{none, f, xs} }
+
+            asm_no_dest ::= 'store nospace(".") k:asm_store_kind m:asm_mem "," a:asm_operand { Store{k, m, a} }
+                | 'fstore w:asm_width m:asm_mem "," a:asm_freg { FStore{w, m, a} }
+                | 'fbr nospace(".") cc:asm_fcc w:asm_width a:asm_freg "," b:asm_freg "," l:asm_name { FBr{cc, w, a, b, l} }
+                | 'ret same a:asm_any { Ret{a} }
+                | 'ret { Ret{none} }
+                | 'jmp l:asm_name { Jmp{l} }
+                | 'br nospace(".") cc:asm_cc a:asm_operand "," b:asm_operand "," l:asm_name { Br{cc, a, b, l} }
+
+            asm_line ::= asm_int_dest | asm_float_dest | asm_call | asm_no_dest
+                       | n:asm_name nospace(":") { Label{n} }
+
+            asm_param ::= "%" n:asm_tight_name { n }
+                        | "$" n:asm_tight_name { string::concat("$", n) }
+            asm_param_list ::= p:asm_param "," r:asm_param_list { p :: r }
+                             | p:asm_param { [p] }
+            asm_lines ::= l:asm_line r:asm_lines { l :: r }
+                        | l:asm_line { [l] }
+            asm_func ::= 'func n:asm_name "(" ps:asm_param_list? ")" body:asm_lines? 'end { Func{n, if (arity(ps) == 0) [] else arg(ps, 0), if (arity(body) == 0) [] else arg(body, 0)} }
+            asm_bytes ::= v:integer "," r:asm_bytes { v :: r }
+                        | v:integer { [v] }
+            asm_data ::= 'data n:asm_name bs:asm_bytes { Data{n, bs} }
+            asm_zero ::= 'zero n:asm_name size:integer { Zero{n, size} }
+            asm_item ::= f:asm_func r:asm_items { Tuple{f :: r[0], r[1]} }
+                       | d:(asm_data | asm_zero) r:asm_items { Tuple{r[0], d :: r[1]} }
+            asm_items ::= x:asm_item? { if (arity(x) == 0) Tuple{[], []} else arg(x, 0) }
+
+            asm ::= r:asm_items { Prog{r[0], r[1]} }
+        }
+    }
+    is_end(ps, q) := parser_char_at(ps, q) == none or
+        (parser_char_at(ps, q) == ord("|") and parser_char_at(ps, q + 1) == ord("}"))
+    parser_define_rule(syntax_parser, 'asm, (ps, p) -> {
+        q := p
+        while (not(is_end(ps, q))) q = q + 1
+        r := parser_parse(make_grammar(), 'asm, parser_text(ps, p, q))
+        v := arg(r, 0)
+        if (type(v) == MExpr and head(v) == 'SyntaxError) parser_fail(ps, p)
+        else if (arg(r, 1) != "") parser_fail(ps, p)
+        else {
+            parser_set_value(ps, if (type(v) == MExpr and head(v) == 'Eof) Prog{[], []} else v)
+            q
+        }
+    })
 })()
-
-asm_reg ::= "%" n:asm_tight_name { Reg{n} }
-asm_freg ::= "$" n:asm_tight_name { FReg{string::concat("$", n)} }
-asm_operand ::= asm_reg | v:integer { Imm{v} }
-asm_any ::= asm_freg | asm_operand
-asm_arg_list ::= a:asm_any "," r:asm_arg_list { a :: r }
-               | a:asm_any { [a] }
-asm_args ::= "(" xs:asm_arg_list? ")" { if (arity(xs) == 0) [] else arg(xs, 0) }
-
-asm_width ::= nospace(".") w:('d | 's) { w }
-asm_cc ::= 'eq | 'ne | 'lt | 'le | 'gt | 'ge | 'ult | 'ule | 'ugt | 'uge
-asm_fcc ::= 'eq | 'ne | 'lt | 'le | 'gt | 'ge
-asm_binop ::= 'add | 'sub | 'mul | 'div | 'rem | 'udiv | 'urem | 'and | 'or
-            | 'xor | 'shl | 'shr | 'sar
-asm_load_kind ::= "u8" | "s8" | "u16" | "s16" | "u32" | "s32" | "64"
-asm_store_kind ::= "8" | "16" | "32" | "64"
-
-asm_scale ::= "1" { 1 } | "2" { 2 } | "4" { 4 } | "8" { 8 }
-asm_disp_terms ::= "+" v:integer r:asm_disp { v + r }
-                 | "-" v:integer r:asm_disp { r - v }
-asm_disp ::= x:asm_disp_terms? { if (arity(x) == 0) 0 else arg(x, 0) }
-asm_mem ::= "[" b:asm_reg "+" i:asm_reg "*" s:asm_scale d:asm_disp "]" { Mem{b, i, s, d} }
-          | "[" b:asm_reg "+" i:asm_reg d:asm_disp "]" { Mem{b, i, 1, d} }
-          | "[" b:asm_reg d:asm_disp "]" { Mem{b, none, 1, d} }
-
-asm_int_dest ::= d:asm_reg "=" 'mov a:asm_operand { Mov{d, a} }
-    | d:asm_reg "=" op:asm_binop a:asm_operand "," b:asm_operand { Bin{op, d, a, b} }
-    | d:asm_reg "=" op:('neg | 'not) a:asm_operand { Un{op, d, a} }
-    | d:asm_reg "=" 'cmp nospace(".") cc:asm_cc a:asm_operand "," b:asm_operand { Cmp{cc, d, a, b} }
-    | d:asm_reg "=" 'load nospace(".") k:asm_load_kind m:asm_mem { Load{k, d, m} }
-    | d:asm_reg "=" 'addr n:asm_name { Addr{d, n} }
-    | d:asm_reg "=" 'fcmp nospace(".") cc:asm_fcc w:asm_width a:asm_freg "," b:asm_freg { FCmp{cc, w, d, a, b} }
-    | d:asm_reg "=" 'f2i w:asm_width a:asm_freg { F2I{w, d, a} }
-    | d:asm_reg "=" 'fbits w:asm_width a:asm_freg { FBits{w, d, a} }
-
-asm_float_dest ::= d:asm_freg "=" 'fmov a:asm_freg { FMov{d, a} }
-    | d:asm_freg "=" 'fconst nospace(".") 'd t:asm_double { FConst{"d", d, t} }
-    | d:asm_freg "=" 'fconst nospace(".") 's t:asm_single { FConst{"s", d, t} }
-    | d:asm_freg "=" op:('fadd | 'fsub | 'fmul | 'fdiv) w:asm_width a:asm_freg "," b:asm_freg { FBin{op, w, d, a, b} }
-    | d:asm_freg "=" op:('fsqrt | 'fneg | 'fabs) w:asm_width a:asm_freg { FUn{op, w, d, a} }
-    | d:asm_freg "=" 'i2f w:asm_width a:asm_operand { I2F{w, d, a} }
-    | d:asm_freg "=" 'f2f nospace(".") k:('d2s | 's2d) a:asm_freg { FCvt{k, d, a} }
-    | d:asm_freg "=" 'frombits w:asm_width a:asm_operand { FFromBits{w, d, a} }
-    | d:asm_freg "=" 'fload w:asm_width m:asm_mem { FLoad{w, d, m} }
-
-asm_call ::= d:(asm_reg | asm_freg) "=" 'call n:asm_name xs:asm_args { Call{d, Sym{n}, xs} }
-    | d:(asm_reg | asm_freg) "=" 'callr f:asm_reg xs:asm_args { Call{d, f, xs} }
-    | 'call n:asm_name xs:asm_args { Call{none, Sym{n}, xs} }
-    | 'callr f:asm_reg xs:asm_args { Call{none, f, xs} }
-
-asm_no_dest ::= 'store nospace(".") k:asm_store_kind m:asm_mem "," a:asm_operand { Store{k, m, a} }
-    | 'fstore w:asm_width m:asm_mem "," a:asm_freg { FStore{w, m, a} }
-    | 'fbr nospace(".") cc:asm_fcc w:asm_width a:asm_freg "," b:asm_freg "," l:asm_name { FBr{cc, w, a, b, l} }
-    | 'ret same a:asm_any { Ret{a} }
-    | 'ret { Ret{none} }
-    | 'jmp l:asm_name { Jmp{l} }
-    | 'br nospace(".") cc:asm_cc a:asm_operand "," b:asm_operand "," l:asm_name { Br{cc, a, b, l} }
-
-asm_line ::= asm_int_dest | asm_float_dest | asm_call | asm_no_dest
-           | n:asm_name nospace(":") { Label{n} }
-
-asm_param ::= "%" n:asm_tight_name { n }
-            | "$" n:asm_tight_name { string::concat("$", n) }
-asm_param_list ::= p:asm_param "," r:asm_param_list { p :: r }
-                 | p:asm_param { [p] }
-asm_lines ::= l:asm_line r:asm_lines { l :: r }
-            | l:asm_line { [l] }
-asm_func ::= 'func n:asm_name "(" ps:asm_param_list? ")" body:asm_lines? 'end { Func{n, if (arity(ps) == 0) [] else arg(ps, 0), if (arity(body) == 0) [] else arg(body, 0)} }
-asm_bytes ::= v:integer "," r:asm_bytes { v :: r }
-            | v:integer { [v] }
-asm_data ::= 'data n:asm_name bs:asm_bytes { Data{n, bs} }
-asm_zero ::= 'zero n:asm_name size:integer { Data{n, list::range(0, size).map(_ -> 0)} }
-asm_item ::= f:asm_func r:asm_items { Tuple{f :: r[0], r[1]} }
-           | d:(asm_data | asm_zero) r:asm_items { Tuple{r[0], d :: r[1]} }
-asm_items ::= x:asm_item? { if (arity(x) == 0) Tuple{[], []} else arg(x, 0) }
-
-asm ::= r:asm_items { Prog{r[0], r[1]} }
-asm_body ::= xs:asm_lines? { if (arity(xs) == 0) [] else arg(xs, 0) }

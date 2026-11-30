@@ -25,7 +25,12 @@ parsed(rule, text) := {
     if (arg(r, 1) != "" or (type(arg(r, 0)) == MExpr and head(arg(r, 0)) == 'SyntaxError)) panic(f"asm: cannot read {text}")
     arg(r, 0)
 }
-body_of(text) := parsed('asm_body, text)
+body_of(text) := match parsed('asm, f"func b() {text} end") {
+    Prog{[Func{_, _, body}], _} -> body
+}
+fbody(p) := match p {
+    Prog{[Func{_, _, body}], _} -> body
+}
 prog_of(text) := parsed('asm, text)
 
 " main returns 0 when every check holds, and the number of the first check "
@@ -64,19 +69,19 @@ check(p, Prog{[Func{"f", ["a", "b"], [
     Br{"lt", Reg{"c"}, Reg{"d"}, "loop"},
     Store{"32", Mem{Reg{"a"}, none, 1, 0}, Reg{"c"}},
     Call{Reg{"r"}, Sym{"g"}, [Reg{"a"}, Imm{5}]},
-    Ret{Reg{"r"}}]}], [Data{"x", [1, 2, 3]}, Data{"z", [0, 0, 0, 0]}]})
+    Ret{Reg{"r"}}]}], [Data{"x", [1, 2, 3]}, Zero{"z", 4}]})
 check(asm{| |}, Prog{[], []})
-check(asm_body{| ret |}, [Ret{none}])
-check(asm_body{|
+check(fbody(asm{| func b() ret end |}), [Ret{none}])
+check(fbody(asm{| func b()
     ret
     %a = mov 1
-|}, [Ret{none}, Mov{Reg{"a"}, Imm{1}}])
-check(asm_body{| %p = addr buf  store.8 [%p - 8 + 16], 1 |}, [
+end |}), [Ret{none}, Mov{Reg{"a"}, Imm{1}}])
+check(fbody(asm{| func b() %p = addr buf  store.8 [%p - 8 + 16], 1 end |}), [
     Addr{Reg{"p"}, "buf"},
     Store{"8", Mem{Reg{"p"}, none, 1, 8}, Imm{1}}])
-check(asm_body{| %a = load.64 [%y + %x*2] |},
+check(fbody(asm{| func b() %a = load.64 [%y + %x*2] end |}),
     [Load{"64", Reg{"a"}, Mem{Reg{"y"}, Reg{"x"}, 2, 0}}])
-check(asm_body{| $a = fconst.d 1.5 |},
+check(fbody(asm{| func b() $a = fconst.d 1.5 end |}),
     [FConst{"d", FReg{"$a"}, 0x3FF8000000000000}])
 
 section("allocation")
@@ -132,7 +137,7 @@ check(run(asm{|
 |}), 7)
 
 section("arithmetic")
-check(run(program(asm_body{|
+check(run(program(fbody(asm{| func b()
     %a = mov 7
     %b = mul %a, 6
     %c = sub %b, 50
@@ -144,13 +149,13 @@ check(run(program(asm_body{|
     %i = or %h, 2
     %j = mul %b, %c
     %k = sub %j, %b
-|},
+end |}),
     [Tuple{"b", 42}, Tuple{"c", -8}, Tuple{"d", -1}, Tuple{"e", 1},
         Tuple{"f", -2}, Tuple{"g", -255}, Tuple{"h", 3841}, Tuple{"i", 3843},
         Tuple{"j", -336}, Tuple{"k", -378}], none_rest)), 0)
 
 section("division")
-check(run(program(asm_body{|
+check(run(program(fbody(asm{| func b()
     %a = div -7, 2
     %b = rem -7, 2
     %c = div 7, -2
@@ -162,13 +167,13 @@ check(run(program(asm_body{|
     %h = mov 100
     %i = div %h, 7
     %j = rem %h, 7
-|},
+end |}),
     [Tuple{"a", -3}, Tuple{"b", -1}, Tuple{"c", -3}, Tuple{"d", 1},
         Tuple{"e", 9223372036854775807}, Tuple{"f", 5}, Tuple{"g", 1},
         Tuple{"i", 14}, Tuple{"j", 2}], none_rest)), 0)
 
 section("shifts")
-check(run(program(asm_body{|
+check(run(program(fbody(asm{| func b()
     %one = mov 1
     %a = shl %one, 63
     %n = mov -1
@@ -178,12 +183,12 @@ check(run(program(asm_body{|
     %d = shl 3, %k
     %e = sar -16, 2
     %f = shr %a, %k
-|},
+end |}),
     [Tuple{"a", -9223372036854775808}, Tuple{"b", 15}, Tuple{"c", -2},
         Tuple{"d", 96}, Tuple{"e", -4}, Tuple{"f", 288230376151711744}], none_rest)), 0)
 
 section("immediates")
-check(run(program(asm_body{|
+check(run(program(fbody(asm{| func b()
     %a = mov 0x123456789abc
     %b = mov 0xffffffff
     %c = mov -2147483648
@@ -191,7 +196,7 @@ check(run(program(asm_body{|
     %e = mov 2147483648
     %f = add %e, 0x7fffffffffff
     %g = mov -9223372036854775808
-|},
+end |}),
     [Tuple{"a", 0x123456789abc}, Tuple{"b", 4294967295},
         Tuple{"c", -2147483648}, Tuple{"d", -1}, Tuple{"e", 2147483648},
         Tuple{"f", 140739635838975}, Tuple{"g", -9223372036854775808}], none_rest)), 0)
@@ -214,7 +219,7 @@ check(run(program(body_of(list::range(0, cases.length()).map(i -> {
     }).join("\n")), list::range(0, cases.length()).map(i -> Tuple{f"r{i}", cases.nth(i)[3]}), none_rest)), 0)
 
 section("loops")
-check(run(program(asm_body{|
+check(run(program(fbody(asm{| func b()
     %i = mov 1
     %s = mov 0
   loop:
@@ -224,10 +229,10 @@ check(run(program(asm_body{|
     jmp loop
   done:
     %r = mov %s
-|}, [Tuple{"r", 5050}], none_rest)), 0)
+end |}), [Tuple{"r", 5050}], none_rest)), 0)
 
 section("memory")
-check(run(program(asm_body{|
+check(run(program(fbody(asm{| func b()
     %p = addr buf
     store.64 [%p], -2
     %a = load.u8 [%p]
@@ -251,7 +256,7 @@ check(run(program(asm_body{|
     store.64 [%p + %ix*8 + 8], 77
     %n = load.64 [%p + 32]
     %o = load.s16 [%t - 8 + 8]
-|},
+end |}),
     [Tuple{"a", 254}, Tuple{"b", -2}, Tuple{"c", 65534}, Tuple{"d", -2},
         Tuple{"e", 4294967294}, Tuple{"f", -2}, Tuple{"g", -2},
         Tuple{"h", 255}, Tuple{"i", 9029}, Tuple{"j", 4294967295},
@@ -293,7 +298,7 @@ check(run(program(body_of([
         Tuple{"r8", sq_sum(8)}, Tuple{"r9", sq_sum(9)}, Tuple{"keep", 10}],
     prog_of(f"{weighted("w3", 3)}{weighted("w6", 6)}{weighted("w7", 7)}{weighted("w8", 8)}{weighted("w9", 9)}"))), 0)
 
-check(run(program(asm_body{|
+check(run(program(fbody(asm{| func b()
     %a = mov 10
     %b = mov 20
     %c = mov 30
@@ -304,7 +309,7 @@ check(run(program(asm_body{|
     %sum = add %sum, %c
     %sum = add %sum, %d
     %sum = add %sum, %e
-|},
+end |}),
     [Tuple{"sum", 150}, Tuple{"x", 87}],
     asm{|
         func clobber(%p)
@@ -330,13 +335,13 @@ check(run(program(asm_body{|
         end
     |})), 0)
 
-check(run(program(asm_body{|
+check(run(program(fbody(asm{| func b()
     %r = call fib(15)
     %f = addr double
     %d = callr %f(21)
     %g = addr fib
     %e = callr %g(10)
-|},
+end |}),
     [Tuple{"r", 610}, Tuple{"d", 42}, Tuple{"e", 55}],
     asm{|
         func fib(%n)
@@ -388,14 +393,14 @@ check(ieee::double_bits("-2"), 0xC000000000000000)
 check(ieee::single_bits("1e-46"), 0)
 check(ieee::single_bits("-inf"), 0xFF800000)
 check(ieee::double_bits("abc"), none)
-check(asm_body{|
+check(fbody(asm{| func b()
     $a = fconst.d -3.7
     $b = fconst.d 1e10
     $c = fconst.s 3.4028235e38
     $d = fconst.d 5e-324
     $e = fconst.d -inf
     $f = fconst.d 1.5e+3
-|}, [
+end |}), [
     FConst{"d", FReg{"$a"}, ieee::double_bits("-3.7")},
     FConst{"d", FReg{"$b"}, ieee::double_bits("1e10")},
     FConst{"s", FReg{"$c"}, 0x7F7FFFFF},
@@ -404,7 +409,7 @@ check(asm_body{|
     FConst{"d", FReg{"$f"}, ieee::double_bits("1.5e+3")}])
 
 section("float arithmetic")
-check(run(program(asm_body{|
+check(run(program(fbody(asm{| func b()
     $a = fconst.d 1.5
     $b = fconst.d 2.25
     $c = fmul.d $a, $b
@@ -437,7 +442,7 @@ check(run(program(asm_body{|
     %x = fbits.s $x
     %y = fbits.s $y
     %z = fbits.s $z
-|},
+end |}),
     [Tuple{"c", 0x400B000000000000}, Tuple{"d", 0x400E000000000000},
         Tuple{"e", 0xBFE8000000000000}, Tuple{"f", 0x3FF8000000000000},
         Tuple{"g", 0x3FF8000000000000}, Tuple{"h", 0xBFF8000000000000},
@@ -459,7 +464,7 @@ fcases := [
     Tuple{"gt", "d", "n", "a", 0}, Tuple{"ge", "d", "a", "n", 0},
     Tuple{"lt", "s", "a", "b", 1}, Tuple{"ge", "s", "a", "b", 0},
     Tuple{"eq", "s", "n", "n", 0}, Tuple{"ne", "s", "a", "a", 0}]
-check(run(program(asm_body{|
+check(run(program(fbody(asm{| func b()
     $a = fconst.d 1.5
     $b = fconst.d 2.25
     $z = fconst.d 0.0
@@ -468,13 +473,13 @@ check(run(program(asm_body{|
     $sb = fconst.s 2.25
     $sz = fconst.s 0.0
     $sn = fdiv.s $sz, $sz
-|}.append(
+end |}).append(
     body_of(list::range(0, fcases.length()).map(i -> {
         c := fcases.nth(i)
         pre := if (c[1] == "s") "s" else ""
         f"%r{i} = fcmp.{c[0]}.{c[1]} ${pre}{c[2]}, ${pre}{c[3]}"
     }).join("\n"))), list::range(0, fcases.length()).map(i -> Tuple{f"r{i}", fcases.nth(i)[4]}), none_rest)), 0)
-check(run(program(asm_body{|
+check(run(program(fbody(asm{| func b()
     $a = fconst.d 1.5
     $b = fconst.d 2.25
     %r = mov 0
@@ -493,10 +498,10 @@ check(run(program(asm_body{|
   t3:
     %r = add %r, 100
   u3:
-|}, [Tuple{"r", 101}], none_rest)), 0)
+end |}), [Tuple{"r", 101}], none_rest)), 0)
 
 section("float conversion")
-check(run(program(asm_body{|
+check(run(program(fbody(asm{| func b()
     %seven = mov 7
     $a = i2f.d %seven
     %a = fbits.d $a
@@ -522,14 +527,14 @@ check(run(program(asm_body{|
     %i = f2i.s $i
     $j = i2f.d -5
     %j = f2i.d $j
-|},
+end |}),
     [Tuple{"a", 0x401C000000000000}, Tuple{"b", -3}, Tuple{"c", 10000000000},
         Tuple{"d", 0xC0000000}, Tuple{"e", 0x3DCCCCCD},
         Tuple{"f", 0x3FF8000000000000}, Tuple{"g", 1}, Tuple{"i", 1},
         Tuple{"j", -5}], none_rest)), 0)
 
 section("float memory")
-check(run(program(asm_body{|
+check(run(program(fbody(asm{| func b()
     %p = addr buf
     $a = fconst.d 1.5
     $s = fconst.s 0.1
@@ -546,7 +551,7 @@ check(run(program(asm_body{|
     %t = addr tbl
     $d = fload.d [%t]
     %d = f2i.d $d
-|},
+end |}),
     [Tuple{"a", 0x3FF8000000000000}, Tuple{"s", 0x3DCCCCCD},
         Tuple{"b", 0x3FF8000000000000}, Tuple{"c", 0x3DCCCCCD}, Tuple{"d", 3}],
     asm{|
@@ -555,7 +560,7 @@ check(run(program(asm_body{|
     |})), 0)
 
 section("float loops")
-check(run(program(asm_body{|
+check(run(program(fbody(asm{| func b()
     $x = fconst.d 1.0
     $limit = fconst.d 1000.0
     $two = fconst.d 2.0
@@ -575,7 +580,7 @@ check(run(program(asm_body{|
     jmp again
   out:
     %s = f2i.d $acc
-|}, [Tuple{"r", 1024}, Tuple{"s", 5}], none_rest)), 0)
+end |}), [Tuple{"r", 1024}, Tuple{"s", 5}], none_rest)), 0)
 
 section("float calls")
 fsum(n) := {
@@ -603,10 +608,10 @@ fcall_rest := match prog_of(fsum(8)) {
 }
 check(run(program(
     body_of(list::range(1, 9).map(i -> f"$v{i} = i2f.d {i}").join("\n")).append(
-        asm_body{|
+        fbody(asm{| func b()
             $keep = fconst.d 6.5
-        |}).append(body_of(f"$r = call fsum8({fargs})")).append(
-        asm_body{|
+        end |})).append(body_of(f"$r = call fsum8({fargs})")).append(
+        fbody(asm{| func b()
             %r = f2i.d $r
             $a = fconst.d 1.5
             $b = fconst.d 2.25
@@ -621,7 +626,7 @@ check(run(program(
             %g = addr twice
             $p = callr %g($b)
             %p = fbits.d $p
-        |}),
+        end |})),
     [Tuple{"r", list::range(1, 9).map(i -> i * i).sum()},
         Tuple{"m", 0x401B000000000000}, Tuple{"q", 63}, Tuple{"k", 0x401A000000000000},
         Tuple{"o", 0x4008000000000000}, Tuple{"p", 0x4012000000000000}],
@@ -630,12 +635,12 @@ check(run(program(
 section("float spill")
 check(run(program(
     body_of(list::range(1, 13).map(i -> f"$v{i} = i2f.d {i}").join("\n")).append(
-        asm_body{| $w = call twice($v1) $acc = fconst.d 0.0 |}).append(
+        fbody(asm{| func b() $w = call twice($v1) $acc = fconst.d 0.0 end |})).append(
     body_of(list::range(1, 13).map(i -> f"$acc = fadd.d $acc, $v{i}").join("\n"))).append(
-        asm_body{|
+        fbody(asm{| func b()
             %r = f2i.d $acc
             %w = f2i.d $w
-        |}),
+        end |})),
     [Tuple{"r", 78}, Tuple{"w", 2}],
     asm{|
         func twice($x)
