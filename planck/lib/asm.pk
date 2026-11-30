@@ -3,13 +3,13 @@
 import asm::ir
 import asm::regalloc
 
-" asm::assemble(machine, text) reads the instructions of asm::ir from the text "
-"   and returns what the machine makes of them. A machine is a value like "
+" asm::assemble(machine, prog) returns what the machine makes of prog, the "
+"   value of asm{| ... |} (see asm::ir). A machine is a value like "
 "   asm::x86_64::machine: Machine{name, caller_saved, callee_saved, "
 "   float_caller_saved, float_callee_saved, compile}. "
 module asm {
-    export assemble(machine, text) := match machine {
-        Machine{_, caller_saved, callee_saved, float_caller_saved, float_callee_saved, compile} -> match ir::parse(text) {
+    export assemble(machine, prog) := match machine {
+        Machine{_, caller_saved, callee_saved, float_caller_saved, float_callee_saved, compile} -> match prog {
             Prog{funcs, datas} -> compile(
                 funcs.map(f -> Tuple{f, regalloc::allocate(f, caller_saved, callee_saved,
                     float_caller_saved, float_callee_saved)}),
