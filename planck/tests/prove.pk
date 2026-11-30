@@ -3,7 +3,7 @@
 import test (*)
 import os
 import table
-load("planck/prove/prove.pk", env_global())
+import prove
 
 c(n) := TApp{n, []}
 f(a) := TApp{"f", [a]}
@@ -45,7 +45,7 @@ has_text(s, t) := {
     ok
 }
 
-example := unwrap(os::read_file("planck/prove/examples/compile.prove"))
+example := unwrap(os::read_file("planck/lib/prove/examples/compile.prove"))
 
 section("sources that must be rejected")
 check(has_text(error_of("val f : n:int -> r:int{r >= 1}\nf(n) := 0\n"), "cannot prove the result type of f"), true)
@@ -84,7 +84,7 @@ comp := match r {
   | _ -> none
 }
 generated := arg(comp, 1)
-check(string::concat(generated, "\n"), unwrap(os::read_file("planck/prove/examples/compile.pk")))
+check(string::concat(generated, "\n"), unwrap(os::read_file("planck/lib/prove/examples/compile.pk")))
 decls := arg(comp, 2)
 path := "/tmp/prove_compile_generated.pk"
 value_path := "/tmp/prove_compile_value.pk"
@@ -140,7 +140,7 @@ check(has_text(error_of("val g : n:int -> list(int)\ng(n) := []\nval f : n:int -
 check(has_text(error_of("val f : n:int -> int\nf(n) := if (n > 0) 1\n"), "expected \"else\""), true)
 
 section("if and match: the example")
-branch := unwrap(os::read_file("planck/prove/examples/branch.prove"))
+branch := unwrap(os::read_file("planck/lib/prove/examples/branch.prove"))
 rb := prove::compile(branch)
 check(head(rb), 'Ok)
 report_b := match rb {
@@ -160,7 +160,7 @@ comp_b := match rb {
     Ok{x} -> x
   | _ -> none
 }
-check(string::concat(arg(comp_b, 1), "\n"), unwrap(os::read_file("planck/prove/examples/branch.pk")))
+check(string::concat(arg(comp_b, 1), "\n"), unwrap(os::read_file("planck/lib/prove/examples/branch.pk")))
 path_b := "/tmp/prove_branch_generated.pk"
 unwrap(os::write_file(path_b, arg(comp_b, 1)))
 load(path_b, env_global())
