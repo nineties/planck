@@ -1648,4 +1648,20 @@ check(handle parser_parse(calc, 'toplevel, "1") with (Error{_, msg}, k) -> msg,
 check(handle parser_parse(syntax_parser, 'prod, "1") with (Error{_, msg}, k) -> msg,
     "no rule named prod")
 
+inner_g := parser_new()
+grammar(inner_g) {
+    word ::= ds:[a-z]+ { string::join_array(ds) }
+    pair ::= a:word "," b:word { Tuple{a, b} }
+}
+outer_g := parser_new()
+parser_define_rule(outer_g, 'twin, (ps, p) -> parser_call_other_rule(ps, inner_g, 'pair, p))
+grammar(outer_g) {
+    top ::= "<" t:twin ">" { t }
+}
+check(arg(parser_parse(outer_g, 'top, "<ab, cd> rest"), 0), Tuple{"ab", "cd"})
+check(arg(parser_parse(outer_g, 'top, "<ab, cd> rest"), 1), "rest")
+bad := arg(parser_parse(outer_g, 'top, "<ab,\n  1> rest"), 0)
+check(head(bad), 'SyntaxError)
+check(arg(bad, 2), Loc{none, 2, 3})
+
 finish()

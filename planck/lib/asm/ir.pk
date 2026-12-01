@@ -6,7 +6,7 @@ import string
 
 " The input of the assembler is written in planck: asm{| ... |} is the value "
 "   Prog{funcs, datas}. Its rules are declared below with ::= in a grammar of "
-"   their own; only the rule asm is added to syntax_parser. Each instruction "
+"   their own, which the rule asm of syntax_parser reads from the same text; only asm is added to syntax_parser. Each instruction "
 "   is on a line, with an unlimited number of virtual registers %name. "
 "   func f(%a, %b) ... end        a function; the arguments are %a and %b "
 "   name:                         a label of the function "
@@ -217,18 +217,5 @@ module ir {
             asm ::= r:asm_items { Prog{r[0], r[1]} }
         }
     }
-    is_end(ps, q) := parser_char_at(ps, q) == none or
-        (parser_char_at(ps, q) == ord("|") and parser_char_at(ps, q + 1) == ord("}"))
-    parser_define_rule(syntax_parser, 'asm, (ps, p) -> {
-        q := p
-        while (not(is_end(ps, q))) q = q + 1
-        r := parser_parse(make_grammar(), 'asm, parser_text(ps, p, q))
-        v := arg(r, 0)
-        if (type(v) == MExpr and head(v) == 'SyntaxError) parser_fail(ps, p)
-        else if (arg(r, 1) != "") parser_fail(ps, p)
-        else {
-            parser_set_value(ps, if (type(v) == MExpr and head(v) == 'Eof) Prog{[], []} else v)
-            q
-        }
-    })
+    parser_define_rule(syntax_parser, 'asm, (ps, p) -> parser_call_other_rule(ps, make_grammar(), 'asm, p))
 })()

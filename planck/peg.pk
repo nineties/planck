@@ -27,6 +27,8 @@
 "                   A set is characters, ranges of letters or digits (a-z) and "
 "                     escapes with a backslash. "
 " Results of rules are memoized for each position. "
+" A rule function may read the rule of another parser from the same position "
+"   of the same text by parser_call_other_rule(ps, other, rule, p). "
 " Direct left recursion (sum ::= sum \"+\" term | term) is handled by growing "
 "   the seed. "
 
@@ -65,6 +67,7 @@ Def{parser_parse, none}
 Def{parser_new, none}
 Def{parser_define_rule, none}
 Def{parser_call_rule, none}
+Def{parser_call_other_rule, none}
 Def{parser_char_at, none}
 Def{parser_fail, none}
 Def{parser_skip_ws, none}
@@ -733,7 +736,7 @@ Def{peg_clear_rows, Lambda{Tuple{ps}, Do{
         Set{i, Apply{peg_inc, Tuple{i}}}}},
     Apply{peg_set_row_lo, Tuple{ps, -1}},
     Apply{peg_set_row_hi, Tuple{ps, -1}}}}},
-Def{peg_parse_from, Lambda{Tuple{ps, r, s, pos}, Do{
+Def{peg_start, Lambda{Tuple{ps, s}, Do{
     If{
         If{Apply{equal, Tuple{Apply{peg_memo_src, Tuple{ps}}, none}}, true,
             Apply{not_equal, Tuple{Apply{peg_memo_src, Tuple{ps}}, s}}}, Do{
@@ -750,6 +753,9 @@ Def{peg_parse_from, Lambda{Tuple{ps, r, s, pos}, Do{
     Apply{peg_set_memo_w,
         Tuple{ps, Apply{int_mul, Tuple{Apply{peg_nrules, Tuple{ps}}, 3}}}},
     Apply{peg_set_far, Tuple{ps, 0}},
+    none}}},
+Def{peg_parse_from, Lambda{Tuple{ps, r, s, pos}, Do{
+    Apply{peg_start, Tuple{ps, s}},
     Def{p, Apply{peg_skip_ws, Tuple{ps, pos}}},
     If{Apply{int_ge, Tuple{p, Apply{peg_srclen, Tuple{ps}}}},
         Tuple{Eof{}, Apply{peg_srclen, Tuple{ps}}}, Do{
@@ -759,10 +765,23 @@ Def{peg_parse_from, Lambda{Tuple{ps, r, s, pos}, Do{
                 Apply{peg_srclen, Tuple{ps}}},
             Tuple{Apply{peg_pv, Tuple{ps}},
                 Apply{peg_skip_ws, Tuple{ps, q}}}}}}}}},
+" parser_call_other_rule(ps, other, r, p) reads the rule r of the parser other ",
+"   from the position p of the text of ps, and returns the position after it, ",
+"   or none. The value of the rule becomes the value of ps. The farthest ",
+"   failure of other counts as one of ps, so that an error is reported where ",
+"   the text is wrong. ",
+Def{peg_call_other, Lambda{Tuple{ps, other, r, p}, Do{
+    Apply{peg_start, Tuple{other, Apply{peg_src, Tuple{ps}}}},
+    Def{q, Apply{peg_call_rule, Tuple{other, r, p}}},
+    Apply{peg_fail, Tuple{ps, Apply{peg_far, Tuple{other}}}},
+    If{Apply{equal, Tuple{q, none}}, none, Do{
+        Apply{peg_set_pv, Tuple{ps, Apply{peg_pv, Tuple{other}}}},
+        q}}}}},
 Def{peg_text, Lambda{Tuple{ps, p, q}, Apply{str_sub, Tuple{Apply{peg_src, Tuple{ps}}, p, q}}}},
 Set{parser_new, peg_new_parser},
 Set{parser_define_rule, _define_rule},
 Set{parser_call_rule, peg_call_rule},
+Set{parser_call_other_rule, peg_call_other},
 Set{parser_char_at, peg_char_at},
 Set{parser_fail, peg_fail},
 Set{parser_skip_ws, peg_skip_ws},
