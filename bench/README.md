@@ -10,7 +10,7 @@ A benchmark set that covers the features of Planck, and a record of the results 
 planck0 bench/run.pk SAMPLES [START]
 ```
 
-* `bench/cases/NAME.pk` is a benchmark and `bench/cases/NAME.out` is its expected standard output. `run.pk` loads each case with `load(path, env_global())`, collects what it prints by replacing `put`, and stops with an error if the text differs from the `.out` file.
+* `bench/cases/NAME.pk` is a benchmark and `bench/cases/NAME.out` is its expected standard output. `run.pk` loads each case with `load(path, env_global())`, collects what it prints by replacing `write_text`, and stops with an error if the text differs from the `.out` file.
 * For every case, `run.pk` takes the elapsed time (`os_time_ns`), the bytes allocated (`gc_allocated_bytes`) and the number of garbage collections (`gc_count`), and appends one `sample("NAME", ns, bytes, gcs)` line to the file `SAMPLES`.
 * `START` is a value of `os_time_ns` taken just before `planck0` was started. When it is given, `run.pk` also records `startup`: the time from that moment to the first line of `run.pk`, which is the time `planck0` takes to read `init.pk`, `peg.pk` and `syntax.pk` and to start the program.
 * The first case, `use_libs`, loads every library file with `import`. The later cases do not pay for loading a library again, so `use_libs` is the benchmark of loading libraries and the others measure the use of them. `syntax_extension` is the last case because it extends the grammar of the process.
@@ -21,7 +21,7 @@ The measuring programs need the builtins `os_time_ns`, `gc_allocated_bytes`, `gc
 
 ## Start-up is a benchmark of its own
 
-`planck0` reads `planck/init.pk`, `planck/peg.pk` and `planck/syntax.pk` before it runs a program, which takes about 27 s. A process runs all the cases, so this cost is paid once per process instead of once per benchmark. `startup` is recorded for every release in rows of its own.
+`planck0` reads `planck/init.pk`, `planck/peg.pk` and `planck/syntax.pk` before it runs a program, which takes about 9 to 19 s (see the `startup` row of `results.md`). A process runs all the cases, so this cost is paid once per process instead of once per benchmark. `startup` is recorded for every release in rows of its own.
 
 ## Coverage
 
@@ -64,6 +64,5 @@ Memory is recorded as the bytes allocated and the garbage collections of each ca
 
 The workflow `.github/workflows/bench.yml` runs on GitHub Actions. The job runs on the dedicated VM `benchmark` (runner label `planck-bench`), which is started for the run and stopped after it. Every version is measured on this one machine, so the record keeps the OS, the CPU name and the number of cores once, in the `machine` line, and the commit of the measured version next to every column.
 
-* A push of a tag `v*` measures that tag and opens a pull request that adds the lines to `results.pk` and regenerates `results.md`. Merging the pull request is a human decision.
-* A manual run (`workflow_dispatch`) takes the version to measure (branch, tag or commit), the number of runs, and whether to open the pull request (default: no). The tables always appear in the summary of the run.
+* The workflow starts only by a manual run (`workflow_dispatch`). It takes the version to measure (`ref`: branch, tag or commit) and the number of runs (`rounds`, default 5). It always opens a pull request that adds the lines to `results.pk` and regenerates `results.md`. Merging the pull request is a human decision. The tables also appear in the summary of the run.
 * The repository setting "Allow GitHub Actions to create and approve pull requests" has to be on for the pull request.
