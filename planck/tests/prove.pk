@@ -5,6 +5,8 @@ import os
 import table
 import prove
 
+tmp_prefix := f"/tmp/prove_test_{os::time_ns()}"
+
 c(n) := TApp{n, []}
 f(a) := TApp{"f", [a]}
 sel(a, i) := TApp{"select", [a, i]}
@@ -86,8 +88,8 @@ comp := match r {
 generated := arg(comp, 1)
 check(string::concat(generated, "\n"), unwrap(os::read_file("planck/lib/prove/examples/compile.pk")))
 decls := arg(comp, 2)
-path := "/tmp/prove_compile_generated.pk"
-value_path := "/tmp/prove_compile_value.pk"
+path := f"{tmp_prefix}_compile_generated.pk"
+value_path := f"{tmp_prefix}_compile_value.pk"
 unwrap(os::write_file(path, generated))
 load(path, env_global())
 interp := prove_interp::program(decls)
@@ -161,7 +163,7 @@ comp_b := match rb {
   | _ -> none
 }
 check(string::concat(arg(comp_b, 1), "\n"), unwrap(os::read_file("planck/lib/prove/examples/branch.pk")))
-path_b := "/tmp/prove_branch_generated.pk"
+path_b := f"{tmp_prefix}_branch_generated.pk"
 unwrap(os::write_file(path_b, arg(comp_b, 1)))
 load(path_b, env_global())
 interp_b := prove_interp::program(arg(comp_b, 2))
@@ -249,7 +251,7 @@ comp_c := match rc {
     Ok{x} -> x
   | _ -> none
 }
-path_c := "/tmp/prove_nested_generated.pk"
+path_c := f"{tmp_prefix}_nested_generated.pk"
 unwrap(os::write_file(path_c, arg(comp_c, 1)))
 load(path_c, env_global())
 interp_c := prove_interp::program(arg(comp_c, 2))
@@ -274,5 +276,7 @@ inputs_c := [
     "ex8_same(2, 2)"
 ]
 inputs_c.each(text -> check(planck_value(text), source_value_c(text)))
+
+unwrap(os::run("/bin/rm", ("-f", path, value_path, path_b, path_c), "", ""))
 
 finish()
