@@ -52,7 +52,7 @@ module prove_check {
               | _ -> false
             }
           | PCtor{c, ps} -> match b {
-                PCtor{d, qs} -> c == d and ps.zip(qs).all((Tuple{x, y}) -> unifiable(x, y))
+                PCtor{d, qs} -> c == d and ps.zip(qs).all(((x, y)) -> unifiable(x, y))
               | _ -> false
             }
         }
@@ -122,38 +122,38 @@ module prove_check {
 
     names_in(e) := match e {
         EVar{x} -> [x]
-      | EMatch{s, arms} -> names_in(s).append(arms.concat_map((Tuple{p, b}) -> pat_vars(p).append(names_in(b))))
+      | EMatch{s, arms} -> names_in(s).append(arms.concat_map(((p, b)) -> pat_vars(p).append(names_in(b))))
       | _ -> kids(e).concat_map(a -> names_in(a))
     }
 
     subst_e(e, x, r) := match e {
         EVar{y} -> if (y == x) r else e
-      | EMatch{s, arms} -> EMatch{subst_e(s, x, r), arms.map((Tuple{p, b}) -> Tuple{p, subst_e(b, x, r)})}
+      | EMatch{s, arms} -> EMatch{subst_e(s, x, r), arms.map(((p, b)) -> (p, subst_e(b, x, r)))}
       | _ -> rebuild(e, kids(e).map(a -> subst_e(a, x, r)))
     }
 
     ctor_expr(c, as) := if (c == "[]") ENil{} else if (c == "::") ECons{as.nth(0), as.nth(1)} else ECtor{c, as}
 
     pat_match(p, t) := match norm(p) {
-        PVar{x} -> Tuple{[], [Tuple{x, t}]}
-      | PWild{} -> Tuple{[], []}
-      | PInt{n} -> Tuple{[ECmp{"==", t, EInt{n}}], []}
+        PVar{x} -> ([], [(x, t)])
+      | PWild{} -> ([], [])
+      | PInt{n} -> ([ECmp{"==", t, EInt{n}}], [])
       | PCtor{c, ps} -> {
             subs := range(0, ps.length()).map(i -> ESel{c, i, t})
-            rs := ps.zip(subs).map((Tuple{q, s}) -> pat_match(q, s))
-            Tuple{ECmp{"==", t, ctor_expr(c, subs)} :: rs.concat_map(r -> arg(r, 0)), rs.concat_map(r -> arg(r, 1))}
+            rs := ps.zip(subs).map(((q, s)) -> pat_match(q, s))
+            (ECmp{"==", t, ctor_expr(c, subs)} :: rs.concat_map(r -> arg(r, 0)), rs.concat_map(r -> arg(r, 1)))
         }
     }
 
     arm_vars(tree) := match tree {
         EIf{_, a, b} -> arm_vars(a).append(arm_vars(b))
-      | EMatch{_, arms} -> arms.concat_map((Tuple{p, b}) -> pat_vars(p).append(arm_vars(b)))
+      | EMatch{_, arms} -> arms.concat_map(((p, b)) -> pat_vars(p).append(arm_vars(b)))
       | _ -> []
     }
 
     push(tree, k) := match tree {
         EIf{c, a, b} -> EIf{c, push(a, k), push(b, k)}
-      | EMatch{s, arms} -> EMatch{s, arms.map((Tuple{p, b}) -> Tuple{p, push(b, k)})}
+      | EMatch{s, arms} -> EMatch{s, arms.map(((p, b)) -> (p, push(b, k)))}
       | _ -> k(tree)
     }
 
@@ -208,7 +208,7 @@ module prove_check {
 
     tbl(pairs) := {
         t := table::new()
-        pairs.each((Tuple{k, v}) -> t.set(k, v))
+        pairs.each(((k, v)) -> t.set(k, v))
         t
     }
 
@@ -232,7 +232,7 @@ module prove_check {
                 datas.set(name, cs)
                 cs.each((Ctor{c, fields}) -> {
                     if (ctor_info.has(c)) prove_error::fail(f"constructor {c} is defined twice")
-                    ctor_info.set(c, Tuple{name, fields})
+                    ctor_info.set(c, (name, fields))
                 })
             }
           | DVal{name, sg} -> {
@@ -265,11 +265,11 @@ module prove_check {
         for (c in ctor_info.keys()) all_ctors.set(c, true)
 
         ctors_of(ty) := match ty {
-            TyList{_} -> [Tuple{"[]", []}, Tuple{"::", [arg(ty, 0), ty]}]
+            TyList{_} -> [("[]", []), ("::", [arg(ty, 0), ty])]
           | TyData{n} -> {
                 cs := datas.get(n, none)
                 if (cs == none) prove_error::fail(f"unknown type {n}")
-                cs.map((Ctor{c, fs}) -> Tuple{c, fs})
+                cs.map((Ctor{c, fs}) -> (c, fs))
             }
           | _ -> []
         }
@@ -288,7 +288,7 @@ module prove_check {
             rest := tys.drop(1)
             cs := ctors_of(ty)
             if (cs == [] or rows.all(r -> is_var(norm(r.first())))) covers(rows.filter(r -> is_var(norm(r.first()))).map(r -> r.drop(1)), rest)
-            else cs.all((Tuple{c, fts}) -> {
+            else cs.all(((c, fts)) -> {
                 n := fts.length()
                 spec := rows.concat_map(r -> match norm(r.first()) {
                     PCtor{c2, ps} -> if (c2 == c) [ps.append(r.drop(1))] else []
@@ -338,7 +338,7 @@ module prove_check {
                 if (info == none) prove_error::fail(f"unknown constructor {c}")
                 fields := arg(info, 1)
                 if (fields.length() != as.length()) prove_error::fail(f"{c} takes {fields.length()} arguments")
-                as.zip(fields).each((Tuple{a, ft}) -> want(a, env, ft))
+                as.zip(fields).each(((a, ft)) -> want(a, env, ft))
                 TyData{arg(info, 0)}
             }
           | ECall{f, as} -> {
@@ -346,7 +346,7 @@ module prove_check {
                 if (sg == none) prove_error::fail(f"unknown function {f}")
                 bs := arg(sg, 0)
                 if (bs.length() != as.length()) prove_error::fail(f"{f} takes {bs.length()} arguments")
-                as.zip(bs).each((Tuple{a, b}) -> want(a, env, arg(b, 1)))
+                as.zip(bs).each(((a, b)) -> want(a, env, arg(b, 1)))
                 arg(arg(sg, 1), 1)
             }
           | EBin{_, a, b} -> {
@@ -391,7 +391,7 @@ module prove_check {
             }
           | EMatch{scrut, arms} -> {
                 st := infer(scrut, env, none)
-                rows := arms.map((Tuple{p, _}) -> [p])
+                rows := arms.map(((p, _)) -> [p])
                 if (not(covers(rows, [st]))) prove_error::fail("the arms of a match do not cover every case")
                 range(0, arms.length()).each(i -> range(i + 1, arms.length()).each(j -> {
                     if (unifiable(arg(arms.nth(i), 0), arg(arms.nth(j), 0))) prove_error::fail("two arms of a match overlap")
@@ -404,7 +404,7 @@ module prove_check {
                 }
                 first := arms.first()
                 t0 := infer(arg(first, 1), arm_env(arg(first, 0)), ex)
-                arms.drop(1).each((Tuple{p, body}) -> want(body, arm_env(p), t0))
+                arms.drop(1).each(((p, body)) -> want(body, arm_env(p), t0))
                 t0
             }
         }
@@ -430,7 +430,7 @@ module prove_check {
                 if (TyData{arg(info, 0)} != ty) prove_error::fail(f"constructor {c} is not of {show_ty(ty)}")
                 fields := arg(info, 1)
                 if (fields.length() != ps.length()) prove_error::fail(f"{c} takes {fields.length()} arguments")
-                ps.zip(fields).each((Tuple{q, ft}) -> chk_pat(q, ft, env))
+                ps.zip(fields).each(((q, ft)) -> chk_pat(q, ft, env))
             }
         }
 
@@ -462,7 +462,7 @@ module prove_check {
             cs.each((DClause{_, ps, body}) -> {
                 if (ps.length() != bs.length()) prove_error::fail(f"a clause of {f} takes {ps.length()} arguments but val says {bs.length()}")
                 env := table::new()
-                ps.zip(bs).each((Tuple{p, b}) -> chk_pat(p, arg(b, 1), env))
+                ps.zip(bs).each(((p, b)) -> chk_pat(p, arg(b, 1), env))
                 want(body, env, rty)
             })
         })
@@ -473,7 +473,7 @@ module prove_check {
             rows := cs.map((DClause{_, ps, _}) -> ps)
             if (not(covers(rows, bs.map((Binder{_, t, _}) -> t)))) prove_error::fail(f"the clauses of {f} do not cover every case")
             rows.each(r1 -> rows.each(r2 -> {
-                if (r1 != r2 and r1.zip(r2).all((Tuple{p, q}) -> unifiable(p, q))) prove_error::fail(f"two clauses of {f} overlap")
+                if (r1 != r2 and r1.zip(r2).all(((p, q)) -> unifiable(p, q))) prove_error::fail(f"two clauses of {f} overlap")
             }))
         })
 
@@ -499,12 +499,12 @@ module prove_check {
                 }
                 if (var_arm) {
                     x := arg(scrut, 0)
-                    arms.concat_map((Tuple{q0, body}) -> {
+                    arms.concat_map(((q0, body)) -> {
                         q := name_wilds(q0)
                         split(body, ps.map(p -> subst_pat(p, x, q)),
-                            Tuple{x, q} :: sub.map((Tuple{v, r}) -> Tuple{v, subst_pat(r, x, q)}), conds)
+                            (x, q) :: sub.map(((v, r)) -> (v, subst_pat(r, x, q))), conds)
                     })
-                } else arms.concat_map((Tuple{q, body}) -> {
+                } else arms.concat_map(((q, body)) -> {
                     r := pat_match(q, scrut)
                     split(arg(r, 1).foldl((acc, bd) -> subst_e(acc, arg(bd, 0), arg(bd, 1)), body), ps, sub, conds.append(arg(r, 0)))
                 })
@@ -589,7 +589,7 @@ module prove_check {
           | PCtor{c, ps} -> TApp{c, ps.map(q -> pat_to(q, var))}
         }
 
-        sel_facts := Tuple{"::", 2} :: ctor_info.keys().map(c -> Tuple{c, arg(ctor_info.get(c, none), 1).length()}).concat_map((Tuple{c, n}) -> {
+        sel_facts := ("::", 2) :: ctor_info.keys().map(c -> (c, arg(ctor_info.get(c, none), 1).length())).concat_map(((c, n)) -> {
             xs := range(0, n).map(i -> TVar{f"x{i}"})
             range(0, n).map(i -> {
                 lhs := TApp{f"sel${c}${i}", [TApp{c, xs}]}
@@ -601,7 +601,7 @@ module prove_check {
             split(body, ps, [], []).map((Variant{ps2, sub, conds, leaf}) -> {
                 m := table::new()
                 ps2.each(p -> pat_vars(p).each(x -> m.set(x, TVar{x})))
-                sub.each((Tuple{x, q}) -> m.set(x, pat_to(q, y -> TVar{y})))
+                sub.each(((x, q)) -> m.set(x, pat_to(q, y -> TVar{y})))
                 lhs := TApp{f, ps2.map(p -> pat_to(p, x -> TVar{x}))}
                 eq := FEq{lhs, to_term(leaf, m)}
                 Fact{lhs, if (conds == []) eq else FImp{conj(conds.map(c -> to_form(c, m))), eq}}
@@ -623,41 +623,41 @@ module prove_check {
             rp := arg(rb, 2)
             clauses.get(f, []).each((DClause{_, ps, body}) -> split(body, ps, [], []).each((Variant{ps2, sub, conds, leaf}) -> {
                 pts := ps2.map(p -> pat_to(p, x -> TApp{x, []}))
-                m := tbl(bs.zip(pts).map((Tuple{b, t}) -> Tuple{arg(b, 0), t}))
-                sub.each((Tuple{x, q}) -> m.set(x, pat_to(q, y -> TApp{y, []})))
+                m := tbl(bs.zip(pts).map(((b, t)) -> (arg(b, 0), t)))
+                sub.each(((x, q)) -> m.set(x, pat_to(q, y -> TApp{y, []})))
                 pre := bs.filter((Binder{_, _, p}) -> p != ETrue{}).map((Binder{_, _, p}) -> to_form(p, m))
                 path := conds.map(c -> to_form(c, m))
                 seen_sites := table::new()
-                sites := calls_in(leaf).map(c -> Tuple{c, path, []}).append(
-                    range(0, conds.length()).concat_map(k -> calls_in(conds.nth(k)).map(c -> Tuple{c, path.take(k), path.take(k)}))).filter(st -> {
+                sites := calls_in(leaf).map(c -> (c, path, [])).append(
+                    range(0, conds.length()).concat_map(k -> calls_in(conds.nth(k)).map(c -> (c, path.take(k), path.take(k))))).filter(st -> {
                     fresh := not(seen_sites.has(st))
                     seen_sites.set(st, true)
                     fresh
                 })
-                callhyps := sites.concat_map((Tuple{ECall{g, as}, _, guard}) -> {
+                callhyps := sites.concat_map(((ECall{g, as}, _, guard)) -> {
                     gs := sigs.get(g, none)
                     gbs := arg(gs, 0)
                     grb := arg(gs, 1)
                     grn := arg(grb, 0)
                     grp := arg(grb, 2)
                     if (grp == ETrue{}) [] else {
-                        m2 := tbl(gbs.zip(as).map((Tuple{b, a}) -> Tuple{arg(b, 0), to_term(a, m)}))
+                        m2 := tbl(gbs.zip(as).map(((b, a)) -> (arg(b, 0), to_term(a, m))))
                         m2.set(grn, TApp{g, as.map(a -> to_term(a, m))})
                         h := to_form(grp, m2)
                         [if (guard == []) h else FImp{conj(guard), h}]
                     }
                 })
-                sites.each((Tuple{ECall{g, as}, hold, _}) -> {
+                sites.each(((ECall{g, as}, hold, _)) -> {
                     gs := sigs.get(g, none)
                     gbs := arg(gs, 0)
-                    m2 := tbl(gbs.zip(as).map((Tuple{b, a}) -> Tuple{arg(b, 0), to_term(a, m)}))
+                    m2 := tbl(gbs.zip(as).map(((b, a)) -> (arg(b, 0), to_term(a, m))))
                     gbs.each((Binder{gx, _, gp}) -> if (gp != ETrue{}) {
                         prove(def_ctx, pre.append(hold).append(callhyps), to_form(gp, m2), f"the argument condition of {g} in a clause of {f}")
                     })
                 })
                 if (rp != ETrue{}) {
-                    m3 := tbl(bs.zip(pts).map((Tuple{b, t}) -> Tuple{arg(b, 0), t}))
-                    sub.each((Tuple{x, q}) -> m3.set(x, pat_to(q, y -> TApp{y, []})))
+                    m3 := tbl(bs.zip(pts).map(((b, t)) -> (arg(b, 0), t)))
+                    sub.each(((x, q)) -> m3.set(x, pat_to(q, y -> TApp{y, []})))
                     m3.set(rn, to_term(leaf, m))
                     prove(def_ctx, pre.append(path).append(callhyps), to_form(rp, m3), f"the result type of {f}")
                 }
@@ -681,7 +681,7 @@ module prove_check {
             env := binder_env(bs)
             bs.each((Binder{_, _, p}) -> want(p, env, TyBool{}))
             want(f, env, TyBool{})
-            consts := tbl(bs.map((Binder{x, _, _}) -> Tuple{x, TApp{x, []}}))
+            consts := tbl(bs.map((Binder{x, _, _}) -> (x, TApp{x, []})))
             preds_of(m, skip) := bs.filter((Binder{x, _, p}) -> p != ETrue{} and x != skip).map((Binder{_, _, p}) -> to_form(p, m))
             ctx := smt::context(def_facts.append(lemma_facts), all_ctors)
             match proof {
@@ -693,13 +693,13 @@ module prove_check {
                     cases := ctors_of(vty)
                     if (cases == []) prove_error::fail(f"lemma {name}: cannot induct on {show_ty(vty)}")
                     others := bs.filter((Binder{x, _, _}) -> x != v)
-                    cases.each((Tuple{c, fts}) -> {
+                    cases.each(((c, fts)) -> {
                         fields := range(0, fts.length()).map(i -> TApp{f"{v}${i}", []})
                         cterm := TApp{c, fields}
-                        mc := tbl(bs.map((Binder{x, _, _}) -> Tuple{x, TApp{x, []}}))
+                        mc := tbl(bs.map((Binder{x, _, _}) -> (x, TApp{x, []})))
                         mc.set(v, cterm)
                         ihs := range(0, fts.length()).filter(i -> fts.nth(i) == vty).map(i -> {
-                            mi := tbl(others.map((Binder{x, _, _}) -> Tuple{x, TVar{x}}))
+                            mi := tbl(others.map((Binder{x, _, _}) -> (x, TVar{x})))
                             mi.set(v, fields.nth(i))
                             gvars := others.map((Binder{x, _, _}) -> x)
                             body := to_form(f, mi)
@@ -718,7 +718,7 @@ module prove_check {
                     })
                 }
             }
-            mg := tbl(bs.map((Binder{x, _, _}) -> Tuple{x, TVar{x}}))
+            mg := tbl(bs.map((Binder{x, _, _}) -> (x, TVar{x})))
             goal := to_form(f, mg)
             hyps := preds_of(mg, "")
             gvars := bs.map((Binder{x, _, _}) -> x)
@@ -728,6 +728,6 @@ module prove_check {
             report.push(f"lemma {name} holds")
         })
 
-        Checked{report.to_list(), fn_order.map(f -> Tuple{f, clauses.get(f, [])}), sigs}
+        Checked{report.to_list(), fn_order.map(f -> (f, clauses.get(f, []))), sigs}
     }
 }

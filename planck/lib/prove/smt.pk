@@ -84,7 +84,7 @@ module egraph {
 
     size(self) := self.parent.len()
 
-    diseq(self, a, b) := { self.diseqs = Tuple{a, b} :: self.diseqs }
+    diseq(self, a, b) := { self.diseqs = (a, b) :: self.diseqs }
 
     shared(self) := {
         t := table::new()
@@ -97,7 +97,7 @@ module egraph {
             }
             i = i + 1
         }
-        self.diseqs.each((Tuple{a, b}) -> {
+        self.diseqs.each(((a, b)) -> {
             t.set(self.find(a), true)
             t.set(self.find(b), true)
         })
@@ -111,7 +111,7 @@ module egraph {
             c := self.find(i)
             if (not(seen.has(c))) {
                 seen.set(c, true)
-                out = out.append([Tuple{c, self.ints.get(i, none)}])
+                out = out.append([(c, self.ints.get(i, none))])
             }
         })
         out
@@ -150,7 +150,7 @@ module egraph {
                 else {
                     ao := self.args.get(o)
                     ai := self.args.get(i)
-                    ao.zip(ai).each((Tuple{x, y}) -> {
+                    ao.zip(ai).each(((x, y)) -> {
                         if (self.find(x) != self.find(y)) {
                             self.merge(x, y)
                             changed = true
@@ -173,7 +173,7 @@ module egraph {
         while (changed and not(self.conflict)) {
             changed = self.sweep()
         }
-        self.diseqs.each((Tuple{a, b}) -> {
+        self.diseqs.each(((a, b)) -> {
             if (self.find(a) == self.find(b)) { self.conflict = true }
         })
     }
@@ -194,7 +194,7 @@ module egraph {
     match_in(self, pat, cls, sub) := match pat {
         TVar{x} -> {
             old := sub.find(p -> arg(p, 0) == x)
-            if (old == none) [Tuple{x, self.find(cls)} :: sub]
+            if (old == none) [(x, self.find(cls)) :: sub]
             else if (self.find(arg(old, 1)) == self.find(cls)) [sub] else []
         }
       | TInt{n} -> if (self.int_of(cls) == n) [sub] else []
@@ -240,16 +240,16 @@ module lia {
 
     add_terms([], ys) := ys
     add_terms(xs, []) := xs
-    add_terms(Tuple{v, a} :: xs, Tuple{w, b} :: ys) :=
+    add_terms((v, a) :: xs, (w, b) :: ys) :=
         if (v == w) {
             s := a + b
-            if (s == 0) add_terms(xs, ys) else Tuple{v, s} :: add_terms(xs, ys)
-        } else if (v < w) Tuple{v, a} :: add_terms(xs, Tuple{w, b} :: ys)
-        else Tuple{w, b} :: add_terms(Tuple{v, a} :: xs, ys)
+            if (s == 0) add_terms(xs, ys) else (v, s) :: add_terms(xs, ys)
+        } else if (v < w) (v, a) :: add_terms(xs, (w, b) :: ys)
+        else (w, b) :: add_terms((v, a) :: xs, ys)
 
     export add_lin(Lin{k1, t1}, Lin{k2, t2}) := Lin{k1 + k2, add_terms(t1, t2)}
     export scale(c, Lin{k, ts}) := if (c == 0) Lin{0, []}
-        else Lin{c * k, ts.map((Tuple{v, a}) -> Tuple{v, c * a})}
+        else Lin{c * k, ts.map(((v, a)) -> (v, c * a))}
 
     export is_arith(t) := match t {
         TInt{_} -> true
@@ -260,7 +260,7 @@ module lia {
     atom(g, t) := {
         c := g.find(g.add(t))
         k := g.int_of(c)
-        if (k != none) Lin{k, []} else Lin{0, [Tuple{c, 1}]}
+        if (k != none) Lin{k, []} else Lin{0, [(c, 1)]}
     }
 
     fun lin
@@ -283,7 +283,7 @@ module lia {
         if (ts == []) Row{k, ts} else {
             g := ts.foldl((acc, p) -> gcd(acc, iabs(arg(p, 1))), 0)
             if (g <= 1) Row{k, ts}
-            else Row{ceil_div(k, g), ts.map((Tuple{v, a}) -> Tuple{v, a // g})}
+            else Row{ceil_div(k, g), ts.map(((v, a)) -> (v, a // g))}
         }
     }
 
@@ -302,8 +302,8 @@ module lia {
         a := coef(t1, v)
         b := 0 - coef(t2, v)
         normalize(Row{b * k1 + a * k2,
-            add_terms(drop_var(t1, v).map((Tuple{w, c}) -> Tuple{w, b * c}),
-                drop_var(t2, v).map((Tuple{w, c}) -> Tuple{w, a * c}))})
+            add_terms(drop_var(t1, v).map(((w, c)) -> (w, b * c)),
+                drop_var(t2, v).map(((w, c)) -> (w, a * c)))})
     }
 
     infeasible(rows) := {
@@ -326,7 +326,7 @@ module lia {
     }
 
     split_ne([], rows) := infeasible(rows)
-    split_ne(Tuple{l, r} :: rest, rows) :=
+    split_ne((l, r) :: rest, rows) :=
         split_ne(rest, row_of(l, r, 1) :: rows) and split_ne(rest, row_of(r, l, 1) :: rows)
 
     rows_of(g, lits) := {
@@ -339,11 +339,11 @@ module lia {
                 rows = row_of(lin(g, a), lin(g, b), 0) :: row_of(lin(g, b), lin(g, a), 0) :: rows
             }
           | FNe{a, b} -> if (is_arith(a) or is_arith(b)) {
-                nes = Tuple{lin(g, a), lin(g, b)} :: nes
+                nes = (lin(g, a), lin(g, b)) :: nes
             }
           | _ -> none
         })
-        Tuple{rows, nes}
+        (rows, nes)
     }
 
     export unsat(g, lits) := {
@@ -371,14 +371,14 @@ module lia {
         }))
         vars = vars.take(10)
         consts := g.consts().take(10)
-        below(x, y) := row_of(Lin{0, [Tuple{x, 1}]}, Lin{0, [Tuple{y, 1}]}, 1)
+        below(x, y) := row_of(Lin{0, [(x, 1)]}, Lin{0, [(y, 1)]}, 1)
         pair_eq(x, y) := split_ne(nes, below(x, y) :: rows) and split_ne(nes, below(y, x) :: rows)
-        const_eq(x, c, n) := split_ne(nes, row_of(Lin{0, [Tuple{x, 1}]}, Lin{n, []}, 1) :: rows) and
-            split_ne(nes, row_of(Lin{n, []}, Lin{0, [Tuple{x, 1}]}, 1) :: rows)
+        const_eq(x, c, n) := split_ne(nes, row_of(Lin{0, [(x, 1)]}, Lin{n, []}, 1) :: rows) and
+            split_ne(nes, row_of(Lin{n, []}, Lin{0, [(x, 1)]}, 1) :: rows)
         found := []
         vars.each(x -> {
-            vars.each(y -> if (x < y and g.find(x) != g.find(y) and pair_eq(x, y)) { found = Tuple{x, y} :: found })
-            consts.each((Tuple{c, n}) -> if (g.find(x) != g.find(c) and const_eq(x, c, n)) { found = Tuple{x, c} :: found })
+            vars.each(y -> if (x < y and g.find(x) != g.find(y) and pair_eq(x, y)) { found = (x, y) :: found })
+            consts.each(((c, n)) -> if (g.find(x) != g.find(c) and const_eq(x, c, n)) { found = (x, c) :: found })
         })
         found
     }
@@ -486,7 +486,7 @@ module smt {
                 else {
                     eqs := lia::implied(g, lits)
                     if (eqs != []) {
-                        eqs.each((Tuple{x, y}) -> g.merge(x, y))
+                        eqs.each(((x, y)) -> g.merge(x, y))
                         propagate = true
                     }
                 }

@@ -12,7 +12,7 @@ import vector
 "   registers that the allocation may use are rsi rdi r8 r9 and rbx r12 r13 "
 "   r14 r15. rax rcx rdx r10 r11 are the scratch registers of the "
 "   instructions, rbp is the frame pointer. "
-"   compile(funcs, datas) takes a list of Tuple{Func, Alloc} and the Data "
+"   compile(funcs, datas) takes a list of (Func, Alloc) and the Data "
 "   items and returns Image{code, symbols}: the bytes as a list of integers, "
 "   and a table from a name to its offset in the code. The functions come "
 "   first, 16 bytes aligned, and the data after them. Every jump and call is "
@@ -152,12 +152,12 @@ module x86_64 {
         }
 
         jump_to(l) := {
-            label_uses.push(Tuple{out.len(), l})
+            label_uses.push((out.len(), l))
             u32(0)
         }
 
         call_to(s) := {
-            calls.push(Tuple{out.len(), s})
+            calls.push((out.len(), s))
             u32(0)
         }
 
@@ -301,7 +301,7 @@ module x86_64 {
             }
           | FConst{w, d, bits} -> {
                 key := f"{w}.{bits}"
-                consts.set(key, Tuple{w, bits})
+                consts.set(key, (w, bits))
                 u8(pfx(w))
                 u8(rex(0, 0, 0, 0))
                 u8(15)
@@ -390,20 +390,20 @@ module x86_64 {
         }
 
         load_form(k) := match k {
-            "u8" -> Tuple{1, [15, 182]}
-          | "s8" -> Tuple{1, [15, 190]}
-          | "u16" -> Tuple{1, [15, 183]}
-          | "s16" -> Tuple{1, [15, 191]}
-          | "u32" -> Tuple{0, [139]}
-          | "s32" -> Tuple{1, [99]}
-          | _ -> Tuple{1, [139]}
+            "u8" -> (1, [15, 182])
+          | "s8" -> (1, [15, 190])
+          | "u16" -> (1, [15, 183])
+          | "s16" -> (1, [15, 191])
+          | "u32" -> (0, [139])
+          | "s32" -> (1, [99])
+          | _ -> (1, [139])
         }
 
         store_form(k) := match k {
-            "8" -> Tuple{[], 0, 136}
-          | "16" -> Tuple{[102], 0, 137}
-          | "32" -> Tuple{[], 0, 137}
-          | _ -> Tuple{[], 1, 137}
+            "8" -> ([], 0, 136)
+          | "16" -> ([102], 0, 137)
+          | "32" -> ([], 0, 137)
+          | _ -> ([], 1, 137)
         }
 
         epilogue() := {

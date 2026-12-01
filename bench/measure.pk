@@ -34,7 +34,7 @@ run_checked(program, args, dir) := {
 
 measure_once(dir, samples) := {
     run_checked(measure_planck0,
-        Tuple{f"{measure_cur}/bench/run.pk", samples, f"{os::time_ns()}"}, dir)
+        (f"{measure_cur}/bench/run.pk", samples, f"{os::time_ns()}"), dir)
 }
 
 rounds := option("rounds").string_to_int()
@@ -71,7 +71,7 @@ for (line in unwrap(os::read_file("/etc/os-release")).split("\n")) {
     }
 }
 
-date_text := run_checked("/bin/date", Tuple{"-u", "+%Y-%m-%dT%H:%M:%SZ"}, "")[1]
+date_text := run_checked("/bin/date", ("-u", "+%Y-%m-%dT%H:%M:%SZ"), "")[1]
 measure_date := string::substring(date_text, 0, string::length(date_text) - 1)
 
 measure_meta := f"ref={option("ref")}\ncommit={option("commit")}\nplanck0={option("planck0")}\nnproc={cpu_count}\nos={os_name}\ncpu={cpu_name}\ndate={measure_date}\nrounds={rounds}\n"
@@ -81,11 +81,11 @@ os::write_file(measure_meta_path, measure_meta)
 this_run := f"{measure_out}/this-run.pk"
 this_run_md := f"{measure_out}/this-run.md"
 run_checked(measure_planck0,
-    Tuple{f"{measure_cur}/bench/record.pk", this_run, measure_samples_cur,
-        measure_meta_path}, measure_cur)
+    (f"{measure_cur}/bench/record.pk", this_run, measure_samples_cur,
+        measure_meta_path), measure_cur)
 
 run_checked(measure_planck0,
-    Tuple{f"{measure_cur}/bench/report.pk", this_run, this_run_md}, measure_cur)
+    (f"{measure_cur}/bench/report.pk", this_run, this_run_md), measure_cur)
 
 append_text(path, text) := {
     old := match os::read_file(path) {
@@ -111,6 +111,6 @@ if (option("results") != "") {
         else run_lines
     append_text(option("results"), recorded.join("\n"))
     run_checked(measure_planck0,
-        Tuple{f"{measure_cur}/bench/report.pk", option("results"),
-            option("results_md")}, measure_cur)
+        (f"{measure_cur}/bench/report.pk", option("results"),
+            option("results_md")), measure_cur)
 }
