@@ -1,0 +1,33 @@
+# Copyright (C) 2026 nineties
+
+import string
+import os
+
+examples_main(planck0, dir) := {
+    failed := 0
+    names := unwrap(os::list_dir(dir))
+    i := 0
+    while (i < array_len(names)) {
+        name := names[i]
+        if (name.ends_with(".pk")) {
+            base := f"{dir}/{string::substring(name, 0, string::length(name) - 3)}"
+            r := unwrap(os::run(planck0, Tuple{f"{base}.pk"}, "", ""))
+            if (r[0] != 0) {
+                print(f"{base}.pk: stopped with status {r[0]}")
+                print(r[2])
+                failed = failed + 1
+            } else if (r[1] != unwrap(os::read_file(f"{base}.out"))) {
+                print(f"{base}.pk: the output differs from {base}.out")
+                print(r[1])
+                failed = failed + 1
+            } else {
+                print(f"{base}.pk: ok")
+            }
+        }
+        i = i + 1
+    }
+    if (failed > 0) os::exit(1)
+}
+
+examples_args := os::argv()
+examples_main(examples_args[1], "planck/examples")
