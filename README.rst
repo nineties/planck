@@ -1,6 +1,10 @@
 Planck
 ======
 
+.. image:: https://github.com/nineties/planck/actions/workflows/runtests.yaml/badge.svg?branch=main&event=push
+   :target: https://github.com/nineties/planck/actions/workflows/runtests.yaml
+   :alt: runtests
+
 Planck is a programming language for symbolic processing and language processing.
 
 * Metaprogramming with few limits: a program can extend the language itself.
