@@ -1,5 +1,5 @@
-append_code([], ys) := ys
 append_code(x :: xs, ys) := x :: append_code(xs, ys)
+append_code([], ys) := ys
 
 size_expr(Mul{a, b}) := size_expr(a) + size_expr(b) + 1
 size_expr(Add{a, b}) := size_expr(a) + size_expr(b) + 1
@@ -13,13 +13,13 @@ compile_expr(Mul{a, b}) := append_code(compile_expr(a), append_code(compile_expr
 compile_expr(Add{a, b}) := append_code(compile_expr(a), append_code(compile_expr(b), IAdd{} :: []))
 compile_expr(Num{n}) := Push{n} :: []
 
-step_instr(Push{n}, s) := n :: s
-step_instr(IAdd{}, []) := []
-step_instr(IAdd{}, y :: []) := y :: []
-step_instr(IAdd{}, y :: x :: r) := (x + y) :: r
-step_instr(IMul{}, []) := []
-step_instr(IMul{}, y :: []) := y :: []
 step_instr(IMul{}, y :: x :: r) := (x * y) :: r
+step_instr(IMul{}, y :: []) := y :: []
+step_instr(IMul{}, []) := []
+step_instr(IAdd{}, y :: x :: r) := (x + y) :: r
+step_instr(IAdd{}, y :: []) := y :: []
+step_instr(IAdd{}, []) := []
+step_instr(Push{n}, s) := n :: s
 
-run_code([], s) := s
 run_code(i :: r, s) := run_code(r, step_instr(i, s))
+run_code([], s) := s
