@@ -1,0 +1,85 @@
+# Copyright (C) 2026 nineties
+
+import test (*)
+import struct
+import error
+import bytes
+import asm
+import asm::x86_64
+import asm::elf
+import packedarray
+
+header := struct::layout([
+    ('magic, struct::u8s(4), [1, 2, 3, 4]),
+    ('kind, struct::u8, 9),
+    ('pad, struct::pad(3)),
+    ('half, struct::u16),
+    ('word, struct::u32, 7),
+    ('wide, struct::u64)
+])
+
+packed(l, values) := {
+    out := bytes::new()
+    struct::pack(out, l, values)
+    out.to_list()
+}
+
+message(f) := match error::catch(f) {
+    Error{_, msg} -> msg
+  | _ -> "ok"
+}
+
+section("size and offset")
+check(struct::size(header), 22)
+check(struct::offset_of(header, 'magic), 0)
+check(struct::offset_of(header, 'half), 8)
+check(struct::offset_of(header, 'word), 10)
+check(struct::offset_of(header, 'wide), 14)
+
+section("pack")
+check(packed(header, [('half, 513), ('wide, 1)]),
+    [1, 2, 3, 4, 9, 0, 0, 0, 1, 2, 7, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0])
+check(packed(header, [('wide, 18446744073709551615), ('half, 65535), ('word, 4294967295),
+    ('kind, 255), ('magic, [5, 6, 7, 8])]),
+    [5, 6, 7, 8, 255, 0, 0, 0, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+     255, 255, 255, 255])
+
+section("errors")
+check(message(() -> packed(header, [('half, 65536), ('wide, 1)])), "half is out of range: 65536")
+check(message(() -> packed(header, [('half, -1), ('wide, 1)])), "half is out of range: -1")
+check(message(() -> packed(header, [('half, 1), ('wide, 18446744073709551616)])),
+    "wide is out of range: 18446744073709551616")
+check(message(() -> packed(header, [('kind, 256), ('half, 1), ('wide, 1)])), "kind is out of range: 256")
+check(message(() -> packed(header, [('magic, [1, 2, 3]), ('half, 1), ('wide, 1)])),
+    "magic needs a list of 4 bytes")
+check(message(() -> packed(header, [('magic, [1, 2, 3, 256]), ('half, 1), ('wide, 1)])),
+    "magic has a byte out of range: 256")
+check(message(() -> packed(header, [('half, 1), ('wide, 1), ('nothing, 1)])), "unknown field nothing")
+check(message(() -> packed(header, [('half, 1), ('wide, 1), ('half, 2)])), "field half is given twice")
+check(message(() -> packed(header, [('half, 1)])), "field wide has no value")
+check(message(() -> packed(header, [('pad, 1), ('half, 1), ('wide, 1)])), "pad is a pad and takes no value")
+check(message(() -> struct::offset_of(header, 'nothing)), "unknown field nothing")
+check(message(() -> struct::layout([('a, struct::u8), ('a, struct::u8)])), "field a is defined twice")
+check(message(() -> struct::layout([('a, struct::u8, 256)])), "a is out of range: 256")
+
+section("elf")
+image := asm::assemble(x86_64::machine, asm{|
+    func main()
+      ret 7
+    end
+|})
+exe := elf::x86_64_executable(image, "main")
+exe_bytes := []
+for (i in 0..packedarray::len(exe) - 1) exe_bytes = exe_bytes.append([exe[i]])
+check(exe_bytes, [
+    127, 69, 76, 70, 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 62, 0, 1, 0, 0, 0, 128, 0,
+    64, 0, 0, 0, 0, 0, 64, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 64, 0,
+    56, 0, 1, 0, 64, 0, 0, 0, 0, 0, 1, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    64, 0, 0, 0, 0, 0, 0, 0, 64, 0, 0, 0, 0, 0, 179, 0, 0, 0, 0, 0, 0, 0, 179, 0, 0, 0, 0,
+    0, 0, 0, 0, 16, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 232, 11, 0, 0, 0, 137, 199,
+    184, 60, 0, 0, 0, 15, 5, 0, 0, 85, 72, 137, 229, 72, 129, 236, 96, 0, 0, 0, 72, 199,
+    192, 7, 0, 0, 0, 72, 137, 236, 93, 195, 72, 199, 192, 0, 0, 0, 0, 72, 137, 236, 93,
+    195
+])
+
+finish()

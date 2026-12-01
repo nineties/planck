@@ -1,6 +1,7 @@
 # Copyright (C) 2026 nineties
 
 import bytes
+import struct
 
 " elf::x86_64_executable(image, entry) makes a Linux x86_64 executable from "
 "   the Image of asm::x86_64: one segment that is readable, writable and "
@@ -12,35 +13,64 @@ module elf {
     start_at := 128
     code_at := 144
 
+    ehdr := struct::layout([
+        ('e_magic, struct::u8s(4), [127, 69, 76, 70]),
+        ('e_class, struct::u8, 2),
+        ('e_data, struct::u8, 1),
+        ('e_ident_version, struct::u8, 1),
+        ('e_osabi, struct::u8, 0),
+        ('e_pad, struct::pad(8)),
+        ('e_type, struct::u16),
+        ('e_machine, struct::u16),
+        ('e_version, struct::u32, 1),
+        ('e_entry, struct::u64),
+        ('e_phoff, struct::u64),
+        ('e_shoff, struct::u64, 0),
+        ('e_flags, struct::u32, 0),
+        ('e_ehsize, struct::u16),
+        ('e_phentsize, struct::u16),
+        ('e_phnum, struct::u16),
+        ('e_shentsize, struct::u16),
+        ('e_shnum, struct::u16, 0),
+        ('e_shstrndx, struct::u16, 0)
+    ])
+
+    phdr := struct::layout([
+        ('p_type, struct::u32),
+        ('p_flags, struct::u32),
+        ('p_offset, struct::u64),
+        ('p_vaddr, struct::u64),
+        ('p_paddr, struct::u64),
+        ('p_filesz, struct::u64),
+        ('p_memsz, struct::u64),
+        ('p_align, struct::u64)
+    ])
+
     export x86_64_executable(image, entry) := match image {
         Image{code, symbols} -> {
             if (not(symbols.has(entry))) panic(f"elf: {entry} is not defined")
             out := bytes::new()
             size := code_at + code.length()
-            for (b in [127, 69, 76, 70]) out.u8(b)
-            for (b in [2, 1, 1, 0]) out.u8(b)
-            out.zeros(8)
-            out.u16(2)
-            out.u16(62)
-            out.u32(1)
-            out.u64(base + start_at)
-            out.u64(64)
-            out.u64(0)
-            out.u32(0)
-            out.u16(64)
-            out.u16(56)
-            out.u16(1)
-            out.u16(64)
-            out.u16(0)
-            out.u16(0)
-            out.u32(1)
-            out.u32(7)
-            out.u64(0)
-            out.u64(base)
-            out.u64(base)
-            out.u64(size)
-            out.u64(size)
-            out.u64(4096)
+            struct::pack(out, ehdr, [
+                ('e_type, 2),
+                ('e_machine, 62),
+                ('e_entry, base + start_at),
+                ('e_phoff, struct::size(ehdr)),
+                ('e_ehsize, struct::size(ehdr)),
+                ('e_phentsize, struct::size(phdr)),
+                ('e_phnum, 1),
+                ('e_shentsize, 64)
+            ])
+            struct::pack(out, phdr, [
+                ('p_type, 1),
+                ('p_flags, 7),
+                ('p_offset, 0),
+                ('p_vaddr, base),
+                ('p_paddr, base),
+                ('p_filesz, size),
+                ('p_memsz, size),
+                ('p_align, 4096)
+            ])
             out.zeros(start_at - out.len())
             out.u8(232)
             out.u32((code_at + symbols.get(entry, 0) - (start_at + 5)) % 4294967296)
