@@ -386,7 +386,7 @@ Def{planck_nbrk, 0}
 Def{planck_ncnt, 0}
 
 Def{planck_ret_handler, none}
-Def{planck_wrap, none}
+Def{planck_wrap_handler, none}
 
 Def{
     planck_lambda,
@@ -398,7 +398,7 @@ Def{
                 UnQuote{
                     If{
                         Apply{int_gt, Tuple{planck_nret, 0}},
-                        Apply{planck_wrap,
+                        Apply{planck_wrap_handler,
                             Tuple{body, Quote{Return}, planck_ret_handler}},
                         body
                     }
@@ -418,8 +418,6 @@ Def{planck_import, none}
 Def{planck_destruct, none}
 
 Def{planck_index_update, none}
-
-Def{planck_fresh_count, 0}
 
 Def{planck_lambda_defaults, none}
 Def{planck_guard, none}
@@ -958,8 +956,8 @@ planck_break_handler := 'Lambda{Tuple{Break{}, k}, none}
 planck_continue_handler := 'Lambda{Tuple{Continue{}, k}, none}
 planck_ret_handler = 'Lambda{Tuple{Return{v}, k}, v}
 
-planck_loop = loop -> if (planck_nbrk > 0) planck_wrap(loop, 'Break, planck_break_handler) else loop
-planck_body = b -> if (planck_ncnt > 0) planck_wrap(b, 'Continue, planck_continue_handler) else b
+planck_loop = loop -> if (planck_nbrk > 0) planck_wrap_handler(loop, 'Break, planck_break_handler) else loop
+planck_body = b -> if (planck_ncnt > 0) planck_wrap_handler(b, 'Continue, planck_continue_handler) else b
 
 " f(x, a = d1, b = d2) := e is f(x, _kwrest...) := { _kwcheck(_kwrest, "
 "   Tuple{a, b}); a := _kwarg(_kwrest, 0, 'a, () -> d1); b := ...; e }. "
@@ -1027,7 +1025,7 @@ planck_scan(e, tag) := if (type(e) != MExpr) false else {
     }
 }
 
-planck_wrap(body, tag, handler) := if (planck_scan(body, tag)) `Handle{!body, !handler} else body
+planck_wrap_handler(body, tag, handler) := if (planck_scan(body, tag)) `Handle{!body, !handler} else body
 
 planck_return(v) := {
     planck_nret += 1
@@ -1331,7 +1329,7 @@ planck_module(n, t, es) := {
 }
 
 planck_send(t, f, args) := {
-    s := planck_fresh()
+    s := planck_fresh("%d")
     as := array_new(arity(args) + 1)
     array_set(as, 0, s)
     i := 0
@@ -1468,19 +1466,20 @@ fun expand_macro
     }
 })()
 
-" a variable that no program names "
-planck_fresh() := {
+" a variable that no program names: %d1, %o2, ... "
+planck_fresh_n := 0
+planck_fresh(pre) := {
     str_cat := str_cat
     sym_intern := sym_intern
-    planck_fresh_count = planck_fresh_count + 1
-    sym_intern(str_cat("%d", int_to_str(planck_fresh_count, 10)))
+    planck_fresh_n = planck_fresh_n + 1
+    sym_intern(str_cat(pre, int_to_str(planck_fresh_n, 10)))
 }
 
 " (a, b) := e is a block that defines a and b from the elements of the tuple "
 "   e, and (a, b) = e "
 " assigns them. kind is Def or Set. "
 planck_destruct(kind, names, e) := {
-    t := planck_fresh()
+    t := planck_fresh("%d")
     items := array_new(arity(names) + 1)
     array_set(items, 0, `Def{!t, !e})
     i := 0
@@ -1503,8 +1502,8 @@ _destructure(t, i, n) := {
 
 " a[i] += e is a[i] = a[i] + e, in which a and i are evaluated once "
 planck_index_update(a, i, op, v) := {
-    ta := planck_fresh()
-    ti := planck_fresh()
+    ta := planck_fresh("%d")
+    ti := planck_fresh("%d")
     `Do{
         Def{!ta, !a},
         Def{!ti, !i},
@@ -1623,15 +1622,6 @@ planck_pat_literals(p) := {
 }
 
 planck_pat_error(msg) := panic(f"error: {msg}")
-
-" a name made for the walk below: %o1, %d2, ... "
-planck_fresh_n := 0
-planck_fresh(pre) := {
-    str_cat := str_cat
-    sym_intern := sym_intern
-    planck_fresh_n = planck_fresh_n + 1
-    sym_intern(str_cat(pre, int_to_str(planck_fresh_n, 10)))
-}
 
 planck_has_name(ns, n) := {
     i := 0
@@ -1776,7 +1766,7 @@ planck_pat_walk(p, st) := {
 "   twice. The test is true when "
 " the values are among the alternatives of or and the two values of a name are "
 "   ==. The test is none when "
-" there is nothing to test. wraps is for planck_wrap. "
+" there is nothing to test. wraps is for planck_wrap_alts. "
 planck_pats(ps) := {
     vector_new := vector_new
     if (not(planck_pat_has_or(ps)) and
@@ -1814,7 +1804,7 @@ planck_pats(ps) := {
 
 " the variables of an or are bound by matching its value again with each "
 "   alternative: e is evaluated there "
-planck_wrap(e, wraps) := {
+planck_wrap_alts(e, wraps) := {
     i := arity(wraps) - 1
     while (i >= 0) {
         t := arg(arg(wraps, i), 0)
@@ -1839,14 +1829,14 @@ planck_guard_plain := planck_guard
 planck_lambda = (ps, body) -> {
     r := planck_pats(ps)
     if (arg(r, 1) == none) planck_lambda_plain(ps, body)
-        else planck_guard_plain(arg(r, 0), arg(r, 1), planck_wrap(body, arg(r, 2)))
+        else planck_guard_plain(arg(r, 0), arg(r, 1), planck_wrap_alts(body, arg(r, 2)))
 }
 
 planck_guard = (ps, c, e) -> {
     r := planck_pats(ps)
     if (arg(r, 1) == none) planck_guard_plain(ps, c, e)
     else planck_guard_plain(arg(r, 0),
-        `If{!arg(r, 1), !planck_wrap(c, arg(r, 2)), false}, planck_wrap(e, arg(r, 2)))
+        `If{!arg(r, 1), !planck_wrap_alts(c, arg(r, 2)), false}, planck_wrap_alts(e, arg(r, 2)))
 }
 
 " f(p, ...) := e and f(p, ...) if c := e. Tuple{f, special, function} where "
