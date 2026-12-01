@@ -323,3 +323,18 @@ load("planck/lib/import.pk", env_global())
 " planck/lib/pretty.pk defines show, repr and the print that takes pretty and "
 "   end. It is loaded here, so that every program has them. "
 import pretty
+
+" The file that planck0 runs after this file is read statement by statement by "
+"   parse. The parse below evaluates each of its statements in an environment "
+"   of its own, so that f(x) := there adds only to the f of that file. load and "
+"   the files that it reads keep the parse that is defined before this one. "
+parse := (() -> {
+    read := parse
+    env := env_new()
+    s -> {
+        r := read(s)
+        e := arg(r, 0)
+        if (e == Eof{} or (type(e) == MExpr and head(e) == 'SyntaxError)) r
+        else Tuple{`Apply{eval, Tuple{Quote{!e}, Quote{!env}}}, arg(r, 1)}
+    }
+})()
