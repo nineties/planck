@@ -15,15 +15,15 @@ jobs:
       - name: Check whether the code changed
         id: changes
         run: |
-          if [ "$GITHUB_REF_NAME" != main ] && ! git diff --name-only origin/main...HEAD | grep -qE '^(planck/|\.github/workflows/runtests\.yaml$)'; then
+          if [ "$GITHUB_REF_NAME" != main ] && ! git diff --name-only origin/main...HEAD | grep -qE '^(planck/|\.github/workflows/runtests\.yaml$|\.github/planck0-version$)'; then
             echo "code=false" >> "$GITHUB_OUTPUT"
           else
             echo "code=true" >> "$GITHUB_OUTPUT"
           fi
-      - name: Download latest planck0
+      - name: Download planck0
         if: steps.changes.outputs.code == 'true'
         run: |
-          gh release download --repo nineties/hex-to-compiler --pattern "planck0*"
+          gh release download "$(cat .github/planck0-version)" --repo nineties/hex-to-compiler --pattern "planck0*"
           sha256sum -c planck0.sha256
           chmod +x planck0
         env:
