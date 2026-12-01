@@ -40,7 +40,7 @@ module ieee {
         ok
     }
 
-    " the pieces of a literal: Tuple{negative, numerator, denominator} "
+    " the pieces of a literal: (negative, numerator, denominator) "
     split_literal(text) := {
         s := text.trim()
         neg := string::starts_with(s, "-")
@@ -59,7 +59,7 @@ module ieee {
             not(all_digits(exp_text))) return none
         m := digits_of(f"{ip}{fp}")
         x := (if (exp_neg) 0 - digits_of(exp_text) else digits_of(exp_text)) - string::length(fp)
-        if (x >= 0) Tuple{neg, m * pow(10, x), 1} else Tuple{neg, m, pow(10, 0 - x)}
+        if (x >= 0) (neg, m * pow(10, x), 1) else (neg, m, pow(10, 0 - x))
     }
 
     encode(neg, num, den, p, emin, ebits) := {
@@ -70,7 +70,7 @@ module ieee {
         quotient(e) := {
             n2 := num * pow(2, if (e < 0) 0 - e else 0)
             d2 := den * pow(2, if (e > 0) e else 0)
-            Tuple{n2 // d2, n2 % d2, d2}
+            (n2 // d2, n2 % d2, d2)
         }
         t := quotient(e)
         while (t[0] >= pow(2, p)) {

@@ -51,23 +51,23 @@ _testing = false
 
     member(t, name) := {
         tb := table_get(members, t, none)
-        if (tb == none) fail(Tuple{"not a module: ", t})
-        if (table_has(tb, name) == false) fail(Tuple{"no member ", sym_name(name), " in ", t})
+        if (tb == none) fail(("not a module: ", t))
+        if (table_has(tb, name) == false) fail(("no member ", sym_name(name), " in ", t))
         table_get(tb, name, none)
     }
 
     method(v, name) := {
         tb := table_get(members, type(v), none)
-        if (tb == none) fail(Tuple{"no method ", sym_name(name), " for ", v})
-        if (table_has(tb, name) == false) fail(Tuple{"no method ", sym_name(name), " in ", type(v)})
+        if (tb == none) fail(("no method ", sym_name(name), " for ", v))
+        if (table_has(tb, name) == false) fail(("no method ", sym_name(name), " in ", type(v)))
         table_get(tb, name, none)
     }
 
-    outside(v, name) := fail(Tuple{"cannot access field ", sym_name(name), " of ", v, " from outside of its module"})
+    outside(v, name) := fail(("cannot access field ", sym_name(name), " of ", v, " from outside of its module"))
 
     own_get(unwrap, v, name) := {
         tb := unwrap(v)
-        if (table_has(tb, name) == false) fail(Tuple{"no field ", sym_name(name), " in ", v})
+        if (table_has(tb, name) == false) fail(("no field ", sym_name(name), " in ", v))
         table_get(tb, name, none)
     }
 
@@ -130,7 +130,7 @@ mexpr_subst(t, f) := {
         os_exit(1)
     }
 
-    index_error(a, i) := fail(Tuple{"index out of range: ", i, " in ", a})
+    index_error(a, i) := fail(("index out of range: ", i, " in ", a))
 
     index_check(a, i, n) := if (i < 0 or i >= n) index_error(a, i)
 
@@ -145,7 +145,7 @@ mexpr_subst(t, f) := {
         list_head(ys)
     }
 
-    immutable(kind, a, i) := fail(Tuple{"cannot assign to an element of ", kind, ", which is immutable: ", a, " at ", i})
+    immutable(kind, a, i) := fail(("cannot assign to an element of ", kind, ", which is immutable: ", a, " at ", i))
 
     " a[i] is _index_get(a, i), a function for each kind of a joined by Fusion. A "
     "   program adds its own kind in front: "
@@ -163,7 +163,7 @@ mexpr_subst(t, f) := {
             index_check(t, i, arity(t))
             arg(t, i)
         })
-        | ((a, i) -> fail(Tuple{"no index for ", a, " and ", i}))
+        | ((a, i) -> fail(("no index for ", a, " and ", i)))
 
     " a[i] = v is _index_set(a, i, v) "
     set := ((a @ Array, i @ Int, v) -> array_set(a, i, v))
@@ -172,7 +172,7 @@ mexpr_subst(t, f) := {
         | ((s @ String, i, v) -> immutable("a string", s, i))
         | ((l @ List, i, v) -> immutable("a list", l, i))
         | ((t @ MExpr, i, v) -> immutable(if (head(t) == 'Tuple) "a tuple" else "an M-expression", t, i))
-        | ((a, i, v) -> fail(Tuple{"no index assignment for ", a, " and ", i}))
+        | ((a, i, v) -> fail(("no index assignment for ", a, " and ", i)))
 
     (get, set)
 }
@@ -227,7 +227,7 @@ _iter(e @ MExpr) := {
     } else end
 }
 
-# a table: Tuple{key, value} of each entry, in the order of table.items. The
+# a table: (key, value) of each entry, in the order of table.items. The
 #   table must not change while it is walked.
 _iter(tb @ Table) := table_iter(tb)
 
