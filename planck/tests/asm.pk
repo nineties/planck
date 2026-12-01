@@ -582,6 +582,20 @@ check(run(program(fbody(asm{| func b()
     %s = f2i.d $acc
 end |}), [("r", 1024), ("s", 5)], none_rest)), 0)
 
+check(run(program(fbody(asm{| func b()
+    %v = mov 7
+    %sum = mov 0
+    $x = fconst.d 0.0
+    $one = fconst.d 1.0
+    $limit = fconst.d 3.0
+  loop:
+    %sum = add %sum, %v
+    %w = mov 100
+    %sum = add %sum, %w
+    $x = fadd.d $x, $one
+    fbr.lt.d $x, $limit, loop
+end |}), [("sum", 321)], none_rest)), 0)
+
 section("float calls")
 fsum(n) := {
     ps := list::range(1, n + 1).map(i -> f"$p{i}")
