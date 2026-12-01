@@ -1,0 +1,62 @@
+# Copyright (C) 2026 nineties
+
+import asm::ir
+import asm::regalloc
+import list
+import table
+
+" asm::assemble(machine, prog) returns what the machine makes of prog, the "
+"   value of asm{| ... |} (see asm::ir). A machine is a value like "
+"   asm::x86_64::machine: Machine{name, caller_saved, callee_saved, "
+"   float_caller_saved, float_callee_saved, compile}. "
+module asm {
+    check(f) := match f {
+        Func{name, params, body} -> {
+            defined := table::new()
+            for (p in params) defined.set(p, true)
+            labels := table::new()
+            for (i in body) {
+                for (d in ir::defs(i)) defined.set(d, true)
+                match i {
+                    Label{l} -> {
+                        if (labels.has(l)) panic(f"asm: {name}: label {l} is defined twice")
+                        labels.set(l, true)
+                    }
+                  | _ -> none
+                }
+            }
+            for (i in body) {
+                for (u in ir::uses(i)) {
+                    if (not(defined.has(u))) panic(f"asm: {name}: register %{u} is used but never set")
+                }
+                match i {
+                    Jmp{l} -> if (not(labels.has(l))) panic(f"asm: {name}: no label {l}")
+                  | Br{_, _, _, l} -> if (not(labels.has(l))) panic(f"asm: {name}: no label {l}")
+                  | FBr{_, _, _, _, l} -> if (not(labels.has(l))) panic(f"asm: {name}: no label {l}")
+                  | _ -> none
+                }
+            }
+            f
+        }
+    }
+
+    check_data(d) := match d {
+        Data{name, bytes} -> {
+            for (b in bytes) if (b < 0 or b > 255) panic(f"asm: {name}: a byte is 0 to 255")
+            d
+        }
+      | Zero{name, size} -> {
+            if (size < 0) panic(f"asm: {name}: zero takes a size")
+            Data{name, list::range(0, size).map(_ -> 0)}
+        }
+    }
+
+    export assemble(machine, prog) := match machine {
+        Machine{_, caller_saved, callee_saved, float_caller_saved, float_callee_saved, compile} -> match prog {
+            Prog{funcs, datas} -> compile(
+                funcs.map(f -> Tuple{check(f), regalloc::allocate(f, caller_saved, callee_saved,
+                    float_caller_saved, float_callee_saved)}),
+                datas.map(check_data))
+        }
+    }
+}

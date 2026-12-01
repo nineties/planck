@@ -1,0 +1,109 @@
+# Copyright (C) 2026 nineties
+
+import string
+
+" ieee::double_bits(text) and ieee::single_bits(text) turn a decimal literal "
+"   such as 1.5, -0.25e-3, inf, -inf or nan into the integer of its IEEE 754 "
+"   bits, rounded to the nearest and to even on a tie. They return none when "
+"   the text is not a literal. "
+module ieee {
+    pow(b, n) := {
+        r := 1
+        i := 0
+        while (i < n) {
+            r = r * b
+            i = i + 1
+        }
+        r
+    }
+
+    bit_length(n) := {
+        c := 0
+        while (n > 0) {
+            n = n // 2
+            c = c + 1
+        }
+        c
+    }
+
+    digits_of(s) := {
+        v := 0
+        for (i in 0..string::length(s) - 1) v = v * 10 + string::char_code(s, i) - ord("0")
+        v
+    }
+
+    all_digits(s) := {
+        ok := true
+        for (i in 0..string::length(s) - 1) {
+            if (not(string::is_digit(string::char_code(s, i)))) ok = false
+        }
+        ok
+    }
+
+    " the pieces of a literal: Tuple{negative, numerator, denominator} "
+    split_literal(text) := {
+        s := text.trim()
+        neg := string::starts_with(s, "-")
+        if (neg or string::starts_with(s, "+")) s = string::substring(s, 1, string::length(s))
+        e := string::find_from(s, "e", 0)
+        if (e == none) e = string::find_from(s, "E", 0)
+        mant := if (e == none) s else string::substring(s, 0, e)
+        exp_text := if (e == none) "0" else string::substring(s, e + 1, string::length(s))
+        exp_neg := string::starts_with(exp_text, "-")
+        if (exp_neg or string::starts_with(exp_text, "+")) exp_text = string::substring(exp_text, 1, string::length(exp_text))
+        dot := string::find_from(mant, ".", 0)
+        ip := if (dot == none) mant else string::substring(mant, 0, dot)
+        fp := if (dot == none) "" else string::substring(mant, dot + 1, string::length(mant))
+        if (string::length(ip) + string::length(fp) == 0 or not(all_digits(ip)) or
+            not(all_digits(fp)) or string::length(exp_text) == 0 or
+            not(all_digits(exp_text))) return none
+        m := digits_of(f"{ip}{fp}")
+        x := (if (exp_neg) 0 - digits_of(exp_text) else digits_of(exp_text)) - string::length(fp)
+        if (x >= 0) Tuple{neg, m * pow(10, x), 1} else Tuple{neg, m, pow(10, 0 - x)}
+    }
+
+    encode(neg, num, den, p, emin, ebits) := {
+        sign := if (neg) pow(2, p - 1 + ebits) else 0
+        if (num == 0) return sign
+        e := bit_length(num) - bit_length(den) - p
+        if (e < emin) e = emin
+        quotient(e) := {
+            n2 := num * pow(2, if (e < 0) 0 - e else 0)
+            d2 := den * pow(2, if (e > 0) e else 0)
+            Tuple{n2 // d2, n2 % d2, d2}
+        }
+        t := quotient(e)
+        while (t[0] >= pow(2, p)) {
+            e = e + 1
+            t = quotient(e)
+        }
+        q := t[0]
+        if (2 * t[1] > t[2] or (2 * t[1] == t[2] and q % 2 == 1)) q = q + 1
+        if (q == pow(2, p)) {
+            q = pow(2, p - 1)
+            e = e + 1
+        }
+        if (q < pow(2, p - 1)) sign + q
+        else {
+            biased := e - emin + 1
+            if (biased >= pow(2, ebits) - 1) sign + (pow(2, ebits) - 1) * pow(2, p - 1)
+            else sign + biased * pow(2, p - 1) + q - pow(2, p - 1)
+        }
+    }
+
+    bits_of(text, p, emin, ebits) := {
+        s := text.trim()
+        body := if (string::starts_with(s, "-") or string::starts_with(s, "+")) string::substring(s, 1, string::length(s)) else s
+        neg := string::starts_with(s, "-")
+        sign := if (neg) pow(2, p - 1 + ebits) else 0
+        if (body == "inf") sign + (pow(2, ebits) - 1) * pow(2, p - 1)
+        else if (body == "nan") (pow(2, ebits) - 1) * pow(2, p - 1) + pow(2, p - 2)
+        else {
+            t := split_literal(s)
+            if (t == none) none else encode(t[0], t[1], t[2], p, emin, ebits)
+        }
+    }
+
+    export double_bits(text) := bits_of(text, 53, -1074, 11)
+    export single_bits(text) := bits_of(text, 24, -149, 8)
+}
