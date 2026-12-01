@@ -1,0 +1,114 @@
+# Copyright (C) 2026 nineties
+
+import error
+import list
+import bytes
+
+" struct::layout(fields) defines a fixed layout of little endian fields. "
+"   Each field is (name, type) or (name, type, default), where name is a "
+"   symbol and type is u8, u16, u32, u64, u8s(n) or pad(n). "
+"   struct::pack(out, layout, values) writes the fields in order to the bytes "
+"   out, where values is a list of (name, value). A value out of range, a "
+"   name that is not in the layout, a name given twice and a field with no "
+"   value perform the Error of error. "
+"   struct::size(layout) is the number of bytes, and "
+"   struct::offset_of(layout, name) is the offset of a field. "
+module struct {
+    export u8 := Uint{1}
+    export u16 := Uint{2}
+    export u32 := Uint{4}
+    export u64 := Uint{8}
+    export u8s(n) := Raw{n}
+    export pad(n) := Pad{n}
+
+    fail(msg) := error::at(Loc{"struct", 0, 0}, msg)
+
+    width_of := (Uint{n}) -> n
+        | (Raw{n}) -> n
+        | (Pad{n}) -> n
+
+    fields_of := (Layout{fields}) -> fields
+
+    find_field(l, name) := {
+        found := fields_of(l).find(f -> match f { Field{n, _, _, _} -> n == name })
+        if (found == none) fail(f"unknown field {name}") else found
+    }
+
+    check_value(name, kind, v) := match kind {
+        Uint{n} -> {
+            limit := 1
+            for (_ in 1..8 * n) limit = limit * 2
+            if (type(v) != Int or v < 0 or v >= limit)
+                fail(f"{name} is out of range: {v}")
+        }
+      | Raw{n} -> {
+            if (type(v) != List or v.length() != n)
+                fail(f"{name} needs a list of {n} bytes")
+            v.each(b -> if (type(b) != Int or b < 0 or b > 255)
+                fail(f"{name} has a byte out of range: {b}"))
+        }
+      | Pad{n} -> fail(f"{name} is a pad and takes no value")
+    }
+
+    write_value(out, kind, v) := match kind {
+        Uint{1} -> out.u8(v)
+      | Uint{2} -> out.u16(v)
+      | Uint{4} -> out.u32(v)
+      | Uint{8} -> out.u64(v)
+      | Raw{n} -> v.each(b -> out.u8(b))
+      | Pad{n} -> out.zeros(n)
+    }
+
+    export layout(entries) := {
+        fun go
+        go = ([], _, acc) -> Layout{reverse(acc)}
+            | (e :: rest, at, acc) -> {
+                (name, kind, d) := match e {
+                    Tuple{name, kind} -> (name, kind, none)
+                  | Tuple{name, kind, d} -> (name, kind, Default{d})
+                }
+                if (acc.any(f -> match f { Field{n, _, _, _} -> n == name }))
+                    fail(f"field {name} is defined twice")
+                match d {
+                    Default{v} -> check_value(name, kind, v)
+                  | _ -> none
+                }
+                go(rest, at + width_of(kind), Field{name, kind, at, d} :: acc)
+            }
+        go(entries, 0, [])
+    }
+
+    export size(l) := fields_of(l).foldl((n, f) -> match f {
+        Field{_, kind, _, _} -> n + width_of(kind)
+    }, 0)
+
+    export offset_of(l, name) := match find_field(l, name) {
+        Field{_, _, at, _} -> at
+    }
+
+    export pack(out, l, values) := {
+        seen := []
+        values.each(nv -> match nv {
+            Tuple{name, v} -> {
+                if (seen.member(name)) fail(f"field {name} is given twice")
+                seen = name :: seen
+                match find_field(l, name) {
+                    Field{_, kind, _, _} -> check_value(name, kind, v)
+                }
+            }
+        })
+        fields_of(l).each(f -> match f {
+            Field{name, kind, _, d} -> {
+                given := values.find(nv -> match nv { Tuple{n, _} -> n == name })
+                if (given != none) write_value(out, kind, arg(given, 1))
+                else match d {
+                    Default{v} -> write_value(out, kind, v)
+                  | _ -> match kind {
+                        Pad{_} -> write_value(out, kind, none)
+                      | _ -> fail(f"field {name} has no value")
+                    }
+                }
+            }
+        })
+    }
+}
