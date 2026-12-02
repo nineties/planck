@@ -1,0 +1,126 @@
+# Copyright (C) 2026 nineties
+
+import bytes
+import list
+import packedarray
+import string
+import vector
+
+" An object file of the assembler is Object{pieces}, a piece is "
+"   Piece{name, visibility, align, bytes, relocs} and a reloc is "
+"   Rel{kind, at, name}: the 4 bytes at \"at\" of the piece, for the kind "
+"   \"pc32\", get the distance to the symbol from the end of the 4 bytes, and "
+"   the 8 bytes for the kind \"abs64\" get the address of the symbol. "
+"   object::write(object) makes the file as a packed array of bytes that "
+"   os::write_bytes takes and object::read reads it back. An archive is "
+"   made of objects: object::write_archive(objects) and object::read_archive. "
+module object {
+    visibilities := ["local", "export", "shared"]
+    kinds := ["pc32", "abs64"]
+
+    put_name(out, s) := {
+        out.u32(string::length(s))
+        out.string(s)
+    }
+
+    put_object(out, obj) := match obj {
+        Object{pieces} -> {
+            out.string("PKO1")
+            out.u32(pieces.length())
+            for (p in pieces) match p {
+                Piece{name, vis, align, bs, rels} -> {
+                    put_name(out, name)
+                    out.u8(visibilities.index_of(vis))
+                    out.u8(align)
+                    out.u32(bs.length())
+                    for (b in bs) out.u8(b)
+                    out.u32(rels.length())
+                    for (r in rels) match r {
+                        Rel{kind, at, target} -> {
+                            out.u8(kinds.index_of(kind))
+                            out.u32(at)
+                            put_name(out, target)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    export write(obj) := {
+        out := bytes::new()
+        put_object(out, obj)
+        out.to_u8()
+    }
+
+    export write_archive(objs) := {
+        out := bytes::new()
+        out.string("PKA1")
+        out.u32(objs.length())
+        for (o in objs) put_object(out, o)
+        out.to_u8()
+    }
+
+    reader(data) := {
+        at := 0
+        size := packedarray::len(data)
+        need(n) := if (at + n > size) panic("object: the file is cut short")
+        u8() := {
+            need(1)
+            v := data[at]
+            at = at + 1
+            v
+        }
+        u32() := {
+            a := u8()
+            b := u8()
+            c := u8()
+            d := u8()
+            a + b * 256 + c * 65536 + d * 16777216
+        }
+        text(n) := {
+            s := ""
+            for (_ in 1..n) s = string::concat(s, string::char(u8()))
+            s
+        }
+        times(n, f) := {
+            v := vector::new()
+            for (_ in 1..n) v.push(f())
+            v.to_list()
+        }
+        name() := text(u32())
+        magic(m) := if (text(4) != m) panic("object: not a file of this kind")
+        rel() := {
+            kind := u8()
+            at_ := u32()
+            Rel{kinds.nth(kind), at_, name()}
+        }
+        piece() := {
+            n := name()
+            vis := u8()
+            align := u8()
+            bs := times(u32(), u8)
+            Piece{n, visibilities.nth(vis), align, bs, times(u32(), rel)}
+        }
+        object() := {
+            magic("PKO1")
+            Object{times(u32(), piece)}
+        }
+        finish(v) := if (at != size) panic("object: there is more after the end") else v
+        (magic, object, u32, finish)
+    }
+
+    export read(data) := {
+        r := reader(data)
+        r[3](r[1]())
+    }
+
+    export read_archive(data) := {
+        r := reader(data)
+        r[0]("PKA1")
+        count := r[2]()
+        v := vector::new()
+        for (_ in 1..count) v.push(r[1]())
+        r[3](v.to_list())
+    }
+}

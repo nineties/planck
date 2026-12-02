@@ -8,7 +8,12 @@ import table
 " asm::assemble(machine, prog) returns what the machine makes of prog, the "
 "   value of asm{| ... |} (see asm::ir). A machine is a value like "
 "   asm::x86_64::machine: Machine{name, caller_saved, callee_saved, "
-"   float_caller_saved, float_callee_saved, compile}. "
+"   float_caller_saved, float_callee_saved, compile, compile_object}. "
+" asm::assemble_object(machine, prog) makes an Object{pieces} for the linker "
+"   (see asm::linker): a Piece{name, visibility, align, bytes, relocs} for each "
+"   function and data. The visibility is \"export\" for a name marked export, "
+"   \"shared\" for shared (the linker keeps one of the same name), and \"local\" "
+"   for the others, that only the same object sees. "
 module asm {
     check(f) := match f {
         Func{name, params, body} -> {
@@ -40,9 +45,34 @@ module asm {
         }
     }
 
+    strip(i) := match i {
+        Export{x} -> x
+      | Shared{x} -> x
+      | _ -> i
+    }
+
+    name_of(i) := match strip(i) {
+        Func{name, _, _} -> name
+      | Data{name, _} -> name
+      | Zero{name, _} -> name
+    }
+
+    marks_of(items) := {
+        marks := table::new()
+        for (i in items) match i {
+            Export{_} -> marks.set(name_of(i), "export")
+          | Shared{_} -> marks.set(name_of(i), "shared")
+          | _ -> none
+        }
+        marks
+    }
+
     check_data(d) := match d {
         Data{name, bytes} -> {
-            for (b in bytes) if (b < 0 or b > 255) panic(f"asm: {name}: a byte is 0 to 255")
+            for (b in bytes) match b {
+                DAddr{_} -> none
+              | _ -> if (b < 0 or b > 255) panic(f"asm: {name}: a byte is 0 to 255")
+            }
             d
         }
       | Zero{name, size} -> {
@@ -52,11 +82,21 @@ module asm {
     }
 
     export assemble(machine, prog) := match machine {
-        Machine{_, caller_saved, callee_saved, float_caller_saved, float_callee_saved, compile} -> match prog {
+        Machine{_, caller_saved, callee_saved, float_caller_saved, float_callee_saved, compile, _} -> match prog {
             Prog{funcs, datas} -> compile(
-                funcs.map(f -> (check(f), regalloc::allocate(f, caller_saved, callee_saved,
+                funcs.map(strip).map(f -> (check(f), regalloc::allocate(f, caller_saved, callee_saved,
                     float_caller_saved, float_callee_saved))),
-                datas.map(check_data))
+                datas.map(strip).map(check_data))
+        }
+    }
+
+    export assemble_object(machine, prog) := match machine {
+        Machine{_, caller_saved, callee_saved, float_caller_saved, float_callee_saved, _, compile_object} -> match prog {
+            Prog{funcs, datas} -> compile_object(
+                funcs.map(strip).map(f -> (check(f), regalloc::allocate(f, caller_saved, callee_saved,
+                    float_caller_saved, float_callee_saved))),
+                datas.map(strip).map(check_data),
+                marks_of(funcs.append(datas)))
         }
     }
 }

@@ -19,7 +19,10 @@ import string
 "   %d = addr NAME                the address of a function or a data "
 "   %d = call NAME(A, ...)  /  %d = callr %f(A, ...)  /  call without %d "
 "   ret A  /  ret  /  jmp L  /  br.cc A, B, L "
-"   data NAME 1, 2, 3  /  zero NAME N   bytes outside the functions "
+"   data NAME 1, 2, 3  /  zero NAME N   bytes outside the functions; "
+"   addr NAME among the bytes of data is the 64 bit address of NAME "
+" export or shared before func, data and zero shows the name to the other "
+"   objects; shared is the one that may be defined in more than one object "
 " Floating point numbers are in the registers $name, apart from the integer "
 "   registers. W is d (64 bits) or s (32 bits). "
 "   $d = fmov $a  /  $d = fconst.W 1.5  /  $d = fload.W [mem]  /  fstore.W [mem], $a "
@@ -206,11 +209,15 @@ module ir {
             asm_lines ::= l:asm_line r:asm_lines { l :: r }
                         | l:asm_line { [l] }
             asm_func ::= 'func n:asm_name "(" ps:asm_param_list? ")" body:asm_lines? 'end { Func{n, if (arity(ps) == 0) [] else arg(ps, 0), if (arity(body) == 0) [] else arg(body, 0)} }
-            asm_bytes ::= v:integer "," r:asm_bytes { v :: r }
-                        | v:integer { [v] }
+            asm_byte ::= 'addr n:asm_name { DAddr{n} } | v:integer { v }
+            asm_bytes ::= v:asm_byte "," r:asm_bytes { v :: r }
+                        | v:asm_byte { [v] }
+            asm_mark ::= 'export | 'shared
             asm_data ::= 'data n:asm_name bs:asm_bytes { Data{n, bs} }
             asm_zero ::= 'zero n:asm_name size:integer { Zero{n, size} }
-            asm_item ::= f:asm_func r:asm_items { (f :: r[0], r[1]) }
+            asm_item ::= m:asm_mark f:asm_func r:asm_items { ((if (m == "export") Export{f} else Shared{f}) :: r[0], r[1]) }
+                       | m:asm_mark d:(asm_data | asm_zero) r:asm_items { (r[0], (if (m == "export") Export{d} else Shared{d}) :: r[1]) }
+                       | f:asm_func r:asm_items { (f :: r[0], r[1]) }
                        | d:(asm_data | asm_zero) r:asm_items { (r[0], d :: r[1]) }
             asm_items ::= x:asm_item? { if (arity(x) == 0) ([], []) else arg(x, 0) }
 

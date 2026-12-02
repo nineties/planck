@@ -6,6 +6,8 @@ import asm::ir
 import asm::regalloc
 import asm::x86_64
 import asm::elf
+import asm::linker
+import asm::object
 import asm::ieee
 import list
 import os
@@ -662,5 +664,66 @@ check(run(program(
           ret $y
         end
     |})), 0)
+
+
+section("link")
+check(run(asm{|
+    export func main()
+      ret 3
+    end
+|}), 3)
+
+obj_a := asm::assemble_object(x86_64::machine, asm{|
+    export func main()
+      %t = addr table
+      %p = load.64 [%t]
+      %r = callr %p()
+      %x = call twice(%r)
+      %y = call bval()
+      %z = add %x, %y
+      ret %z
+    end
+    func h()
+      ret 20
+    end
+    data table addr h
+|})
+obj_b := asm::assemble_object(x86_64::machine, asm{|
+    shared func twice(%a)
+      %r = add %a, %a
+      ret %r
+    end
+    export func bval()
+      %r = call h()
+      ret %r
+    end
+    func h()
+      ret 5
+    end
+|})
+obj_c := asm::assemble_object(x86_64::machine, asm{|
+    shared func twice(%a)
+      %r = add %a, %a
+      ret %r
+    end
+    export func cval()
+      ret 1
+    end
+|})
+obj_d := asm::assemble_object(x86_64::machine, asm{|
+    export func unused()
+      call missing()
+      ret
+    end
+|})
+check(run_image(linker::link([obj_a, obj_b, obj_c], [], "main", elf::code_address)), 45)
+check(run_image(linker::link([obj_a], [[obj_b, obj_c, obj_d]], "main", elf::code_address)), 45)
+check(match obj_b {
+    Object{ps} -> ps.map(p -> match p {
+        Piece{n, v, _, _, _} -> (n, v)
+    })
+}, [("twice", "shared"), ("bval", "export"), ("h", "local")])
+check(object::read(object::write(obj_a)), obj_a)
+check(object::read_archive(object::write_archive([obj_b, obj_c])), [obj_b, obj_c])
 
 finish()
