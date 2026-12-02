@@ -4,111 +4,118 @@ import error
 import list
 import bytes
 
-" struct::layout(fields) defines a fixed layout of little endian fields. "
-"   Each field is (name, type) or (name, type, default), where name is a "
-"   symbol and type is u8, u16, u32, u64, u8s(n) or pad(n). "
-"   struct::pack(out, layout, values) writes the fields in order to the bytes "
-"   out, where values is a list of (name, value). A value out of range, a "
-"   name that is not in the layout, a name given twice and a field with no "
-"   value perform the Error of error. "
-"   struct::size(layout) is the number of bytes, and "
-"   struct::offset_of(layout, name) is the offset of a field. "
+" Struct{name, (field, type), (field, type, default), ...} defines the "
+"   module name of a fixed layout of little endian fields, where type is u8, "
+"   u16, u32, u64, u8s(n) or pad(n). The module has name::size, the number of "
+"   bytes, name::offset_of(field), the offset of a field, and "
+"   name::pack(out, field = value, ...), which writes the fields in order to "
+"   the bytes out. A field with a default may be left out of pack. A value out "
+"   of range and a field with no value perform the Error of error. "
 module struct {
-    export u8 := Uint{1}
-    export u16 := Uint{2}
-    export u32 := Uint{4}
-    export u64 := Uint{8}
-    export u8s(n) := Raw{n}
-    export pad(n) := Pad{n}
+    export macro Struct{name, fields...} := {
+        fail(msg) := error::at(Loc{"struct", 0, 0}, msg)
 
-    fail(msg) := error::at(Loc{"struct", 0, 0}, msg)
+        missing := 'no_value
 
-    width_of := (Uint{n}) -> n
-        | (Raw{n}) -> n
-        | (Pad{n}) -> n
+        kind_of(t) := if (t == 'u8) Uint{1}
+            else if (t == 'u16) Uint{2}
+            else if (t == 'u32) Uint{4}
+            else if (t == 'u64) Uint{8}
+            else match t {
+                Apply{f, Tuple{n}} -> if (f == 'u8s) Raw{n}
+                    else if (f == 'pad) Pad{n}
+                    else fail(f"unknown type {t}")
+              | _ -> fail(f"unknown type {t}")
+            }
 
-    fields_of := (Layout{fields}) -> fields
+        width_of := (Uint{n}) -> n
+            | (Raw{n}) -> n
+            | (Pad{n}) -> n
 
-    find_field(l, name) := {
-        found := fields_of(l).find(f -> match f { Field{n, _, _, _} -> n == name })
-        if (found == none) fail(f"unknown field {name}") else found
-    }
-
-    check_value(name, kind, v) := match kind {
-        Uint{n} -> {
-            limit := 1
-            for (_ in 1..8 * n) limit = limit * 2
-            if (type(v) != Int or v < 0 or v >= limit)
-                fail(f"{name} is out of range: {v}")
+        check_value(name, kind, v) := match kind {
+            Uint{n} -> {
+                limit := 1
+                for (_ in 1..8 * n) limit = limit * 2
+                if (type(v) != Int or v < 0 or v >= limit)
+                    fail(f"{name} is out of range: {v}")
+            }
+          | Raw{n} -> {
+                if (type(v) != List or v.length() != n)
+                    fail(f"{name} needs a list of {n} bytes")
+                v.each(b -> if (type(b) != Int or b < 0 or b > 255)
+                    fail(f"{name} has a byte out of range: {b}"))
+            }
+          | Pad{_} -> none
         }
-      | Raw{n} -> {
-            if (type(v) != List or v.length() != n)
-                fail(f"{name} needs a list of {n} bytes")
-            v.each(b -> if (type(b) != Int or b < 0 or b > 255)
-                fail(f"{name} has a byte out of range: {b}"))
+
+        put(out, name, kind, v) := match kind {
+            Pad{n} -> out.zeros(n)
+          | _ -> {
+                if (v == missing) fail(f"field {name} has no value")
+                check_value(name, kind, v)
+                match kind {
+                    Uint{1} -> out.u8(v)
+                  | Uint{2} -> out.u16(v)
+                  | Uint{4} -> out.u32(v)
+                  | Uint{8} -> out.u64(v)
+                  | Raw{_} -> v.each(b -> out.u8(b))
+                }
+            }
         }
-      | Pad{n} -> fail(f"{name} is a pad and takes no value")
-    }
 
-    write_value(out, kind, v) := match kind {
-        Uint{1} -> out.u8(v)
-      | Uint{2} -> out.u16(v)
-      | Uint{4} -> out.u32(v)
-      | Uint{8} -> out.u64(v)
-      | Raw{n} -> v.each(b -> out.u8(b))
-      | Pad{n} -> out.zeros(n)
-    }
+        offset_in(offsets, name) := {
+            found := offsets.find(o -> arg(o, 0) == name)
+            if (found == none) fail(f"unknown field {name}") else arg(found, 1)
+        }
 
-    export layout(entries) := {
-        fun go
-        go = ([], _, acc) -> Layout{reverse(acc)}
-            | (e :: rest, at, acc) -> {
-                (name, kind, d) := match e {
-                    Tuple{name, kind} -> (name, kind, none)
-                  | Tuple{name, kind, d} -> (name, kind, Default{d})
-                }
-                if (acc.any(f -> match f { Field{n, _, _, _} -> n == name }))
-                    fail(f"field {name} is defined twice")
-                match d {
-                    Default{v} -> check_value(name, kind, v)
-                  | _ -> none
-                }
-                go(rest, at + width_of(kind), Field{name, kind, at, d} :: acc)
+        tree_of(xs) := {
+            a := array_new(xs.length())
+            i := 0
+            for (x in xs) {
+                array_set(a, i, x)
+                i += 1
             }
-        go(entries, 0, [])
-    }
+            a
+        }
 
-    export size(l) := fields_of(l).foldl((n, f) -> match f {
-        Field{_, kind, _, _} -> n + width_of(kind)
-    }, 0)
-
-    export offset_of(l, name) := match find_field(l, name) {
-        Field{_, _, at, _} -> at
-    }
-
-    export pack(out, l, values) := {
-        seen := []
-        values.each(nv -> match nv {
-            Tuple{name, v} -> {
-                if (seen.member(name)) fail(f"field {name} is given twice")
-                seen = name :: seen
-                match find_field(l, name) {
-                    Field{_, kind, _, _} -> check_value(name, kind, v)
+        params := ['out]
+        puts := []
+        offsets := []
+        at := 0
+        names := []
+        i := 0
+        while (i < arity(fields)) {
+            field := arg(fields, i)
+            fname := arg(field, 0)
+            kind := kind_of(arg(field, 1))
+            d := if (arity(field) > 2) arg(field, 2) else none
+            i += 1
+            if (names.member(fname)) fail(f"field {fname} is defined twice")
+            names = fname :: names
+            offsets = (fname, at) :: offsets
+            at += width_of(kind)
+            match kind {
+                Pad{_} -> {
+                    p := `Apply{Quote{!put}, (out, Quote{!fname}, Quote{!kind}, none)}
+                    puts = p :: puts
+                }
+              | _ -> {
+                    given := if (d == none) `Quote{!missing} else d
+                    param := `_Default{!fname, !given}
+                    params = param :: params
+                    p := `Apply{Quote{!put}, (out, Quote{!fname}, Quote{!kind}, !fname)}
+                    puts = p :: puts
                 }
             }
-        })
-        fields_of(l).each(f -> match f {
-            Field{name, kind, _, d} -> {
-                given := values.find(nv -> match nv { Tuple{n, _} -> n == name })
-                if (given != none) write_value(out, kind, arg(given, 1))
-                else match d {
-                    Default{v} -> write_value(out, kind, v)
-                  | _ -> match kind {
-                        Pad{_} -> write_value(out, kind, none)
-                      | _ -> fail(f"field {name} has no value")
-                    }
-                }
-            }
-        })
+        }
+        size := `Export{Def{size, !at}}
+        offset_of := `Export{!planck_defun('offset_of, planck_lambda_defaults(
+            mexpr_new('Tuple, tree_of(['field])),
+            `Apply{Quote{!offset_in}, (Quote{!offsets}, field)}))}
+        pack := `Export{!planck_defun('pack, planck_lambda_defaults(
+            mexpr_new('Tuple, tree_of(reverse(params))),
+            mexpr_new('Do, tree_of(reverse(puts)))))}
+        planck_module(name, none,
+            mexpr_new('Tuple, tree_of([Tuple{size}, Tuple{offset_of}, Tuple{pack}])))
     }
 }
