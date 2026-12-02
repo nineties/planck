@@ -726,4 +726,9 @@ check(match obj_b {
 check(object::read(object::write(obj_a)), obj_a)
 check(object::read_archive(object::write_archive([obj_b, obj_c])), [obj_b, obj_c])
 
+os::write_bytes("tmp-link-a.o", object::write(obj_a))
+os::write_bytes("tmp-link-lib.a", object::write_archive([obj_b, obj_c, obj_d]))
+linker::link_files(["tmp-link-a.o", "tmp-link-lib.a"], "main", exe)
+check(unwrap(os::run(f"./{exe}", (), "", ""))[0], 45)
+
 finish()

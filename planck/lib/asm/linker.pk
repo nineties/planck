@@ -1,8 +1,10 @@
 # Copyright (C) 2026 nineties
 
+import asm::elf
 import asm::object
 import bytes
 import list
+import os
 import table
 import vector
 
@@ -14,6 +16,8 @@ import vector
 "   byte of the code (elf::code_address). A name that is export is seen by "
 "   all objects and cannot be defined twice. Of a shared name, the first "
 "   one is kept. A local name is seen only in its own object. "
+" linker::link_files(paths, entry, output) reads the files made by "
+"   object::write and object::write_archive, and writes the executable. "
 module linker {
     two32 := 4294967296
 
@@ -130,5 +134,18 @@ module linker {
         symbols := table::new()
         for (kv in global) symbols.set(kv[0], offsets.get(kv[1], 0))
         Image{out.to_list(), symbols}
+    }
+
+    export link_files(paths, entry, output) := {
+        objects := []
+        archives := []
+        for (path in paths) {
+            data := unwrap(os::read_bytes(path))
+            if (object::kind(data) == "archive") archives = archives.append([object::read_archive(data)])
+            else objects = objects.append([object::read(data)])
+        }
+        image := link(objects, archives, entry, elf::code_address)
+        os::write_bytes(output, elf::x86_64_executable(image, entry))
+        os::chmod(output, 493)
     }
 }
