@@ -1435,9 +1435,9 @@ check(((a, r...) -> arity(r))(1), 0)
 check(((a, r...) -> arity(r))(1, 2, 3), 2)
 check(((a, r...) -> r)(1, 2, 3), 'Tuple{2, 3})
 check(((_...) -> 1)(5, 6), 1)
-rest_kind(a) := "one"
-rest_kind(a, b) := "two"
 rest_kind(a, b, c...) := "many"
+rest_kind(a, b) := "two"
+rest_kind(a) := "one"
 check(rest_kind(1), "one")
 check(rest_kind(1, 2), "two")
 check(rest_kind(1, 2, 3), "many")
@@ -1480,8 +1480,8 @@ check(tree("x == 1"), 'Apply{equal, Tuple{x, 1}})
 check(tree("a[i] = 1"), 'Apply{_index_set, Tuple{a, i, 1}})
 check(tree("if (c) x += 1"), 'If{c, Set{x, Apply{int_add, Tuple{x, 1}}}, none})
 
-size(0 or 1) := "small"
 size(_) := "big"
+size(0 or 1) := "small"
 check(size(0), "small")
 check(size(1), "small")
 check(size(2), "big")
@@ -1497,8 +1497,8 @@ check(match G{H{4}} { G{H{3 or 4} or J{}} -> 1 | _ -> 0 }, 1)
 check(match G{J{}} { G{H{3 or 4} or J{}} -> 1 | _ -> 0 }, 1)
 orlam := (1 or 2, x) -> x
 check(orlam(2, 8), 8)
-og(0 or 1, y) if (y > 0) := "yes"
 og(_, _) := "no"
+og(0 or 1, y) if (y > 0) := "yes"
 check(og(1, 5), "yes")
 check(og(1, -5), "no")
 check(og(2, 5), "no")
@@ -1507,8 +1507,8 @@ check(
     match 5 { 'true or 'false -> 1 | 1 or 2 -> 2 | none or 5 -> 3 | _ -> 4 }, 3)
 check(match 6 { none or true -> 1 | _ -> 2 }, 2)
 
-same(a, a) := "same"
 same(_, _) := "differ"
+same(a, a) := "same"
 check(same(1, 1), "same")
 check(same(1, 2), "differ")
 check(same([1], [1]), "same")
@@ -1521,21 +1521,21 @@ check(match F{1, 2, 1} { F{a, b, a} -> b | _ -> 0 }, 2)
 check(match F{1, 2, 3} { F{a, b, a} -> b | _ -> 0 }, 0)
 check(match (5, 5, 5) { ((a, a, a)) -> a | _ -> 0 }, 5)
 check(match (5, 5, 6) { ((a, a, a)) -> a | _ -> 0 }, 0)
-sg(a, a) if (a > 0) := "pos"
 sg(_, _) := "no"
+sg(a, a) if (a > 0) := "pos"
 check(sg(2, 2), "pos")
 check(sg(-2, -2), "no")
 check(sg(2, 3), "no")
 sl := (a, a) -> a
 check(sl(7, 7), 7)
-sor(a, 1 or 2, a) := a
 sor(_, _, _) := "no"
+sor(a, 1 or 2, a) := a
 check(sor(5, 2, 5), 5)
 check(sor(5, 3, 5), "no")
 check(sor(5, 2, 6), "no")
 
-ov((x, 0) or (0, x)) := x
 ov(_) := "no"
+ov((x, 0) or (0, x)) := x
 check(ov((3, 0)), 3)
 check(ov((0, 4)), 4)
 check(ov((1, 2)), "no")
@@ -1552,31 +1552,31 @@ check(
 check(match F{K{7}} { F{G{x} or H{x} or K{x}} -> x | _ -> 0 }, 7)
 check(match (4, 0) { (((x, 0) or (0, x)) or (1, x)) -> x | _ -> 0 }, 4)
 check(match (1, 8) { (((x, 0) or (0, x)) or (1, x)) -> x | _ -> 0 }, 8)
-ovg((x, 0) or (0, x)) if (x > 2) := "big"
 ovg(_) := "small"
+ovg((x, 0) or (0, x)) if (x > 2) := "big"
 check(ovg((3, 0)), "big")
 check(ovg((0, 1)), "small")
 check(ovg((0, 5)), "big")
 ovl := ((x, 0) or (0, x)) -> x + 1
 check(ovl((0, 5)), 6)
 
-sign(x) if (x > 0) := "pos"
-sign(0) := "zero"
 sign(_) := "neg"
+sign(0) := "zero"
+sign(x) if (x > 0) := "pos"
 check(sign(4), "pos")
 check(sign(0), "zero")
 check(sign(-4), "neg")
-dg1(x) if (x > 1) := "a"
-dg1(x) if (x > 0) := "b"
 dg1(_) := "c"
+dg1(x) if (x > 0) := "b"
+dg1(x) if (x > 1) := "a"
 dg2(x) := x + 1
 check(dg1(5), "a")
 check(dg1(1), "b")
 check(dg1(0), "c")
 check(dg2(1), 2)
 blk := {
-    h(x) if (x > 0) := "p"
     h(_) := "n"
+    h(x) if (x > 0) := "p"
     Tuple{h(-3), h(3)}
 }
 check(blk, Tuple{"n", "p"})
@@ -1615,8 +1615,8 @@ check(kw1(2, a = 6), [2, 6, 12])
 kw_count := 0
 kw2(a = { kw_count = kw_count + 1; kw_count }) := a
 check([kw2(), kw2(), kw2(a = 9), kw2()], [1, 2, 9, 3])
-kw3(x) := "one"
 kw3(x, y = 0) := "two"
+kw3(x) := "one"
 check(kw3(1), "one")
 
 check(repr([1, "x", 'b]), "[1, \"x\", 'b]")
