@@ -421,6 +421,7 @@ Def{planck_index_update, none}
 
 Def{planck_lambda_defaults, none}
 Def{planck_guard, none}
+Def{planck_defun, none}
 Def{planck_fuse, none}
 Def{_planck_rewrite, none}
 Def{planck_or, none}
@@ -846,7 +847,7 @@ def_params ::= a:def_plain_list "," d:def_default_list { peg_tuple_cat(a, d) }
 " a branch of if: an expression without | outside of brackets, "
 " so that a | after if (c) a else b goes on with the functions around the if "
 branch ::= &(postfix ":=") f:ident nospace("(") &(def_params ")") ps:delimited(def_param, ",") ")" ":=" e:branch {
-               `Defun{!f, !planck_lambda_defaults(ps, e)}
+               planck_defun(f, planck_lambda_defaults(ps, e))
            }
          | ns:destruct_names ":=" e:branch { planck_destruct('Def, ns, e) }
          | ns:destruct_names "=" !nospace("=") e:branch { planck_destruct('Set, ns, e) }
@@ -899,7 +900,7 @@ primary ::= if_expr
 idents ::= delimited(ident, ",")
 
 module_def ::= &(postfix ":=") f:ident nospace("(") &(def_params ")") ps:delimited(def_param, ",") ")" ":=" e:expr {
-                   `Defun{!f, !planck_lambda_defaults(ps, e)}
+                   planck_defun(f, planck_lambda_defaults(ps, e))
                }
              | x:ident ":=" e:expr { `Def{!x, !e} }
              | 'macro p:pattern ":=" e:expr { planck_macro(p, e) }
@@ -928,7 +929,7 @@ import_expr ::= 'import p:delimited1(ident, "::") a:(same 'as ident)? o:import_o
 expr ::= syntax_decl
        | def_run
        | &(postfix ":=") f:ident nospace("(") &(def_params ")") ps:delimited(def_param, ",") ")" ":=" e:expr {
-             `Defun{!f, !planck_lambda_defaults(ps, e)}
+             planck_defun(f, planck_lambda_defaults(ps, e))
          }
        | ns:destruct_names ":=" e:expr { planck_destruct('Def, ns, e) }
        | ns:destruct_names "=" !nospace("=") e:expr { planck_destruct('Set, ns, e) }
@@ -1005,6 +1006,8 @@ planck_lambda_defaults = (ps, e) -> {
     r := planck_defaults(ps, e)
     planck_lambda(arg(r, 0), arg(r, 1))
 }
+
+planck_defun = (f, g) -> `Defun{!f, !g}
 
 planck_catches(h, tag) := mexpr_is_head(h, 'Lambda) and arity(arg(h, 0)) > 0 and
     mexpr_is_head(arg(arg(h, 0), 0), tag)
@@ -1127,13 +1130,13 @@ planck_guard(ps, c, e) := if (planck_has_rest(ps)) `Rest{!ps} else {
 
 " f | g: g goes in the place of the last _nomatch of the functions with a "
 "   guard in f "
-planck_fuse('_nomatch, g) := g
+planck_fuse(f, g) := `Fusion{!f, !g}
+planck_fuse(Fusion{a, b}, g) := `Fusion{!a, !planck_fuse(b, g)}
 planck_fuse(Apply{Lambda{Tuple{k}, Fusion{Lambda{vs, Apply{Fusion{a, k2}, vs2}}, k3}}, Tuple{r}}, g) :=
     if (k == planck_g)
         `Apply{Lambda{Tuple{!k}, Fusion{Lambda{!vs, Apply{Fusion{!a, !k2}, !vs2}}, !k3}}, Tuple{!planck_fuse(r, g)}}
     else `Fusion{Apply{Lambda{Tuple{!k}, Fusion{Lambda{!vs, Apply{Fusion{!a, !k2}, !vs2}}, !k3}}, Tuple{!r}}, !g}
-planck_fuse(Fusion{a, b}, g) := `Fusion{!a, !planck_fuse(b, g)}
-planck_fuse(f, g) := `Fusion{!f, !g}
+planck_fuse('_nomatch, g) := g
 
 " t[f]: when a function in f has a guard, (_ -> '%skip) goes last with "
 "   planck_fuse, "
@@ -1141,11 +1144,16 @@ planck_fuse(f, g) := `Fusion{!f, !g}
 "   into its arguments "
 planck_skip := sym_intern("%skip")
 
-planck_guarded(Fusion{_, g}) := planck_guarded(g)
-planck_guarded(Apply{Lambda{Tuple{k}, Fusion{Lambda{_, Apply{Fusion{_, _}, _}}, _}}, Tuple{_}}) := k == planck_g
 planck_guarded(_) := false
+planck_guarded(Apply{Lambda{Tuple{k}, Fusion{Lambda{_, Apply{Fusion{_, _}, _}}, _}}, Tuple{_}}) := k == planck_g
+planck_guarded(Fusion{_, g}) := planck_guarded(g)
 
 _planck_rewrite(e) := if (planck_guarded(e)) planck_fuse(e, `Lambda{Tuple{_}, Quote{!planck_skip}}) else e
+
+planck_defun = (f, g) -> {
+    h := if (planck_guarded(g)) planck_fuse(g, `If{equal(!f, none), _nomatch, !f}) else g
+    `Defun{!f, !h}
+}
 
 " the body without the handler of return that planck_lambda put around it "
 planck_unret(b) := if (mexpr_is_head(b, 'Handle) and arity(b) == 2 and arg(b, 1) == planck_ret_handler and
@@ -1154,13 +1162,13 @@ planck_unret(b) := if (mexpr_is_head(b, 'Handle) and arity(b) == 2 and arg(b, 1)
 " the functions joined by | in match, with the handlers of return taken off "
 "   their bodies, "
 " so that a return in an arm belongs to the function around the match "
-planck_arms(Fusion{f, g}) := `Fusion{!planck_arms(f), !planck_arms(g)}
-planck_arms(Lambda{ps, b}) := `Lambda{!ps, !planck_unret(b)}
+planck_arms(f) := f
 planck_arms(Apply{Lambda{Tuple{k}, Fusion{Lambda{vs, Apply{Fusion{f, k2}, vs2}}, k3}}, Tuple{g}}) :=
     if (k == planck_g and k2 == k and k3 == k and vs2 == vs)
         `Apply{Lambda{Tuple{!k}, Fusion{Lambda{!vs, Apply{Fusion{!planck_arms(f), !k}, !vs}}, !k}}, Tuple{!planck_arms(g)}}
     else `Apply{Lambda{Tuple{!k}, Fusion{Lambda{!vs, Apply{Fusion{!f, !k2}, !vs2}}, !k3}}, Tuple{!g}}
-planck_arms(f) := f
+planck_arms(Lambda{ps, b}) := `Lambda{!ps, !planck_unret(b)}
+planck_arms(Fusion{f, g}) := `Fusion{!planck_arms(f), !planck_arms(g)}
 
 fun reverse
 fun panic
@@ -1284,28 +1292,7 @@ planck_module(n, t, es) := {
             }
         } else vector_push(flat, Tuple{s0})
     }
-    flatt := peg_vector_expr('Tuple, flat)
-    merged := vector_new()
-    pending := none
-    m := 0
-    while (m < arity(flatt)) {
-        s1 := arg(arg(flatt, m), 0)
-        m = m + 1
-        ex1 := type(s1) == MExpr and head(s1) == 'Export
-        d1 := if (ex1) arg(s1, 0) else s1
-        is_def := type(d1) == MExpr and head(d1) == 'Defun
-        if (pending != none and is_def and arg(pending, 1) == arg(d1, 0) and
-            (planck_guarded(arg(arg(pending, 2), 1)) or planck_guarded(arg(d1, 1)))) {
-            pending = Tuple{arg(pending, 0) or ex1, arg(d1, 0),
-                `Defun{!arg(d1, 0), !planck_fuse(arg(arg(pending, 2), 1), arg(d1, 1))}}
-        } else {
-            if (pending != none) vector_push(merged, Tuple{if (arg(pending, 0)) mexpr_new('Export, Tuple{arg(pending, 2)}) else arg(pending, 2)})
-            pending = none
-            if (is_def) pending = Tuple{ex1, arg(d1, 0), d1} else vector_push(merged, Tuple{s1})
-        }
-    }
-    if (pending != none) vector_push(merged, Tuple{if (arg(pending, 0)) mexpr_new('Export, Tuple{arg(pending, 2)}) else arg(pending, 2)})
-    es = peg_vector_expr('Tuple, merged)
+    es = peg_vector_expr('Tuple, flat)
     names := []
     init_arity := none
     i := 0
@@ -1853,8 +1840,6 @@ planck_def_arm(f, ps0, g, e0) := {
     Tuple{f, sp, lambda}
 }
 
-" a definition of a special arm matches def_run with the definitions that "
-"   follow it "
 planck_token_special(ps, p) := {
     q := parser_call_rule(ps, 'def_arm, p)
     if (q == none) return q
@@ -1868,44 +1853,10 @@ planck_token_special(ps, p) := {
 
 parser_define_rule(syntax_parser, 'special_arm, planck_token_special)
 
-" The arms of the same f in a row are joined by | : f(p, ...) := e, f(q, ...) "
-"   := e, ... is "
-" Set{f, Fusion{f, p-arm | q-arm | ...}}. A guard or an or that does not apply "
-"   goes on to the next arm. "
-planck_def_run(a, rest) := {
-    vector_new := vector_new
-    vector_push := vector_push
-    armarr := array_new(arity(rest) + 1)
-    array_set(armarr, 0, a)
-    i := 0
-    while (i < arity(rest)) {
-        array_set(armarr, i + 1, arg(arg(rest, i), 1))
-        i = i + 1
-    }
-    arms := mexpr_new('Tuple, armarr)
-    stmts := vector_new()
-    i = 0
-    while (i < arity(arms)) {
-        f := arg(arg(arms, i), 0)
-        j := i + 1
-        while (j < arity(arms) and arg(arg(arms, j), 0) == f) j = j + 1
-        lambda := arg(arg(arms, j - 1), 2)
-        k := j - 2
-        while (k >= i) {
-            lambda = planck_fuse(arg(arg(arms, k), 2), lambda)
-            k = k - 1
-        }
-        vector_push(stmts,
-            `Defun{!f, !lambda})
-        i = j
-    }
-    done := peg_vector_expr('Do, stmts)
-    if (arity(done) == 1) arg(done, 0) else done
-}
+planck_def_run(a) := planck_defun(arg(a, 0), arg(a, 2))
 
 def_arm ::= &(postfix (":=" | 'if)) f:ident nospace("(") &(def_params ")") ps:delimited(def_param, ",") ")" g:('if "(" expr ")")? ":=" e:expr { planck_def_arm(f, ps, g, e) }
-
-def_run ::= a:special_arm rest:(";"? def_arm)* { planck_def_run(a, rest) }
+def_run ::= a:special_arm { planck_def_run(a) }
 
 " === for === "
 " for (p in xs) a is planck_for(xs, p -> a). It calls no function of a type but "

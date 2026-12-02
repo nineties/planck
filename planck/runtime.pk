@@ -5,9 +5,9 @@
 "   value that is not a string or an integer "
 show = none
 
-_to_text(s @ String) := s
-_to_text(n @ Int) := int_to_str(n, 10)
 _to_text(x) := show(x)
+_to_text(n @ Int) := int_to_str(n, 10)
+_to_text(s @ String) := s
 
 " _testing decides whether the test blocks of modules run. It is false, and "
 "   no file of planck sets it. "
@@ -190,22 +190,13 @@ _iter(x :: xs) := {
 }
 _iter([]) := (end) -> end
 
-# a..b: the integers from a to b including b
-_iter(Range{a, b}) := {
-    i := a
-    (end) -> if (i <= b) {
-        i += 1
-        i - 1
-    } else end
-}
-
 # an array, a packed array and an M-expression: the elements from 0
-_iter(a @ Array) := {
+_iter(e @ MExpr) := {
     i := 0
-    n := array_len(a)
+    n := arity(e)
     (end) -> if (i < n) {
         i += 1
-        array_get(a, i - 1)
+        arg(e, i - 1)
     } else end
 }
 _iter(a @ PackedArray) := {
@@ -218,12 +209,21 @@ _iter(a @ PackedArray) := {
         packedarray_get(a, i - 1)
     } else end
 }
-_iter(e @ MExpr) := {
+_iter(a @ Array) := {
     i := 0
-    n := arity(e)
+    n := array_len(a)
     (end) -> if (i < n) {
         i += 1
-        arg(e, i - 1)
+        array_get(a, i - 1)
+    } else end
+}
+
+# a..b: the integers from a to b including b
+_iter(Range{a, b}) := {
+    i := a
+    (end) -> if (i <= b) {
+        i += 1
+        i - 1
     } else end
 }
 

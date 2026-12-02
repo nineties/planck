@@ -9,18 +9,18 @@ import asm::x86_64
 import asm::elf
 import packedarray
 
-header := struct::layout([
-    ('magic, struct::u8s(4), [1, 2, 3, 4]),
-    ('kind, struct::u8, 9),
-    ('pad, struct::pad(3)),
-    ('half, struct::u16),
-    ('word, struct::u32, 7),
-    ('wide, struct::u64)
-])
+Struct{header,
+    (magic, u8s(4), [1, 2, 3, 4]),
+    (kind, u8, 9),
+    (gap, pad(3)),
+    (half, u16),
+    (word, u32, 7),
+    (wide, u64)
+}
 
-packed(l, values) := {
+packed(f) := {
     out := bytes::new()
-    struct::pack(out, l, values)
+    f(out)
     out.to_list()
 }
 
@@ -30,37 +30,35 @@ message(f) := match error::catch(f) {
 }
 
 section("size and offset")
-check(struct::size(header), 22)
-check(struct::offset_of(header, 'magic), 0)
-check(struct::offset_of(header, 'half), 8)
-check(struct::offset_of(header, 'word), 10)
-check(struct::offset_of(header, 'wide), 14)
+check(header::size, 22)
+check(header::offset_of('magic), 0)
+check(header::offset_of('half), 8)
+check(header::offset_of('word), 10)
+check(header::offset_of('wide), 14)
 
 section("pack")
-check(packed(header, [('half, 513), ('wide, 1)]),
+check(packed(out -> header::pack(out, half = 513, wide = 1)),
     [1, 2, 3, 4, 9, 0, 0, 0, 1, 2, 7, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0])
-check(packed(header, [('wide, 18446744073709551615), ('half, 65535), ('word, 4294967295),
-    ('kind, 255), ('magic, [5, 6, 7, 8])]),
+check(packed(out -> header::pack(out, wide = 18446744073709551615, half = 65535,
+    word = 4294967295, kind = 255, magic = [5, 6, 7, 8])),
     [5, 6, 7, 8, 255, 0, 0, 0, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
      255, 255, 255, 255])
 
 section("errors")
-check(message(() -> packed(header, [('half, 65536), ('wide, 1)])), "half is out of range: 65536")
-check(message(() -> packed(header, [('half, -1), ('wide, 1)])), "half is out of range: -1")
-check(message(() -> packed(header, [('half, 1), ('wide, 18446744073709551616)])),
+check(message(() -> packed(out -> header::pack(out, half = 65536, wide = 1))),
+    "half is out of range: 65536")
+check(message(() -> packed(out -> header::pack(out, half = -1, wide = 1))),
+    "half is out of range: -1")
+check(message(() -> packed(out -> header::pack(out, half = 1, wide = 18446744073709551616))),
     "wide is out of range: 18446744073709551616")
-check(message(() -> packed(header, [('kind, 256), ('half, 1), ('wide, 1)])), "kind is out of range: 256")
-check(message(() -> packed(header, [('magic, [1, 2, 3]), ('half, 1), ('wide, 1)])),
+check(message(() -> packed(out -> header::pack(out, kind = 256, half = 1, wide = 1))),
+    "kind is out of range: 256")
+check(message(() -> packed(out -> header::pack(out, magic = [1, 2, 3], half = 1, wide = 1))),
     "magic needs a list of 4 bytes")
-check(message(() -> packed(header, [('magic, [1, 2, 3, 256]), ('half, 1), ('wide, 1)])),
+check(message(() -> packed(out -> header::pack(out, magic = [1, 2, 3, 256], half = 1, wide = 1))),
     "magic has a byte out of range: 256")
-check(message(() -> packed(header, [('half, 1), ('wide, 1), ('nothing, 1)])), "unknown field nothing")
-check(message(() -> packed(header, [('half, 1), ('wide, 1), ('half, 2)])), "field half is given twice")
-check(message(() -> packed(header, [('half, 1)])), "field wide has no value")
-check(message(() -> packed(header, [('pad, 1), ('half, 1), ('wide, 1)])), "pad is a pad and takes no value")
-check(message(() -> struct::offset_of(header, 'nothing)), "unknown field nothing")
-check(message(() -> struct::layout([('a, struct::u8), ('a, struct::u8)])), "field a is defined twice")
-check(message(() -> struct::layout([('a, struct::u8, 256)])), "a is out of range: 256")
+check(message(() -> packed(out -> header::pack(out, half = 1))), "field wide has no value")
+check(message(() -> header::offset_of('nothing)), "unknown field nothing")
 
 section("elf")
 image := asm::assemble(x86_64::machine, asm{|

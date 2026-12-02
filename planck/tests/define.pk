@@ -2,34 +2,34 @@
 
 import test (*)
 
-fib4(0) := 0
-fib4(1) := 1
 fib4(n) := fib4(n - 1) + fib4(n - 2)
+fib4(1) := 1
+fib4(0) := 0
 check((fib4(0), fib4(1), fib4(20)), (0, 1, 6765))
-dh_def(0) := 10
+dh_def(1) := 10
 dh_def(n) = n
-dh_def(n) := 20
-check((dh_def(0), dh_def(3)), (10, 3))
+dh_def(2) := 20
+check((dh_def(1), dh_def(2), dh_def(3)), (10, 20, 3))
 dh_first(x) := x + 1
 dh_first_g := dh_first
 dh_first(0) := 5
 check((dh_first(0), dh_first_g(0), dh_first_g == dh_first),
-    (1, 1, false))
+    (5, 1, false))
 dh_fun(x) := "old"
 dh_fun_g := () -> dh_fun(0)
 fun dh_fun
 dh_fun(0) := "new"
 check((dh_fun(0), dh_fun_g()), ("new", "old"))
 dh_fn(n) := {
-    g(0) := "zero"
     g(k) := "many"
+    g(0) := "zero"
     g(n)
 }
 check((dh_fn(0), dh_fn(3)), ("zero", "many"))
 dh_fib(n) := {
-    fib(0) := 0
-    fib(1) := 1
     fib(m) := fib(m - 1) + fib(m - 2)
+    fib(1) := 1
+    fib(0) := 0
     fib(n)
 }
 check(dh_fib(15), 610)
@@ -38,11 +38,11 @@ dh_param(k) := {
     (k(0), k(1))
 }
 check(dh_param((1) -> "param"), ("added", "param"))
-check(dh_param((x) -> "param"), ("param", "param"))
-check({ dh_blk(0) := 0; dh_blk(n) := n + dh_blk(n - 1); dh_blk(4) }, 10)
+check(dh_param((x) -> "param"), ("added", "param"))
+check({ dh_blk(n) := n + dh_blk(n - 1); dh_blk(0) := 0; dh_blk(4) }, 10)
 dh_if(c) := if (c) {
-    h(0) := 1
     h(n) := 2
+    h(0) := 1
     (h(0), h(5))
 } else none
 check(dh_if(true), (1, 2))
@@ -50,8 +50,8 @@ dh_while() := {
     r := []
     i := 0
     while (i < 2) {
-        w(0) := "zero"
         w(n) := "many"
+        w(0) := "zero"
         r = w(i) :: r
         i = i + 1
     }
@@ -83,14 +83,14 @@ dl_old := dl_f
 load("planck/tests/define_load.pk", env_global())
 check((dl_f(0), dl_f(1), dl_old(0)),
     ("loaded zero", "loaded", "program"))
-dl_f(2) := "again"
 dl_f(n) := "again n"
-check((dl_f(2), dl_f(0)), ("loaded", "loaded zero"))
+dl_f(2) := "again"
+check((dl_f(2), dl_f(0)), ("again", "again n"))
 import list
 reverse(xs) := "mine"
-check(reverse([1, 2]), [2, 1])
-strlen(s) := 7
+check(reverse([1, 2]), "mine")
 strlen(0) := 0
+strlen(s) := 7
 check((strlen("ab"), strlen(0)), (7, 7))
 dl_g(2) = "ext two"
 dl_g(n) = "ext n"
@@ -99,5 +99,17 @@ check((dl_g(0), dl_g(2), dl_g(5)),
 dl_fold(f, acc, (a, b)) = f(f(acc, a), b)
 check((dl_fold(int_add, 0, 1), dl_fold(int_add, 0, (4, 5))),
     (1, 9))
+
+dh_guard(x) := "any"
+dh_guard(x :: []) := "single"
+dh_guard(x) if (x == 7) := "seven"
+dh_guard(x, x) := "same"
+check((dh_guard(5), dh_guard([1]), dh_guard(7)), ("any", "single", "seven"))
+dh_guard_block() := {
+    g(x) := "other"
+    g(x :: []) := "one"
+    (g([1]), g(3))
+}
+check(dh_guard_block(), ("one", "other"))
 
 finish()
