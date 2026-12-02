@@ -1,14 +1,8 @@
 name: runtests
 on:
   pull_request:
-    paths-ignore:
-      - bench/results.pk
-      - bench/results.md
   push:
     branches: [main]
-    paths-ignore:
-      - bench/results.pk
-      - bench/results.md
   workflow_dispatch:
   workflow_call:
 jobs:
@@ -21,7 +15,14 @@ jobs:
       - name: Check whether the code changed
         id: changes
         run: |
-          if [ "$GITHUB_REF_NAME" != main ] && ! git diff --name-only origin/main...HEAD | grep -qE '^(planck/|\.github/workflows/runtests\.yaml$|\.github/planck0-version$)'; then
+          if [ "$GITHUB_REF_NAME" = main ]; then
+            files=$(git diff --name-only HEAD^ HEAD)
+            if [ -n "$files" ] && ! echo "$files" | grep -qvE '^bench/results\.(pk|md)$'; then
+              echo "code=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "code=true" >> "$GITHUB_OUTPUT"
+            fi
+          elif ! git diff --name-only origin/main...HEAD | grep -qE '^(planck/|\.github/workflows/runtests\.yaml$|\.github/planck0-version$)'; then
             echo "code=false" >> "$GITHUB_OUTPUT"
           else
             echo "code=true" >> "$GITHUB_OUTPUT"
