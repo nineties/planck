@@ -1,5 +1,6 @@
 # Copyright (C) 2026 nineties
 
+import asm::ieee
 import asm::ir
 import error
 import list
@@ -44,9 +45,11 @@ module native {
         r
     }
 
-    pick(a, b) := if (a == none) b else a
+    is_flex(t) := t == "{int}" or t == "{float}"
 
-    settle(t, want) := if (t != none) t else if (want != none) want else "i64"
+    settle(t, want) := if (t != none and not(is_flex(t))) t
+        else if (want != none) want
+        else if (t == "{float}") "f64" else "i64"
 
     condition_of(cc, signed) := if (signed) cc else match cc {
         "lt" -> "ult"
@@ -88,8 +91,12 @@ module native {
                 code = code.append([i])
             }
             move(t, d, x) := emit(if (is_float(t)) FMov{d, x} else Mov{d, x})
-            join(a, b) := if (a == none) b else if (b == none) a else if (a != b)
-                fail(f"{name}: the types {a} and {b} differ, use as") else a
+            join(a, b) := if (a == none) b else if (b == none) a
+                else if (is_flex(a) and is_flex(b)) {
+                    if (a != b) fail(f"{name}: an integer and a float cannot be mixed, use as")
+                    a
+                } else if (is_flex(a)) b else if (is_flex(b)) a
+                else if (a != b) fail(f"{name}: the types {a} and {b} differ, use as") else a
             lookup(env, n) := {
                 found := env.find(o -> arg(o, 0) == n)
                 if (found == none) fail(f"{name}: {n} is not defined") else found
@@ -97,6 +104,11 @@ module native {
             sig_of(g) := {
                 sig := sigs.find(s -> arg(s, 0) == g)
                 if (sig == none) fail(f"{name}: function {g} is not defined") else sig
+            }
+            float_literal(t, text) := {
+                if (not(is_float(t))) fail(f"{name}: the float {text} is not a {t}, use as")
+                bits := if (t == "f32") ieee::single_bits(text) else ieee::double_bits(text)
+                FConst{float_width(t), new_reg(t, "k"), bits}
             }
             literal(t, v) := {
                 if (is_float(t)) fail(f"{name}: the integer {v} is not a {t}, use as")
@@ -116,16 +128,17 @@ module native {
                 }
             }
             type_of(e, env) := match e {
-                IntE{_} -> none
+                IntE{_} -> "{int}"
+              | FloatE{_} -> "{float}"
               | VarE{n} -> {
                     found := env.find(o -> arg(o, 0) == n)
                     if (found == none) none else arg(found, 2)
                 }
               | NegE{a} -> type_of(a, env)
-              | BinE{_, a, b} -> pick(type_of(a, env), type_of(b, env))
+              | BinE{_, a, b} -> join(type_of(a, env), type_of(b, env))
               | CastE{_, t} -> t
               | CallE{g, _} -> arg(sig_of(g), 2)
-              | IfE{_, t, u} -> pick(type_of(t, env), type_of(u, env))
+              | IfE{_, t, u} -> join(type_of(t, env), type_of(u, env))
               | Block{[], v} -> type_of(v, env)
               | Block{LetS{n, x} :: rest, v} ->
                     type_of(Block{rest, v}, (n, "", settle(type_of(x, env), none)) :: env)
@@ -133,10 +146,15 @@ module native {
             }
             gen(e, env, want) := {
               have := type_of(e, env)
-              if (have != none and have != want) fail(f"{name}: {want} is needed but the type is {have}, use as")
+              if (have != none and not(is_flex(have)) and have != want) fail(f"{name}: {want} is needed but the type is {have}, use as")
               match e {
-                IntE{v} -> literal(settle(none, want), v)
-              | NegE{IntE{v}} -> literal(settle(none, want), 0 - v)
+                IntE{v} -> literal(want, v)
+              | FloatE{text} -> {
+                    c := float_literal(want, text)
+                    emit(c)
+                    arg(c, 1)
+                }
+              | NegE{IntE{v}} -> literal(want, 0 - v)
               | NegE{a} -> {
                     t := settle(type_of(a, env), want)
                     x := gen(a, env, t)
@@ -259,10 +277,33 @@ module native {
             }
         }
     }
+    digits_end(ps, q) := {
+        r := q
+        while (parser_char_at(ps, r) != none and string::is_digit(parser_char_at(ps, r))) r = r + 1
+        r
+    }
+    is_char(ps, q, ch) := parser_char_at(ps, q) == ord(ch)
+    scan_float(ps, p0) := {
+        p := parser_skip_ws(ps, p0)
+        q := digits_end(ps, p)
+        if (q == p) parser_fail(ps, p) else {
+            frac := if (is_char(ps, q, ".") and digits_end(ps, q + 1) > q + 1) digits_end(ps, q + 1) else q
+            e := frac
+            if (is_char(ps, e, "e") or is_char(ps, e, "E")) {
+                s := if (is_char(ps, e + 1, "+") or is_char(ps, e + 1, "-")) e + 2 else e + 1
+                if (digits_end(ps, s) > s) e = digits_end(ps, s)
+            }
+            if (e == q) parser_fail(ps, p) else {
+                parser_set_value(ps, parser_text(ps, p, e))
+                e
+            }
+        }
+    }
     make_grammar() := {
         g := parser_new()
         parser_define_rule(g, 'integer, planck_token_int)
         parser_define_rule(g, 'native_name, scan_name)
+        parser_define_rule(g, 'native_float, scan_float)
         grammar(g) {
             native_param ::= n:native_name ":" t:native_name { (n, t) }
             native_params ::= p:native_param "," r:native_params { p :: r }
@@ -288,7 +329,8 @@ module native {
                           | native_unary
             native_unary ::= "-" a:native_unary { NegE{a} }
                            | native_atom
-            native_atom ::= v:integer { IntE{v} }
+            native_atom ::= t:native_float { FloatE{t} }
+                          | v:integer { IntE{v} }
                           | native_if
                           | f:native_name "(" xs:native_args? ")" { CallE{f, if (arity(xs) == 0) [] else arg(xs, 0)} }
                           | n:native_name { VarE{n} }

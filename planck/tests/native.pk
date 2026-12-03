@@ -128,6 +128,27 @@ fn main() -> i64 { if id(2 as f32, 3, 4 as f64) == (9 as f64) { 1 } else { 0 } }
 check(run(native{| fn main() -> i64 { if (3 as f64) < (4 as f64) { 7 } else { 8 } } |}), 7)
 check(run(native{| fn main() -> i64 { if (3 as f64) >= (4 as f64) { 7 } else { 8 } } |}), 8)
 
+section("float literals")
+check(run(native{| fn main() -> i64 { if 1.5 + 1.5 == 3.0 { 1 } else { 0 } } |}), 1)
+check(run(native{| fn main() -> i64 { if 1e3 > 999.5 { 1 } else { 0 } } |}), 1)
+check(run(native{| fn main() -> i64 { if 2.5e-1 * 4.0 == 1.0 { 1 } else { 0 } } |}), 1)
+check(run(native{| fn main() -> i64 { if 5.0 < 6.0 { 1 } else { 0 } } |}), 1)
+check(run(native{| fn main() -> i64 { let x = 0.5; if x == 0.5 { 1 } else { 0 } } |}), 1)
+check(run(native{| fn main() -> i64 { if -1.5 < 0.0 { 1 } else { 0 } } |}), 1)
+check(run(native{|
+fn f(a: f32) -> f32 { a + 0.1 }
+fn main() -> i64 { if f(0.2) == 0.3 { 1 } else { 0 } }
+|}), 1)
+check(run(native{|
+fn f(a: f64) -> f64 { a + 0.1 }
+fn main() -> i64 { if f(0.2) == 0.3 { 1 } else { 0 } }
+|}), 0)
+check(run(native{|
+fn f(a: f64) -> f64 { a * 2.0 }
+fn main() -> i64 { if f(1.25) == 2.5 { 1 } else { 0 } }
+|}), 1)
+check(run(native{| fn main() -> i64 { if 1.5 as f32 == 1.5 as f32 { 1 } else { 0 } } |}), 1)
+
 section("nan")
 check(run(native{|
 fn main() -> i64 { let n = (0 as f64) / (0 as f64); if n == n { 1 } else { 0 } }
@@ -153,6 +174,9 @@ check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(a: f16) -> i64
 check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(a: f64, b: f32) -> f64 { a + b }")), "f: the types f64 and f32 differ, use as")
 check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(a: f64, b: i64) -> f64 { a + b }")), "f: the types f64 and i64 differ, use as")
 check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(a: f64) -> f64 { a + 1 }")), "f: the integer 1 is not a f64, use as")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(a: i64) -> i64 { a + 1.5 }")), "f: the float 1.5 is not a i64, use as")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f() -> i64 { 1 + 1.5 }")), "f: an integer and a float cannot be mixed, use as")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f() -> i64 { 2.5 }")), "f: the float 2.5 is not a i64, use as")
 check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(a: f64) -> f64 { a % a }")), "f: % is not for f64")
 check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(a: f64) -> i64 { a as i64 }")), "f: f64 as i64 is not supported")
 check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(a: u64) -> f64 { a as f64 }")), "f: u64 as f64 is not supported")
