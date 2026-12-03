@@ -19,6 +19,8 @@ import string
 "   %d = addr NAME                the address of a function or a data "
 "   %d = call NAME(A, ...)  /  %d = callr %f(A, ...)  /  call without %d "
 "   ret A  /  ret  /  jmp L  /  br.cc A, B, L "
+"   write_err NAME  writes the bytes of the data NAME to the standard error "
+"   exit A          ends the process with the status A "
 "   data NAME 1, 2, 3  /  zero NAME N   bytes outside the functions; "
 "   addr NAME among the bytes of data is the 64 bit address of NAME "
 " export or shared before func, data and zero shows the name to the other "
@@ -61,6 +63,7 @@ module ir {
       | FCmp{_, _, _, a, b} -> regs_of(a).append(regs_of(b))
       | FBr{_, _, a, b, _} -> regs_of(a).append(regs_of(b))
       | I2F{_, _, a} -> regs_of(a)
+      | Exit{a} -> regs_of(a)
       | F2I{_, _, a} -> regs_of(a)
       | FCvt{_, _, a} -> regs_of(a)
       | FBits{_, _, a} -> regs_of(a)
@@ -194,6 +197,8 @@ module ir {
             asm_no_dest ::= 'store nospace(".") k:asm_store_kind m:asm_mem "," a:asm_operand { Store{k, m, a} }
                 | 'fstore w:asm_width m:asm_mem "," a:asm_freg { FStore{w, m, a} }
                 | 'fbr nospace(".") cc:asm_fcc w:asm_width a:asm_freg "," b:asm_freg "," l:asm_name { FBr{cc, w, a, b, l} }
+                | 'write_err n:asm_name { WriteErr{n} }
+                | 'exit a:asm_operand { Exit{a} }
                 | 'ret same a:asm_any { Ret{a} }
                 | 'ret { Ret{none} }
                 | 'jmp l:asm_name { Jmp{l} }

@@ -60,6 +60,11 @@ module x86_64 {
         syms := table::new()
         order := vector::new()
         addrs := vector::new()
+        lengths := table::new()
+        for (d in datas) match d {
+            Data{name, bs} -> lengths.set(name, bs.length())
+          | _ -> none
+        }
 
         u8(n) := out.u8(n)
         u32(n) := out.u32(n % two32)
@@ -512,6 +517,27 @@ module x86_64 {
                 def(d, 0)
             }
           | Call{d, target, args} -> call(d, target, args)
+          | WriteErr{s} -> {
+                u8(86)
+                u8(87)
+                mov_ri(0, 1)
+                mov_ri(7, 2)
+                u8(72)
+                u8(141)
+                u8(53)
+                call_to(s)
+                mov_ri(2, lengths.get(s, 0))
+                u8(15)
+                u8(5)
+                u8(95)
+                u8(94)
+            }
+          | Exit{a} -> {
+                put(7, a)
+                mov_ri(0, 60)
+                u8(15)
+                u8(5)
+            }
           | Ret{a} -> {
                 match a {
                     FReg{_} -> fput(0, a)
