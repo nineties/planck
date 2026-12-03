@@ -8,7 +8,11 @@ import table
 " asm::assemble(machine, prog) returns what the machine makes of prog, the "
 "   value of asm{| ... |} (see asm::ir). A machine is a value like "
 "   asm::x86_64::machine: Machine{name, caller_saved, callee_saved, "
-"   float_caller_saved, float_callee_saved, compile}. "
+"   float_caller_saved, float_callee_saved, compile}. asm::link(progs) joins "
+"   programs into one: the functions and data of all of them, each name "
+"   once. A name that two programs both define must have the same definition "
+"   in both (as the runtime that native adds to each program); otherwise it "
+"   stops. "
 module asm {
     check(f) := match f {
         Func{name, params, body} -> {
@@ -49,6 +53,26 @@ module asm {
             if (size < 0) panic(f"asm: {name}: zero takes a size")
             Data{name, list::range(0, size).map(_ -> 0)}
         }
+    }
+
+    merge(kind, name_of, xs) := {
+        seen := table::new()
+        out := []
+        for (x in xs) {
+            key := name_of(x)
+            if (seen.has(key)) {
+                if (seen.get(key, none) != x) panic(f"asm: link: {kind} {key} is defined twice, differently")
+            } else {
+                seen.set(key, x)
+                out = out.append([x])
+            }
+        }
+        out
+    }
+
+    export link(progs) := Prog{
+        merge("function", f -> match f { Func{n, _, _} -> n }, progs.concat_map(p -> match p { Prog{fs, _} -> fs })),
+        merge("data", d -> match d { Data{n, _} -> n | Zero{n, _} -> n }, progs.concat_map(p -> match p { Prog{_, ds} -> ds }))
     }
 
     export assemble(machine, prog) := match machine {

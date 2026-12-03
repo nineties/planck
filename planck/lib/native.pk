@@ -27,6 +27,8 @@ import string
 "   A statement is let x = e;  let mut x = e;  x = e;  p[i] = e;  f(...);  "
 "   while c { ... }  or if c { ... } else { ... }, where c is a comparison; "
 "   only a variable declared with let mut is assigned. "
+"   extern fn name(a: t, ...) -> t;  declares a function that another source "
+"   defines; asm::link joins the two programs. "
 module native {
     fail(msg) := error::at(Loc{"native", 0, 0}, msg)
 
@@ -586,10 +588,18 @@ data rt.nl 10
     export compile(items) := {
         sigs := items.map(f -> match f {
             FnDef{n, ps, r, _} -> (n, ps.map(p -> arg(p, 1)), r)
+          | ExternDef{n, ps, r} -> {
+                check_type(n, r)
+                ps.each(p -> check_type(n, arg(p, 1)))
+                (n, ps.map(p -> arg(p, 1)), r)
+            }
         }).append([("alloc", ["u64"], "*u8"), ("free", ["*u8"], "i64")])
         sigs.each(s -> if (sigs.filter(o -> arg(o, 0) == arg(s, 0)).length() > 1)
             fail(f"function {arg(s, 0)} is defined twice"))
-        lowered := items.map(f -> lower_fn(sigs, f))
+        lowered := items.filter(f -> match f {
+            FnDef{_, _, _, _} -> true
+          | _ -> false
+        }).map(f -> lower_fn(sigs, f))
         datas := lowered.concat_map(l -> arg(l, 1))
         support := runtime()
         uses_memory := lowered.filter(l -> match arg(l, 0) {
@@ -604,7 +614,7 @@ data rt.nl 10
 }
 
 (() -> {
-    keywords := ["fn", "let", "mut", "while", "if", "else", "as"]
+    keywords := ["fn", "extern", "let", "mut", "while", "if", "else", "as"]
     name_char(c) := c != none and (string::is_alnum(c) or c == ord("_"))
     scan_name(ps, p0) := {
         p := parser_skip_ws(ps, p0)
@@ -700,8 +710,10 @@ data rt.nl 10
                            | s:native_stmt { [s] }
             native_block ::= "{" ss:native_stmts? e:native_expr "}" { Block{if (arity(ss) == 0) [] else arg(ss, 0), e} }
             native_fn ::= 'fn n:native_name "(" ps:native_params? ")" "->" t:native_type b:native_block { FnDef{n, if (arity(ps) == 0) [] else arg(ps, 0), t, b} }
-            native_fns ::= f:native_fn r:native_fns { f :: r }
-                         | f:native_fn { [f] }
+            native_extern ::= 'extern 'fn n:native_name "(" ps:native_params? ")" "->" t:native_type ";" { ExternDef{n, if (arity(ps) == 0) [] else arg(ps, 0), t} }
+            native_item ::= native_fn | native_extern
+            native_fns ::= f:native_item r:native_fns { f :: r }
+                         | f:native_item { [f] }
             native ::= fs:native_fns? { native::compile(if (arity(fs) == 0) [] else arg(fs, 0)) }
         }
     }
