@@ -1,0 +1,174 @@
+# Copyright (C) 2026 nineties
+
+import asm::ir
+import error
+import list
+import string
+
+" native{| ... |} is the value Prog{funcs, datas} of asm::ir, made from a "
+"   program written like Rust. "
+"   fn name(a: i64, b: i64) -> i64 { let c = a + b; c * 2 } "
+"   The types of the arguments and of the result must be written; only i64 "
+"   is there. let takes its type from the right side. An expression is an "
+"   integer, a name, a call of a function of the same text, - + - * / %, "
+"   (e), { let ...; e } or if c e1 else e2, where c is a comparison "
+"   a == b, a != b, a < b, a <= b, a > b or a >= b. "
+module native {
+    fail(msg) := error::at(Loc{"native", 0, 0}, msg)
+
+    inverse_of(cc) := match cc {
+        "eq" -> "ne"
+      | "ne" -> "eq"
+      | "lt" -> "ge"
+      | "ge" -> "lt"
+      | "le" -> "gt"
+      | "gt" -> "le"
+    }
+
+    check_type(owner, t) := if (t != "i64") fail(f"{owner}: unknown type {t}")
+
+    lower_fn(sigs, f) := match f {
+        FnDef{name, params, ret, body} -> {
+            check_type(name, ret)
+            code := []
+            counter := 0
+            fresh(base) := {
+                counter = counter + 1
+                f"{base}_{counter}"
+            }
+            emit(i) := {
+                code = code.append([i])
+            }
+            lookup(env, n) := {
+                found := env.find(o -> arg(o, 0) == n)
+                if (found == none) fail(f"{name}: {n} is not defined") else Reg{arg(found, 1)}
+            }
+            gen(e, env) := match e {
+                IntE{v} -> Imm{v}
+              | VarE{n} -> lookup(env, n)
+              | NegE{a} -> {
+                    x := gen(a, env)
+                    d := Reg{fresh("t")}
+                    emit(Un{"neg", d, x})
+                    d
+                }
+              | BinE{op, a, b} -> {
+                    x := gen(a, env)
+                    y := gen(b, env)
+                    d := Reg{fresh("t")}
+                    emit(Bin{op, d, x, y})
+                    d
+                }
+              | CmpE{_, _, _} -> fail(f"{name}: a comparison is only the condition of if")
+              | CallE{g, args} -> {
+                    sig := sigs.find(s -> arg(s, 0) == g)
+                    if (sig == none) fail(f"{name}: function {g} is not defined")
+                    if (args.length() != arg(sig, 1)) fail(f"{name}: {g} takes {arg(sig, 1)} arguments")
+                    xs := args.map(a -> gen(a, env))
+                    d := Reg{fresh("t")}
+                    emit(Call{d, Sym{g}, xs})
+                    d
+                }
+              | IfE{CmpE{cc, a, b}, t, u} -> {
+                    x := gen(a, env)
+                    y := gen(b, env)
+                    other := fresh("else")
+                    done := fresh("end")
+                    res := Reg{fresh("t")}
+                    emit(Br{inverse_of(cc), x, y, other})
+                    emit(Mov{res, gen(t, env)})
+                    emit(Jmp{done})
+                    emit(Label{other})
+                    emit(Mov{res, gen(u, env)})
+                    emit(Label{done})
+                    res
+                }
+              | IfE{_, _, _} -> fail(f"{name}: the condition of if must be a comparison")
+              | Block{[], v} -> gen(v, env)
+              | Block{LetS{n, x} :: rest, v} -> {
+                    r := Reg{fresh(n)}
+                    emit(Mov{r, gen(x, env)})
+                    gen(Block{rest, v}, (n, arg(r, 0)) :: env)
+                }
+            }
+            regs := params.map(p -> (arg(p, 0), fresh(arg(p, 0))))
+            params.each(p -> check_type(name, arg(p, 1)))
+            emit(Ret{gen(body, regs)})
+            Func{name, regs.map(r -> arg(r, 1)), code}
+        }
+    }
+
+    export compile(items) := {
+        sigs := items.map(f -> match f {
+            FnDef{n, ps, _, _} -> (n, ps.length())
+        })
+        sigs.each(s -> if (sigs.filter(o -> arg(o, 0) == arg(s, 0)).length() > 1)
+            fail(f"function {arg(s, 0)} is defined twice"))
+        Prog{items.map(f -> lower_fn(sigs, f)), []}
+    }
+}
+
+(() -> {
+    keywords := ["fn", "let", "if", "else"]
+    name_char(c) := c != none and (string::is_alnum(c) or c == ord("_"))
+    scan_name(ps, p0) := {
+        p := parser_skip_ws(ps, p0)
+        q := p
+        while (name_char(parser_char_at(ps, q))) q = q + 1
+        if (q == p or string::is_digit(parser_char_at(ps, p))) parser_fail(ps, p) else {
+            t := parser_text(ps, p, q)
+            if (keywords.member(t)) parser_fail(ps, p) else {
+                parser_set_value(ps, t)
+                q
+            }
+        }
+    }
+    make_grammar() := {
+        g := parser_new()
+        parser_define_rule(g, 'integer, planck_token_int)
+        parser_define_rule(g, 'native_name, scan_name)
+        grammar(g) {
+            native_param ::= n:native_name ":" t:native_name { (n, t) }
+            native_params ::= p:native_param "," r:native_params { p :: r }
+                            | p:native_param { [p] }
+            native_args ::= e:native_expr "," r:native_args { e :: r }
+                          | e:native_expr { [e] }
+
+            native_cmp ::= a:native_sum "==" b:native_sum { CmpE{"eq", a, b} }
+                         | a:native_sum "!=" b:native_sum { CmpE{"ne", a, b} }
+                         | a:native_sum "<=" b:native_sum { CmpE{"le", a, b} }
+                         | a:native_sum ">=" b:native_sum { CmpE{"ge", a, b} }
+                         | a:native_sum "<" b:native_sum { CmpE{"lt", a, b} }
+                         | a:native_sum ">" b:native_sum { CmpE{"gt", a, b} }
+
+            native_sum ::= a:native_sum "+" b:native_term { BinE{"add", a, b} }
+                         | a:native_sum "-" b:native_term { BinE{"sub", a, b} }
+                         | native_term
+            native_term ::= a:native_term "*" b:native_unary { BinE{"mul", a, b} }
+                          | a:native_term "/" b:native_unary { BinE{"div", a, b} }
+                          | a:native_term "%" b:native_unary { BinE{"rem", a, b} }
+                          | native_unary
+            native_unary ::= "-" a:native_unary { NegE{a} }
+                           | native_atom
+            native_atom ::= v:integer { IntE{v} }
+                          | native_if
+                          | f:native_name "(" xs:native_args? ")" { CallE{f, if (arity(xs) == 0) [] else arg(xs, 0)} }
+                          | n:native_name { VarE{n} }
+                          | "(" e:native_expr ")" { e }
+                          | native_block
+            native_if ::= 'if c:native_expr t:native_block 'else u:native_else { IfE{c, t, u} }
+            native_else ::= native_block | native_if
+            native_expr ::= native_cmp | native_sum
+
+            native_stmt ::= 'let n:native_name "=" e:native_expr ";" { LetS{n, e} }
+            native_stmts ::= s:native_stmt r:native_stmts { s :: r }
+                           | s:native_stmt { [s] }
+            native_block ::= "{" ss:native_stmts? e:native_expr "}" { Block{if (arity(ss) == 0) [] else arg(ss, 0), e} }
+            native_fn ::= 'fn n:native_name "(" ps:native_params? ")" "->" t:native_name b:native_block { FnDef{n, if (arity(ps) == 0) [] else arg(ps, 0), t, b} }
+            native_fns ::= f:native_fn r:native_fns { f :: r }
+                         | f:native_fn { [f] }
+            native ::= fs:native_fns? { native::compile(if (arity(fs) == 0) [] else arg(fs, 0)) }
+        }
+    }
+    parser_define_rule(syntax_parser, 'native, (ps, p) -> parser_call_other_rule(ps, make_grammar(), 'native, p))
+})()
