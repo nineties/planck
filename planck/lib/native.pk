@@ -22,9 +22,8 @@ import string
 "   element i of p and p[i] = v; writes it, with no check of the range. A "
 "   pointer is changed to and from an integer, or to another pointer, by as, "
 "   and it is compared like an unsigned integer; nothing else is done on it. "
-"   alloc(n) takes n bytes of zeros and returns them as *u8, free(p) gives "
-"   them back; both stop with the status 101 when the system call fails. "
-"   A statement is let x = e;  let mut x = e;  x = e;  p[i] = e;  f(...);  "
+"   Memory comes from alloc(n) and free(p) of native::heap, declared with "
+"   extern fn. A statement is let x = e;  let mut x = e;  x = e;  p[i] = e;  f(...);  "
 "   while c { ... }  or if c { ... } else { ... }, where c is a comparison; "
 "   only a variable declared with let mut is assigned. "
 "   extern fn name(a: t, ...) -> t;  declares a function that another source "
@@ -138,28 +137,6 @@ sci_done:
   call rt.put_uint(%e)
   ret
 end
-func alloc(%n)
-  %len = add %n, 16
-  %m1 = sub 0, 1
-  %p = syscall 9, 0, %len, 3, 34, %m1, 0
-  %lim = sub 0, 4096
-  br.ugt %p, %lim, failed
-  store.64 [%p], %len
-  %q = add %p, 16
-  ret %q
-failed:
-  write_err rt.oom
-  exit 101
-end
-func free(%q)
-  br.eq %q, 0, done
-  %p = sub %q, 16
-  %len = load.64 [%p]
-  %r = syscall 11, %p, %len
-done:
-  ret 0
-end
-data rt.oom 111, 117, 116, 32, 111, 102, 32, 109, 101, 109, 111, 114, 121, 10
 zero rt.buf 32
 data rt.nan 78, 97, 78
 data rt.inf 105, 110, 102
@@ -646,7 +623,7 @@ data rt.nl 10
                 ps.each(p -> check_type(n, arg(p, 1)))
                 (n, ps.map(p -> arg(p, 1)), r)
             }
-        }).append([("alloc", ["u64"], "*u8"), ("free", ["*u8"], "i64")])
+        })
         sigs.each(s -> if (sigs.filter(o -> arg(o, 0) == arg(s, 0)).length() > 1)
             fail(f"function {arg(s, 0)} is defined twice"))
         lowered := items.filter(f -> match f {
@@ -655,13 +632,7 @@ data rt.nl 10
         }).map(f -> lower_fn(sigs, globals, f))
         datas := lowered.concat_map(l -> arg(l, 1))
         support := runtime()
-        uses_memory := lowered.filter(l -> match arg(l, 0) {
-            Func{_, _, body} -> body.filter(i -> match i {
-                Call{_, Sym{g}, _} -> g == "alloc" or g == "free"
-              | _ -> false
-            }).length() > 0
-        }).length() > 0
-        if (datas.length() == 0 and not(uses_memory)) Prog{lowered.map(l -> arg(l, 0)), static_datas}
+        if (datas.length() == 0) Prog{lowered.map(l -> arg(l, 0)), static_datas}
         else Prog{lowered.map(l -> arg(l, 0)).append(arg(support, 0)), datas.append(arg(support, 1)).append(static_datas)}
     }
 }

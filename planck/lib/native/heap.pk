@@ -1,0 +1,88 @@
+# Copyright (C) 2026 nineties
+
+import native
+
+" heap::program is the value Prog{funcs, datas} of asm::ir for the memory "
+"   allocator of native programs, written in native. A program that calls "
+"   alloc(n) and free(p) declares them with extern fn alloc(n: u64) -> *u8; "
+"   and extern fn free(p: *u8) -> i64; and joins the two with asm::link. "
+"   alloc(n) returns n bytes of zeros, aligned to 16 bytes, taken from the "
+"   list of freed blocks (the first block that is large enough) or else from "
+"   a chunk of at least 1 MiB that it gets with the system call mmap; free(p) "
+"   puts the block on the list, and free(0) does nothing. The memory is never "
+"   given back to the system. When mmap fails, the program stops with the "
+"   status 101. "
+module heap {
+    export program := native{|
+        static mut FREE: u64 = 0;
+        static mut CUR: u64 = 0;
+        static mut END: u64 = 0;
+
+        fn heap_chunk(size: u64) -> u64 {
+            let total = size + 16;
+            if CUR + total > END {
+                let mut want = 1048576 as u64;
+                if total > want { want = total; }
+                let len = (want + 4095) / 4096 * 4096;
+                let p = syscall(9, 0, len, 3, 34, 0 - 1, 0);
+                let limit = 0 as u64 - 4096;
+                if p > limit { syscall(231, 101); }
+                CUR = p;
+                END = p + len;
+            }
+            let block = CUR;
+            CUR = block + total;
+            block
+        }
+
+        fn alloc(n: u64) -> *u8 {
+            let mut size = (n + 15) / 16 * 16;
+            if size == 0 { size = 16; }
+            let mut prev = 0 as u64;
+            let mut cur = FREE;
+            let mut found = 0 as u64;
+            while cur != 0 {
+                let c = cur as *u64;
+                if c[0] >= size {
+                    found = cur;
+                    cur = 0;
+                } else {
+                    prev = cur;
+                    cur = c[1];
+                }
+            }
+            let mut block = found;
+            if found != 0 {
+                let f = found as *u64;
+                if prev == 0 { FREE = f[1]; } else {
+                    let before = prev as *u64;
+                    before[1] = f[1];
+                }
+            } else {
+                block = heap_chunk(size);
+                let h = block as *u64;
+                h[0] = size;
+            }
+            let head = block as *u64;
+            let words = head[0] / 8;
+            let body = (block + 16) as *u64;
+            let mut i = 0 as u64;
+            while i < words {
+                body[i] = 0;
+                i = i + 1;
+            }
+            (block + 16) as *u8
+        }
+
+        fn free(q: *u8) -> i64 {
+            let a = q as u64;
+            if a != 0 {
+                let block = a - 16;
+                let h = block as *u64;
+                h[1] = FREE;
+                FREE = block;
+            }
+            0
+        }
+    |}
+}

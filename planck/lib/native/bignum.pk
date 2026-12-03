@@ -8,13 +8,17 @@ import native
 "   limbs are u32 with the least significant first, and the length counts the "
 "   limbs without leading zeros. Every function returns a new number that the "
 "   caller gives back with big_free. A program that uses it declares the "
-"   functions with extern fn and joins the two with asm::link. big_add, "
+"   functions with extern fn and joins it with asm::link to bignum::program "
+"   and heap::program, which gives alloc and free. big_add, "
 "   big_sub, big_mul, big_div, big_rem (the quotient truncated toward zero, "
 "   the remainder of the sign of the dividend) take two numbers; big_cmp "
 "   returns -1, 0 or 1; big_from_decimal(s, n) reads n bytes of s and "
 "   big_to_decimal(a) returns a zero-terminated string. "
 module bignum {
     export program := native{|
+        extern fn alloc(n: u64) -> *u8;
+        extern fn free(p: *u8) -> i64;
+
         fn big_new(cap: u64) -> *u32 {
             let p = alloc(12 + cap * 4) as *u32;
             p[2] = cap as u32;
