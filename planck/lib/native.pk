@@ -18,6 +18,15 @@ import string
 "   expression is an integer, a name, a call of a function of the same "
 "   text, - + - * / %, e as t, (e), { let ...; e } or if c e1 else e2, where "
 "   c is a comparison a == b, a != b, a < b, a <= b, a > b or a >= b. "
+"   A pointer type is *t for an integer type t, as in p: *u32. p[i] reads the "
+"   element i of p and p[i] = v; writes it, with no check of the range. A "
+"   pointer is changed to and from an integer, or to another pointer, by as, "
+"   and it is compared like an unsigned integer; nothing else is done on it. "
+"   alloc(n) takes n bytes of zeros and returns them as *u8, free(p) gives "
+"   them back; both stop with the status 101 when the system call fails. "
+"   A statement is let x = e;  let mut x = e;  x = e;  p[i] = e;  f(...);  "
+"   while c { ... }  or if c { ... } else { ... }, where c is a comparison; "
+"   only a variable declared with let mut is assigned. "
 module native {
     fail(msg) := error::at(Loc{"native", 0, 0}, msg)
 
@@ -123,6 +132,28 @@ sci_done:
   call rt.put_uint(%e)
   ret
 end
+func alloc(%n)
+  %len = add %n, 16
+  %m1 = sub 0, 1
+  %p = syscall 9, 0, %len, 3, 34, %m1, 0
+  %lim = sub 0, 4096
+  br.ugt %p, %lim, failed
+  store.64 [%p], %len
+  %q = add %p, 16
+  ret %q
+failed:
+  write_err rt.oom
+  exit 101
+end
+func free(%q)
+  br.eq %q, 0, done
+  %p = sub %q, 16
+  %len = load.64 [%p]
+  %r = syscall 11, %p, %len
+done:
+  ret 0
+end
+data rt.oom 111, 117, 116, 32, 111, 102, 32, 109, 101, 109, 111, 114, 121, 10
 zero rt.buf 32
 data rt.nan 78, 97, 78
 data rt.inf 105, 110, 102
@@ -136,11 +167,17 @@ data rt.nl 10
 
     is_float(t) := t == "f32" or t == "f64"
 
+    is_pointer(t) := t != none and string::length(t) > 1 and string::char_code(t, 0) == ord("*")
+
+    pointee(t) := string::substring(t, 1, string::length(t))
+
     float_width(t) := if (t == "f32") "s" else "d"
 
     info_of(owner, t) := {
-        found := int_types.find(i -> arg(i, 0) == t)
-        if (found == none) fail(f"{owner}: unknown type {t}") else found
+        found := int_types.find(i -> arg(i, 0) == (if (is_pointer(t)) pointee(t) else t))
+        if (found == none) fail(f"{owner}: unknown type {t}")
+        else if (is_pointer(t)) (t, 64, false)
+        else found
     }
 
     check_type(owner, t) := if (not(is_float(t))) info_of(owner, t)
@@ -222,13 +259,22 @@ data rt.nl 10
                 FConst{float_width(t), new_reg(t, "k"), bits}
             }
             literal(t, v) := {
-                if (is_float(t)) fail(f"{name}: the integer {v} is not a {t}, use as")
+                if (is_float(t) or is_pointer(t)) fail(f"{name}: the integer {v} is not a {t}, use as")
                 i := info_of(name, t)
                 bits := arg(i, 1)
                 low := if (arg(i, 2)) 0 - pow2(bits - 1) else 0
                 high := if (arg(i, 2)) pow2(bits - 1) - 1 else pow2(bits) - 1
                 if (v < low or v > high) fail(f"{name}: {v} is out of range of {t}")
                 if (v > pow2(63) - 1) Imm{v - pow2(64)} else Imm{v}
+            }
+            load_kind(t) := match t {
+                "i8" -> "s8"
+              | "i16" -> "s16"
+              | "i32" -> "s32"
+              | "u8" -> "u8"
+              | "u16" -> "u16"
+              | "u32" -> "u32"
+              | _ -> "64"
             }
             cut(d, t) := {
                 i := info_of(name, t)
@@ -303,13 +349,20 @@ data rt.nl 10
                     if (found == none) none else arg(found, 2)
                 }
               | NegE{a} -> type_of(a, env)
+              | IndexE{p, _} -> {
+                    pt := type_of(p, env)
+                    if (is_pointer(pt)) pointee(pt) else none
+                }
               | BinE{_, a, b} -> join(type_of(a, env), type_of(b, env))
               | CastE{_, t} -> t
               | CallE{g, _} -> arg(sig_of(g), 2)
               | IfE{_, t, u} -> join(type_of(t, env), type_of(u, env))
               | Block{[], v} -> type_of(v, env)
               | Block{LetS{n, x} :: rest, v} ->
-                    type_of(Block{rest, v}, (n, "", settle(type_of(x, env), none)) :: env)
+                    type_of(Block{rest, v}, (n, "", settle(type_of(x, env), none), false) :: env)
+              | Block{MutS{n, x} :: rest, v} ->
+                    type_of(Block{rest, v}, (n, "", settle(type_of(x, env), none), true) :: env)
+              | Block{_ :: rest, v} -> type_of(Block{rest, v}, env)
               | _ -> none
             }
             gen(e, env, want) := {
@@ -325,6 +378,7 @@ data rt.nl 10
               | NegE{IntE{v}} -> literal(want, 0 - v)
               | NegE{a} -> {
                     t := settle(type_of(a, env), want)
+                    if (is_pointer(t)) fail(f"{name}: a pointer {t} cannot be negated, use as u64")
                     x := gen(a, env, t)
                     d := new_reg(t, "t")
                     if (is_float(t)) emit(FUn{"fneg", float_width(t), d, x}) else {
@@ -335,10 +389,49 @@ data rt.nl 10
                 }
               | VarE{n} -> {
                     found := lookup(env, n)
-                    reg_named(arg(found, 2), arg(found, 1))
+                    r := reg_named(arg(found, 2), arg(found, 1))
+                    if (arg(found, 3)) {
+                        c := new_reg(arg(found, 2), n)
+                        move(arg(found, 2), c, r)
+                        c
+                    } else r
+                }
+              | IndexMem{p, i} -> {
+                    pt := settle(type_of(p, env), none)
+                    if (not(is_pointer(pt))) fail(f"{name}: {pt} is not a pointer, it cannot be indexed")
+                    elem := pointee(pt)
+                    base := gen(p, env, pt)
+                    it := settle(type_of(i, env), none)
+                    if (is_float(it) or is_pointer(it)) fail(f"{name}: an index must be an integer, not {it}")
+                    idx := gen(i, env, it)
+                    size := arg(info_of(name, elem), 1) / 8
+                    (match idx {
+                        Imm{v} -> Mem{base, none, 1, v * size}
+                      | _ -> Mem{base, idx, size, 0}
+                    }, elem)
+                }
+              | IndexE{p, i} -> {
+                    mem := gen(IndexMem{p, i}, env, none)
+                    d := new_reg(arg(mem, 1), "t")
+                    emit(Load{load_kind(arg(mem, 1)), d, arg(mem, 0)})
+                    d
+                }
+              | UnitE{} -> none
+              | JumpUnless{cc, a, b, target} -> {
+                    ct := settle(join(type_of(a, env), type_of(b, env)), none)
+                    x := gen(a, env, ct)
+                    y := gen(b, env, ct)
+                    if (is_float(ct)) {
+                        ok := fresh("true")
+                        emit(FBr{cc, float_width(ct), x, y, ok})
+                        emit(Jmp{target})
+                        emit(Label{ok})
+                    } else emit(Br{condition_of(inverse_of(cc), arg(info_of(name, ct), 2)), x, y, target})
+                    none
                 }
               | BinE{op, a, b} -> {
                     t := settle(join(type_of(a, env), type_of(b, env)), want)
+                    if (is_pointer(t)) fail(f"{name}: arithmetic on a pointer {t}, use as u64")
                     x := gen(a, env, t)
                     y := gen(b, env, t)
                     d := new_reg(t, "t")
@@ -378,6 +471,7 @@ data rt.nl 10
               | CastE{a, t} -> {
                     check_type(name, t)
                     s := settle(type_of(a, env), none)
+                    if ((is_float(s) and is_pointer(t)) or (is_pointer(s) and is_float(t))) fail(f"{name}: {s} as {t}: a pointer and a float do not convert, use u64")
                     x := gen(a, env, s)
                     d := new_reg(t, "t")
                     if (is_float(s) and is_float(t)) {
@@ -431,11 +525,59 @@ data rt.nl 10
                     lt := settle(type_of(x, env), none)
                     r := new_reg(lt, n)
                     move(lt, r, gen(x, env, lt))
-                    gen(Block{rest, v}, (n, arg(r, 0), lt) :: env, want)
+                    gen(Block{rest, v}, (n, arg(r, 0), lt, false) :: env, want)
                 }
+              | Block{MutS{n, x} :: rest, v} -> {
+                    lt := settle(type_of(x, env), none)
+                    r := new_reg(lt, n)
+                    move(lt, r, gen(x, env, lt))
+                    gen(Block{rest, v}, (n, arg(r, 0), lt, true) :: env, want)
+                }
+              | Block{AssignS{n, x} :: rest, v} -> {
+                    found := lookup(env, n)
+                    if (not(arg(found, 3))) fail(f"{name}: {n} is not mutable, declare it with let mut")
+                    t := arg(found, 2)
+                    move(t, reg_named(t, arg(found, 1)), gen(x, env, t))
+                    gen(Block{rest, v}, env, want)
+                }
+              | Block{StoreS{p, i, x} :: rest, v} -> {
+                    mem := gen(IndexMem{p, i}, env, none)
+                    value := gen(x, env, arg(mem, 1))
+                    emit(Store{string::int_to_string(arg(info_of(name, arg(mem, 1)), 1)), arg(mem, 0), value})
+                    gen(Block{rest, v}, env, want)
+                }
+              | Block{ExprS{e} :: rest, v} -> {
+                    gen(e, env, type_of(e, env))
+                    gen(Block{rest, v}, env, want)
+                }
+              | Block{WhileS{CmpE{cc, a, b}, body} :: rest, v} -> {
+                    top := fresh("loop")
+                    end := fresh("loop_end")
+                    emit(Label{top})
+                    gen(JumpUnless{cc, a, b, end}, env, none)
+                    gen(body, env, none)
+                    emit(Jmp{top})
+                    emit(Label{end})
+                    gen(Block{rest, v}, env, want)
+                }
+              | Block{WhileS{_, _} :: _, _} -> fail(f"{name}: the condition of while must be a comparison")
+              | Block{IfS{CmpE{cc, a, b}, t, u} :: rest, v} -> {
+                    other := fresh("else")
+                    done := fresh("end")
+                    gen(JumpUnless{cc, a, b, other}, env, none)
+                    gen(t, env, none)
+                    if (u == none) emit(Label{other}) else {
+                        emit(Jmp{done})
+                        emit(Label{other})
+                        gen(u, env, none)
+                        emit(Label{done})
+                    }
+                    gen(Block{rest, v}, env, want)
+                }
+              | Block{IfS{_, _, _} :: _, _} -> fail(f"{name}: the condition of if must be a comparison")
               }
             }
-            regs := params.map(p -> (arg(p, 0), arg(new_reg(arg(p, 1), arg(p, 0)), 0), arg(p, 1)))
+            regs := params.map(p -> (arg(p, 0), arg(new_reg(arg(p, 1), arg(p, 0)), 0), arg(p, 1), false))
             emit(Ret{gen(body, regs, ret)})
             (Func{name, regs.map(r -> arg(r, 1)), code}, datas)
         }
@@ -444,19 +586,25 @@ data rt.nl 10
     export compile(items) := {
         sigs := items.map(f -> match f {
             FnDef{n, ps, r, _} -> (n, ps.map(p -> arg(p, 1)), r)
-        })
+        }).append([("alloc", ["u64"], "*u8"), ("free", ["*u8"], "i64")])
         sigs.each(s -> if (sigs.filter(o -> arg(o, 0) == arg(s, 0)).length() > 1)
             fail(f"function {arg(s, 0)} is defined twice"))
         lowered := items.map(f -> lower_fn(sigs, f))
         datas := lowered.concat_map(l -> arg(l, 1))
         support := runtime()
-        if (datas.length() == 0) Prog{lowered.map(l -> arg(l, 0)), []}
+        uses_memory := lowered.filter(l -> match arg(l, 0) {
+            Func{_, _, body} -> body.filter(i -> match i {
+                Call{_, Sym{g}, _} -> g == "alloc" or g == "free"
+              | _ -> false
+            }).length() > 0
+        }).length() > 0
+        if (datas.length() == 0 and not(uses_memory)) Prog{lowered.map(l -> arg(l, 0)), []}
         else Prog{lowered.map(l -> arg(l, 0)).append(arg(support, 0)), datas.append(arg(support, 1))}
     }
 }
 
 (() -> {
-    keywords := ["fn", "let", "if", "else", "as"]
+    keywords := ["fn", "let", "mut", "while", "if", "else", "as"]
     name_char(c) := c != none and (string::is_alnum(c) or c == ord("_"))
     scan_name(ps, p0) := {
         p := parser_skip_ws(ps, p0)
@@ -498,7 +646,9 @@ data rt.nl 10
         parser_define_rule(g, 'native_name, scan_name)
         parser_define_rule(g, 'native_float, scan_float)
         grammar(g) {
-            native_param ::= n:native_name ":" t:native_name { (n, t) }
+            native_type ::= "*" t:native_name { string::concat("*", t) }
+                          | native_name
+            native_param ::= n:native_name ":" t:native_type { (n, t) }
             native_params ::= p:native_param "," r:native_params { p :: r }
                             | p:native_param { [p] }
             native_args ::= e:native_expr "," r:native_args { e :: r }
@@ -518,10 +668,12 @@ data rt.nl 10
                           | a:native_term "/" b:native_cast { BinE{"div", a, b} }
                           | a:native_term "%" b:native_cast { BinE{"rem", a, b} }
                           | native_cast
-            native_cast ::= a:native_cast 'as t:native_name { CastE{a, t} }
+            native_cast ::= a:native_cast 'as t:native_type { CastE{a, t} }
                           | native_unary
             native_unary ::= "-" a:native_unary { NegE{a} }
-                           | native_atom
+                           | native_postfix
+            native_postfix ::= a:native_postfix "[" i:native_expr "]" { IndexE{a, i} }
+                             | native_atom
             native_atom ::= t:native_float { FloatE{t} }
                           | v:integer { IntE{v} }
                           | native_if
@@ -533,11 +685,21 @@ data rt.nl 10
             native_else ::= native_block | native_if
             native_expr ::= native_cmp | native_sum
 
-            native_stmt ::= 'let n:native_name "=" e:native_expr ";" { LetS{n, e} }
+            native_body ::= "{" ss:native_stmts "}" { Block{ss, UnitE{}} }
+            native_else_stmt ::= 'else b:native_body { b }
+                               | 'else i:native_if_stmt { Block{[i], UnitE{}} }
+            native_if_stmt ::= 'if c:native_expr t:native_body u:native_else_stmt? { IfS{c, t, if (arity(u) == 0) none else arg(u, 0)} }
+            native_stmt ::= 'let 'mut n:native_name "=" e:native_expr ";" { MutS{n, e} }
+                          | 'let n:native_name "=" e:native_expr ";" { LetS{n, e} }
+                          | n:native_name "=" e:native_expr ";" { AssignS{n, e} }
+                          | p:native_name "[" i:native_expr "]" "=" e:native_expr ";" { StoreS{VarE{p}, i, e} }
+                          | f:native_name "(" xs:native_args? ")" ";" { ExprS{CallE{f, if (arity(xs) == 0) [] else arg(xs, 0)}} }
+                          | 'while c:native_expr b:native_body { WhileS{c, b} }
+                          | native_if_stmt
             native_stmts ::= s:native_stmt r:native_stmts { s :: r }
                            | s:native_stmt { [s] }
             native_block ::= "{" ss:native_stmts? e:native_expr "}" { Block{if (arity(ss) == 0) [] else arg(ss, 0), e} }
-            native_fn ::= 'fn n:native_name "(" ps:native_params? ")" "->" t:native_name b:native_block { FnDef{n, if (arity(ps) == 0) [] else arg(ps, 0), t, b} }
+            native_fn ::= 'fn n:native_name "(" ps:native_params? ")" "->" t:native_type b:native_block { FnDef{n, if (arity(ps) == 0) [] else arg(ps, 0), t, b} }
             native_fns ::= f:native_fn r:native_fns { f :: r }
                          | f:native_fn { [f] }
             native ::= fs:native_fns? { native::compile(if (arity(fs) == 0) [] else arg(fs, 0)) }
