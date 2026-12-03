@@ -372,4 +372,16 @@ check(run(asm::link([native{| extern fn twice(a: i64) -> i64; fn main() -> i64 {
 check(failure_of(() -> parser_parse(syntax_parser, 'native, "extern fn g(a: i64) -> i64; fn g(a: i64) -> i64 { a }")), "function g is defined twice")
 check(failure_of(() -> parser_parse(syntax_parser, 'native, "extern fn g(a: f128) -> i64;")), "g: unknown type f128")
 
+section("static and syscall")
+check(run(native{| static mut N: i64 = 5; fn bump() -> i64 { N = N + 1; N } fn main() -> i64 { bump(); bump(); N } |}), 7)
+check(run(native{| static mut B: u8 = 250; fn main() -> i64 { B = B + 10; B as i64 } |}), 4)
+check(run(native{| static mut M: i64 = -3; fn main() -> i64 { M + 10 } |}), 7)
+check(run(native{| static mut N: i64 = 1; fn main() -> i64 { let N = 5; N } |}), 5)
+check(run(native{| fn main() -> i64 { syscall(60, 33) as i64 } |}), 33)
+check(run(native{| fn main() -> i64 { let p = syscall(9, 0, 4096, 3, 34, 0 - 1, 0) as *u32; p[3] = 7; p[3] as i64 } |}), 7)
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "static mut F: f64 = 1;")), "static F: the type must be an integer, not f64")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "static mut X: u8 = 300;")), "static X: 300 is out of range of u8")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "static mut X: u8 = 1; static mut X: u8 = 2;")), "static X is defined twice")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f() -> i64 { syscall(1, 2, 3, 4, 5, 6, 7, 8) as i64 }")), "f: syscall takes a number and up to 6 arguments")
+
 finish()
