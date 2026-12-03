@@ -167,6 +167,16 @@ check(run(native{|
 fn main() -> i64 { let z = 0.0; let n = 1.0 % z; if n == n { 1 } else { 0 } }
 |}), 0)
 
+check(run(native{| fn main() -> i64 { let z = 1.0 / 0.0; if 5.5 % z == 5.5 { 1 } else { 0 } } |}), 1)
+check(run(native{| fn main() -> i64 { let z = 1.0 / 0.0; if -5.5 % z == -5.5 { 1 } else { 0 } } |}), 1)
+check(run(native{| fn main() -> i64 { let z = -1.0 / 0.0; if 5.5 % z == 5.5 { 1 } else { 0 } } |}), 1)
+check(run(native{| fn main() -> i64 { let z = 1.0 / 0.0; let n = z % z; if n == n { 1 } else { 0 } } |}), 0)
+check(run(native{| fn main() -> i64 { let z = 1.0 / 0.0; let n = z % 2.0; if n == n { 1 } else { 0 } } |}), 0)
+check(run(native{|
+fn f(a: f32, b: f32) -> f32 { a % b }
+fn main() -> i64 { let z = 1.0 / 0.0; if f(2.5, z as f32) == 2.5 { 1 } else { 0 } }
+|}), 1)
+
 section("nan")
 check(run(native{|
 fn main() -> i64 { let n = (0 as f64) / (0 as f64); if n == n { 1 } else { 0 } }
