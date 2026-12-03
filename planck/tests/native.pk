@@ -183,6 +183,40 @@ check(run(native{| fn main() -> i64 { -9223372036854775808.0 as i64 / 1000000000
 check(run(native{| fn main() -> i64 { if 18446744073709549568.0 as u64 > 9223372036854775808 { 1 } else { 0 } } |}), 1)
 check(run(native{| fn main() -> i64 { 5.0 as f32 as i16 as i64 } |}), 5)
 
+section("u64 to float")
+check(run(native{|
+fn f(a: u64) -> f64 { a as f64 }
+fn main() -> i64 { if f(5) == 5.0 { 1 } else { 0 } }
+|}), 1)
+check(run(native{|
+fn f(a: u64) -> f64 { a as f64 }
+fn main() -> i64 { if f(18446744073709551615) == 18446744073709551616.0 { 1 } else { 0 } }
+|}), 1)
+check(run(native{|
+fn f(a: u64) -> f64 { a as f64 }
+fn main() -> i64 { if f(9223372036854775808) == 9223372036854775808.0 { 1 } else { 0 } }
+|}), 1)
+check(run(native{|
+fn f(a: u64) -> f64 { a as f64 }
+fn main() -> i64 { if f(9223372036854775809) == 9223372036854775808.0 { 1 } else { 0 } }
+|}), 1)
+check(run(native{|
+fn f(a: u64) -> f64 { a as f64 }
+fn main() -> i64 { if f(9223372036854777857) == 9223372036854777856.0 { 1 } else { 0 } }
+|}), 1)
+check(run(native{|
+fn f(a: u64) -> f32 { a as f32 }
+fn main() -> i64 { if f(18446744073709551615) == 18446744073709551616.0 { 1 } else { 0 } }
+|}), 1)
+check(run(native{|
+fn f(a: u64) -> f32 { a as f32 }
+fn main() -> i64 { if f(16777217) == 16777216.0 { 1 } else { 0 } }
+|}), 1)
+check(run(native{|
+fn f(a: u64) -> f64 { a as f64 }
+fn main() -> i64 { if f(9223372036854775807) == 9223372036854775808.0 { 1 } else { 0 } }
+|}), 1)
+
 section("runtime errors")
 fails(prog) := {
     os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, prog), "main"))
@@ -215,7 +249,7 @@ check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(a: i64) -> i64
 check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f() -> i64 { 1 + 1.5 }")), "f: an integer and a float cannot be mixed, use as")
 check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f() -> i64 { 2.5 }")), "f: the float 2.5 is not a i64, use as")
 check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(a: f64) -> f64 { a % a }")), "f: % is not for f64")
-check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(a: u64) -> f64 { a as f64 }")), "f: u64 as f64 is not supported")
+
 check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(a: u8) -> i64 { a }")), "f: i64 is needed but the type is u8, use as")
 check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(a: u8, b: i8) -> u8 { a + b }")), "f: the types u8 and i8 differ, use as")
 check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(a: u8) -> u8 { a + 256 }")), "f: 256 is out of range of u8")

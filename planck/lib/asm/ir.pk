@@ -27,7 +27,7 @@ import string
 "   $d = fmov $a  /  $d = fconst.W 1.5  /  $d = fload.W [mem]  /  fstore.W [mem], $a "
 "   $d = fadd|fsub|fmul|fdiv.W $a, $b  /  $d = fsqrt|fneg|fabs.W $a "
 "   %d = fcmp.eq|ne|lt|le|gt|ge.W $a, $b  /  fbr.cc.W $a, $b, L "
-"   $d = i2f.W A  /  %d = f2i.W $a (toward zero)  /  $d = f2f.d2s|s2d $a "
+"   $d = i2f.W A  /  $d = u2f.W A (A as an unsigned integer)  /  %d = f2i.W $a (toward zero)  /  $d = f2f.d2s|s2d $a "
 "   %d = fbits.W $a  /  $d = frombits.W A   the bits as they are "
 "   The arguments and the result of call and ret may be $name too. "
 " A function is Func{name, params, body}. The actions of the rules only make "
@@ -60,6 +60,7 @@ module ir {
       | FCmp{_, _, _, a, b} -> regs_of(a).append(regs_of(b))
       | FBr{_, _, a, b, _} -> regs_of(a).append(regs_of(b))
       | I2F{_, _, a} -> regs_of(a)
+      | U2F{_, _, a} -> regs_of(a)
       | Exit{a} -> regs_of(a)
       | F2I{_, _, a} -> regs_of(a)
       | FCvt{_, _, a} -> regs_of(a)
@@ -84,6 +85,7 @@ module ir {
       | FUn{_, _, d, _} -> regs_of(d)
       | FCmp{_, _, d, _, _} -> regs_of(d)
       | I2F{_, d, _} -> regs_of(d)
+      | U2F{_, d, _} -> regs_of(d)
       | F2I{_, d, _} -> regs_of(d)
       | FCvt{_, d, _} -> regs_of(d)
       | FBits{_, d, _} -> regs_of(d)
@@ -182,6 +184,7 @@ module ir {
                 | d:asm_freg "=" op:('fadd | 'fsub | 'fmul | 'fdiv) w:asm_width a:asm_freg "," b:asm_freg { FBin{op, w, d, a, b} }
                 | d:asm_freg "=" op:('fsqrt | 'fneg | 'fabs) w:asm_width a:asm_freg { FUn{op, w, d, a} }
                 | d:asm_freg "=" 'i2f w:asm_width a:asm_operand { I2F{w, d, a} }
+                | d:asm_freg "=" 'u2f w:asm_width a:asm_operand { U2F{w, d, a} }
                 | d:asm_freg "=" 'f2f nospace(".") k:('d2s | 's2d) a:asm_freg { FCvt{k, d, a} }
                 | d:asm_freg "=" 'frombits w:asm_width a:asm_operand { FFromBits{w, d, a} }
                 | d:asm_freg "=" 'fload w:asm_width m:asm_mem { FLoad{w, d, m} }
