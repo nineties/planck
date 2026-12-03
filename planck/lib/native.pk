@@ -7,14 +7,48 @@ import string
 
 " native{| ... |} is the value Prog{funcs, datas} of asm::ir, made from a "
 "   program written like Rust. "
-"   fn name(a: i64, b: i64) -> i64 { let c = a + b; c * 2 } "
-"   The types of the arguments and of the result must be written; only i64 "
-"   is there. let takes its type from the right side. An expression is an "
-"   integer, a name, a call of a function of the same text, - + - * / %, "
-"   (e), { let ...; e } or if c e1 else e2, where c is a comparison "
-"   a == b, a != b, a < b, a <= b, a > b or a >= b. "
+"   fn name(a: i64, b: u8) -> i64 { let c = a + 1; c * 2 } "
+"   The types of the arguments and of the result must be written. The types "
+"   are i8 i16 i32 i64 u8 u16 u32 u64; a value is kept in a 64 bit register "
+"   and a result out of the width of its type is cut to it. let takes its "
+"   type from the right side. An integer takes the type that its place "
+"   needs, i64 if nothing does, and must be in the range of the type. "
+"   Integers of different types are not mixed: e as t changes the type. An "
+"   expression is an integer, a name, a call of a function of the same "
+"   text, - + - * / %, e as t, (e), { let ...; e } or if c e1 else e2, where "
+"   c is a comparison a == b, a != b, a < b, a <= b, a > b or a >= b. "
 module native {
     fail(msg) := error::at(Loc{"native", 0, 0}, msg)
+
+    int_types := [("i8", 8, true), ("i16", 16, true), ("i32", 32, true), ("i64", 64, true),
+        ("u8", 8, false), ("u16", 16, false), ("u32", 32, false), ("u64", 64, false)]
+
+    info_of(owner, t) := {
+        found := int_types.find(i -> arg(i, 0) == t)
+        if (found == none) fail(f"{owner}: unknown type {t}") else found
+    }
+
+    pow2(n) := {
+        r := 1
+        i := 0
+        while (i < n) {
+            r = r * 2
+            i = i + 1
+        }
+        r
+    }
+
+    pick(a, b) := if (a == none) b else a
+
+    settle(t, want) := if (t != none) t else if (want != none) want else "i64"
+
+    condition_of(cc, signed) := if (signed) cc else match cc {
+        "lt" -> "ult"
+      | "le" -> "ule"
+      | "gt" -> "ugt"
+      | "ge" -> "uge"
+      | _ -> cc
+    }
 
     inverse_of(cc) := match cc {
         "eq" -> "ne"
@@ -25,11 +59,10 @@ module native {
       | "gt" -> "le"
     }
 
-    check_type(owner, t) := if (t != "i64") fail(f"{owner}: unknown type {t}")
-
     lower_fn(sigs, f) := match f {
         FnDef{name, params, ret, body} -> {
-            check_type(name, ret)
+            info_of(name, ret)
+            params.each(p -> info_of(name, arg(p, 1)))
             code := []
             counter := 0
             fresh(base) := {
@@ -39,68 +72,127 @@ module native {
             emit(i) := {
                 code = code.append([i])
             }
+            join(a, b) := if (a == none) b else if (b == none) a else if (a != b)
+                fail(f"{name}: the types {a} and {b} differ, use as") else a
             lookup(env, n) := {
                 found := env.find(o -> arg(o, 0) == n)
-                if (found == none) fail(f"{name}: {n} is not defined") else Reg{arg(found, 1)}
+                if (found == none) fail(f"{name}: {n} is not defined") else found
             }
-            gen(e, env) := match e {
-                IntE{v} -> Imm{v}
-              | VarE{n} -> lookup(env, n)
+            sig_of(g) := {
+                sig := sigs.find(s -> arg(s, 0) == g)
+                if (sig == none) fail(f"{name}: function {g} is not defined") else sig
+            }
+            literal(t, v) := {
+                i := info_of(name, t)
+                bits := arg(i, 1)
+                low := if (arg(i, 2)) 0 - pow2(bits - 1) else 0
+                high := if (arg(i, 2)) pow2(bits - 1) - 1 else pow2(bits) - 1
+                if (v < low or v > high) fail(f"{name}: {v} is out of range of {t}")
+                if (v > pow2(63) - 1) Imm{v - pow2(64)} else Imm{v}
+            }
+            cut(d, t) := {
+                i := info_of(name, t)
+                k := 64 - arg(i, 1)
+                if (k > 0) {
+                    emit(Bin{"shl", d, d, Imm{k}})
+                    emit(Bin{if (arg(i, 2)) "sar" else "shr", d, d, Imm{k}})
+                }
+            }
+            type_of(e, env) := match e {
+                IntE{_} -> none
+              | VarE{n} -> {
+                    found := env.find(o -> arg(o, 0) == n)
+                    if (found == none) none else arg(found, 2)
+                }
+              | NegE{a} -> type_of(a, env)
+              | BinE{_, a, b} -> pick(type_of(a, env), type_of(b, env))
+              | CastE{_, t} -> t
+              | CallE{g, _} -> arg(sig_of(g), 2)
+              | IfE{_, t, u} -> pick(type_of(t, env), type_of(u, env))
+              | Block{[], v} -> type_of(v, env)
+              | Block{LetS{n, x} :: rest, v} ->
+                    type_of(Block{rest, v}, (n, "", settle(type_of(x, env), none)) :: env)
+              | _ -> none
+            }
+            gen(e, env, want) := {
+              have := type_of(e, env)
+              if (have != none and have != want) fail(f"{name}: {want} is needed but the type is {have}, use as")
+              match e {
+                IntE{v} -> literal(settle(none, want), v)
+              | NegE{IntE{v}} -> literal(settle(none, want), 0 - v)
               | NegE{a} -> {
-                    x := gen(a, env)
+                    t := settle(type_of(a, env), want)
+                    x := gen(a, env, t)
                     d := Reg{fresh("t")}
                     emit(Un{"neg", d, x})
+                    cut(d, t)
                     d
                 }
+              | VarE{n} -> Reg{arg(lookup(env, n), 1)}
               | BinE{op, a, b} -> {
-                    x := gen(a, env)
-                    y := gen(b, env)
+                    t := settle(join(type_of(a, env), type_of(b, env)), want)
+                    x := gen(a, env, t)
+                    y := gen(b, env, t)
                     d := Reg{fresh("t")}
-                    emit(Bin{op, d, x, y})
+                    signed := arg(info_of(name, t), 2)
+                    emit(Bin{if (signed or (op != "div" and op != "rem")) op
+                        else if (op == "div") "udiv" else "urem", d, x, y})
+                    cut(d, t)
+                    d
+                }
+              | CastE{a, t} -> {
+                    info_of(name, t)
+                    s := settle(type_of(a, env), none)
+                    x := gen(a, env, s)
+                    d := Reg{fresh("t")}
+                    emit(Mov{d, x})
+                    cut(d, t)
                     d
                 }
               | CmpE{_, _, _} -> fail(f"{name}: a comparison is only the condition of if")
               | CallE{g, args} -> {
-                    sig := sigs.find(s -> arg(s, 0) == g)
-                    if (sig == none) fail(f"{name}: function {g} is not defined")
-                    if (args.length() != arg(sig, 1)) fail(f"{name}: {g} takes {arg(sig, 1)} arguments")
-                    xs := args.map(a -> gen(a, env))
+                    sig := sig_of(g)
+                    if (args.length() != arg(sig, 1).length()) fail(f"{name}: {g} takes {arg(sig, 1).length()} arguments")
+                    xs := list::range(0, args.length()).map(i -> gen(args.nth(i), env, arg(sig, 1).nth(i)))
                     d := Reg{fresh("t")}
                     emit(Call{d, Sym{g}, xs})
                     d
                 }
               | IfE{CmpE{cc, a, b}, t, u} -> {
-                    x := gen(a, env)
-                    y := gen(b, env)
+                    ct := settle(join(type_of(a, env), type_of(b, env)), none)
+                    x := gen(a, env, ct)
+                    y := gen(b, env, ct)
+                    rt := settle(join(type_of(t, env), type_of(u, env)), want)
                     other := fresh("else")
                     done := fresh("end")
                     res := Reg{fresh("t")}
-                    emit(Br{inverse_of(cc), x, y, other})
-                    emit(Mov{res, gen(t, env)})
+                    emit(Br{condition_of(inverse_of(cc), arg(info_of(name, ct), 2)), x, y, other})
+                    emit(Mov{res, gen(t, env, rt)})
                     emit(Jmp{done})
                     emit(Label{other})
-                    emit(Mov{res, gen(u, env)})
+                    emit(Mov{res, gen(u, env, rt)})
                     emit(Label{done})
                     res
                 }
               | IfE{_, _, _} -> fail(f"{name}: the condition of if must be a comparison")
-              | Block{[], v} -> gen(v, env)
+              | Block{[], v} -> gen(v, env, want)
               | Block{LetS{n, x} :: rest, v} -> {
+                    lt := settle(type_of(x, env), none)
                     r := Reg{fresh(n)}
-                    emit(Mov{r, gen(x, env)})
-                    gen(Block{rest, v}, (n, arg(r, 0)) :: env)
+                    emit(Mov{r, gen(x, env, lt)})
+                    gen(Block{rest, v}, (n, arg(r, 0), lt) :: env, want)
                 }
+              }
             }
-            regs := params.map(p -> (arg(p, 0), fresh(arg(p, 0))))
-            params.each(p -> check_type(name, arg(p, 1)))
-            emit(Ret{gen(body, regs)})
+            regs := params.map(p -> (arg(p, 0), fresh(arg(p, 0)), arg(p, 1)))
+            emit(Ret{gen(body, regs, ret)})
             Func{name, regs.map(r -> arg(r, 1)), code}
         }
     }
 
     export compile(items) := {
         sigs := items.map(f -> match f {
-            FnDef{n, ps, _, _} -> (n, ps.length())
+            FnDef{n, ps, r, _} -> (n, ps.map(p -> arg(p, 1)), r)
         })
         sigs.each(s -> if (sigs.filter(o -> arg(o, 0) == arg(s, 0)).length() > 1)
             fail(f"function {arg(s, 0)} is defined twice"))
@@ -109,7 +201,7 @@ module native {
 }
 
 (() -> {
-    keywords := ["fn", "let", "if", "else"]
+    keywords := ["fn", "let", "if", "else", "as"]
     name_char(c) := c != none and (string::is_alnum(c) or c == ord("_"))
     scan_name(ps, p0) := {
         p := parser_skip_ws(ps, p0)
@@ -144,9 +236,11 @@ module native {
             native_sum ::= a:native_sum "+" b:native_term { BinE{"add", a, b} }
                          | a:native_sum "-" b:native_term { BinE{"sub", a, b} }
                          | native_term
-            native_term ::= a:native_term "*" b:native_unary { BinE{"mul", a, b} }
-                          | a:native_term "/" b:native_unary { BinE{"div", a, b} }
-                          | a:native_term "%" b:native_unary { BinE{"rem", a, b} }
+            native_term ::= a:native_term "*" b:native_cast { BinE{"mul", a, b} }
+                          | a:native_term "/" b:native_cast { BinE{"div", a, b} }
+                          | a:native_term "%" b:native_cast { BinE{"rem", a, b} }
+                          | native_cast
+            native_cast ::= a:native_cast 'as t:native_name { CastE{a, t} }
                           | native_unary
             native_unary ::= "-" a:native_unary { NegE{a} }
                            | native_atom
