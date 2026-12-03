@@ -45,8 +45,59 @@ fn fib(n: i64) -> i64 { if n < 2 { n } else { fib(n - 1) + fib(n - 2) } }
 fn main() -> i64 { fib(10) }
 |}), 55)
 
+section("integer types")
+check(run(native{|
+fn f(a: u8) -> u8 { a + 100 }
+fn main() -> i64 { f(200) as i64 }
+|}), 44)
+check(run(native{|
+fn f(a: i8) -> i8 { a + 100 }
+fn main() -> i64 { if f(100) < 0 { 1 } else { 0 } }
+|}), 1)
+check(run(native{|
+fn f(a: i8) -> i64 { a as i64 }
+fn main() -> i64 { f(-5) + 105 }
+|}), 100)
+check(run(native{|
+fn f(a: u8) -> i64 { a as i64 }
+fn main() -> i64 { f(250) - 200 }
+|}), 50)
+check(run(native{|
+fn f(a: i32) -> i32 { a / 2 }
+fn main() -> i64 { f(-7) as i64 + 10 }
+|}), 7)
+check(run(native{|
+fn f(a: u64) -> i64 { if a > 5 { 1 } else { 0 } }
+fn main() -> i64 { f(0 - 1) }
+|}), 1)
+check(run(native{|
+fn f(a: i64) -> i64 { if a > 5 { 1 } else { 0 } }
+fn main() -> i64 { f(0 - 1) }
+|}), 0)
+check(run(native{|
+fn f(a: u32) -> u32 { a * 3 }
+fn main() -> i64 { f(2863311531) as i64 % 256 }
+|}), 1)
+check(run(native{|
+fn f(a: i16) -> i16 { -a }
+fn main() -> i64 { f(-128) as i64 - 28 }
+|}), 100)
+check(run(native{| fn main() -> i64 { -128 as i8 as i64 + 228 } |}), 100)
+check(run(native{| fn main() -> i64 { 300 as u8 as i64 } |}), 44)
+check(run(native{|
+fn f(a: u64) -> u64 { a }
+fn main() -> i64 { if f(18446744073709551615) > 1 { 1 } else { 0 } }
+|}), 1)
+
 section("errors")
-check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(a: u8) -> i64 { a }")), "f: unknown type u8")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(a: f32) -> i64 { 1 }")), "f: unknown type f32")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(a: u8) -> i64 { a }")), "f: i64 is needed but the type is u8, use as")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(a: u8, b: i8) -> u8 { a + b }")), "f: the types u8 and i8 differ, use as")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(a: u8) -> u8 { a + 256 }")), "f: 256 is out of range of u8")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(a: u8) -> u8 { a + -1 }")), "f: -1 is out of range of u8")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(a: i8) -> i8 { a + 128 }")), "f: 128 is out of range of i8")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(a: u8) -> i64 { if a < 1 { 1 } else { 2 } + g(a) }")), "f: function g is not defined")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn g(a: i32) -> i64 { 1 } fn f(a: i64) -> i64 { g(a) }")), "f: i32 is needed but the type is i64, use as")
 check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f() -> i64 { a }")), "f: a is not defined")
 check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f() -> i64 { g() }")), "f: function g is not defined")
 check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(a: i64) -> i64 { f() }")), "f: f takes 1 arguments")
