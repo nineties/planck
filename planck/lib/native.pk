@@ -21,6 +21,116 @@ import string
 module native {
     fail(msg) := error::at(Loc{"native", 0, 0}, msg)
 
+    runtime() := asm{|
+func rt.put_uint(%v)
+  %p = addr rt.buf
+  %q = add %p, 32
+  %e = mov %q
+top:
+  %r = urem %v, 10
+  %v = udiv %v, 10
+  %r = add %r, 48
+  %e = sub %e, 1
+  store.8 [%e], %r
+  br.ne %v, 0, top
+  %n = sub %q, %e
+  write_buf %e, %n
+  ret
+end
+func rt.put_frac(%r)
+  %n = mov 6
+trim:
+  %m = urem %r, 10
+  br.ne %m, 0, fill
+  %r = udiv %r, 10
+  %n = sub %n, 1
+  jmp trim
+fill:
+  %p = addr rt.buf
+  %q = add %p, 32
+  %e = mov %q
+  %i = mov %n
+dig:
+  %d = urem %r, 10
+  %r = udiv %r, 10
+  %d = add %d, 48
+  %e = sub %e, 1
+  store.8 [%e], %d
+  %i = sub %i, 1
+  br.ne %i, 0, dig
+  %e = sub %e, 1
+  store.8 [%e], 46
+  %k = sub %q, %e
+  write_buf %e, %k
+  ret
+end
+func rt.put_dec($x)
+  %i = f2i.d $x
+  $f = i2f.d %i
+  $f = fsub.d $x, $f
+  $m = fconst.d 1000000.0
+  $f = fmul.d $f, $m
+  $h = fconst.d 0.5
+  $f = fadd.d $f, $h
+  %r = f2i.d $f
+  br.lt %r, 1000000, keep
+  %i = add %i, 1
+  %r = sub %r, 1000000
+keep:
+  call rt.put_uint(%i)
+  br.eq %r, 0, fin
+  call rt.put_frac(%r)
+fin:
+  ret
+end
+func rt.put_f64($x)
+  fbr.ne.d $x, $x, isnan
+  $a = fabs.d $x
+  $zero = fconst.d 0.0
+  %neg = fcmp.lt.d $x, $zero
+  br.eq %neg, 0, sign_done
+  write_err rt.minus
+sign_done:
+  $inf = frombits.d 9218868437227405312
+  fbr.eq.d $a, $inf, isinf
+  $big = fconst.d 1000000000000000000.0
+  fbr.ge.d $a, $big, sci
+  call rt.put_dec($a)
+  ret
+isinf:
+  write_err rt.inf
+  ret
+isnan:
+  write_err rt.nan
+  ret
+sci:
+  %e = mov 0
+  $ten = fconst.d 10.0
+  $step = fconst.d 10000000000.0
+sci_big:
+  fbr.lt.d $a, $step, sci_small
+  $a = fdiv.d $a, $step
+  %e = add %e, 10
+  jmp sci_big
+sci_small:
+  fbr.lt.d $a, $ten, sci_done
+  $a = fdiv.d $a, $ten
+  %e = add %e, 1
+  jmp sci_small
+sci_done:
+  call rt.put_dec($a)
+  write_err rt.exp
+  call rt.put_uint(%e)
+  ret
+end
+zero rt.buf 32
+data rt.nan 78, 97, 78
+data rt.inf 105, 110, 102
+data rt.minus 45
+data rt.exp 101
+data rt.nl 10
+|}
+
     int_types := [("i8", 8, true), ("i16", 16, true), ("i32", 32, true), ("i64", 64, true),
         ("u8", 8, false), ("u16", 16, false), ("u32", 32, false), ("u64", 64, false)]
 
@@ -128,12 +238,13 @@ module native {
                     emit(Bin{if (arg(i, 2)) "sar" else "shr", d, d, Imm{k}})
                 }
             }
-            fail_with(text) := {
-                msg := f"{text}\n"
+            fail_with(text, value) := {
                 label := f"{name}.msg_{counter}"
                 counter = counter + 1
-                datas = datas.append([Data{label, list::range(0, string::length(msg)).map(i -> string::char_code(msg, i))}])
+                datas = datas.append([Data{label, list::range(0, string::length(text)).map(i -> string::char_code(text, i))}])
                 emit(WriteErr{label})
+                emit(Call{none, Sym{"rt.put_f64"}, [value]})
+                emit(WriteErr{"rt.nl"})
                 emit(Exit{Imm{101}})
             }
             float_const(w, text) := {
@@ -176,7 +287,12 @@ module native {
                     emit(Jmp{ok})
                 }
                 emit(Label{bad})
-                fail_with(f"{name}: {s} as {t}: out of range")
+                shown := if (w == "s") {
+                    wide := FReg{fresh("$wide")}
+                    emit(FCvt{"s2d", wide, x})
+                    wide
+                } else x
+                fail_with(f"{name}: {s} as {t}: out of range: ", shown)
                 emit(Label{ok})
             }
             type_of(e, env) := match e {
@@ -329,7 +445,10 @@ module native {
         sigs.each(s -> if (sigs.filter(o -> arg(o, 0) == arg(s, 0)).length() > 1)
             fail(f"function {arg(s, 0)} is defined twice"))
         lowered := items.map(f -> lower_fn(sigs, f))
-        Prog{lowered.map(l -> arg(l, 0)), lowered.concat_map(l -> arg(l, 1))}
+        datas := lowered.concat_map(l -> arg(l, 1))
+        support := runtime()
+        if (datas.length() == 0) Prog{lowered.map(l -> arg(l, 0)), []}
+        else Prog{lowered.map(l -> arg(l, 0)).append(arg(support, 0)), datas.append(arg(support, 1))}
     }
 }
 
