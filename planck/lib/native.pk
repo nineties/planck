@@ -131,6 +131,111 @@ data rt.exp 101
 data rt.nl 10
 |}
 
+    fmod_runtime() := asm{|
+func rt.fm_exp(%u)
+  %e = shr %u, 52
+  %e = and %e, 2047
+  br.ne %e, 0, done
+  %i = shl %u, 12
+more:
+  %t = shr %i, 63
+  br.ne %t, 0, done
+  %e = sub %e, 1
+  %i = shl %i, 1
+  jmp more
+done:
+  ret %e
+end
+func rt.fm_mant(%u, %e)
+  br.gt %e, 0, normal
+  %k = mov 1
+  %k = sub %k, %e
+  %u = shl %u, %k
+  ret %u
+normal:
+  %m = mov 4503599627370495
+  %h = mov 4503599627370496
+  %u = and %u, %m
+  %u = or %u, %h
+  ret %u
+end
+func rt.fm_loop(%ux, %uy, %ex, %ey)
+loop:
+  br.le %ex, %ey, last
+  %i = sub %ux, %uy
+  %t = shr %i, 63
+  br.ne %t, 0, skip
+  br.eq %i, 0, zero
+  %ux = mov %i
+skip:
+  %ux = shl %ux, 1
+  %ex = sub %ex, 1
+  jmp loop
+last:
+  %i = sub %ux, %uy
+  %t = shr %i, 63
+  br.ne %t, 0, fit
+  br.eq %i, 0, zero
+  %ux = mov %i
+fit:
+  ret %ux
+zero:
+  ret 0
+end
+func rt.fm_fin(%ux, %ex, %sx)
+  br.eq %ux, 0, zero
+fit:
+  %t = shr %ux, 52
+  br.ne %t, 0, fitted
+  %ux = shl %ux, 1
+  %ex = sub %ex, 1
+  jmp fit
+fitted:
+  br.le %ex, 0, denorm
+  %h = mov 4503599627370496
+  %ux = sub %ux, %h
+  %e = shl %ex, 52
+  %ux = or %ux, %e
+  jmp fin
+denorm:
+  %k = mov 1
+  %k = sub %k, %ex
+  %ux = shr %ux, %k
+fin:
+  %ux = or %ux, %sx
+  ret %ux
+zero:
+  ret %sx
+end
+func rt.fmod(%ux, %uy)
+  %ex = shr %ux, 52
+  %ex = and %ex, 2047
+  %sx = shr %ux, 63
+  %sx = shl %sx, 63
+  %ax = shl %ux, 1
+  %ay = shl %uy, 1
+  %lim = mov 18437736874454810624
+  br.eq %ay, 0, nan
+  br.ugt %ay, %lim, nan
+  br.eq %ex, 2047, nan
+  br.ugt %ax, %ay, reduce
+  br.ne %ax, %ay, retx
+  ret %sx
+retx:
+  ret %ux
+nan:
+  ret 9221120237041090560
+reduce:
+  %ex = call rt.fm_exp(%ux)
+  %ey = call rt.fm_exp(%uy)
+  %ux = call rt.fm_mant(%ux, %ex)
+  %uy = call rt.fm_mant(%uy, %ey)
+  %ux = call rt.fm_loop(%ux, %uy, %ex, %ey)
+  %r = call rt.fm_fin(%ux, %ey, %sx)
+  ret %r
+end
+|}
+
     int_types := [("i8", 8, true), ("i16", 16, true), ("i32", 32, true), ("i64", 64, true),
         ("u8", 8, false), ("u16", 16, false), ("u32", 32, false), ("u64", 64, false)]
 
@@ -345,27 +450,26 @@ data rt.nl 10
                     if (is_float(t)) {
                         w := float_width(t)
                         if (op == "rem") {
-                            q := FReg{fresh("$q")}
-                            cut_q := FReg{fresh("$c")}
-                            ay := FReg{fresh("$y")}
-                            ax := FReg{fresh("$x")}
-                            normal := fresh("rem")
-                            done := fresh("remdone")
-                            inf := FReg{fresh("$i")}
-                            emit(FConst{w, inf, if (t == "f32") 2139095040 else 9218868437227405312})
-                            emit(FUn{"fabs", w, ay, y})
-                            emit(FUn{"fabs", w, ax, x})
-                            emit(FBr{"ne", w, ay, inf, normal})
-                            emit(FBr{"ge", w, ax, inf, normal})
-                            emit(FMov{d, x})
-                            emit(Jmp{done})
-                            emit(Label{normal})
-                            emit(FBin{"fdiv", w, q, x, y})
-                            emit(FUn{"ftrunc", w, cut_q, q})
-                            m := FReg{fresh("$m")}
-                            emit(FBin{"fmul", w, m, cut_q, y})
-                            emit(FBin{"fsub", w, d, x, m})
-                            emit(Label{done})
+                            bx := Reg{fresh("bx")}
+                            by := Reg{fresh("by")}
+                            br := Reg{fresh("br")}
+                            if (t == "f32") {
+                                wx := FReg{fresh("$wx")}
+                                wy := FReg{fresh("$wy")}
+                                wr := FReg{fresh("$wr")}
+                                emit(FCvt{"s2d", wx, x})
+                                emit(FCvt{"s2d", wy, y})
+                                emit(FBits{"d", bx, wx})
+                                emit(FBits{"d", by, wy})
+                                emit(Call{br, Sym{"rt.fmod"}, [bx, by]})
+                                emit(FFromBits{"d", wr, br})
+                                emit(FCvt{"d2s", d, wr})
+                            } else {
+                                emit(FBits{"d", bx, x})
+                                emit(FBits{"d", by, y})
+                                emit(Call{br, Sym{"rt.fmod"}, [bx, by]})
+                                emit(FFromBits{"d", d, br})
+                            }
                         } else emit(FBin{float_op_of(op), w, d, x, y})
                     } else {
                         signed := arg(info_of(name, t), 2)
@@ -450,8 +554,11 @@ data rt.nl 10
         lowered := items.map(f -> lower_fn(sigs, f))
         datas := lowered.concat_map(l -> arg(l, 1))
         support := runtime()
-        if (datas.length() == 0) Prog{lowered.map(l -> arg(l, 0)), []}
-        else Prog{lowered.map(l -> arg(l, 0)).append(arg(support, 0)), datas.append(arg(support, 1))}
+        uses_fmod := lowered.any(l -> arg(arg(l, 0), 2).any(i -> match i { Call{_, Sym{s}, _} -> s == "rt.fmod" | _ -> false }))
+        fmod := if (uses_fmod) fmod_runtime() else Prog{[], []}
+        funcs := lowered.map(l -> arg(l, 0))
+        if (datas.length() == 0 and uses_fmod == false) Prog{funcs, []}
+        else Prog{funcs.append(arg(support, 0)).append(if (uses_fmod) arg(fmod, 0) else []), datas.append(arg(support, 1))}
     }
 }
 

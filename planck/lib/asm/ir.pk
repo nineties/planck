@@ -29,7 +29,7 @@ import string
 " Floating point numbers are in the registers $name, apart from the integer "
 "   registers. W is d (64 bits) or s (32 bits). "
 "   $d = fmov $a  /  $d = fconst.W 1.5  /  $d = fload.W [mem]  /  fstore.W [mem], $a "
-"   $d = fadd|fsub|fmul|fdiv.W $a, $b  /  $d = fsqrt|fneg|fabs|ftrunc.W $a (ftrunc: toward zero) "
+"   $d = fadd|fsub|fmul|fdiv.W $a, $b  /  $d = fsqrt|fneg|fabs.W $a "
 "   %d = fcmp.eq|ne|lt|le|gt|ge.W $a, $b  /  fbr.cc.W $a, $b, L "
 "   $d = i2f.W A  /  $d = u2f.W A (A as an unsigned integer)  /  %d = f2i.W $a (toward zero)  /  $d = f2f.d2s|s2d $a "
 "   %d = fbits.W $a  /  $d = frombits.W A   the bits as they are "
@@ -187,7 +187,7 @@ module ir {
                 | d:asm_freg "=" 'fconst nospace(".") 'd t:asm_double { FConst{"d", d, t} }
                 | d:asm_freg "=" 'fconst nospace(".") 's t:asm_single { FConst{"s", d, t} }
                 | d:asm_freg "=" op:('fadd | 'fsub | 'fmul | 'fdiv) w:asm_width a:asm_freg "," b:asm_freg { FBin{op, w, d, a, b} }
-                | d:asm_freg "=" op:('fsqrt | 'fneg | 'fabs | 'ftrunc) w:asm_width a:asm_freg { FUn{op, w, d, a} }
+                | d:asm_freg "=" op:('fsqrt | 'fneg | 'fabs) w:asm_width a:asm_freg { FUn{op, w, d, a} }
                 | d:asm_freg "=" 'i2f w:asm_width a:asm_operand { I2F{w, d, a} }
                 | d:asm_freg "=" 'u2f w:asm_width a:asm_operand { U2F{w, d, a} }
                 | d:asm_freg "=" 'f2f nospace(".") k:('d2s | 's2d) a:asm_freg { FCvt{k, d, a} }
