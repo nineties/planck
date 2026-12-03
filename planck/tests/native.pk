@@ -89,8 +89,73 @@ fn f(a: u64) -> u64 { a }
 fn main() -> i64 { if f(18446744073709551615) > 1 { 1 } else { 0 } }
 |}), 1)
 
+section("floats")
+check(run(native{|
+fn half(a: i64) -> f64 { (a as f64) / (2 as f64) }
+fn main() -> i64 { if half(7) > (3 as f64) { 1 } else { 0 } }
+|}), 1)
+check(run(native{|
+fn half(a: i64) -> f64 { (a as f64) / (2 as f64) }
+fn main() -> i64 { if half(7) == (3 as f64) { 1 } else { 0 } }
+|}), 0)
+check(run(native{|
+fn f(a: i32) -> f32 { (a as f32) * (3 as f32) - (a as f32) }
+fn main() -> i64 { if f(5) == (10 as f32) { 1 } else { 0 } }
+|}), 1)
+check(run(native{|
+fn main() -> i64 {
+    let x = (16777216 as f32) + (1 as f32);
+    if x == (16777216 as f32) { 1 } else { 0 }
+}
+|}), 1)
+check(run(native{|
+fn main() -> i64 {
+    let x = (16777216 as f64) + (1 as f64);
+    if x == (16777216 as f64) { 1 } else { 0 }
+}
+|}), 0)
+check(run(native{|
+fn main() -> i64 {
+    let x = -(5 as f64);
+    let y = x as f32;
+    if y as f64 < (0 as f64) { 1 } else { 0 }
+}
+|}), 1)
+check(run(native{|
+fn id(a: f32, b: i64, c: f64) -> f64 { (b as f64) + c + (a as f64) }
+fn main() -> i64 { if id(2 as f32, 3, 4 as f64) == (9 as f64) { 1 } else { 0 } }
+|}), 1)
+check(run(native{| fn main() -> i64 { if (3 as f64) < (4 as f64) { 7 } else { 8 } } |}), 7)
+check(run(native{| fn main() -> i64 { if (3 as f64) >= (4 as f64) { 7 } else { 8 } } |}), 8)
+
+section("nan")
+check(run(native{|
+fn main() -> i64 { let n = (0 as f64) / (0 as f64); if n == n { 1 } else { 0 } }
+|}), 0)
+check(run(native{|
+fn main() -> i64 { let n = (0 as f64) / (0 as f64); if n != n { 1 } else { 0 } }
+|}), 1)
+check(run(native{|
+fn main() -> i64 { let n = (0 as f64) / (0 as f64); if n < n { 1 } else { 0 } }
+|}), 0)
+check(run(native{|
+fn main() -> i64 { let n = (0 as f64) / (0 as f64); if n >= n { 1 } else { 0 } }
+|}), 0)
+check(run(native{|
+fn main() -> i64 { let n = (0 as f64) / (0 as f64); if n <= (1 as f64) { 1 } else { 0 } }
+|}), 0)
+check(run(native{|
+fn main() -> i64 { let n = (0 as f64) / (0 as f64); if n > (1 as f64) { 1 } else { 0 } }
+|}), 0)
+
 section("errors")
-check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(a: f32) -> i64 { 1 }")), "f: unknown type f32")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(a: f16) -> i64 { 1 }")), "f: unknown type f16")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(a: f64, b: f32) -> f64 { a + b }")), "f: the types f64 and f32 differ, use as")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(a: f64, b: i64) -> f64 { a + b }")), "f: the types f64 and i64 differ, use as")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(a: f64) -> f64 { a + 1 }")), "f: the integer 1 is not a f64, use as")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(a: f64) -> f64 { a % a }")), "f: % is not for f64")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(a: f64) -> i64 { a as i64 }")), "f: f64 as i64 is not supported")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(a: u64) -> f64 { a as f64 }")), "f: u64 as f64 is not supported")
 check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(a: u8) -> i64 { a }")), "f: i64 is needed but the type is u8, use as")
 check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(a: u8, b: i8) -> u8 { a + b }")), "f: the types u8 and i8 differ, use as")
 check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(a: u8) -> u8 { a + 256 }")), "f: 256 is out of range of u8")

@@ -23,10 +23,16 @@ module native {
     int_types := [("i8", 8, true), ("i16", 16, true), ("i32", 32, true), ("i64", 64, true),
         ("u8", 8, false), ("u16", 16, false), ("u32", 32, false), ("u64", 64, false)]
 
+    is_float(t) := t == "f32" or t == "f64"
+
+    float_width(t) := if (t == "f32") "s" else "d"
+
     info_of(owner, t) := {
         found := int_types.find(i -> arg(i, 0) == t)
         if (found == none) fail(f"{owner}: unknown type {t}") else found
     }
+
+    check_type(owner, t) := if (not(is_float(t))) info_of(owner, t)
 
     pow2(n) := {
         r := 1
@@ -59,19 +65,29 @@ module native {
       | "gt" -> "le"
     }
 
+    float_op_of(op) := match op {
+        "add" -> "fadd"
+      | "sub" -> "fsub"
+      | "mul" -> "fmul"
+      | "div" -> "fdiv"
+    }
+
     lower_fn(sigs, f) := match f {
         FnDef{name, params, ret, body} -> {
-            info_of(name, ret)
-            params.each(p -> info_of(name, arg(p, 1)))
+            check_type(name, ret)
+            params.each(p -> check_type(name, arg(p, 1)))
             code := []
             counter := 0
             fresh(base) := {
                 counter = counter + 1
                 f"{base}_{counter}"
             }
+            new_reg(t, base) := if (is_float(t)) FReg{fresh(string::concat("$", base))} else Reg{fresh(base)}
+            reg_named(t, r) := if (is_float(t)) FReg{r} else Reg{r}
             emit(i) := {
                 code = code.append([i])
             }
+            move(t, d, x) := emit(if (is_float(t)) FMov{d, x} else Mov{d, x})
             join(a, b) := if (a == none) b else if (b == none) a else if (a != b)
                 fail(f"{name}: the types {a} and {b} differ, use as") else a
             lookup(env, n) := {
@@ -83,6 +99,7 @@ module native {
                 if (sig == none) fail(f"{name}: function {g} is not defined") else sig
             }
             literal(t, v) := {
+                if (is_float(t)) fail(f"{name}: the integer {v} is not a {t}, use as")
                 i := info_of(name, t)
                 bits := arg(i, 1)
                 low := if (arg(i, 2)) 0 - pow2(bits - 1) else 0
@@ -123,30 +140,49 @@ module native {
               | NegE{a} -> {
                     t := settle(type_of(a, env), want)
                     x := gen(a, env, t)
-                    d := Reg{fresh("t")}
-                    emit(Un{"neg", d, x})
-                    cut(d, t)
+                    d := new_reg(t, "t")
+                    if (is_float(t)) emit(FUn{"fneg", float_width(t), d, x}) else {
+                        emit(Un{"neg", d, x})
+                        cut(d, t)
+                    }
                     d
                 }
-              | VarE{n} -> Reg{arg(lookup(env, n), 1)}
+              | VarE{n} -> {
+                    found := lookup(env, n)
+                    reg_named(arg(found, 2), arg(found, 1))
+                }
               | BinE{op, a, b} -> {
                     t := settle(join(type_of(a, env), type_of(b, env)), want)
                     x := gen(a, env, t)
                     y := gen(b, env, t)
-                    d := Reg{fresh("t")}
-                    signed := arg(info_of(name, t), 2)
-                    emit(Bin{if (signed or (op != "div" and op != "rem")) op
-                        else if (op == "div") "udiv" else "urem", d, x, y})
-                    cut(d, t)
+                    d := new_reg(t, "t")
+                    if (is_float(t)) {
+                        if (op == "rem") fail(f"{name}: % is not for {t}")
+                        emit(FBin{float_op_of(op), float_width(t), d, x, y})
+                    } else {
+                        signed := arg(info_of(name, t), 2)
+                        emit(Bin{if (signed or (op != "div" and op != "rem")) op
+                            else if (op == "div") "udiv" else "urem", d, x, y})
+                        cut(d, t)
+                    }
                     d
                 }
               | CastE{a, t} -> {
-                    info_of(name, t)
+                    check_type(name, t)
                     s := settle(type_of(a, env), none)
                     x := gen(a, env, s)
-                    d := Reg{fresh("t")}
-                    emit(Mov{d, x})
-                    cut(d, t)
+                    d := new_reg(t, "t")
+                    if (is_float(s) and is_float(t)) {
+                        if (s == t) emit(FMov{d, x})
+                        else emit(FCvt{if (t == "f32") "d2s" else "s2d", d, x})
+                    } else if (is_float(t)) {
+                        if (s == "u64") fail(f"{name}: u64 as {t} is not supported")
+                        emit(I2F{float_width(t), d, x})
+                    } else if (is_float(s)) fail(f"{name}: {s} as {t} is not supported")
+                    else {
+                        emit(Mov{d, x})
+                        cut(d, t)
+                    }
                     d
                 }
               | CmpE{_, _, _} -> fail(f"{name}: a comparison is only the condition of if")
@@ -154,7 +190,7 @@ module native {
                     sig := sig_of(g)
                     if (args.length() != arg(sig, 1).length()) fail(f"{name}: {g} takes {arg(sig, 1).length()} arguments")
                     xs := list::range(0, args.length()).map(i -> gen(args.nth(i), env, arg(sig, 1).nth(i)))
-                    d := Reg{fresh("t")}
+                    d := new_reg(arg(sig, 2), "t")
                     emit(Call{d, Sym{g}, xs})
                     d
                 }
@@ -165,12 +201,20 @@ module native {
                     rt := settle(join(type_of(t, env), type_of(u, env)), want)
                     other := fresh("else")
                     done := fresh("end")
-                    res := Reg{fresh("t")}
-                    emit(Br{condition_of(inverse_of(cc), arg(info_of(name, ct), 2)), x, y, other})
-                    emit(Mov{res, gen(t, env, rt)})
-                    emit(Jmp{done})
-                    emit(Label{other})
-                    emit(Mov{res, gen(u, env, rt)})
+                    res := new_reg(rt, "t")
+                    if (is_float(ct)) {
+                        emit(FBr{cc, float_width(ct), x, y, other})
+                        move(rt, res, gen(u, env, rt))
+                        emit(Jmp{done})
+                        emit(Label{other})
+                        move(rt, res, gen(t, env, rt))
+                    } else {
+                        emit(Br{condition_of(inverse_of(cc), arg(info_of(name, ct), 2)), x, y, other})
+                        move(rt, res, gen(t, env, rt))
+                        emit(Jmp{done})
+                        emit(Label{other})
+                        move(rt, res, gen(u, env, rt))
+                    }
                     emit(Label{done})
                     res
                 }
@@ -178,13 +222,13 @@ module native {
               | Block{[], v} -> gen(v, env, want)
               | Block{LetS{n, x} :: rest, v} -> {
                     lt := settle(type_of(x, env), none)
-                    r := Reg{fresh(n)}
-                    emit(Mov{r, gen(x, env, lt)})
+                    r := new_reg(lt, n)
+                    move(lt, r, gen(x, env, lt))
                     gen(Block{rest, v}, (n, arg(r, 0), lt) :: env, want)
                 }
               }
             }
-            regs := params.map(p -> (arg(p, 0), fresh(arg(p, 0)), arg(p, 1)))
+            regs := params.map(p -> (arg(p, 0), arg(new_reg(arg(p, 1), arg(p, 0)), 0), arg(p, 1)))
             emit(Ret{gen(body, regs, ret)})
             Func{name, regs.map(r -> arg(r, 1)), code}
         }
