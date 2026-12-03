@@ -21,6 +21,7 @@ import string
 "   ret A  /  ret  /  jmp L  /  br.cc A, B, L "
 "   write_err NAME  writes the bytes of the data NAME to the standard error "
 "   exit A          ends the process with the status A "
+"   write_buf A, B  writes B bytes from the address A to the standard error "
 "   data NAME 1, 2, 3  /  zero NAME N   bytes outside the functions; "
 "   addr NAME among the bytes of data is the 64 bit address of NAME "
 " export or shared before func, data and zero shows the name to the other "
@@ -65,6 +66,7 @@ module ir {
       | I2F{_, _, a} -> regs_of(a)
       | U2F{_, _, a} -> regs_of(a)
       | Exit{a} -> regs_of(a)
+      | WriteBuf{a, b} -> regs_of(a).append(regs_of(b))
       | F2I{_, _, a} -> regs_of(a)
       | FCvt{_, _, a} -> regs_of(a)
       | FBits{_, _, a} -> regs_of(a)
@@ -202,6 +204,7 @@ module ir {
                 | 'fbr nospace(".") cc:asm_fcc w:asm_width a:asm_freg "," b:asm_freg "," l:asm_name { FBr{cc, w, a, b, l} }
                 | 'write_err n:asm_name { WriteErr{n} }
                 | 'exit a:asm_operand { Exit{a} }
+                | 'write_buf a:asm_operand "," b:asm_operand { WriteBuf{a, b} }
                 | 'ret same a:asm_any { Ret{a} }
                 | 'ret { Ret{none} }
                 | 'jmp l:asm_name { Jmp{l} }
