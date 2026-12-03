@@ -346,23 +346,26 @@ data rt.nl 10
                         w := float_width(t)
                         if (op == "rem") {
                             q := FReg{fresh("$q")}
-                            aq := FReg{fresh("$a")}
                             cut_q := FReg{fresh("$c")}
-                            small := fresh("small")
-                            done := fresh("trunc")
-                            emit(FBin{"fdiv", w, q, x, y})
-                            emit(FUn{"fabs", w, aq, q})
-                            emit(FBr{"lt", w, aq, float_const(w, if (t == "f32") "8388608" else "4503599627370496"), small})
-                            emit(FMov{cut_q, q})
+                            ay := FReg{fresh("$y")}
+                            ax := FReg{fresh("$x")}
+                            normal := fresh("rem")
+                            done := fresh("remdone")
+                            inf := FReg{fresh("$i")}
+                            emit(FConst{w, inf, if (t == "f32") 2139095040 else 9218868437227405312})
+                            emit(FUn{"fabs", w, ay, y})
+                            emit(FUn{"fabs", w, ax, x})
+                            emit(FBr{"ne", w, ay, inf, normal})
+                            emit(FBr{"ge", w, ax, inf, normal})
+                            emit(FMov{d, x})
                             emit(Jmp{done})
-                            emit(Label{small})
-                            i := Reg{fresh("c")}
-                            emit(F2I{w, i, q})
-                            emit(I2F{w, cut_q, i})
-                            emit(Label{done})
+                            emit(Label{normal})
+                            emit(FBin{"fdiv", w, q, x, y})
+                            emit(FUn{"ftrunc", w, cut_q, q})
                             m := FReg{fresh("$m")}
                             emit(FBin{"fmul", w, m, cut_q, y})
                             emit(FBin{"fsub", w, d, x, m})
+                            emit(Label{done})
                         } else emit(FBin{float_op_of(op), w, d, x, y})
                     } else {
                         signed := arg(info_of(name, t), 2)
