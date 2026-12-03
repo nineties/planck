@@ -227,8 +227,27 @@ module native {
                     y := gen(b, env, t)
                     d := new_reg(t, "t")
                     if (is_float(t)) {
-                        if (op == "rem") fail(f"{name}: % is not for {t}")
-                        emit(FBin{float_op_of(op), float_width(t), d, x, y})
+                        w := float_width(t)
+                        if (op == "rem") {
+                            q := FReg{fresh("$q")}
+                            aq := FReg{fresh("$a")}
+                            cut_q := FReg{fresh("$c")}
+                            small := fresh("small")
+                            done := fresh("trunc")
+                            emit(FBin{"fdiv", w, q, x, y})
+                            emit(FUn{"fabs", w, aq, q})
+                            emit(FBr{"lt", w, aq, float_const(w, if (t == "f32") "8388608" else "4503599627370496"), small})
+                            emit(FMov{cut_q, q})
+                            emit(Jmp{done})
+                            emit(Label{small})
+                            i := Reg{fresh("c")}
+                            emit(F2I{w, i, q})
+                            emit(I2F{w, cut_q, i})
+                            emit(Label{done})
+                            m := FReg{fresh("$m")}
+                            emit(FBin{"fmul", w, m, cut_q, y})
+                            emit(FBin{"fsub", w, d, x, m})
+                        } else emit(FBin{float_op_of(op), w, d, x, y})
                     } else {
                         signed := arg(info_of(name, t), 2)
                         emit(Bin{if (signed or (op != "div" and op != "rem")) op
