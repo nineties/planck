@@ -80,6 +80,7 @@ module native {
             check_type(name, ret)
             params.each(p -> check_type(name, arg(p, 1)))
             code := []
+            datas := []
             counter := 0
             fresh(base) := {
                 counter = counter + 1
@@ -126,6 +127,57 @@ module native {
                     emit(Bin{"shl", d, d, Imm{k}})
                     emit(Bin{if (arg(i, 2)) "sar" else "shr", d, d, Imm{k}})
                 }
+            }
+            fail_with(text) := {
+                msg := f"{text}\n"
+                label := f"{name}.msg_{counter}"
+                counter = counter + 1
+                datas = datas.append([Data{label, list::range(0, string::length(msg)).map(i -> string::char_code(msg, i))}])
+                emit(WriteErr{label})
+                emit(Exit{Imm{101}})
+            }
+            float_const(w, text) := {
+                k := FReg{fresh("$k")}
+                emit(FConst{w, k, if (w == "s") ieee::single_bits(text) else ieee::double_bits(text)})
+                k
+            }
+            float_to_int(x, s, t, d) := {
+                w := float_width(s)
+                bad := fresh("range")
+                ok := fresh("ok")
+                i := info_of(name, t)
+                bits := arg(i, 1)
+                if (t == "u64") {
+                    big := fresh("big")
+                    limit := float_const(w, "9223372036854775808")
+                    emit(FBr{"ge", w, x, limit, big})
+                    emit(F2I{w, d, x})
+                    emit(Br{"lt", d, Imm{0}, bad})
+                    emit(Jmp{ok})
+                    emit(Label{big})
+                    y := FReg{fresh("$y")}
+                    emit(FBin{"fsub", w, y, x, limit})
+                    emit(F2I{w, d, y})
+                    emit(Br{"lt", d, Imm{0}, bad})
+                    emit(Bin{"add", d, d, Imm{0 - pow2(63)}})
+                    emit(Jmp{ok})
+                } else if (t == "i64") {
+                    emit(F2I{w, d, x})
+                    emit(Br{"ne", d, Imm{0 - pow2(63)}, ok})
+                    emit(FBr{"eq", w, x, float_const(w, "-9223372036854775808"), ok})
+                } else if (arg(i, 2)) {
+                    emit(F2I{w, d, x})
+                    emit(Br{"lt", d, Imm{0 - pow2(bits - 1)}, bad})
+                    emit(Br{"gt", d, Imm{pow2(bits - 1) - 1}, bad})
+                    emit(Jmp{ok})
+                } else {
+                    emit(F2I{w, d, x})
+                    emit(Br{"ugt", d, Imm{pow2(bits) - 1}, bad})
+                    emit(Jmp{ok})
+                }
+                emit(Label{bad})
+                fail_with(f"{name}: {s} as {t}: out of range")
+                emit(Label{ok})
             }
             type_of(e, env) := match e {
                 IntE{_} -> "{int}"
@@ -196,7 +248,7 @@ module native {
                     } else if (is_float(t)) {
                         if (s == "u64") fail(f"{name}: u64 as {t} is not supported")
                         emit(I2F{float_width(t), d, x})
-                    } else if (is_float(s)) fail(f"{name}: {s} as {t} is not supported")
+                    } else if (is_float(s)) float_to_int(x, s, t, d)
                     else {
                         emit(Mov{d, x})
                         cut(d, t)
@@ -248,7 +300,7 @@ module native {
             }
             regs := params.map(p -> (arg(p, 0), arg(new_reg(arg(p, 1), arg(p, 0)), 0), arg(p, 1)))
             emit(Ret{gen(body, regs, ret)})
-            Func{name, regs.map(r -> arg(r, 1)), code}
+            (Func{name, regs.map(r -> arg(r, 1)), code}, datas)
         }
     }
 
@@ -258,7 +310,8 @@ module native {
         })
         sigs.each(s -> if (sigs.filter(o -> arg(o, 0) == arg(s, 0)).length() > 1)
             fail(f"function {arg(s, 0)} is defined twice"))
-        Prog{items.map(f -> lower_fn(sigs, f)), []}
+        lowered := items.map(f -> lower_fn(sigs, f))
+        Prog{lowered.map(l -> arg(l, 0)), lowered.concat_map(l -> arg(l, 1))}
     }
 }
 
