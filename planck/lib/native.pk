@@ -38,9 +38,9 @@ import string
 "   is a multiple of the largest field. A struct is used through a pointer *S: "
 "   p.a reads the field, p.a = e; writes it, p[i].a and p[i].a = e; reach the "
 "   element i, and size_of(S) is the size as u64. A struct of at most two "
-"   fields is a parameter that a function takes by value: the argument is a "
-"   struct parameter or p[i], the fields go in registers, and a struct "
-"   parameter is read with .field. "
+"   fields is a value that a function takes and returns, and that let holds: "
+"   it is a struct variable, p[i] or a call, its fields go in registers, and "
+"   a struct variable is read with .field. "
 "   import \"path\";  takes the structs and enums of the file path, which is read "
 "   from the working directory and holds only struct, enum and import, as if "
 "   they were written here; the sources that asm::link joins share the types "
@@ -339,7 +339,7 @@ end
 
     lower_fn(sigs, globals, structs, types, enums, f) := match f {
         FnDef{name, params, ret, body} -> {
-            check_type(name, ret, structs, types)
+            check_param(name, ret, structs, types)
             params.each(p -> check_param(name, arg(p, 1), structs, types))
             code := []
             datas := []
@@ -506,7 +506,13 @@ end
             gen(e, env, want) := {
               have := type_of(e, env)
               if (have != none and not(is_flex(have)) and have != want) fail(f"{name}: {want} is needed but the type is {have}, use as")
-              match e {
+              leaf := match e {
+                  VarE{_} -> true
+                | IndexE{_, _} -> true
+                | CallE{_, _} -> true
+                | _ -> false
+              }
+              if (struct_of(want) != none and leaf) gen(StructArgs{e, want}, env, none) else match e {
                 IntE{v} -> literal(want, v)
               | FloatE{text} -> {
                     c := float_literal(want, text)
@@ -594,6 +600,21 @@ end
                         d
                     }
                 }
+              | ArgsOf{g, args} -> {
+                    sig := sig_of(g)
+                    if (args.length() != arg(sig, 1).length()) fail(f"{name}: {g} takes {arg(sig, 1).length()} arguments")
+                    list::range(0, args.length()).concat_map(i -> if (struct_of(arg(sig, 1).nth(i)) == none) [gen(args.nth(i), env, arg(sig, 1).nth(i))]
+                        else gen(StructArgs{args.nth(i), arg(sig, 1).nth(i)}, env, none))
+                }
+              | CallS{g, args} -> {
+                    rt := arg(sig_of(g), 2)
+                    xs := gen(ArgsOf{g, args}, env, none)
+                    ds := arg(struct_of(rt), 1).map(x -> new_reg(arg(x, 1), "t"))
+                    if (ds.length() == 1) emit(Call{ds.nth(0), Sym{g}, xs})
+                    else if (ds.length() == 2) emit(Call2{ds.nth(0), ds.nth(1), Sym{g}, xs})
+                    else fail(f"{name}: the struct {rt} has no fields")
+                    ds
+                }
               | StructArgs{a, st} -> {
                     have := settle(type_of(a, env), none)
                     if (have != st) fail(f"{name}: {st} is needed but the type is {have}")
@@ -611,7 +632,8 @@ end
                                 d
                             })
                         }
-                      | _ -> fail(f"{name}: a struct argument is a struct parameter or p[i]")
+                      | CallE{g, args} -> gen(CallS{g, args}, env, none)
+                      | _ -> fail(f"{name}: a struct value is a struct variable, p[i] or a call")
                     }
                 }
               | IndexE{p, i} -> {
@@ -761,9 +783,7 @@ end
                     d
                 } else {
                     sig := sig_of(g)
-                    if (args.length() != arg(sig, 1).length()) fail(f"{name}: {g} takes {arg(sig, 1).length()} arguments")
-                    xs := list::range(0, args.length()).concat_map(i -> if (struct_of(arg(sig, 1).nth(i)) == none) [gen(args.nth(i), env, arg(sig, 1).nth(i))]
-                        else gen(StructArgs{args.nth(i), arg(sig, 1).nth(i)}, env, none))
+                    xs := gen(ArgsOf{g, args}, env, none)
                     d := new_reg(arg(sig, 2), "t")
                     emit(Call{d, Sym{g}, xs})
                     d
@@ -794,13 +814,25 @@ end
                 }
               | IfE{_, _, _} -> fail(f"{name}: the condition of if must be a comparison")
               | Block{[], v} -> gen(v, env, want)
-              | Block{LetS{n, x} :: rest, v} -> {
+              | Block{LetS{n, x} :: rest, v} -> if (struct_of(settle(type_of(x, env), none)) != none) {
+                    lt := settle(type_of(x, env), none)
+                    vals := gen(StructArgs{x, lt}, env, none)
+                    fs := arg(struct_of(lt), 1)
+                    held := list::range(0, fs.length()).map(i -> {
+                        r := new_reg(arg(fs.nth(i), 1), f"{n}_{arg(fs.nth(i), 0)}")
+                        move(arg(fs.nth(i), 1), r, vals.nth(i))
+                        (arg(fs.nth(i), 0), arg(r, 0), arg(fs.nth(i), 1))
+                    })
+                    gen(Block{rest, v}, (n, held, lt, false) :: env, want)
+                } else {
                     lt := settle(type_of(x, env), none)
                     r := new_reg(lt, n)
                     move(lt, r, gen(x, env, lt))
                     gen(Block{rest, v}, (n, arg(r, 0), lt, false) :: env, want)
                 }
-              | Block{MutS{n, x} :: rest, v} -> {
+              | Block{MutS{n, x} :: rest, v} -> if (struct_of(settle(type_of(x, env), none)) != none)
+                    fail(f"{name}: a struct variable cannot be let mut")
+                else {
                     lt := settle(type_of(x, env), none)
                     r := new_reg(lt, n)
                     move(lt, r, gen(x, env, lt))
@@ -867,7 +899,11 @@ end
                 else (arg(p, 0), arg(struct_of(arg(p, 1)), 1).map(x ->
                     (arg(x, 0), arg(new_reg(arg(x, 1), f"{arg(p, 0)}_{arg(x, 0)}"), 0), arg(x, 1))), arg(p, 1), false)
             regs := params.map(param_entry)
-            emit(Ret{gen(body, regs, ret)})
+            result := gen(body, regs, ret)
+            if (struct_of(ret) == none) emit(Ret{result})
+            else if (result.length() == 1) emit(Ret{result.nth(0)})
+            else if (result.length() == 2) emit(Ret2{result.nth(0), result.nth(1)})
+            else fail(f"{name}: the struct {ret} has no fields")
             (Func{name, regs.concat_map(r -> if (struct_of(arg(r, 2)) == none) [arg(r, 1)] else arg(r, 1).map(x -> arg(x, 1))), code}, datas)
         }
     }
@@ -967,7 +1003,7 @@ end
         }).map(f -> match f {
             FnDef{n, ps, r, _} -> (n, ps.map(p -> arg(p, 1)), r)
           | ExternDef{n, ps, r} -> {
-                check_type(n, r, structs, types)
+                check_param(n, r, structs, types)
                 ps.each(p -> check_param(n, arg(p, 1), structs, types))
                 (n, ps.map(p -> arg(p, 1)), r)
             }
