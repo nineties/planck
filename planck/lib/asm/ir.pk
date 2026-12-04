@@ -19,6 +19,9 @@ import string
 "   %d = addr NAME                the address of a function or a data "
 "   %d = call NAME(A, ...)  /  %d = callr %f(A, ...)  /  call without %d "
 "   ret A  /  ret  /  jmp L  /  br.cc A, B, L "
+"   write_err NAME  writes the bytes of the data NAME to the standard error "
+"   exit A          ends the process with the status A "
+"   write_buf A, B  writes B bytes from the address A to the standard error "
 "   data NAME 1, 2, 3  /  zero NAME N   bytes outside the functions; "
 "   addr NAME among the bytes of data is the 64 bit address of NAME "
 " export or shared before func, data and zero shows the name to the other "
@@ -28,7 +31,7 @@ import string
 "   $d = fmov $a  /  $d = fconst.W 1.5  /  $d = fload.W [mem]  /  fstore.W [mem], $a "
 "   $d = fadd|fsub|fmul|fdiv.W $a, $b  /  $d = fsqrt|fneg|fabs.W $a "
 "   %d = fcmp.eq|ne|lt|le|gt|ge.W $a, $b  /  fbr.cc.W $a, $b, L "
-"   $d = i2f.W A  /  %d = f2i.W $a (toward zero)  /  $d = f2f.d2s|s2d $a "
+"   $d = i2f.W A  /  $d = u2f.W A (A as an unsigned integer)  /  %d = f2i.W $a (toward zero)  /  $d = f2f.d2s|s2d $a "
 "   %d = fbits.W $a  /  $d = frombits.W A   the bits as they are "
 "   The arguments and the result of call and ret may be $name too. "
 " A function is Func{name, params, body}. The actions of the rules only make "
@@ -61,6 +64,9 @@ module ir {
       | FCmp{_, _, _, a, b} -> regs_of(a).append(regs_of(b))
       | FBr{_, _, a, b, _} -> regs_of(a).append(regs_of(b))
       | I2F{_, _, a} -> regs_of(a)
+      | U2F{_, _, a} -> regs_of(a)
+      | Exit{a} -> regs_of(a)
+      | WriteBuf{a, b} -> regs_of(a).append(regs_of(b))
       | F2I{_, _, a} -> regs_of(a)
       | FCvt{_, _, a} -> regs_of(a)
       | FBits{_, _, a} -> regs_of(a)
@@ -84,6 +90,7 @@ module ir {
       | FUn{_, _, d, _} -> regs_of(d)
       | FCmp{_, _, d, _, _} -> regs_of(d)
       | I2F{_, d, _} -> regs_of(d)
+      | U2F{_, d, _} -> regs_of(d)
       | F2I{_, d, _} -> regs_of(d)
       | FCvt{_, d, _} -> regs_of(d)
       | FBits{_, d, _} -> regs_of(d)
@@ -182,6 +189,7 @@ module ir {
                 | d:asm_freg "=" op:('fadd | 'fsub | 'fmul | 'fdiv) w:asm_width a:asm_freg "," b:asm_freg { FBin{op, w, d, a, b} }
                 | d:asm_freg "=" op:('fsqrt | 'fneg | 'fabs) w:asm_width a:asm_freg { FUn{op, w, d, a} }
                 | d:asm_freg "=" 'i2f w:asm_width a:asm_operand { I2F{w, d, a} }
+                | d:asm_freg "=" 'u2f w:asm_width a:asm_operand { U2F{w, d, a} }
                 | d:asm_freg "=" 'f2f nospace(".") k:('d2s | 's2d) a:asm_freg { FCvt{k, d, a} }
                 | d:asm_freg "=" 'frombits w:asm_width a:asm_operand { FFromBits{w, d, a} }
                 | d:asm_freg "=" 'fload w:asm_width m:asm_mem { FLoad{w, d, m} }
@@ -194,6 +202,9 @@ module ir {
             asm_no_dest ::= 'store nospace(".") k:asm_store_kind m:asm_mem "," a:asm_operand { Store{k, m, a} }
                 | 'fstore w:asm_width m:asm_mem "," a:asm_freg { FStore{w, m, a} }
                 | 'fbr nospace(".") cc:asm_fcc w:asm_width a:asm_freg "," b:asm_freg "," l:asm_name { FBr{cc, w, a, b, l} }
+                | 'write_err n:asm_name { WriteErr{n} }
+                | 'exit a:asm_operand { Exit{a} }
+                | 'write_buf a:asm_operand "," b:asm_operand { WriteBuf{a, b} }
                 | 'ret same a:asm_any { Ret{a} }
                 | 'ret { Ret{none} }
                 | 'jmp l:asm_name { Jmp{l} }

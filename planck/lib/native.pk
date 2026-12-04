@@ -1,0 +1,654 @@
+# Copyright (C) 2026 nineties
+
+import asm::ieee
+import asm::ir
+import error
+import list
+import string
+
+" native{| ... |} is the value Prog{funcs, datas} of asm::ir, made from a "
+"   program written like Rust. "
+"   fn name(a: i64, b: u8) -> i64 { let c = a + 1; c * 2 } "
+"   The types of the arguments and of the result must be written. The types "
+"   are i8 i16 i32 i64 u8 u16 u32 u64; a value is kept in a 64 bit register "
+"   and a result out of the width of its type is cut to it. let takes its "
+"   type from the right side. An integer takes the type that its place "
+"   needs, i64 if nothing does, and must be in the range of the type. "
+"   Integers of different types are not mixed: e as t changes the type. An "
+"   expression is an integer, a name, a call of a function of the same "
+"   text, - + - * / %, e as t, (e), { let ...; e } or if c e1 else e2, where "
+"   c is a comparison a == b, a != b, a < b, a <= b, a > b or a >= b. "
+module native {
+    fail(msg) := error::at(Loc{"native", 0, 0}, msg)
+
+    runtime() := asm{|
+func rt.put_uint(%v)
+  %p = addr rt.buf
+  %q = add %p, 32
+  %e = mov %q
+top:
+  %r = urem %v, 10
+  %v = udiv %v, 10
+  %r = add %r, 48
+  %e = sub %e, 1
+  store.8 [%e], %r
+  br.ne %v, 0, top
+  %n = sub %q, %e
+  write_buf %e, %n
+  ret
+end
+func rt.put_frac(%r)
+  %n = mov 6
+trim:
+  %m = urem %r, 10
+  br.ne %m, 0, fill
+  %r = udiv %r, 10
+  %n = sub %n, 1
+  jmp trim
+fill:
+  %p = addr rt.buf
+  %q = add %p, 32
+  %e = mov %q
+  %i = mov %n
+dig:
+  %d = urem %r, 10
+  %r = udiv %r, 10
+  %d = add %d, 48
+  %e = sub %e, 1
+  store.8 [%e], %d
+  %i = sub %i, 1
+  br.ne %i, 0, dig
+  %e = sub %e, 1
+  store.8 [%e], 46
+  %k = sub %q, %e
+  write_buf %e, %k
+  ret
+end
+func rt.put_dec($x)
+  %i = f2i.d $x
+  $f = i2f.d %i
+  $f = fsub.d $x, $f
+  $m = fconst.d 1000000.0
+  $f = fmul.d $f, $m
+  $h = fconst.d 0.5
+  $f = fadd.d $f, $h
+  %r = f2i.d $f
+  br.lt %r, 1000000, keep
+  %i = add %i, 1
+  %r = sub %r, 1000000
+keep:
+  call rt.put_uint(%i)
+  br.eq %r, 0, fin
+  call rt.put_frac(%r)
+fin:
+  ret
+end
+func rt.put_f64($x)
+  fbr.ne.d $x, $x, isnan
+  $a = fabs.d $x
+  $zero = fconst.d 0.0
+  %neg = fcmp.lt.d $x, $zero
+  br.eq %neg, 0, sign_done
+  write_err rt.minus
+sign_done:
+  $inf = frombits.d 9218868437227405312
+  fbr.eq.d $a, $inf, isinf
+  $big = fconst.d 1000000000000000000.0
+  fbr.ge.d $a, $big, sci
+  call rt.put_dec($a)
+  ret
+isinf:
+  write_err rt.inf
+  ret
+isnan:
+  write_err rt.nan
+  ret
+sci:
+  %e = mov 0
+  $ten = fconst.d 10.0
+  $step = fconst.d 10000000000.0
+sci_big:
+  fbr.lt.d $a, $step, sci_small
+  $a = fdiv.d $a, $step
+  %e = add %e, 10
+  jmp sci_big
+sci_small:
+  fbr.lt.d $a, $ten, sci_done
+  $a = fdiv.d $a, $ten
+  %e = add %e, 1
+  jmp sci_small
+sci_done:
+  call rt.put_dec($a)
+  write_err rt.exp
+  call rt.put_uint(%e)
+  ret
+end
+zero rt.buf 32
+data rt.nan 78, 97, 78
+data rt.inf 105, 110, 102
+data rt.minus 45
+data rt.exp 101
+data rt.nl 10
+|}
+
+    fmod_runtime() := asm{|
+func rt.fm_exp(%u)
+  %e = shr %u, 52
+  %e = and %e, 2047
+  br.ne %e, 0, done
+  %i = shl %u, 12
+more:
+  %t = shr %i, 63
+  br.ne %t, 0, done
+  %e = sub %e, 1
+  %i = shl %i, 1
+  jmp more
+done:
+  ret %e
+end
+func rt.fm_mant(%u, %e)
+  br.gt %e, 0, normal
+  %k = mov 1
+  %k = sub %k, %e
+  %u = shl %u, %k
+  ret %u
+normal:
+  %m = mov 4503599627370495
+  %h = mov 4503599627370496
+  %u = and %u, %m
+  %u = or %u, %h
+  ret %u
+end
+func rt.fm_loop(%ux, %uy, %ex, %ey)
+loop:
+  br.le %ex, %ey, last
+  %i = sub %ux, %uy
+  %t = shr %i, 63
+  br.ne %t, 0, skip
+  br.eq %i, 0, zero
+  %ux = mov %i
+skip:
+  %ux = shl %ux, 1
+  %ex = sub %ex, 1
+  jmp loop
+last:
+  %i = sub %ux, %uy
+  %t = shr %i, 63
+  br.ne %t, 0, fit
+  br.eq %i, 0, zero
+  %ux = mov %i
+fit:
+  ret %ux
+zero:
+  ret 0
+end
+func rt.fm_fin(%ux, %ex, %sx)
+  br.eq %ux, 0, zero
+fit:
+  %t = shr %ux, 52
+  br.ne %t, 0, fitted
+  %ux = shl %ux, 1
+  %ex = sub %ex, 1
+  jmp fit
+fitted:
+  br.le %ex, 0, denorm
+  %h = mov 4503599627370496
+  %ux = sub %ux, %h
+  %e = shl %ex, 52
+  %ux = or %ux, %e
+  jmp fin
+denorm:
+  %k = mov 1
+  %k = sub %k, %ex
+  %ux = shr %ux, %k
+fin:
+  %ux = or %ux, %sx
+  ret %ux
+zero:
+  ret %sx
+end
+func rt.fmod(%ux, %uy)
+  %ex = shr %ux, 52
+  %ex = and %ex, 2047
+  %sx = shr %ux, 63
+  %sx = shl %sx, 63
+  %ax = shl %ux, 1
+  %ay = shl %uy, 1
+  %lim = mov 18437736874454810624
+  br.eq %ay, 0, nan
+  br.ugt %ay, %lim, nan
+  br.eq %ex, 2047, nan
+  br.ugt %ax, %ay, reduce
+  br.ne %ax, %ay, retx
+  ret %sx
+retx:
+  ret %ux
+nan:
+  ret 9221120237041090560
+reduce:
+  %ex = call rt.fm_exp(%ux)
+  %ey = call rt.fm_exp(%uy)
+  %ux = call rt.fm_mant(%ux, %ex)
+  %uy = call rt.fm_mant(%uy, %ey)
+  %ux = call rt.fm_loop(%ux, %uy, %ex, %ey)
+  %r = call rt.fm_fin(%ux, %ey, %sx)
+  ret %r
+end
+|}
+
+    int_types := [("i8", 8, true), ("i16", 16, true), ("i32", 32, true), ("i64", 64, true),
+        ("u8", 8, false), ("u16", 16, false), ("u32", 32, false), ("u64", 64, false)]
+
+    is_float(t) := t == "f32" or t == "f64"
+
+    float_width(t) := if (t == "f32") "s" else "d"
+
+    info_of(owner, t) := {
+        found := int_types.find(i -> arg(i, 0) == t)
+        if (found == none) fail(f"{owner}: unknown type {t}") else found
+    }
+
+    check_type(owner, t) := if (not(is_float(t))) info_of(owner, t)
+
+    pow2(n) := {
+        r := 1
+        i := 0
+        while (i < n) {
+            r = r * 2
+            i = i + 1
+        }
+        r
+    }
+
+    is_flex(t) := t == "{int}" or t == "{float}"
+
+    settle(t, want) := if (t != none and not(is_flex(t))) t
+        else if (want != none) want
+        else if (t == "{float}") "f64" else "i64"
+
+    condition_of(cc, signed) := if (signed) cc else match cc {
+        "lt" -> "ult"
+      | "le" -> "ule"
+      | "gt" -> "ugt"
+      | "ge" -> "uge"
+      | _ -> cc
+    }
+
+    inverse_of(cc) := match cc {
+        "eq" -> "ne"
+      | "ne" -> "eq"
+      | "lt" -> "ge"
+      | "ge" -> "lt"
+      | "le" -> "gt"
+      | "gt" -> "le"
+    }
+
+    float_op_of(op) := match op {
+        "add" -> "fadd"
+      | "sub" -> "fsub"
+      | "mul" -> "fmul"
+      | "div" -> "fdiv"
+    }
+
+    lower_fn(sigs, f) := match f {
+        FnDef{name, params, ret, body} -> {
+            check_type(name, ret)
+            params.each(p -> check_type(name, arg(p, 1)))
+            code := []
+            datas := []
+            counter := 0
+            fresh(base) := {
+                counter = counter + 1
+                f"{base}_{counter}"
+            }
+            new_reg(t, base) := if (is_float(t)) FReg{fresh(string::concat("$", base))} else Reg{fresh(base)}
+            reg_named(t, r) := if (is_float(t)) FReg{r} else Reg{r}
+            emit(i) := {
+                code = code.append([i])
+            }
+            move(t, d, x) := emit(if (is_float(t)) FMov{d, x} else Mov{d, x})
+            join(a, b) := if (a == none) b else if (b == none) a
+                else if (is_flex(a) and is_flex(b)) {
+                    if (a != b) fail(f"{name}: an integer and a float cannot be mixed, use as")
+                    a
+                } else if (is_flex(a)) b else if (is_flex(b)) a
+                else if (a != b) fail(f"{name}: the types {a} and {b} differ, use as") else a
+            lookup(env, n) := {
+                found := env.find(o -> arg(o, 0) == n)
+                if (found == none) fail(f"{name}: {n} is not defined") else found
+            }
+            sig_of(g) := {
+                sig := sigs.find(s -> arg(s, 0) == g)
+                if (sig == none) fail(f"{name}: function {g} is not defined") else sig
+            }
+            float_literal(t, text) := {
+                if (not(is_float(t))) fail(f"{name}: the float {text} is not a {t}, use as")
+                bits := if (t == "f32") ieee::single_bits(text) else ieee::double_bits(text)
+                FConst{float_width(t), new_reg(t, "k"), bits}
+            }
+            literal(t, v) := {
+                if (is_float(t)) fail(f"{name}: the integer {v} is not a {t}, use as")
+                i := info_of(name, t)
+                bits := arg(i, 1)
+                low := if (arg(i, 2)) 0 - pow2(bits - 1) else 0
+                high := if (arg(i, 2)) pow2(bits - 1) - 1 else pow2(bits) - 1
+                if (v < low or v > high) fail(f"{name}: {v} is out of range of {t}")
+                if (v > pow2(63) - 1) Imm{v - pow2(64)} else Imm{v}
+            }
+            cut(d, t) := {
+                i := info_of(name, t)
+                k := 64 - arg(i, 1)
+                if (k > 0) {
+                    emit(Bin{"shl", d, d, Imm{k}})
+                    emit(Bin{if (arg(i, 2)) "sar" else "shr", d, d, Imm{k}})
+                }
+            }
+            fail_with(text, value) := {
+                label := f"{name}.msg_{counter}"
+                counter = counter + 1
+                datas = datas.append([Data{label, list::range(0, string::length(text)).map(i -> string::char_code(text, i))}])
+                emit(WriteErr{label})
+                emit(Call{none, Sym{"rt.put_f64"}, [value]})
+                emit(WriteErr{"rt.nl"})
+                emit(Exit{Imm{101}})
+            }
+            float_const(w, text) := {
+                k := FReg{fresh("$k")}
+                emit(FConst{w, k, if (w == "s") ieee::single_bits(text) else ieee::double_bits(text)})
+                k
+            }
+            float_to_int(x, s, t, d) := {
+                w := float_width(s)
+                bad := fresh("range")
+                ok := fresh("ok")
+                i := info_of(name, t)
+                bits := arg(i, 1)
+                if (t == "u64") {
+                    big := fresh("big")
+                    limit := float_const(w, "9223372036854775808")
+                    emit(FBr{"ge", w, x, limit, big})
+                    emit(F2I{w, d, x})
+                    emit(Br{"lt", d, Imm{0}, bad})
+                    emit(Jmp{ok})
+                    emit(Label{big})
+                    y := FReg{fresh("$y")}
+                    emit(FBin{"fsub", w, y, x, limit})
+                    emit(F2I{w, d, y})
+                    emit(Br{"lt", d, Imm{0}, bad})
+                    emit(Bin{"add", d, d, Imm{0 - pow2(63)}})
+                    emit(Jmp{ok})
+                } else if (t == "i64") {
+                    emit(F2I{w, d, x})
+                    emit(Br{"ne", d, Imm{0 - pow2(63)}, ok})
+                    emit(FBr{"eq", w, x, float_const(w, "-9223372036854775808"), ok})
+                } else if (arg(i, 2)) {
+                    emit(F2I{w, d, x})
+                    emit(Br{"lt", d, Imm{0 - pow2(bits - 1)}, bad})
+                    emit(Br{"gt", d, Imm{pow2(bits - 1) - 1}, bad})
+                    emit(Jmp{ok})
+                } else {
+                    emit(F2I{w, d, x})
+                    emit(Br{"ugt", d, Imm{pow2(bits) - 1}, bad})
+                    emit(Jmp{ok})
+                }
+                emit(Label{bad})
+                shown := if (w == "s") {
+                    wide := FReg{fresh("$wide")}
+                    emit(FCvt{"s2d", wide, x})
+                    wide
+                } else x
+                fail_with(f"{name}: {s} as {t}: out of range: ", shown)
+                emit(Label{ok})
+            }
+            type_of(e, env) := match e {
+                IntE{_} -> "{int}"
+              | FloatE{_} -> "{float}"
+              | VarE{n} -> {
+                    found := env.find(o -> arg(o, 0) == n)
+                    if (found == none) none else arg(found, 2)
+                }
+              | NegE{a} -> type_of(a, env)
+              | BinE{_, a, b} -> join(type_of(a, env), type_of(b, env))
+              | CastE{_, t} -> t
+              | CallE{g, _} -> arg(sig_of(g), 2)
+              | IfE{_, t, u} -> join(type_of(t, env), type_of(u, env))
+              | Block{[], v} -> type_of(v, env)
+              | Block{LetS{n, x} :: rest, v} ->
+                    type_of(Block{rest, v}, (n, "", settle(type_of(x, env), none)) :: env)
+              | _ -> none
+            }
+            gen(e, env, want) := {
+              have := type_of(e, env)
+              if (have != none and not(is_flex(have)) and have != want) fail(f"{name}: {want} is needed but the type is {have}, use as")
+              match e {
+                IntE{v} -> literal(want, v)
+              | FloatE{text} -> {
+                    c := float_literal(want, text)
+                    emit(c)
+                    arg(c, 1)
+                }
+              | NegE{IntE{v}} -> literal(want, 0 - v)
+              | NegE{a} -> {
+                    t := settle(type_of(a, env), want)
+                    x := gen(a, env, t)
+                    d := new_reg(t, "t")
+                    if (is_float(t)) emit(FUn{"fneg", float_width(t), d, x}) else {
+                        emit(Un{"neg", d, x})
+                        cut(d, t)
+                    }
+                    d
+                }
+              | VarE{n} -> {
+                    found := lookup(env, n)
+                    reg_named(arg(found, 2), arg(found, 1))
+                }
+              | BinE{op, a, b} -> {
+                    t := settle(join(type_of(a, env), type_of(b, env)), want)
+                    x := gen(a, env, t)
+                    y := gen(b, env, t)
+                    d := new_reg(t, "t")
+                    if (is_float(t)) {
+                        w := float_width(t)
+                        if (op == "rem") {
+                            bx := Reg{fresh("bx")}
+                            by := Reg{fresh("by")}
+                            br := Reg{fresh("br")}
+                            if (t == "f32") {
+                                wx := FReg{fresh("$wx")}
+                                wy := FReg{fresh("$wy")}
+                                wr := FReg{fresh("$wr")}
+                                emit(FCvt{"s2d", wx, x})
+                                emit(FCvt{"s2d", wy, y})
+                                emit(FBits{"d", bx, wx})
+                                emit(FBits{"d", by, wy})
+                                emit(Call{br, Sym{"rt.fmod"}, [bx, by]})
+                                emit(FFromBits{"d", wr, br})
+                                emit(FCvt{"d2s", d, wr})
+                            } else {
+                                emit(FBits{"d", bx, x})
+                                emit(FBits{"d", by, y})
+                                emit(Call{br, Sym{"rt.fmod"}, [bx, by]})
+                                emit(FFromBits{"d", d, br})
+                            }
+                        } else emit(FBin{float_op_of(op), w, d, x, y})
+                    } else {
+                        signed := arg(info_of(name, t), 2)
+                        emit(Bin{if (signed or (op != "div" and op != "rem")) op
+                            else if (op == "div") "udiv" else "urem", d, x, y})
+                        cut(d, t)
+                    }
+                    d
+                }
+              | CastE{a, t} -> {
+                    check_type(name, t)
+                    s := settle(type_of(a, env), none)
+                    x := gen(a, env, s)
+                    d := new_reg(t, "t")
+                    if (is_float(s) and is_float(t)) {
+                        if (s == t) emit(FMov{d, x})
+                        else emit(FCvt{if (t == "f32") "d2s" else "s2d", d, x})
+                    } else if (is_float(t)) {
+                        emit(if (s == "u64") U2F{float_width(t), d, x} else I2F{float_width(t), d, x})
+                    } else if (is_float(s)) float_to_int(x, s, t, d)
+                    else {
+                        emit(Mov{d, x})
+                        cut(d, t)
+                    }
+                    d
+                }
+              | CmpE{_, _, _} -> fail(f"{name}: a comparison is only the condition of if")
+              | CallE{g, args} -> {
+                    sig := sig_of(g)
+                    if (args.length() != arg(sig, 1).length()) fail(f"{name}: {g} takes {arg(sig, 1).length()} arguments")
+                    xs := list::range(0, args.length()).map(i -> gen(args.nth(i), env, arg(sig, 1).nth(i)))
+                    d := new_reg(arg(sig, 2), "t")
+                    emit(Call{d, Sym{g}, xs})
+                    d
+                }
+              | IfE{CmpE{cc, a, b}, t, u} -> {
+                    ct := settle(join(type_of(a, env), type_of(b, env)), none)
+                    x := gen(a, env, ct)
+                    y := gen(b, env, ct)
+                    rt := settle(join(type_of(t, env), type_of(u, env)), want)
+                    other := fresh("else")
+                    done := fresh("end")
+                    res := new_reg(rt, "t")
+                    if (is_float(ct)) {
+                        emit(FBr{cc, float_width(ct), x, y, other})
+                        move(rt, res, gen(u, env, rt))
+                        emit(Jmp{done})
+                        emit(Label{other})
+                        move(rt, res, gen(t, env, rt))
+                    } else {
+                        emit(Br{condition_of(inverse_of(cc), arg(info_of(name, ct), 2)), x, y, other})
+                        move(rt, res, gen(t, env, rt))
+                        emit(Jmp{done})
+                        emit(Label{other})
+                        move(rt, res, gen(u, env, rt))
+                    }
+                    emit(Label{done})
+                    res
+                }
+              | IfE{_, _, _} -> fail(f"{name}: the condition of if must be a comparison")
+              | Block{[], v} -> gen(v, env, want)
+              | Block{LetS{n, x} :: rest, v} -> {
+                    lt := settle(type_of(x, env), none)
+                    r := new_reg(lt, n)
+                    move(lt, r, gen(x, env, lt))
+                    gen(Block{rest, v}, (n, arg(r, 0), lt) :: env, want)
+                }
+              }
+            }
+            regs := params.map(p -> (arg(p, 0), arg(new_reg(arg(p, 1), arg(p, 0)), 0), arg(p, 1)))
+            emit(Ret{gen(body, regs, ret)})
+            (Func{name, regs.map(r -> arg(r, 1)), code}, datas)
+        }
+    }
+
+    export compile(items) := {
+        sigs := items.map(f -> match f {
+            FnDef{n, ps, r, _} -> (n, ps.map(p -> arg(p, 1)), r)
+        })
+        sigs.each(s -> if (sigs.filter(o -> arg(o, 0) == arg(s, 0)).length() > 1)
+            fail(f"function {arg(s, 0)} is defined twice"))
+        lowered := items.map(f -> lower_fn(sigs, f))
+        datas := lowered.concat_map(l -> arg(l, 1))
+        support := runtime()
+        uses_fmod := lowered.any(l -> arg(arg(l, 0), 2).any(i -> match i { Call{_, Sym{s}, _} -> s == "rt.fmod" | _ -> false }))
+        fmod := if (uses_fmod) fmod_runtime() else Prog{[], []}
+        funcs := lowered.map(l -> arg(l, 0))
+        if (datas.length() == 0 and uses_fmod == false) Prog{funcs, []}
+        else Prog{funcs.append(arg(support, 0)).append(if (uses_fmod) arg(fmod, 0) else []), datas.append(arg(support, 1))}
+    }
+}
+
+(() -> {
+    keywords := ["fn", "let", "if", "else", "as"]
+    name_char(c) := c != none and (string::is_alnum(c) or c == ord("_"))
+    scan_name(ps, p0) := {
+        p := parser_skip_ws(ps, p0)
+        q := p
+        while (name_char(parser_char_at(ps, q))) q = q + 1
+        if (q == p or string::is_digit(parser_char_at(ps, p))) parser_fail(ps, p) else {
+            t := parser_text(ps, p, q)
+            if (keywords.member(t)) parser_fail(ps, p) else {
+                parser_set_value(ps, t)
+                q
+            }
+        }
+    }
+    digits_end(ps, q) := {
+        r := q
+        while (parser_char_at(ps, r) != none and string::is_digit(parser_char_at(ps, r))) r = r + 1
+        r
+    }
+    is_char(ps, q, ch) := parser_char_at(ps, q) == ord(ch)
+    scan_float(ps, p0) := {
+        p := parser_skip_ws(ps, p0)
+        q := digits_end(ps, p)
+        if (q == p) parser_fail(ps, p) else {
+            frac := if (is_char(ps, q, ".") and digits_end(ps, q + 1) > q + 1) digits_end(ps, q + 1) else q
+            e := frac
+            if (is_char(ps, e, "e") or is_char(ps, e, "E")) {
+                s := if (is_char(ps, e + 1, "+") or is_char(ps, e + 1, "-")) e + 2 else e + 1
+                if (digits_end(ps, s) > s) e = digits_end(ps, s)
+            }
+            if (e == q) parser_fail(ps, p) else {
+                parser_set_value(ps, parser_text(ps, p, e))
+                e
+            }
+        }
+    }
+    make_grammar() := {
+        g := parser_new()
+        parser_define_rule(g, 'integer, planck_token_int)
+        parser_define_rule(g, 'native_name, scan_name)
+        parser_define_rule(g, 'native_float, scan_float)
+        grammar(g) {
+            native_param ::= n:native_name ":" t:native_name { (n, t) }
+            native_params ::= p:native_param "," r:native_params { p :: r }
+                            | p:native_param { [p] }
+            native_args ::= e:native_expr "," r:native_args { e :: r }
+                          | e:native_expr { [e] }
+
+            native_cmp ::= a:native_sum "==" b:native_sum { CmpE{"eq", a, b} }
+                         | a:native_sum "!=" b:native_sum { CmpE{"ne", a, b} }
+                         | a:native_sum "<=" b:native_sum { CmpE{"le", a, b} }
+                         | a:native_sum ">=" b:native_sum { CmpE{"ge", a, b} }
+                         | a:native_sum "<" b:native_sum { CmpE{"lt", a, b} }
+                         | a:native_sum ">" b:native_sum { CmpE{"gt", a, b} }
+
+            native_sum ::= a:native_sum "+" b:native_term { BinE{"add", a, b} }
+                         | a:native_sum "-" b:native_term { BinE{"sub", a, b} }
+                         | native_term
+            native_term ::= a:native_term "*" b:native_cast { BinE{"mul", a, b} }
+                          | a:native_term "/" b:native_cast { BinE{"div", a, b} }
+                          | a:native_term "%" b:native_cast { BinE{"rem", a, b} }
+                          | native_cast
+            native_cast ::= a:native_cast 'as t:native_name { CastE{a, t} }
+                          | native_unary
+            native_unary ::= "-" a:native_unary { NegE{a} }
+                           | native_atom
+            native_atom ::= t:native_float { FloatE{t} }
+                          | v:integer { IntE{v} }
+                          | native_if
+                          | f:native_name "(" xs:native_args? ")" { CallE{f, if (arity(xs) == 0) [] else arg(xs, 0)} }
+                          | n:native_name { VarE{n} }
+                          | "(" e:native_expr ")" { e }
+                          | native_block
+            native_if ::= 'if c:native_expr t:native_block 'else u:native_else { IfE{c, t, u} }
+            native_else ::= native_block | native_if
+            native_expr ::= native_cmp | native_sum
+
+            native_stmt ::= 'let n:native_name "=" e:native_expr ";" { LetS{n, e} }
+            native_stmts ::= s:native_stmt r:native_stmts { s :: r }
+                           | s:native_stmt { [s] }
+            native_block ::= "{" ss:native_stmts? e:native_expr "}" { Block{if (arity(ss) == 0) [] else arg(ss, 0), e} }
+            native_fn ::= 'fn n:native_name "(" ps:native_params? ")" "->" t:native_name b:native_block { FnDef{n, if (arity(ps) == 0) [] else arg(ps, 0), t, b} }
+            native_fns ::= f:native_fn r:native_fns { f :: r }
+                         | f:native_fn { [f] }
+            native ::= fs:native_fns? { native::compile(if (arity(fs) == 0) [] else arg(fs, 0)) }
+        }
+    }
+    parser_define_rule(syntax_parser, 'native, (ps, p) -> parser_call_other_rule(ps, make_grammar(), 'native, p))
+})()
