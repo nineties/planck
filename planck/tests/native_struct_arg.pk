@@ -1,0 +1,35 @@
+# Copyright (C) 2026 nineties
+
+import test (*)
+import asm
+import asm::x86_64
+import asm::elf
+import native
+import native::heap
+import os
+
+exe := "tmp-native-struct-arg.bin"
+
+run(prog) := {
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([prog, heap::program])), "main"))
+    os::chmod(exe, 493)
+    unwrap(os::run(f"./{exe}", (), "", ""))[0]
+}
+
+failure_of(thunk) := handle { thunk(); "no error" } with (Error{_, msg}, k) -> msg
+
+section("struct parameters")
+check(run(native{| extern fn alloc(n: u64) -> *u8; struct P { a: i64, b: i64 }
+    fn f(p: P) -> i64 { p.a * 10 + p.b }
+    fn g(p: P) -> i64 { f(p) + 1 }
+    fn main() -> i64 { let q = alloc(2 * size_of(P)) as *P; q[1].a = 3; q[1].b = 4; g(q[1]) } |}), 35)
+check(run(native{| extern fn alloc(n: u64) -> *u8; struct P { a: u8, b: *u8 }
+    fn h(x: i64, p: P, y: i64) -> i64 { x * 100 + y * 10 + p.a as i64 + (p.b as i64 - p.b as i64) }
+    fn main() -> i64 { let q = alloc(size_of(P)) as *P; q[0].a = 7; q[0].b = q as *u8; (h(1, q[0], 2)) % 256 } |}), 127)
+
+section("errors")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "struct T { a: i64, b: i64, c: i64 } fn f(t: T) -> i64 { 1 }")), "f: the struct T has more than two fields, it cannot be passed by value yet")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "struct P { a: i64, b: i64 } fn f(p: P) -> i64 { p }")), "f: i64 is needed but the type is P, use as")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "struct P { a: i64, b: i64 } fn f(p: P) -> i64 { p.c }")), "f: the struct P has no field c")
+
+finish()

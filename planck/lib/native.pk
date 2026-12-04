@@ -37,8 +37,10 @@ import string
 "   placed in the order written, each at a multiple of its size; the size of S "
 "   is a multiple of the largest field. A struct is used through a pointer *S: "
 "   p.a reads the field, p.a = e; writes it, p[i].a and p[i].a = e; reach the "
-"   element i, and size_of(S) is the size as u64. A struct is not a value that "
-"   a variable holds or a function takes. "
+"   element i, and size_of(S) is the size as u64. A struct of at most two "
+"   fields is a parameter that a function takes by value: the argument is a "
+"   struct parameter or p[i], the fields go in registers, and a struct "
+"   parameter is read with .field. "
 "   import \"path\";  takes the structs and enums of the file path, which is read "
 "   from the working directory and holds only struct, enum and import, as if "
 "   they were written here; the sources that asm::link joins share the types "
@@ -289,6 +291,12 @@ end
             fail(f"{owner}: unknown type {t}")
     } else if (not(is_float(t))) info_of(types, owner, t)
 
+    check_param(owner, t, structs, types) := {
+        st := structs.find(s -> arg(s, 0) == t)
+        if (st == none) check_type(owner, t, structs, types)
+        else if (arg(st, 1).length() > 2) fail(f"{owner}: the struct {t} has more than two fields, it cannot be passed by value yet")
+    }
+
     pow2(n) := {
         r := 1
         i := 0
@@ -332,7 +340,7 @@ end
     lower_fn(sigs, globals, structs, types, enums, f) := match f {
         FnDef{name, params, ret, body} -> {
             check_type(name, ret, structs, types)
-            params.each(p -> check_type(name, arg(p, 1), structs, types))
+            params.each(p -> check_param(name, arg(p, 1), structs, types))
             code := []
             datas := []
             counter := 0
@@ -521,6 +529,7 @@ end
                     gen(IndexE{AddrE{n}, IntE{0}}, env, want)
                 else {
                     found := lookup(env, n)
+                    if (struct_of(arg(found, 2)) != none) fail(f"{name}: the struct {n} is only passed as an argument or read with .field")
                     r := reg_named(arg(found, 2), arg(found, 1))
                     if (arg(found, 3)) {
                         c := new_reg(arg(found, 2), n)
@@ -568,10 +577,42 @@ end
                     (Mem{arg(m, 0), arg(m, 1), arg(m, 2), arg(m, 3) + arg(fld, 2)}, arg(fld, 1))
                 }
               | FieldE{a, f} -> {
-                    mem := gen(FieldMem{a, f}, env, none)
-                    d := new_reg(arg(mem, 1), "t")
-                    emit(Load{load_kind(arg(mem, 1)), d, arg(mem, 0)})
-                    d
+                    held := match a {
+                        VarE{n} -> env.find(o -> arg(o, 0) == n)
+                      | _ -> none
+                    }
+                    if (held != none and struct_of(arg(held, 2)) != none) {
+                        fld := arg(held, 1).find(x -> arg(x, 0) == f)
+                        if (fld == none) fail(f"{name}: the struct {arg(held, 2)} has no field {f}")
+                        d := new_reg(arg(fld, 2), "t")
+                        emit(Mov{d, Reg{arg(fld, 1)}})
+                        d
+                    } else {
+                        mem := gen(FieldMem{a, f}, env, none)
+                        d := new_reg(arg(mem, 1), "t")
+                        emit(Load{load_kind(arg(mem, 1)), d, arg(mem, 0)})
+                        d
+                    }
+                }
+              | StructArgs{a, st} -> {
+                    have := settle(type_of(a, env), none)
+                    if (have != st) fail(f"{name}: {st} is needed but the type is {have}")
+                    match a {
+                        VarE{n} -> {
+                            held := env.find(o -> arg(o, 0) == n)
+                            if (held == none or struct_of(arg(held, 2)) == none) fail(f"{name}: {n} is not a struct value")
+                            arg(held, 1).map(x -> Reg{arg(x, 1)})
+                        }
+                      | IndexE{p, i} -> {
+                            m := arg(gen(IndexMem{p, i}, env, none), 0)
+                            arg(struct_of(st), 1).map(x -> {
+                                d := new_reg(arg(x, 1), "t")
+                                emit(Load{load_kind(arg(x, 1)), d, Mem{arg(m, 0), arg(m, 1), arg(m, 2), arg(m, 3) + arg(x, 2)}})
+                                d
+                            })
+                        }
+                      | _ -> fail(f"{name}: a struct argument is a struct parameter or p[i]")
+                    }
                 }
               | IndexE{p, i} -> {
                     mem := gen(IndexMem{p, i}, env, none)
@@ -721,7 +762,8 @@ end
                 } else {
                     sig := sig_of(g)
                     if (args.length() != arg(sig, 1).length()) fail(f"{name}: {g} takes {arg(sig, 1).length()} arguments")
-                    xs := list::range(0, args.length()).map(i -> gen(args.nth(i), env, arg(sig, 1).nth(i)))
+                    xs := list::range(0, args.length()).concat_map(i -> if (struct_of(arg(sig, 1).nth(i)) == none) [gen(args.nth(i), env, arg(sig, 1).nth(i))]
+                        else gen(StructArgs{args.nth(i), arg(sig, 1).nth(i)}, env, none))
                     d := new_reg(arg(sig, 2), "t")
                     emit(Call{d, Sym{g}, xs})
                     d
@@ -821,9 +863,12 @@ end
               | Block{IfS{_, _, _} :: _, _} -> fail(f"{name}: the condition of if must be a comparison")
               }
             }
-            regs := params.map(p -> (arg(p, 0), arg(new_reg(arg(p, 1), arg(p, 0)), 0), arg(p, 1), false))
+            param_entry(p) := if (struct_of(arg(p, 1)) == none) (arg(p, 0), arg(new_reg(arg(p, 1), arg(p, 0)), 0), arg(p, 1), false)
+                else (arg(p, 0), arg(struct_of(arg(p, 1)), 1).map(x ->
+                    (arg(x, 0), arg(new_reg(arg(x, 1), f"{arg(p, 0)}_{arg(x, 0)}"), 0), arg(x, 1))), arg(p, 1), false)
+            regs := params.map(param_entry)
             emit(Ret{gen(body, regs, ret)})
-            (Func{name, regs.map(r -> arg(r, 1)), code}, datas)
+            (Func{name, regs.concat_map(r -> if (struct_of(arg(r, 2)) == none) [arg(r, 1)] else arg(r, 1).map(x -> arg(x, 1))), code}, datas)
         }
     }
 
@@ -923,7 +968,7 @@ end
             FnDef{n, ps, r, _} -> (n, ps.map(p -> arg(p, 1)), r)
           | ExternDef{n, ps, r} -> {
                 check_type(n, r, structs, types)
-                ps.each(p -> check_type(n, arg(p, 1), structs, types))
+                ps.each(p -> check_param(n, arg(p, 1), structs, types))
                 (n, ps.map(p -> arg(p, 1)), r)
             }
         })
