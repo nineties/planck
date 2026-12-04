@@ -410,4 +410,9 @@ check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(a: *u32) -> *u
 check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(a: *u32) -> i64 { a[0] }")), "f: i64 is needed but the type is u32, use as")
 check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(a: *f64) -> i64 { 1 }")), "f: unknown type *f64")
 
+section("extern")
+check(run(asm::link([native{| extern fn twice(a: i64) -> i64; fn main() -> i64 { twice(21) } |}, native{| fn twice(a: i64) -> i64 { a * 2 } |}])), 42)
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "extern fn g(a: i64) -> i64; fn g(a: i64) -> i64 { a }")), "function g is defined twice")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "extern fn g(a: f128) -> i64;")), "g: unknown type f128")
+
 finish()
