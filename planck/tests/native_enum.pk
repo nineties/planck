@@ -1,0 +1,72 @@
+# Copyright (C) 2026 nineties
+
+import test (*)
+import asm
+import asm::x86_64
+import asm::elf
+import native
+import native::heap
+import os
+
+exe := "tmp-native-enum.bin"
+
+run(prog) := {
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([prog, heap::program])), "main"))
+    os::chmod(exe, 493)
+    unwrap(os::run(f"./{exe}", (), "", ""))[0]
+}
+
+failure_of(thunk) := handle { thunk(); "no error" } with (Error{_, msg}, k) -> msg
+
+section("enum")
+check(run(native{| enum Op { Add, Sub, Mul }
+    fn main() -> i64 { let o = Op::Mul; if o == Op::Mul { 7 } else { 1 } } |}), 7)
+check(run(native{| enum Op { Add, Sub, Mul }
+    fn main() -> i64 { (Op::Sub as i64) * 10 + Op::Mul as i64 } |}), 12)
+check(run(native{| enum Op { Add, Sub, Mul }
+    fn pick(o: Op) -> Op { if o == Op::Add { Op::Mul } else { o } }
+    fn main() -> i64 { pick(Op::Add) as i64 * 10 + pick(Op::Sub) as i64 } |}), 21)
+
+section("match")
+check(run(native{| enum Op { Add, Sub, Mul }
+    fn apply(o: Op, a: i64, b: i64) -> i64 { match o { Op::Add => a + b, Op::Sub => a - b, Op::Mul => a * b } }
+    fn main() -> i64 { apply(Op::Add, 3, 4) * 100 + apply(Op::Sub, 9, 2) * 10 + apply(Op::Mul, 2, 3) - 700 + 7 } |}), 83)
+check(run(native{| fn f(n: u8) -> i64 { match n { 0 => 10, 1 => 20, 200 => 30, _ => 40 } }
+    fn main() -> i64 { f(0) + f(1) + f(200) + f(7) } |}), 100)
+check(run(native{| fn f(n: i64) -> i64 { match n { -1 => 5, 0 => 6, _ => { let k = n * 2; k } } }
+    fn main() -> i64 { f(0 - 1) * 100 + f(0) * 10 + f(4) } |}), 568 % 256)
+check(run(native{| enum Op { Add, Sub, Mul }
+    fn main() -> i64 {
+        let mut acc = 0;
+        let mut i = 0;
+        let ops = Op::Sub;
+        match ops { Op::Add => { acc = 1; } Op::Sub => { acc = 2; } _ => { acc = 3; } }
+        match i { 0 => { acc = acc * 10; } _ => { acc = 99; } }
+        acc
+    } |}), 20)
+
+section("enum in a struct")
+check(run(native{| extern fn alloc(n: u64) -> *u8; enum K { A, B, C }
+    struct T { k: K, v: u32 }
+    fn main() -> i64 {
+        let t = alloc(size_of(T) * 2) as *T;
+        t[1].k = K::C; t[1].v = 5; t[0].k = K::B; t[0].v = 1;
+        match t[1].k { K::C => t[1].v as i64 + t[0].k as i64, _ => 0 }
+    } |}), 6)
+
+section("errors")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "enum Op { A, B } fn f(o: Op) -> i64 { match o { Op::A => 1 } }")), "f: match on Op does not cover Op::B")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(n: i64) -> i64 { match n { 1 => 1 } }")), "f: match on i64 needs an arm _")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(n: i64) -> i64 { match n { 1 => 1, 1 => 2, _ => 3 } }")), "f: the same pattern is matched twice")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(n: i64) -> i64 { match n { _ => 1, 2 => 2 } }")), "f: the arms after _ are never used")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "enum A { X } enum B { Y } fn f(o: A) -> i64 { match o { B::Y => 1, _ => 2 } }")), "f: the pattern B::Y is not of the type A")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "enum A { X } fn f() -> i64 { A::Z as i64 }")), "f: the enum A has no variant Z")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "enum A { X } fn f(o: A) -> i64 { (o + o) as i64 }")), "f: arithmetic on an enum A, use as u64")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "enum A { X } fn f(n: i64) -> A { n as A }")), "f: i64 as A: an integer is not converted to an enum, use match")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "enum A { X } fn f() -> A { 1 }")), "f: the integer 1 is not a A, use as")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "enum A { X } enum A { Y }")), "enum A is defined twice")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "enum A { X, X }")), "enum A: the variant X is defined twice")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "enum i64 { X }")), "enum i64: the name is a type")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "enum A { X } struct A { v: i64 }")), "struct A: the name is a type")
+
+finish()

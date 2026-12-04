@@ -38,6 +38,11 @@ import string
 "   p.a reads the field, p.a = e; writes it, p[i].a and p[i].a = e; reach the "
 "   element i, and size_of(S) is the size as u64. A struct is not a value that "
 "   a variable holds or a function takes. "
+"   enum E { A, B }  declares a type whose values are E::A and E::B, kept in a "
+"   byte; they are compared and converted to an integer by as, not to the "
+"   enum. match e { E::A => x, E::B => y, 3 => z, _ => w }  chooses an arm by "
+"   the value of an enum or an integer; it covers every variant or has an arm "
+"   _ . As a statement, each arm is a block { ... } with no comma. "
 module native {
     fail(msg) := error::at(Loc{"native", 0, 0}, msg)
 
@@ -267,17 +272,17 @@ end
 
     float_width(t) := if (t == "f32") "s" else "d"
 
-    info_of(owner, t) := if (is_pointer(t)) (t, 64, false) else {
-        found := int_types.find(i -> arg(i, 0) == t)
+    info_of(types, owner, t) := if (is_pointer(t)) (t, 64, false) else {
+        found := types.find(i -> arg(i, 0) == t)
         if (found == none) fail(f"{owner}: unknown type {t}") else found
     }
 
-    check_type(owner, t, structs) := if (is_pointer(t)) {
+    check_type(owner, t, structs, types) := if (is_pointer(t)) {
         p := pointee(t)
-        if (is_pointer(p)) check_type(owner, p, structs)
-        else if (is_float(p) or (int_types.find(i -> arg(i, 0) == p) == none and structs.find(s -> arg(s, 0) == p) == none))
+        if (is_pointer(p)) check_type(owner, p, structs, types)
+        else if (is_float(p) or (types.find(i -> arg(i, 0) == p) == none and structs.find(s -> arg(s, 0) == p) == none))
             fail(f"{owner}: unknown type {t}")
-    } else if (not(is_float(t))) info_of(owner, t)
+    } else if (not(is_float(t))) info_of(types, owner, t)
 
     pow2(n) := {
         r := 1
@@ -319,10 +324,10 @@ end
       | "div" -> "fdiv"
     }
 
-    lower_fn(sigs, globals, structs, f) := match f {
+    lower_fn(sigs, globals, structs, types, enums, f) := match f {
         FnDef{name, params, ret, body} -> {
-            check_type(name, ret, structs)
-            params.each(p -> check_type(name, arg(p, 1), structs))
+            check_type(name, ret, structs, types)
+            params.each(p -> check_type(name, arg(p, 1), structs, types))
             code := []
             datas := []
             counter := 0
@@ -351,8 +356,9 @@ end
                 if (sig == none) fail(f"{name}: function {g} is not defined") else sig
             }
             global_of(g) := globals.find(o -> arg(o, 0) == g)
+            is_enum(t) := t != none and enums.find(e -> arg(e, 0) == t) != none
             struct_of(t) := if (t == none) none else structs.find(s -> arg(s, 0) == t)
-            elem_size(t) := if (struct_of(t) != none) arg(struct_of(t), 2) else arg(info_of(name, t), 1) / 8
+            elem_size(t) := if (struct_of(t) != none) arg(struct_of(t), 2) else arg(info_of(types, name, t), 1) / 8
             field_of(t, f) := {
                 sname := if (is_pointer(t) and struct_of(pointee(t)) != none) pointee(t) else t
                 s := struct_of(sname)
@@ -364,25 +370,20 @@ end
                 FConst{float_width(t), new_reg(t, "k"), bits}
             }
             literal(t, v) := {
-                if (is_float(t) or is_pointer(t)) fail(f"{name}: the integer {v} is not a {t}, use as")
-                i := info_of(name, t)
+                if (is_float(t) or is_pointer(t) or is_enum(t)) fail(f"{name}: the integer {v} is not a {t}, use as")
+                i := info_of(types, name, t)
                 bits := arg(i, 1)
                 low := if (arg(i, 2)) 0 - pow2(bits - 1) else 0
                 high := if (arg(i, 2)) pow2(bits - 1) - 1 else pow2(bits) - 1
                 if (v < low or v > high) fail(f"{name}: {v} is out of range of {t}")
                 if (v > pow2(63) - 1) Imm{v - pow2(64)} else Imm{v}
             }
-            load_kind(t) := match t {
-                "i8" -> "s8"
-              | "i16" -> "s16"
-              | "i32" -> "s32"
-              | "u8" -> "u8"
-              | "u16" -> "u16"
-              | "u32" -> "u32"
-              | _ -> "64"
+            load_kind(t) := {
+                i := info_of(types, name, t)
+                if (arg(i, 1) == 64) "64" else string::concat(if (arg(i, 2)) "s" else "u", string::int_to_string(arg(i, 1)))
             }
             cut(d, t) := {
-                i := info_of(name, t)
+                i := info_of(types, name, t)
                 k := 64 - arg(i, 1)
                 if (k > 0) {
                     emit(Bin{"shl", d, d, Imm{k}})
@@ -407,7 +408,7 @@ end
                 w := float_width(s)
                 bad := fresh("range")
                 ok := fresh("ok")
-                i := info_of(name, t)
+                i := info_of(types, name, t)
                 bits := arg(i, 1)
                 if (t == "u64") {
                     big := fresh("big")
@@ -460,6 +461,14 @@ end
                     g := global_of(n)
                     if (g == none) none else string::concat("*", arg(g, 1))
                 }
+              | PathE{e, _} -> if (is_enum(e)) e else none
+              | MatchE{_, arms, value} -> if (value) {
+                    t := none
+                    arms.each(a -> {
+                        t = join(t, type_of(arg(a, 1), env))
+                    })
+                    t
+                } else none
               | NegE{a} -> type_of(a, env)
               | IndexE{p, _} -> {
                     pt := type_of(p, env)
@@ -494,7 +503,7 @@ end
               | NegE{IntE{v}} -> literal(want, 0 - v)
               | NegE{a} -> {
                     t := settle(type_of(a, env), want)
-                    if (is_pointer(t)) fail(f"{name}: a pointer {t} cannot be negated, use as u64")
+                    if (is_pointer(t) or is_enum(t)) fail(f"{name}: {t} cannot be negated, use as u64")
                     x := gen(a, env, t)
                     d := new_reg(t, "t")
                     if (is_float(t)) emit(FUn{"fneg", float_width(t), d, x}) else {
@@ -567,6 +576,61 @@ end
                     d
                 }
               | UnitE{} -> none
+              | PathE{e, v} -> {
+                    if (not(is_enum(e))) fail(f"{name}: {e} is not an enum")
+                    variants := arg(enums.find(o -> arg(o, 0) == e), 1)
+                    k := list::range(0, variants.length()).find(i -> variants.nth(i) == v)
+                    if (k == none) fail(f"{name}: the enum {e} has no variant {v}")
+                    Imm{k}
+                }
+              | MatchE{s, arms, value} -> {
+                    st := settle(type_of(s, env), none)
+                    if (is_float(st) or is_pointer(st)) fail(f"{name}: match on {st}: only an integer or an enum is matched")
+                    x := gen(s, env, st)
+                    r := new_reg(st, "m")
+                    emit(Mov{r, x})
+                    rt := {
+                        t := none
+                        if (value) arms.each(a -> {
+                            t = join(t, type_of(arg(a, 1), env))
+                        })
+                        settle(t, want)
+                    }
+                    res := if (value) new_reg(rt, "t") else none
+                    done := fresh("end")
+                    seen := []
+                    wild := false
+                    arms.each(a -> {
+                        if (wild) fail(f"{name}: the arms after _ are never used")
+                        key := match arg(a, 0) {
+                            WildP{} -> none
+                          | IntP{v} -> literal(st, v)
+                          | PathP{e, v} -> {
+                                if (e != st) fail(f"{name}: the pattern {e}::{v} is not of the type {st}")
+                                gen(PathE{e, v}, env, st)
+                            }
+                        }
+                        if (key != none and seen.member(key)) fail(f"{name}: the same pattern is matched twice")
+                        next := fresh("arm")
+                        if (key == none) wild = true else {
+                            seen = seen.append([key])
+                            emit(Br{"ne", r, key, next})
+                        }
+                        if (value) move(rt, res, gen(arg(a, 1), env, rt)) else gen(arg(a, 1), env, none)
+                        if (key != none) {
+                            emit(Jmp{done})
+                            emit(Label{next})
+                        }
+                    })
+                    if (not(wild)) {
+                        variants := if (is_enum(st)) arg(enums.find(o -> arg(o, 0) == st), 1) else none
+                        if (variants == none) fail(f"{name}: match on {st} needs an arm _")
+                        list::range(0, variants.length()).each(i -> if (not(seen.member(Imm{i})))
+                            fail(f"{name}: match on {st} does not cover {st}::{variants.nth(i)}"))
+                    }
+                    emit(Label{done})
+                    res
+                }
               | JumpUnless{cc, a, b, target} -> {
                     ct := settle(join(type_of(a, env), type_of(b, env)), none)
                     x := gen(a, env, ct)
@@ -576,12 +640,13 @@ end
                         emit(FBr{cc, float_width(ct), x, y, ok})
                         emit(Jmp{target})
                         emit(Label{ok})
-                    } else emit(Br{condition_of(inverse_of(cc), arg(info_of(name, ct), 2)), x, y, target})
+                    } else emit(Br{condition_of(inverse_of(cc), arg(info_of(types, name, ct), 2)), x, y, target})
                     none
                 }
               | BinE{op, a, b} -> {
                     t := settle(join(type_of(a, env), type_of(b, env)), want)
                     if (is_pointer(t)) fail(f"{name}: arithmetic on a pointer {t}, use as u64")
+                    if (is_enum(t)) fail(f"{name}: arithmetic on an enum {t}, use as u64")
                     x := gen(a, env, t)
                     y := gen(b, env, t)
                     d := new_reg(t, "t")
@@ -610,7 +675,7 @@ end
                             }
                         } else emit(FBin{float_op_of(op), w, d, x, y})
                     } else {
-                        signed := arg(info_of(name, t), 2)
+                        signed := arg(info_of(types, name, t), 2)
                         emit(Bin{if (signed or (op != "div" and op != "rem")) op
                             else if (op == "div") "udiv" else "urem", d, x, y})
                         cut(d, t)
@@ -618,8 +683,9 @@ end
                     d
                 }
               | CastE{a, t} -> {
-                    check_type(name, t, structs)
+                    check_type(name, t, structs, types)
                     s := settle(type_of(a, env), none)
+                    if (is_enum(t) and s != t) fail(f"{name}: {s} as {t}: an integer is not converted to an enum, use match")
                     if ((is_float(s) and is_pointer(t)) or (is_pointer(s) and is_float(t))) fail(f"{name}: {s} as {t}: a pointer and a float do not convert, use u64")
                     x := gen(a, env, s)
                     d := new_reg(t, "t")
@@ -670,7 +736,7 @@ end
                         emit(Label{other})
                         move(rt, res, gen(t, env, rt))
                     } else {
-                        emit(Br{condition_of(inverse_of(cc), arg(info_of(name, ct), 2)), x, y, other})
+                        emit(Br{condition_of(inverse_of(cc), arg(info_of(types, name, ct), 2)), x, y, other})
                         move(rt, res, gen(t, env, rt))
                         emit(Jmp{done})
                         emit(Label{other})
@@ -706,17 +772,21 @@ end
                     mem := gen(IndexMem{p, i}, env, none)
                     if (struct_of(arg(mem, 1)) != none) fail(f"{name}: {arg(mem, 1)} is a struct, write a field with .name")
                     value := gen(x, env, arg(mem, 1))
-                    emit(Store{string::int_to_string(arg(info_of(name, arg(mem, 1)), 1)), arg(mem, 0), value})
+                    emit(Store{string::int_to_string(arg(info_of(types, name, arg(mem, 1)), 1)), arg(mem, 0), value})
                     gen(Block{rest, v}, env, want)
                 }
               | Block{StoreF{a, f, x} :: rest, v} -> {
                     mem := gen(FieldMem{a, f}, env, none)
                     value := gen(x, env, arg(mem, 1))
-                    emit(Store{string::int_to_string(arg(info_of(name, arg(mem, 1)), 1)), arg(mem, 0), value})
+                    emit(Store{string::int_to_string(arg(info_of(types, name, arg(mem, 1)), 1)), arg(mem, 0), value})
                     gen(Block{rest, v}, env, want)
                 }
               | Block{ExprS{e} :: rest, v} -> {
                     gen(e, env, type_of(e, env))
+                    gen(Block{rest, v}, env, want)
+                }
+              | Block{MatchS{s, arms} :: rest, v} -> {
+                    gen(MatchE{s, arms, false}, env, none)
                     gen(Block{rest, v}, env, want)
                 }
               | Block{WhileS{CmpE{cc, a, b}, body} :: rest, v} -> {
@@ -752,7 +822,7 @@ end
         }
     }
 
-    struct_layout(structs, s) := match s {
+    struct_layout(structs, types, s) := match s {
         StructDef{owner, fs} -> {
             offset := 0
             align := 1
@@ -760,9 +830,9 @@ end
             fs.each(p -> {
                 t := arg(p, 1)
                 if (is_float(t)) fail(f"struct {owner}: the field {arg(p, 0)} must be an integer or a pointer, not {t}")
-                check_type(owner, t, structs)
+                check_type(owner, t, structs, types)
                 if (placed.any(q -> arg(q, 0) == arg(p, 0))) fail(f"struct {owner}: the field {arg(p, 0)} is defined twice")
-                size := arg(info_of(owner, t), 1) / 8
+                size := arg(info_of(types, owner, t), 1) / 8
                 offset = (offset + size - 1) / size * size
                 placed = placed.append([(arg(p, 0), t, offset)])
                 offset = offset + size
@@ -780,9 +850,26 @@ end
         struct_defs.each(s -> {
             n := arg(s, 0)
             if (struct_defs.filter(o -> arg(o, 0) == n).length() > 1) fail(f"struct {n} is defined twice")
-            if (is_float(n) or int_types.find(i -> arg(i, 0) == n) != none) fail(f"struct {n}: the name is a type")
+            if (is_float(n) or int_types.find(i -> arg(i, 0) == n) != none or items.any(o -> match o {
+                EnumDef{m, _} -> m == n
+              | _ -> false
+            })) fail(f"struct {n}: the name is a type")
         })
-        structs := struct_defs.map(s -> struct_layout(struct_defs, s))
+        enum_defs := items.filter(f -> match f {
+            EnumDef{_, _} -> true
+          | _ -> false
+        })
+        enums := enum_defs.map(e -> (arg(e, 0), arg(e, 1)))
+        enums.each(e -> {
+            n := arg(e, 0)
+            if (enums.filter(o -> arg(o, 0) == n).length() > 1) fail(f"enum {n} is defined twice")
+            if (is_float(n) or int_types.find(i -> arg(i, 0) == n) != none or struct_defs.find(o -> arg(o, 0) == n) != none)
+                fail(f"enum {n}: the name is a type")
+            if (arg(e, 1).length() > 256) fail(f"enum {n} has more than 256 variants")
+            arg(e, 1).each(v -> if (arg(e, 1).filter(o -> o == v).length() > 1) fail(f"enum {n}: the variant {v} is defined twice"))
+        })
+        types := int_types.append(enums.map(e -> (arg(e, 0), 8, false)))
+        structs := struct_defs.map(s -> struct_layout(struct_defs, types, s))
         statics := items.filter(f -> match f {
             StaticDef{_, _, _} -> true
           | _ -> false
@@ -790,7 +877,7 @@ end
         globals := statics.map(s -> match s {
             StaticDef{n, t, _} -> {
                 if (is_float(t) or is_pointer(t)) fail(f"static {n}: the type must be an integer, not {t}")
-                check_type(n, t, structs)
+                check_type(n, t, structs, types)
                 (n, t)
             }
         })
@@ -798,7 +885,7 @@ end
             fail(f"static {arg(g, 0)} is defined twice"))
         static_datas := statics.map(s -> match s {
             StaticDef{n, t, v} -> {
-                i := info_of(n, t)
+                i := info_of(types, n, t)
                 low := if (arg(i, 2)) 0 - pow2(arg(i, 1) - 1) else 0
                 high := if (arg(i, 2)) pow2(arg(i, 1) - 1) - 1 else pow2(arg(i, 1)) - 1
                 if (v < low or v > high) fail(f"static {n}: {v} is out of range of {t}")
@@ -813,8 +900,8 @@ end
         }).map(f -> match f {
             FnDef{n, ps, r, _} -> (n, ps.map(p -> arg(p, 1)), r)
           | ExternDef{n, ps, r} -> {
-                check_type(n, r, structs)
-                ps.each(p -> check_type(n, arg(p, 1), structs))
+                check_type(n, r, structs, types)
+                ps.each(p -> check_type(n, arg(p, 1), structs, types))
                 (n, ps.map(p -> arg(p, 1)), r)
             }
         })
@@ -823,7 +910,7 @@ end
         lowered := items.filter(f -> match f {
             FnDef{_, _, _, _} -> true
           | _ -> false
-        }).map(f -> lower_fn(sigs, globals, structs, f))
+        }).map(f -> lower_fn(sigs, globals, structs, types, enums, f))
         datas := lowered.concat_map(l -> arg(l, 1))
         support := runtime()
         uses_fmod := lowered.any(l -> arg(arg(l, 0), 2).any(i -> match i { Call{_, Sym{s}, _} -> s == "rt.fmod" | _ -> false }))
@@ -835,7 +922,7 @@ end
 }
 
 (() -> {
-    keywords := ["fn", "extern", "static", "struct", "let", "mut", "while", "if", "else", "as"]
+    keywords := ["fn", "extern", "static", "struct", "enum", "match", "let", "mut", "while", "if", "else", "as"]
     name_char(c) := c != none and (string::is_alnum(c) or c == ord("_"))
     scan_name(ps, p0) := {
         p := parser_skip_ws(ps, p0)
@@ -918,9 +1005,24 @@ end
                           | v:integer { IntE{v} }
                           | native_if
                           | f:native_name "(" xs:native_args? ")" { CallE{f, if (arity(xs) == 0) [] else arg(xs, 0)} }
+                          | e:native_name "::" v:native_name { PathE{e, v} }
+                          | native_match
                           | n:native_name { VarE{n} }
                           | "(" e:native_expr ")" { e }
                           | native_block
+            native_pat ::= e:native_name "::" v:native_name { PathP{e, v} }
+                         | "-" v:integer { IntP{0 - v} }
+                         | v:integer { IntP{v} }
+                         | "_" { WildP{} }
+            native_arm ::= p:native_pat "=>" e:native_expr { (p, e) }
+            native_arms ::= a:native_arm "," r:native_arms { a :: r }
+                          | a:native_arm "," { [a] }
+                          | a:native_arm { [a] }
+            native_arm_stmt ::= p:native_pat "=>" b:native_body { (p, b) }
+            native_arm_stmts ::= a:native_arm_stmt r:native_arm_stmts { a :: r }
+                               | a:native_arm_stmt { [a] }
+            native_match ::= 'match s:native_expr "{" as:native_arms "}" { MatchE{s, as, true} }
+            native_match_stmt ::= 'match s:native_expr "{" as:native_arm_stmts "}" { MatchS{s, as} }
             native_if ::= 'if c:native_expr t:native_block 'else u:native_else { IfE{c, t, u} }
             native_else ::= native_block | native_if
             native_expr ::= native_cmp | native_sum
@@ -939,6 +1041,7 @@ end
                           | f:native_name "(" xs:native_args? ")" ";" { ExprS{CallE{f, if (arity(xs) == 0) [] else arg(xs, 0)}} }
                           | 'while c:native_expr b:native_body { WhileS{c, b} }
                           | native_if_stmt
+                          | native_match_stmt
             native_stmts ::= s:native_stmt r:native_stmts { s :: r }
                            | s:native_stmt { [s] }
             native_block ::= "{" ss:native_stmts? e:native_expr "}" { Block{if (arity(ss) == 0) [] else arg(ss, 0), e} }
@@ -950,7 +1053,11 @@ end
                             | f:native_param "," { [f] }
                             | f:native_param { [f] }
             native_struct ::= 'struct n:native_name "{" fs:native_fields? "}" { StructDef{n, if (arity(fs) == 0) [] else arg(fs, 0)} }
-            native_item ::= native_fn | native_extern | native_static | native_struct
+            native_variants ::= v:native_name "," r:native_variants { v :: r }
+                              | v:native_name "," { [v] }
+                              | v:native_name { [v] }
+            native_enum ::= 'enum n:native_name "{" vs:native_variants? "}" { EnumDef{n, if (arity(vs) == 0) [] else arg(vs, 0)} }
+            native_item ::= native_fn | native_extern | native_static | native_struct | native_enum
             native_fns ::= f:native_item r:native_fns { f :: r }
                          | f:native_item { [f] }
             native ::= fs:native_fns? { native::compile(if (arity(fs) == 0) [] else arg(fs, 0)) }
