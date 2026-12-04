@@ -28,7 +28,11 @@ import string
 "   while c { ... }  or if c { ... } else { ... }, where c is a comparison; "
 "   only a variable declared with let mut is assigned. "
 "   extern fn name(a: t, ...) -> t;  declares a function that another source "
-"   defines; asm::link joins the two programs. "
+"   defines; asm::link joins the two programs. static mut name: t = n;  "
+"   declares a global integer variable that every function of the same text "
+"   reads by its name and assigns with name = e;  a local of the same name "
+"   hides it. syscall(number, a, ...) calls the Linux system call with up to "
+"   6 arguments of type u64 and returns its result as u64. "
 module native {
     fail(msg) := error::at(Loc{"native", 0, 0}, msg)
 
@@ -329,7 +333,7 @@ end
       | "div" -> "fdiv"
     }
 
-    lower_fn(sigs, f) := match f {
+    lower_fn(sigs, globals, f) := match f {
         FnDef{name, params, ret, body} -> {
             check_type(name, ret)
             params.each(p -> check_type(name, arg(p, 1)))
@@ -360,6 +364,7 @@ end
                 sig := sigs.find(s -> arg(s, 0) == g)
                 if (sig == none) fail(f"{name}: function {g} is not defined") else sig
             }
+            global_of(g) := globals.find(o -> arg(o, 0) == g)
             float_literal(t, text) := {
                 if (not(is_float(t))) fail(f"{name}: the float {text} is not a {t}, use as")
                 bits := if (t == "f32") ieee::single_bits(text) else ieee::double_bits(text)
@@ -453,7 +458,14 @@ end
               | FloatE{_} -> "{float}"
               | VarE{n} -> {
                     found := env.find(o -> arg(o, 0) == n)
-                    if (found == none) none else arg(found, 2)
+                    if (found != none) arg(found, 2) else {
+                        g := global_of(n)
+                        if (g == none) none else arg(g, 1)
+                    }
+                }
+              | AddrE{n} -> {
+                    g := global_of(n)
+                    if (g == none) none else string::concat("*", arg(g, 1))
                 }
               | NegE{a} -> type_of(a, env)
               | IndexE{p, _} -> {
@@ -462,7 +474,7 @@ end
                 }
               | BinE{_, a, b} -> join(type_of(a, env), type_of(b, env))
               | CastE{_, t} -> t
-              | CallE{g, _} -> arg(sig_of(g), 2)
+              | CallE{g, _} -> if (g == "syscall") "u64" else arg(sig_of(g), 2)
               | IfE{_, t, u} -> join(type_of(t, env), type_of(u, env))
               | Block{[], v} -> type_of(v, env)
               | Block{LetS{n, x} :: rest, v} ->
@@ -494,7 +506,9 @@ end
                     }
                     d
                 }
-              | VarE{n} -> {
+              | VarE{n} -> if (env.find(o -> arg(o, 0) == n) == none and global_of(n) != none)
+                    gen(IndexE{AddrE{n}, IntE{0}}, env, want)
+                else {
                     found := lookup(env, n)
                     r := reg_named(arg(found, 2), arg(found, 1))
                     if (arg(found, 3)) {
@@ -502,6 +516,11 @@ end
                         move(arg(found, 2), c, r)
                         c
                     } else r
+                }
+              | AddrE{n} -> {
+                    d := new_reg(string::concat("*", arg(global_of(n), 1)), "t")
+                    emit(Addr{d, string::concat("static.", n)})
+                    d
                 }
               | IndexMem{p, i} -> {
                     pt := settle(type_of(p, env), none)
@@ -593,7 +612,13 @@ end
                     d
                 }
               | CmpE{_, _, _} -> fail(f"{name}: a comparison is only the condition of if")
-              | CallE{g, args} -> {
+              | CallE{g, args} -> if (g == "syscall") {
+                    if (args.length() < 1 or args.length() > 7) fail(f"{name}: syscall takes a number and up to 6 arguments")
+                    xs := args.map(a -> gen(a, env, "u64"))
+                    d := new_reg("u64", "t")
+                    emit(Syscall{d, xs})
+                    d
+                } else {
                     sig := sig_of(g)
                     if (args.length() != arg(sig, 1).length()) fail(f"{name}: {g} takes {arg(sig, 1).length()} arguments")
                     xs := list::range(0, args.length()).map(i -> gen(args.nth(i), env, arg(sig, 1).nth(i)))
@@ -639,7 +664,9 @@ end
                     move(lt, r, gen(x, env, lt))
                     gen(Block{rest, v}, (n, arg(r, 0), lt, true) :: env, want)
                 }
-              | Block{AssignS{n, x} :: rest, v} -> {
+              | Block{AssignS{n, x} :: rest, v} -> if (env.find(o -> arg(o, 0) == n) == none and global_of(n) != none)
+                    gen(Block{StoreS{AddrE{n}, IntE{0}, x} :: rest, v}, env, want)
+                else {
                     found := lookup(env, n)
                     if (not(arg(found, 3))) fail(f"{name}: {n} is not mutable, declare it with let mut")
                     t := arg(found, 2)
@@ -690,7 +717,33 @@ end
     }
 
     export compile(items) := {
-        sigs := items.map(f -> match f {
+        statics := items.filter(f -> match f {
+            StaticDef{_, _, _} -> true
+          | _ -> false
+        })
+        globals := statics.map(s -> match s {
+            StaticDef{n, t, _} -> {
+                if (is_float(t) or is_pointer(t)) fail(f"static {n}: the type must be an integer, not {t}")
+                check_type(n, t)
+                (n, t)
+            }
+        })
+        globals.each(g -> if (globals.filter(o -> arg(o, 0) == arg(g, 0)).length() > 1)
+            fail(f"static {arg(g, 0)} is defined twice"))
+        static_datas := statics.map(s -> match s {
+            StaticDef{n, t, v} -> {
+                i := info_of(n, t)
+                low := if (arg(i, 2)) 0 - pow2(arg(i, 1) - 1) else 0
+                high := if (arg(i, 2)) pow2(arg(i, 1) - 1) - 1 else pow2(arg(i, 1)) - 1
+                if (v < low or v > high) fail(f"static {n}: {v} is out of range of {t}")
+                m := if (v < 0) v + pow2(64) else v
+                Data{string::concat("static.", n), list::range(0, 8).map(k -> m / pow2(8 * k) % 256)}
+            }
+        })
+        sigs := items.filter(f -> match f {
+            StaticDef{_, _, _} -> false
+          | _ -> true
+        }).map(f -> match f {
             FnDef{n, ps, r, _} -> (n, ps.map(p -> arg(p, 1)), r)
           | ExternDef{n, ps, r} -> {
                 check_type(n, r)
@@ -703,7 +756,7 @@ end
         lowered := items.filter(f -> match f {
             FnDef{_, _, _, _} -> true
           | _ -> false
-        }).map(f -> lower_fn(sigs, f))
+        }).map(f -> lower_fn(sigs, globals, f))
         datas := lowered.concat_map(l -> arg(l, 1))
         support := runtime()
         uses_fmod := lowered.any(l -> arg(arg(l, 0), 2).any(i -> match i { Call{_, Sym{s}, _} -> s == "rt.fmod" | _ -> false }))
@@ -715,13 +768,13 @@ end
         }).length() > 0
         fmod := if (uses_fmod) fmod_runtime() else Prog{[], []}
         funcs := lowered.map(l -> arg(l, 0))
-        if (datas.length() == 0 and uses_fmod == false and not(uses_memory)) Prog{funcs, []}
-        else Prog{funcs.append(arg(support, 0)).append(if (uses_fmod) arg(fmod, 0) else []), datas.append(arg(support, 1))}
+        if (datas.length() == 0 and uses_fmod == false and not(uses_memory)) Prog{funcs, static_datas}
+        else Prog{funcs.append(arg(support, 0)).append(if (uses_fmod) arg(fmod, 0) else []), datas.append(arg(support, 1)).append(static_datas)}
     }
 }
 
 (() -> {
-    keywords := ["fn", "extern", "let", "mut", "while", "if", "else", "as"]
+    keywords := ["fn", "extern", "static", "let", "mut", "while", "if", "else", "as"]
     name_char(c) := c != none and (string::is_alnum(c) or c == ord("_"))
     scan_name(ps, p0) := {
         p := parser_skip_ws(ps, p0)
@@ -818,7 +871,9 @@ end
             native_block ::= "{" ss:native_stmts? e:native_expr "}" { Block{if (arity(ss) == 0) [] else arg(ss, 0), e} }
             native_fn ::= 'fn n:native_name "(" ps:native_params? ")" "->" t:native_type b:native_block { FnDef{n, if (arity(ps) == 0) [] else arg(ps, 0), t, b} }
             native_extern ::= 'extern 'fn n:native_name "(" ps:native_params? ")" "->" t:native_type ";" { ExternDef{n, if (arity(ps) == 0) [] else arg(ps, 0), t} }
-            native_item ::= native_fn | native_extern
+            native_static ::= 'static 'mut n:native_name ":" t:native_type "=" v:integer ";" { StaticDef{n, t, v} }
+                            | 'static 'mut n:native_name ":" t:native_type "=" "-" v:integer ";" { StaticDef{n, t, 0 - v} }
+            native_item ::= native_fn | native_extern | native_static
             native_fns ::= f:native_item r:native_fns { f :: r }
                          | f:native_item { [f] }
             native ::= fs:native_fns? { native::compile(if (arity(fs) == 0) [] else arg(fs, 0)) }
