@@ -15,6 +15,10 @@ import string
 "   and a result out of the width of its type is cut to it. let takes its "
 "   type from the right side. An integer takes the type that its place "
 "   needs, i64 if nothing does, and must be in the range of the type. "
+"   a & b, a | b, a ^ b, a << b, a >> b and ~a work on integers of one type, "
+"   and bind as in Rust: * / % first, then + -, << >>, &, ^ and | , then a "
+"   comparison. >> is arithmetic for a signed type and logical for an unsigned "
+"   type. "
 "   Integers of different types are not mixed: e as t changes the type. An "
 "   expression is an integer, a name, a call of a function of the same "
 "   text, - + - * / %, e as t, (e), { let ...; e } or if c e1 else e2, where "
@@ -332,6 +336,15 @@ end
       | _ -> cc
     }
 
+    bit_ops := ["and", "or", "xor", "shl", "shr"]
+
+    int_op_of(op, signed) := match op {
+        "div" -> if (signed) "div" else "udiv"
+      | "rem" -> if (signed) "rem" else "urem"
+      | "shr" -> if (signed) "sar" else "shr"
+      | _ -> op
+    }
+
     inverse_of(cc) := match cc {
         "eq" -> "ne"
       | "ne" -> "eq"
@@ -523,6 +536,7 @@ end
                     t
                 } else none
               | NegE{a} -> type_of(a, env)
+              | NotE{a} -> type_of(a, env)
               | IndexE{p, _} -> {
                     pt := type_of(p, env)
                     if (is_pointer(pt)) pointee(pt) else if (is_slice(pt)) slice_elem(pt) else none
@@ -560,6 +574,15 @@ end
                     arg(c, 1)
                 }
               | NegE{IntE{v}} -> literal(want, 0 - v)
+              | NotE{a} -> {
+                    t := settle(type_of(a, env), want)
+                    if (is_float(t) or is_pointer(t) or is_enum(t)) fail(f"{name}: ~ takes an integer, not {t}, use as")
+                    x := gen(a, env, t)
+                    d := new_reg(t, "t")
+                    emit(Un{"not", d, x})
+                    cut(d, t)
+                    d
+                }
               | NegE{a} -> {
                     t := settle(type_of(a, env), want)
                     if (is_pointer(t) or is_enum(t)) fail(f"{name}: {t} cannot be negated, use as u64")
@@ -782,6 +805,7 @@ end
                     t := settle(join(type_of(a, env), type_of(b, env)), want)
                     if (is_pointer(t)) fail(f"{name}: arithmetic on a pointer {t}, use as u64")
                     if (is_enum(t)) fail(f"{name}: arithmetic on an enum {t}, use as u64")
+                    if (is_float(t) and bit_ops.member(op)) fail(f"{name}: a bit operation on {t}, use as u64")
                     x := gen(a, env, t)
                     y := gen(b, env, t)
                     d := new_reg(t, "t")
@@ -811,8 +835,7 @@ end
                         } else emit(FBin{float_op_of(op), w, d, x, y})
                     } else {
                         signed := arg(info_of(types, name, t), 2)
-                        emit(Bin{if (signed or (op != "div" and op != "rem")) op
-                            else if (op == "div") "udiv" else "urem", d, x, y})
+                        emit(Bin{int_op_of(op, signed), d, x, y})
                         cut(d, t)
                     }
                     d
@@ -1169,12 +1192,22 @@ end
             native_args ::= e:native_expr "," r:native_args { e :: r }
                           | e:native_expr { [e] }
 
-            native_cmp ::= a:native_sum "==" b:native_sum { CmpE{"eq", a, b} }
-                         | a:native_sum "!=" b:native_sum { CmpE{"ne", a, b} }
-                         | a:native_sum "<=" b:native_sum { CmpE{"le", a, b} }
-                         | a:native_sum ">=" b:native_sum { CmpE{"ge", a, b} }
-                         | a:native_sum "<" b:native_sum { CmpE{"lt", a, b} }
-                         | a:native_sum ">" b:native_sum { CmpE{"gt", a, b} }
+            native_cmp ::= a:native_bor "==" b:native_bor { CmpE{"eq", a, b} }
+                         | a:native_bor "!=" b:native_bor { CmpE{"ne", a, b} }
+                         | a:native_bor "<=" b:native_bor { CmpE{"le", a, b} }
+                         | a:native_bor ">=" b:native_bor { CmpE{"ge", a, b} }
+                         | a:native_bor "<" b:native_bor { CmpE{"lt", a, b} }
+                         | a:native_bor ">" b:native_bor { CmpE{"gt", a, b} }
+
+            native_bor ::= a:native_bor "|" b:native_bxor { BinE{"or", a, b} }
+                         | native_bxor
+            native_bxor ::= a:native_bxor "^" b:native_band { BinE{"xor", a, b} }
+                          | native_band
+            native_band ::= a:native_band "&" b:native_shift { BinE{"and", a, b} }
+                          | native_shift
+            native_shift ::= a:native_shift "<<" b:native_sum { BinE{"shl", a, b} }
+                           | a:native_shift ">>" b:native_sum { BinE{"shr", a, b} }
+                           | native_sum
 
             native_sum ::= a:native_sum "+" b:native_term { BinE{"add", a, b} }
                          | a:native_sum "-" b:native_term { BinE{"sub", a, b} }
@@ -1186,6 +1219,7 @@ end
             native_cast ::= a:native_cast 'as t:native_type { CastE{a, t} }
                           | native_unary
             native_unary ::= "-" a:native_unary { NegE{a} }
+                           | "~" a:native_unary { NotE{a} }
                            | native_postfix
             native_suffix ::= "[" i:native_expr "]" { ("index", i) }
                             | "." f:native_name { ("field", f) }
@@ -1222,7 +1256,7 @@ end
             native_match_stmt ::= 'match s:native_expr "{" as:native_arm_stmts "}" { MatchS{s, as} }
             native_if ::= 'if c:native_expr t:native_block 'else u:native_else { IfE{c, t, u} }
             native_else ::= native_block | native_if
-            native_expr ::= native_cmp | native_sum
+            native_expr ::= native_cmp | native_bor
 
             native_body ::= "{" ss:native_stmts "}" { Block{ss, UnitE{}} }
             native_else_stmt ::= 'else b:native_body { b }

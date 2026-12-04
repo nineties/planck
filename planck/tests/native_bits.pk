@@ -1,0 +1,113 @@
+# Copyright (C) 2026 nineties
+
+import test (*)
+import asm
+import asm::x86_64
+import asm::elf
+import native
+import os
+
+exe := "tmp-native-bits.bin"
+
+run(prog) := {
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([prog])), "main"))
+    os::chmod(exe, 493)
+    unwrap(os::run(f"./{exe}", (), "", ""))[0]
+}
+
+failure_of(thunk) := handle { thunk(); "no error" } with (Error{_, msg}, k) -> msg
+
+lib := native{|
+    fn head(hd: i64) -> i64 { (hd >> 2) & 15 }
+    fn mix(a: i64, b: i64) -> i64 { (a & b) + (a | b) * 2 + (a ^ b) * 3 }
+    fn shl3(a: i64) -> i64 { a << 3 }
+    fn arithmetic(a: i64) -> i64 { if (a >> 1) == 0 - 4 { 1 } else { 0 } }
+    fn logical() -> i64 {
+        let m = ~0 as u64;
+        (m >> 60) as i64 & 15
+    }
+    fn invert(a: u8) -> i64 { ~a as i64 }
+    fn narrow(a: u8) -> i64 { (a << 4) as i64 }
+    fn masked(a: i64) -> i64 { if a & 3 == 1 { 1 } else { 0 } }
+    fn shifted() -> i64 { 1 << 1 + 1 }
+    fn chain(a: i64) -> i64 { a | 1 << 2 ^ 6 & 3 }
+    fn count(a: u64, n: u64) -> u64 { a >> n }
+|}
+
+section("bit operations")
+check(run(asm::link([lib, asm{|
+    func main()
+      %r = call head(93)
+      ret %r
+    end
+|}])), 7)
+check(run(asm::link([lib, asm{|
+    func main()
+      %r = call mix(12, 10)
+      ret %r
+    end
+|}])), 54)
+check(run(asm::link([lib, asm{|
+    func main()
+      %r = call shl3(5)
+      ret %r
+    end
+|}])), 40)
+check(run(asm::link([lib, asm{|
+    func main()
+      %r = call arithmetic(-8)
+      ret %r
+    end
+|}])), 1)
+check(run(asm::link([lib, asm{|
+    func main()
+      %r = call logical()
+      ret %r
+    end
+|}])), 15)
+check(run(asm::link([lib, asm{|
+    func main()
+      %r = call invert(5)
+      ret %r
+    end
+|}])), 250)
+check(run(asm::link([lib, asm{|
+    func main()
+      %r = call narrow(31)
+      ret %r
+    end
+|}])), 240)
+check(run(asm::link([lib, asm{|
+    func main()
+      %a = call masked(5)
+      %b = call masked(6)
+      %r = mul %a, 10
+      %r = add %r, %b
+      ret %r
+    end
+|}])), 10)
+check(run(asm::link([lib, asm{|
+    func main()
+      %r = call shifted()
+      ret %r
+    end
+|}])), 4)
+check(run(asm::link([lib, asm{|
+    func main()
+      %r = call chain(8)
+      ret %r
+    end
+|}])), 14)
+check(run(asm::link([lib, asm{|
+    func main()
+      %r = call count(200, 3)
+      ret %r
+    end
+|}])), 25)
+
+section("errors")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(a: f64) -> f64 { a & a }")), "f: a bit operation on f64, use as u64")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(a: f64) -> f64 { ~a }")), "f: ~ takes an integer, not f64, use as")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(a: u8, b: i64) -> i64 { a | b }")), "f: the types u8 and i64 differ, use as")
+
+finish()
