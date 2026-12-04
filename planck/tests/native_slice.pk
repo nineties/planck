@@ -1,0 +1,111 @@
+# Copyright (C) 2026 nineties
+
+import test (*)
+import asm
+import asm::x86_64
+import asm::elf
+import native
+import native::heap
+import os
+
+exe := "tmp-native-slice.bin"
+
+run(prog) := {
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([prog, heap::program])), "main"))
+    os::chmod(exe, 493)
+    unwrap(os::run(f"./{exe}", (), "", ""))[0]
+}
+
+failure_of(thunk) := handle { thunk(); "no error" } with (Error{_, msg}, k) -> msg
+
+lib := native{|
+    fn sum(s: [u8]) -> i64 {
+        let mut a = 0;
+        let mut k = 0 as u64;
+        while k < s.len {
+            a = a + s[k] as i64;
+            k = k + 1;
+        }
+        a
+    }
+    fn size(s: [u8]) -> u64 { s.len }
+    fn first(s: [u8]) -> i64 { s.ptr[0] as i64 }
+    fn pass(s: [u8]) -> [u8] { s }
+    fn through(s: [u8]) -> i64 { sum(pass(s)) + size(s) as i64 }
+    fn second(s: [i64], t: [u8]) -> i64 { s[1] * 10 + t[2] as i64 }
+    fn last(s: [u8]) -> i64 { s[s.len - 1] as i64 }
+|}
+
+section("slice")
+check(run(asm::link([lib, asm{|
+    data bytes 1, 2, 3, 4
+    func main()
+      %p = addr bytes
+      %r = call sum(%p, 4)
+      ret %r
+    end
+|}])), 10)
+check(run(asm::link([lib, asm{|
+    data bytes 7, 2, 3, 4
+    func main()
+      %p = addr bytes
+      %a = call size(%p, 4)
+      %b = call first(%p, 4)
+      %r = mul %a, 10
+      %r = add %r, %b
+      ret %r
+    end
+|}])), 47)
+check(run(asm::link([lib, asm{|
+    data bytes 1, 2, 3, 4
+    func main()
+      %p = addr bytes
+      %r = call through(%p, 3)
+      ret %r
+    end
+|}])), 9)
+check(run(asm::link([lib, asm{|
+    data words 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0
+    data bytes 1, 2, 3, 4
+    func main()
+      %p = addr words
+      %q = addr bytes
+      %r = call second(%p, 2, %q, 4)
+      ret %r
+    end
+|}])), 53)
+check(run(asm::link([lib, asm{|
+    data bytes 1, 2, 3, 4
+    func main()
+      %p = addr bytes
+      %r = call last(%p, 4)
+      ret %r
+    end
+|}])), 4)
+
+section("out of range")
+check(run(asm::link([lib, asm{|
+    data bytes 1, 2, 3, 4
+    func main()
+      %p = addr bytes
+      %r = call last(%p, 0)
+      ret %r
+    end
+|}])), 101)
+check(run(asm::link([lib, asm{|
+    data bytes 1, 2
+    func main()
+      %p = addr bytes
+      %q = addr bytes
+      %r = call second(%q, 1, %p, 2)
+      ret %r
+    end
+|}])), 101)
+
+section("errors")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(s: [u8]) -> i64 { s[0] = 1; 0 }")), "f: an element of a slice is not written")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(s: [f64]) -> i64 { 0 }")), "f: unknown type [f64]")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(s: [u8]) -> i64 { s.cap as i64 }")), "f: the struct [u8] has no field cap")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(s: [u8]) -> i64 { s }")), "f: i64 is needed but the type is [u8], use as")
+
+finish()
