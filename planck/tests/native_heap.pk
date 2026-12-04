@@ -1,0 +1,56 @@
+# Copyright (C) 2026 nineties
+
+import test (*)
+import asm
+import asm::x86_64
+import asm::elf
+import native
+import native::heap
+import os
+
+exe := "tmp-native-heap.bin"
+
+run(prog) := {
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([prog, heap::program])), "main"))
+    os::chmod(exe, 493)
+    unwrap(os::run(f"./{exe}", (), "", ""))[0]
+}
+
+section("heap")
+check(run(native{| extern fn alloc(n: u64) -> *u8; extern fn free(p: *u8) -> i64;
+    fn main() -> i64 { let a = alloc(8) as *u64; a[0] = 42; a[0] as i64 } |}), 42)
+check(run(native{| extern fn alloc(n: u64) -> *u8; extern fn free(p: *u8) -> i64;
+    fn main() -> i64 { let a = alloc(10); let u = a as u64; (u % 16) as i64 } |}), 0)
+check(run(native{| extern fn alloc(n: u64) -> *u8; extern fn free(p: *u8) -> i64;
+    fn main() -> i64 { let a = alloc(24); free(a); let b = alloc(24); if a == b { 1 } else { 0 } } |}), 1)
+check(run(native{| extern fn alloc(n: u64) -> *u8; extern fn free(p: *u8) -> i64;
+    fn main() -> i64 { let a = alloc(16) as *u64; a[0] = 99; a[1] = 98; free(a as *u8); let b = alloc(16) as *u64; (b[0] + b[1]) as i64 } |}), 0)
+check(run(native{| extern fn alloc(n: u64) -> *u8; extern fn free(p: *u8) -> i64;
+    fn main() -> i64 { let a = alloc(16) as *u64; let b = alloc(16) as *u64; a[0] = 3; a[1] = 4; b[0] = 5; b[1] = 6; (a[0] + a[1] * 10 + b[0] * 100 + b[1] * 1000 - 6000) as i64 % 256 } |}), 31)
+check(run(native{| extern fn alloc(n: u64) -> *u8; extern fn free(p: *u8) -> i64;
+    fn main() -> i64 { let p = alloc(3145728); p[3000000] = 7; p[3145727] = 9; (p[3000000] + p[3145727]) as i64 } |}), 16)
+check(run(native{| extern fn alloc(n: u64) -> *u8; extern fn free(p: *u8) -> i64;
+    fn main() -> i64 {
+        let mut i = 0 as u64;
+        let mut sum = 0 as u64;
+        while i < 40 {
+            let p = alloc(100000) as *u64;
+            p[0] = i;
+            p[12499] = i + 1;
+            sum = sum + p[0] + p[12499];
+            i = i + 1;
+        }
+        (sum % 256) as i64
+    } |}), 64)
+check(run(native{| extern fn alloc(n: u64) -> *u8; extern fn free(p: *u8) -> i64;
+    fn main() -> i64 {
+        let small = alloc(16); let big = alloc(64);
+        free(big); free(small);
+        let x = alloc(48);
+        let y = alloc(16);
+        if x == big { if y == small { 1 } else { 0 } } else { 0 }
+    } |}), 1)
+check(run(native{| extern fn alloc(n: u64) -> *u8; extern fn free(p: *u8) -> i64;
+    fn main() -> i64 { free(0 as *u8); 5 } |}), 5)
+
+finish()

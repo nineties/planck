@@ -318,6 +318,64 @@ check(fails(native{| fn main() -> i64 { ((1 as f64) / (0 as f64)) as i32 as i64 
 check(fails(native{| fn main() -> i64 { (((0 as f64) - (1 as f64)) / (0 as f64)) as i32 as i64 } |}), (101, "main: f64 as i32: out of range: -inf\n"))
 check(fails(native{| fn main() -> i64 { 300.25 as f32 as u8 as i64 } |}), (101, "main: f32 as u8: out of range: 300.25\n"))
 
+section("mutable variables and while")
+check(run(native{| fn main() -> i64 { let mut x = 1; x = x + 2; x * 2 } |}), 6)
+check(run(native{|
+fn main() -> i64 {
+    let mut i = 0;
+    let mut s = 0;
+    while i < 10 {
+        s = s + i;
+        i = i + 1;
+    }
+    s
+}
+|}), 45)
+check(run(native{|
+fn main() -> i64 {
+    let mut i = 0;
+    let mut s = 0;
+    while i < 3 {
+        let mut j = 0;
+        while j < 4 {
+            s = s + 1;
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    s
+}
+|}), 12)
+check(run(native{| fn main() -> i64 { let mut i = 5; while i < 3 { i = i + 1; } i } |}), 5)
+check(run(native{|
+fn main() -> i64 {
+    let mut x = 0;
+    let mut i = 0;
+    while i < 6 {
+        if i % 2 == 0 { x = x + 10; } else { x = x + 1; }
+        i = i + 1;
+    }
+    x
+}
+|}), 33)
+check(run(native{|
+fn main() -> i64 {
+    let mut x = 0;
+    if x == 0 { x = 7; }
+    if x == 0 { x = 9; } else if x == 7 { x = x + 1; } else { x = 3; }
+    x
+}
+|}), 8)
+check(run(native{| fn main() -> i64 { let mut a = 1; a + { a = a + 4; a } } |}), 6)
+check(run(native{|
+fn main() -> i64 {
+    let mut x = 0.0;
+    let mut n = 0;
+    while x < 2.5 { x = x + 1.0; n = n + 1; }
+    n
+}
+|}), 3)
+
 section("errors")
 check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(a: f16) -> i64 { 1 }")), "f: unknown type f16")
 check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(a: f64, b: f32) -> f64 { a + b }")), "f: the types f64 and f32 differ, use as")
@@ -343,5 +401,30 @@ check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f() -> i64 { if 
 check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f() -> i64 { 1 } fn f() -> i64 { 2 }")), "function f is defined twice")
 check(arg(parser_parse(syntax_parser, 'native, "fn f(a) -> i64 { a }"), 1) != "", true)
 check(arg(parser_parse(syntax_parser, 'native, "fn f(a: i64) { a }"), 1) != "", true)
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f() -> i64 { let x = 1; x = 2; x }")), "f: x is not mutable, declare it with let mut")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f() -> i64 { let mut x = 1; x = 2.5; x }")), "f: the float 2.5 is not a i64, use as")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f() -> i64 { y = 2; 1 }")), "f: y is not defined")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f() -> i64 { let mut x = 1; while x { x = 2; } x }")), "f: the condition of while must be a comparison")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(a: i64) -> i64 { a[0] }")), "f: i64 is not a pointer, it cannot be indexed")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(a: *u32) -> *u32 { a + 1 }")), "f: arithmetic on a pointer *u32, use as u64")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(a: *u32) -> i64 { a[0] }")), "f: i64 is needed but the type is u32, use as")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(a: *f64) -> i64 { 1 }")), "f: unknown type *f64")
+
+section("extern")
+check(run(asm::link([native{| extern fn twice(a: i64) -> i64; fn main() -> i64 { twice(21) } |}, native{| fn twice(a: i64) -> i64 { a * 2 } |}])), 42)
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "extern fn g(a: i64) -> i64; fn g(a: i64) -> i64 { a }")), "function g is defined twice")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "extern fn g(a: f128) -> i64;")), "g: unknown type f128")
+
+section("static and syscall")
+check(run(native{| static mut N: i64 = 5; fn bump() -> i64 { N = N + 1; N } fn main() -> i64 { bump(); bump(); N } |}), 7)
+check(run(native{| static mut B: u8 = 250; fn main() -> i64 { B = B + 10; B as i64 } |}), 4)
+check(run(native{| static mut M: i64 = -3; fn main() -> i64 { M + 10 } |}), 7)
+check(run(native{| static mut N: i64 = 1; fn main() -> i64 { let N = 5; N } |}), 5)
+check(run(native{| fn main() -> i64 { syscall(60, 33) as i64 } |}), 33)
+check(run(native{| fn main() -> i64 { let p = syscall(9, 0, 4096, 3, 34, 0 - 1, 0) as *u32; p[3] = 7; p[3] as i64 } |}), 7)
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "static mut F: f64 = 1;")), "static F: the type must be an integer, not f64")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "static mut X: u8 = 300;")), "static X: 300 is out of range of u8")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "static mut X: u8 = 1; static mut X: u8 = 2;")), "static X is defined twice")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f() -> i64 { syscall(1, 2, 3, 4, 5, 6, 7, 8) as i64 }")), "f: syscall takes a number and up to 6 arguments")
 
 finish()

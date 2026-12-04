@@ -14,6 +14,11 @@ import table
 "   function and data. The visibility is \"export\" for a name marked export, "
 "   \"shared\" for shared (the linker keeps one of the same name), and \"local\" "
 "   for the others, that only the same object sees. "
+" asm::link(progs) joins "
+"   programs into one: the functions and data of all of them, each name "
+"   once. A name that two programs both define must have the same definition "
+"   in both (as the runtime that native adds to each program); otherwise it "
+"   stops. "
 module asm {
     check(f) := match f {
         Func{name, params, body} -> {
@@ -79,6 +84,26 @@ module asm {
             if (size < 0) panic(f"asm: {name}: zero takes a size")
             Data{name, list::range(0, size).map(_ -> 0)}
         }
+    }
+
+    merge(kind, name_of, xs) := {
+        seen := table::new()
+        out := []
+        for (x in xs) {
+            key := name_of(x)
+            if (seen.has(key)) {
+                if (seen.get(key, none) != x) panic(f"asm: link: {kind} {key} is defined twice, differently")
+            } else {
+                seen.set(key, x)
+                out = out.append([x])
+            }
+        }
+        out
+    }
+
+    export link(progs) := Prog{
+        merge("function", f -> match f { Func{n, _, _} -> n }, progs.concat_map(p -> match p { Prog{fs, _} -> fs })),
+        merge("data", d -> match d { Data{n, _} -> n | Zero{n, _} -> n }, progs.concat_map(p -> match p { Prog{_, ds} -> ds }))
     }
 
     export assemble(machine, prog) := match machine {

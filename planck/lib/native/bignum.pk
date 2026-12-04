@@ -1,0 +1,432 @@
+# Copyright (C) 2026 nineties
+
+import native
+
+" bignum::program is the value Prog{funcs, datas} of asm::ir for an "
+"   arbitrary-precision integer written in native. A number is a *u32 to "
+"   [sign, length, capacity, limb 0, limb 1, ...]: the sign is 0 or 1, the "
+"   limbs are u32 with the least significant first, and the length counts the "
+"   limbs without leading zeros. Every function returns a new number that the "
+"   caller gives back with big_free. A program that uses it declares the "
+"   functions with extern fn and joins it with asm::link to bignum::program "
+"   and heap::program, which gives alloc and free. big_add, "
+"   big_sub, big_mul, big_div, big_rem (the quotient truncated toward zero, "
+"   the remainder of the sign of the dividend) take two numbers; big_cmp "
+"   returns -1, 0 or 1; big_from_decimal(s, n) reads n bytes of s and "
+"   big_to_decimal(a) returns a zero-terminated string. "
+module bignum {
+    export program := native{|
+        extern fn alloc(n: u64) -> *u8;
+        extern fn free(p: *u8) -> i64;
+
+        fn big_new(cap: u64) -> *u32 {
+            let p = alloc(12 + cap * 4) as *u32;
+            p[2] = cap as u32;
+            p
+        }
+
+        fn big_free(a: *u32) -> i64 { free(a as *u8) }
+
+        fn big_trim(a: *u32) -> *u32 {
+            let mut n = a[1] as u64;
+            let mut go = 1;
+            while go == 1 {
+                if n == 0 { go = 0; } else {
+                    if a[2 + n] == 0 { n = n - 1; } else { go = 0; }
+                }
+            }
+            a[1] = n as u32;
+            if n == 0 { a[0] = 0; }
+            a
+        }
+
+        fn big_zero() -> *u32 { big_new(1) }
+
+        fn big_from_u64(v: u64) -> *u32 {
+            let r = big_new(2);
+            r[3] = (v % 4294967296) as u32;
+            r[4] = (v / 4294967296) as u32;
+            r[1] = 2;
+            big_trim(r)
+        }
+
+        fn big_from_i64(v: i64) -> *u32 {
+            let m = if v < 0 { (0 - v) as u64 } else { v as u64 };
+            let r = big_from_u64(m);
+            if v < 0 { r[0] = 1; }
+            r
+        }
+
+        fn big_mag_cmp(a: *u32, b: *u32) -> i64 {
+            let an = a[1] as u64;
+            let bn = b[1] as u64;
+            let mut r = 0;
+            if an < bn { r = 0 - 1; }
+            if an > bn { r = 1; }
+            if an == bn {
+                let mut i = an;
+                while i > 0 {
+                    let x = a[2 + i];
+                    let y = b[2 + i];
+                    if x < y { r = 0 - 1; i = 1; }
+                    if x > y { r = 1; i = 1; }
+                    i = i - 1;
+                }
+            }
+            r
+        }
+
+        fn big_cmp(a: *u32, b: *u32) -> i64 {
+            let sa = a[0];
+            let sb = b[0];
+            let mut r = 0;
+            if sa == sb {
+                r = big_mag_cmp(a, b);
+                if sa == 1 { r = 0 - r; }
+            } else {
+                if sa == 1 { r = 0 - 1; } else { r = 1; }
+            }
+            r
+        }
+
+        fn big_mag_add(a: *u32, b: *u32) -> *u32 {
+            let mut x = a;
+            let mut y = b;
+            if a[1] < b[1] { x = b; y = a; }
+            let xn = x[1] as u64;
+            let yn = y[1] as u64;
+            let r = big_new(xn + 1);
+            let mut carry = 0 as u64;
+            let mut i = 0 as u64;
+            while i < xn {
+                let mut s = x[3 + i] as u64 + carry;
+                if i < yn { s = s + y[3 + i] as u64; }
+                r[3 + i] = s as u32;
+                carry = s / 4294967296;
+                i = i + 1;
+            }
+            r[3 + xn] = carry as u32;
+            r[1] = (xn + 1) as u32;
+            big_trim(r)
+        }
+
+        fn big_mag_sub(a: *u32, b: *u32) -> *u32 {
+            let an = a[1] as u64;
+            let bn = b[1] as u64;
+            let r = big_new(an);
+            let mut borrow = 0 as u64;
+            let mut i = 0 as u64;
+            while i < an {
+                let mut t = a[3 + i] as u64 + 4294967296 - borrow;
+                if i < bn { t = t - b[3 + i] as u64; }
+                r[3 + i] = t as u32;
+                if t >= 4294967296 { borrow = 0; } else { borrow = 1; }
+                i = i + 1;
+            }
+            r[1] = an as u32;
+            big_trim(r)
+        }
+
+        fn big_signed_add(a: *u32, b: *u32, flip: u32) -> *u32 {
+            let sa = a[0];
+            let mut sb = b[0];
+            if flip == 1 {
+                if b[1] != 0 {
+                    if sb == 1 { sb = 0; } else { sb = 1; }
+                }
+            }
+            let mut r = a;
+            if sa == sb {
+                r = big_mag_add(a, b);
+                r[0] = sa;
+            } else {
+                let c = big_mag_cmp(a, b);
+                if c == 0 { r = big_new(1); }
+                if c > 0 {
+                    r = big_mag_sub(a, b);
+                    r[0] = sa;
+                }
+                if c < 0 {
+                    r = big_mag_sub(b, a);
+                    r[0] = sb;
+                }
+            }
+            r
+        }
+
+        fn big_add(a: *u32, b: *u32) -> *u32 { big_signed_add(a, b, 0) }
+
+        fn big_sub(a: *u32, b: *u32) -> *u32 { big_signed_add(a, b, 1) }
+
+        fn big_mul(a: *u32, b: *u32) -> *u32 {
+            let an = a[1] as u64;
+            let bn = b[1] as u64;
+            let r = big_new(an + bn);
+            let mut i = 0 as u64;
+            while i < an {
+                let ai = a[3 + i] as u64;
+                let mut carry = 0 as u64;
+                let mut j = 0 as u64;
+                while j < bn {
+                    let t = r[3 + i + j] as u64 + ai * (b[3 + j] as u64) + carry;
+                    r[3 + i + j] = t as u32;
+                    carry = t / 4294967296;
+                    j = j + 1;
+                }
+                r[3 + i + bn] = carry as u32;
+                i = i + 1;
+            }
+            r[1] = (an + bn) as u32;
+            let m = big_trim(r);
+            if m[1] != 0 {
+                if a[0] != b[0] { m[0] = 1; }
+            }
+            m
+        }
+
+        fn big_divmod(a: *u32, b: *u32, rem_cell: *u64) -> *u32 {
+            let an = a[1] as u64;
+            let bn = b[1] as u64;
+            if bn == 0 { let z = 1 / bn; }
+            let q = big_new(an + 1);
+            let r = big_new(bn + 1);
+            if an < bn {
+                let mut i = 0 as u64;
+                while i < an {
+                    r[3 + i] = a[3 + i];
+                    i = i + 1;
+                }
+                r[1] = an as u32;
+            } else {
+                if bn == 1 {
+                    let d = b[3] as u64;
+                    let mut rem = 0 as u64;
+                    let mut i = an;
+                    while i > 0 {
+                        i = i - 1;
+                        let cur = rem * 4294967296 + a[3 + i] as u64;
+                        q[3 + i] = (cur / d) as u32;
+                        rem = cur % d;
+                    }
+                    r[3] = rem as u32;
+                    r[1] = 1;
+                    q[1] = an as u32;
+                } else {
+                    let u = alloc((an + 1) * 4) as *u32;
+                    let v = alloc(bn * 4) as *u32;
+                    let mut top = b[2 + bn] as u64;
+                    let mut pow = 1 as u64;
+                    while top < 2147483648 {
+                        top = top * 2;
+                        pow = pow * 2;
+                    }
+                    let mut carry = 0 as u64;
+                    let mut i = 0 as u64;
+                    while i < an {
+                        let t = a[3 + i] as u64 * pow + carry;
+                        u[i] = t as u32;
+                        carry = t / 4294967296;
+                        i = i + 1;
+                    }
+                    u[an] = carry as u32;
+                    carry = 0;
+                    i = 0;
+                    while i < bn {
+                        let t = b[3 + i] as u64 * pow + carry;
+                        v[i] = t as u32;
+                        carry = t / 4294967296;
+                        i = i + 1;
+                    }
+                    let vt = v[bn - 1] as u64;
+                    let vs = v[bn - 2] as u64;
+                    let mut j = an - bn + 1;
+                    while j > 0 {
+                        j = j - 1;
+                        let num = (u[j + bn] as u64) * 4294967296 + u[j + bn - 1] as u64;
+                        let mut qhat = num / vt;
+                        let mut rhat = num % vt;
+                        let mut again = 1;
+                        while again == 1 {
+                            again = 0;
+                            let mut fix = 0;
+                            if qhat >= 4294967296 { fix = 1; } else {
+                                if qhat * vs > rhat * 4294967296 + u[j + bn - 2] as u64 { fix = 1; }
+                            }
+                            if fix == 1 {
+                                qhat = qhat - 1;
+                                rhat = rhat + vt;
+                                if rhat < 4294967296 { again = 1; }
+                            }
+                        }
+                        let mut borrow = 0 as u64;
+                        let mut mcarry = 0 as u64;
+                        let mut k = 0 as u64;
+                        while k < bn {
+                            let p = qhat * (v[k] as u64) + mcarry;
+                            mcarry = p / 4294967296;
+                            let t = u[k + j] as u64 + 4294967296 - (p % 4294967296) - borrow;
+                            u[k + j] = t as u32;
+                            if t >= 4294967296 { borrow = 0; } else { borrow = 1; }
+                            k = k + 1;
+                        }
+                        let t2 = u[j + bn] as u64 + 4294967296 - mcarry - borrow;
+                        u[j + bn] = t2 as u32;
+                        if t2 >= 4294967296 { borrow = 0; } else { borrow = 1; }
+                        if borrow == 1 {
+                            qhat = qhat - 1;
+                            let mut c = 0 as u64;
+                            let mut m = 0 as u64;
+                            while m < bn {
+                                let t3 = u[m + j] as u64 + v[m] as u64 + c;
+                                u[m + j] = t3 as u32;
+                                c = t3 / 4294967296;
+                                m = m + 1;
+                            }
+                            u[j + bn] = (u[j + bn] as u64 + c) as u32;
+                        }
+                        q[3 + j] = qhat as u32;
+                    }
+                    let mut rr = 0 as u64;
+                    let mut n = bn;
+                    while n > 0 {
+                        n = n - 1;
+                        let cur = rr * 4294967296 + u[n] as u64;
+                        r[3 + n] = (cur / pow) as u32;
+                        rr = cur % pow;
+                    }
+                    r[1] = bn as u32;
+                    q[1] = (an + 1) as u32;
+                    free(u as *u8);
+                    free(v as *u8);
+                }
+            }
+            rem_cell[0] = big_trim(r) as u64;
+            big_trim(q)
+        }
+
+        fn big_div(a: *u32, b: *u32) -> *u32 {
+            let cell = alloc(8) as *u64;
+            let q = big_divmod(a, b, cell);
+            free(cell[0] as *u8);
+            free(cell as *u8);
+            if q[1] != 0 {
+                if a[0] != b[0] { q[0] = 1; }
+            }
+            q
+        }
+
+        fn big_rem(a: *u32, b: *u32) -> *u32 {
+            let cell = alloc(8) as *u64;
+            let q = big_divmod(a, b, cell);
+            let r = cell[0] as *u32;
+            free(q as *u8);
+            free(cell as *u8);
+            if r[1] != 0 { r[0] = a[0]; }
+            r
+        }
+
+        fn big_from_decimal(s: *u8, n: u64) -> *u32 {
+            let mut start = 0 as u64;
+            let mut neg = 0;
+            if n > 0 {
+                if s[0] == 45 { start = 1; neg = 1; }
+            }
+            let r = big_new((n - start) / 9 + 2);
+            let mut len = 0 as u64;
+            let mut i = start;
+            while i < n {
+                let mut chunk = 0 as u64;
+                let mut mul = 1 as u64;
+                let mut k = 0 as u64;
+                while k < 9 {
+                    if i < n {
+                        chunk = chunk * 10 + s[i] as u64 - 48;
+                        mul = mul * 10;
+                        i = i + 1;
+                    }
+                    k = k + 1;
+                }
+                let mut carry = chunk;
+                let mut j = 0 as u64;
+                while j < len {
+                    let t = r[3 + j] as u64 * mul + carry;
+                    r[3 + j] = t as u32;
+                    carry = t / 4294967296;
+                    j = j + 1;
+                }
+                if carry > 0 {
+                    r[3 + len] = carry as u32;
+                    len = len + 1;
+                }
+            }
+            r[1] = len as u32;
+            big_trim(r);
+            if r[1] != 0 {
+                if neg == 1 { r[0] = 1; }
+            }
+            r
+        }
+
+        fn big_to_decimal(a: *u32) -> *u8 {
+            let n = a[1] as u64;
+            let out = alloc(n * 10 + 3) as *u8;
+            if n == 0 { out[0] = 48; } else {
+                let w = alloc(n * 4) as *u32;
+                let chunks = alloc((n + n / 8 + 2) * 4) as *u32;
+                let mut i = 0 as u64;
+                while i < n {
+                    w[i] = a[3 + i];
+                    i = i + 1;
+                }
+                let mut m = n;
+                let mut c = 0 as u64;
+                while m > 0 {
+                    let mut rem = 0 as u64;
+                    let mut k = m;
+                    while k > 0 {
+                        k = k - 1;
+                        let cur = rem * 4294967296 + w[k] as u64;
+                        w[k] = (cur / 1000000000) as u32;
+                        rem = cur % 1000000000;
+                    }
+                    chunks[c] = rem as u32;
+                    c = c + 1;
+                    let mut go = 1;
+                    while go == 1 {
+                        if m == 0 { go = 0; } else {
+                            if w[m - 1] == 0 { m = m - 1; } else { go = 0; }
+                        }
+                    }
+                }
+                let mut pos = 0 as u64;
+                if a[0] == 1 {
+                    out[0] = 45;
+                    pos = 1;
+                }
+                let mut started = 0;
+                let mut ci = c;
+                while ci > 0 {
+                    ci = ci - 1;
+                    let v = chunks[ci] as u64;
+                    let mut div = 100000000 as u64;
+                    let mut d = 0 as u64;
+                    while d < 9 {
+                        let dig = (v / div) % 10;
+                        if started == 0 {
+                            if dig != 0 { started = 1; }
+                        }
+                        if started == 1 {
+                            out[pos] = (48 + dig) as u8;
+                            pos = pos + 1;
+                        }
+                        div = div / 10;
+                        d = d + 1;
+                    }
+                }
+                free(w as *u8);
+                free(chunks as *u8);
+            }
+            out
+        }
+    |}
+}
