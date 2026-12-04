@@ -1,0 +1,66 @@
+# Copyright (C) 2026 nineties
+
+import test (*)
+import asm
+import asm::x86_64
+import asm::elf
+import native
+import native::heap
+import os
+
+exe := "tmp-native-struct.bin"
+
+run(prog) := {
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([prog, heap::program])), "main"))
+    os::chmod(exe, 493)
+    unwrap(os::run(f"./{exe}", (), "", ""))[0]
+}
+
+failure_of(thunk) := handle { thunk(); "no error" } with (Error{_, msg}, k) -> msg
+
+section("fields")
+check(run(native{| extern fn alloc(n: u64) -> *u8; struct P { a: i64, b: i64 }
+    fn main() -> i64 { let p = alloc(size_of(P)) as *P; p.a = 3; p.b = 4; p.a * 10 + p.b } |}), 34)
+check(run(native{| struct S { a: u8, b: u32, c: u16, d: u64 }
+    fn main() -> i64 { size_of(S) as i64 } |}), 24)
+check(run(native{| struct S { a: u8, b: u32 }
+    fn main() -> i64 { size_of(S) as i64 } |}), 8)
+check(run(native{| extern fn alloc(n: u64) -> *u8; struct S { a: u8, b: u32, c: u16 }
+    fn main() -> i64 { let p = alloc(size_of(S)) as *S; p.a = 200; p.b = 70000; p.c = 9; (p.a as i64 + p.b as i64 + p.c as i64) % 256 } |}), 65)
+check(run(native{| extern fn alloc(n: u64) -> *u8; struct S { a: i8 }
+    fn main() -> i64 { let p = alloc(8) as *S; p.a = 0 - 3; p.a as i64 } |}), 253)
+
+section("linked list")
+check(run(native{| extern fn alloc(n: u64) -> *u8; struct N { v: i64, next: *N }
+    fn push(head: *N, v: i64) -> *N { let n = alloc(size_of(N)) as *N; n.v = v; n.next = head; n }
+    fn main() -> i64 {
+        let mut h = 0 as *N;
+        let mut i = 1;
+        while i <= 5 { h = push(h, i); i = i + 1; }
+        let mut sum = 0;
+        let mut q = h;
+        while q != 0 as *N { sum = sum * 10 + q.v; q = q.next; }
+        sum % 256
+    } |}), 54321 % 256)
+
+section("arrays of structs")
+check(run(native{| extern fn alloc(n: u64) -> *u8; struct T { a: u32, b: u32, c: u32 }
+    fn main() -> i64 {
+        let t = alloc(size_of(T) * 4) as *T;
+        let mut i = 0 as u64;
+        while i < 4 { t[i].a = i as u32; t[i].b = (i * 10) as u32; t[i].c = 7; i = i + 1; }
+        (t[3].a + t[3].b + t[2].b + t[1].c) as i64
+    } |}), 3 + 30 + 20 + 7)
+
+section("errors")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "struct S { a: i64 } fn f(p: *S) -> i64 { p.b }")), "f: the struct S has no field b")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "struct S { a: i64 } fn f(p: i64) -> i64 { p.a }")), "f: i64 has no fields")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "struct S { a: i64 } fn f(p: *S) -> i64 { let x = p[0]; 1 }")), "f: S is a struct, read a field with .name")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "struct S { a: i64 } struct S { b: i64 }")), "struct S is defined twice")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "struct S { a: i64, a: u8 }")), "struct S: the field a is defined twice")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "struct S { a: f64 }")), "struct S: the field a must be an integer or a pointer, not f64")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "struct S { a: *T }")), "S: unknown type *T")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f() -> i64 { size_of(T) as i64 }")), "f: size_of takes a struct, T is not one")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(p: S) -> i64 { 1 }")), "f: unknown type S")
+
+finish()

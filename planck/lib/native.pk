@@ -32,6 +32,12 @@ import string
 "   reads by its name and assigns with name = e;  a local of the same name "
 "   hides it. syscall(number, a, ...) calls the Linux system call with up to "
 "   6 arguments of type u64 and returns its result as u64. "
+"   struct S { a: u8, b: *S }  declares a struct of integer and pointer fields, "
+"   placed in the order written, each at a multiple of its size; the size of S "
+"   is a multiple of the largest field. A struct is used through a pointer *S: "
+"   p.a reads the field, p.a = e; writes it, p[i].a and p[i].a = e; reach the "
+"   element i, and size_of(S) is the size as u64. A struct is not a value that "
+"   a variable holds or a function takes. "
 module native {
     fail(msg) := error::at(Loc{"native", 0, 0}, msg)
 
@@ -261,14 +267,17 @@ end
 
     float_width(t) := if (t == "f32") "s" else "d"
 
-    info_of(owner, t) := {
-        found := int_types.find(i -> arg(i, 0) == (if (is_pointer(t)) pointee(t) else t))
-        if (found == none) fail(f"{owner}: unknown type {t}")
-        else if (is_pointer(t)) (t, 64, false)
-        else found
+    info_of(owner, t) := if (is_pointer(t)) (t, 64, false) else {
+        found := int_types.find(i -> arg(i, 0) == t)
+        if (found == none) fail(f"{owner}: unknown type {t}") else found
     }
 
-    check_type(owner, t) := if (not(is_float(t))) info_of(owner, t)
+    check_type(owner, t, structs) := if (is_pointer(t)) {
+        p := pointee(t)
+        if (is_pointer(p)) check_type(owner, p, structs)
+        else if (is_float(p) or (int_types.find(i -> arg(i, 0) == p) == none and structs.find(s -> arg(s, 0) == p) == none))
+            fail(f"{owner}: unknown type {t}")
+    } else if (not(is_float(t))) info_of(owner, t)
 
     pow2(n) := {
         r := 1
@@ -310,10 +319,10 @@ end
       | "div" -> "fdiv"
     }
 
-    lower_fn(sigs, globals, f) := match f {
+    lower_fn(sigs, globals, structs, f) := match f {
         FnDef{name, params, ret, body} -> {
-            check_type(name, ret)
-            params.each(p -> check_type(name, arg(p, 1)))
+            check_type(name, ret, structs)
+            params.each(p -> check_type(name, arg(p, 1), structs))
             code := []
             datas := []
             counter := 0
@@ -342,6 +351,13 @@ end
                 if (sig == none) fail(f"{name}: function {g} is not defined") else sig
             }
             global_of(g) := globals.find(o -> arg(o, 0) == g)
+            struct_of(t) := if (t == none) none else structs.find(s -> arg(s, 0) == t)
+            elem_size(t) := if (struct_of(t) != none) arg(struct_of(t), 2) else arg(info_of(name, t), 1) / 8
+            field_of(t, f) := {
+                sname := if (is_pointer(t) and struct_of(pointee(t)) != none) pointee(t) else t
+                s := struct_of(sname)
+                if (s == none) none else arg(s, 1).find(x -> arg(x, 0) == f)
+            }
             float_literal(t, text) := {
                 if (not(is_float(t))) fail(f"{name}: the float {text} is not a {t}, use as")
                 bits := if (t == "f32") ieee::single_bits(text) else ieee::double_bits(text)
@@ -449,9 +465,13 @@ end
                     pt := type_of(p, env)
                     if (is_pointer(pt)) pointee(pt) else none
                 }
+              | FieldE{a, f} -> {
+                    fld := field_of(type_of(a, env), f)
+                    if (fld == none) none else arg(fld, 1)
+                }
               | BinE{_, a, b} -> join(type_of(a, env), type_of(b, env))
               | CastE{_, t} -> t
-              | CallE{g, _} -> if (g == "syscall") "u64" else arg(sig_of(g), 2)
+              | CallE{g, _} -> if (g == "syscall" or g == "size_of") "u64" else arg(sig_of(g), 2)
               | IfE{_, t, u} -> join(type_of(t, env), type_of(u, env))
               | Block{[], v} -> type_of(v, env)
               | Block{LetS{n, x} :: rest, v} ->
@@ -507,14 +527,41 @@ end
                     it := settle(type_of(i, env), none)
                     if (is_float(it) or is_pointer(it)) fail(f"{name}: an index must be an integer, not {it}")
                     idx := gen(i, env, it)
-                    size := arg(info_of(name, elem), 1) / 8
+                    size := elem_size(elem)
                     (match idx {
                         Imm{v} -> Mem{base, none, 1, v * size}
-                      | _ -> Mem{base, idx, size, 0}
+                      | _ -> if (size == 1 or size == 2 or size == 4 or size == 8) Mem{base, idx, size, 0} else {
+                            scaled := new_reg("u64", "t")
+                            emit(Bin{"mul", scaled, idx, Imm{size}})
+                            at := new_reg("u64", "t")
+                            emit(Bin{"add", at, base, scaled})
+                            Mem{at, none, 1, 0}
+                        }
                     }, elem)
+                }
+              | FieldMem{a, f} -> {
+                    ta := settle(type_of(a, env), none)
+                    through_pointer := is_pointer(ta) and struct_of(pointee(ta)) != none
+                    if (not(through_pointer) and struct_of(ta) == none) fail(f"{name}: {ta} has no fields")
+                    sname := if (through_pointer) pointee(ta) else ta
+                    fld := field_of(ta, f)
+                    if (fld == none) fail(f"{name}: the struct {sname} has no field {f}")
+                    inner := if (through_pointer) (Mem{gen(a, env, ta), none, 1, 0}, sname) else match a {
+                        IndexE{p, i} -> gen(IndexMem{p, i}, env, none)
+                      | _ -> fail(f"{name}: the struct {sname} is not a value, take a field of p[i] or of a pointer")
+                    }
+                    m := arg(inner, 0)
+                    (Mem{arg(m, 0), arg(m, 1), arg(m, 2), arg(m, 3) + arg(fld, 2)}, arg(fld, 1))
+                }
+              | FieldE{a, f} -> {
+                    mem := gen(FieldMem{a, f}, env, none)
+                    d := new_reg(arg(mem, 1), "t")
+                    emit(Load{load_kind(arg(mem, 1)), d, arg(mem, 0)})
+                    d
                 }
               | IndexE{p, i} -> {
                     mem := gen(IndexMem{p, i}, env, none)
+                    if (struct_of(arg(mem, 1)) != none) fail(f"{name}: {arg(mem, 1)} is a struct, read a field with .name")
                     d := new_reg(arg(mem, 1), "t")
                     emit(Load{load_kind(arg(mem, 1)), d, arg(mem, 0)})
                     d
@@ -571,7 +618,7 @@ end
                     d
                 }
               | CastE{a, t} -> {
-                    check_type(name, t)
+                    check_type(name, t, structs)
                     s := settle(type_of(a, env), none)
                     if ((is_float(s) and is_pointer(t)) or (is_pointer(s) and is_float(t))) fail(f"{name}: {s} as {t}: a pointer and a float do not convert, use u64")
                     x := gen(a, env, s)
@@ -589,6 +636,11 @@ end
                     d
                 }
               | CmpE{_, _, _} -> fail(f"{name}: a comparison is only the condition of if")
+              | CallE{"size_of", [VarE{sname}]} -> {
+                    if (struct_of(sname) == none) fail(f"{name}: size_of takes a struct, {sname} is not one")
+                    Imm{arg(struct_of(sname), 2)}
+                }
+              | CallE{"size_of", _} -> fail(f"{name}: size_of takes the name of a struct")
               | CallE{g, args} -> if (g == "syscall") {
                     if (args.length() < 1 or args.length() > 7) fail(f"{name}: syscall takes a number and up to 6 arguments")
                     xs := args.map(a -> gen(a, env, "u64"))
@@ -652,6 +704,13 @@ end
                 }
               | Block{StoreS{p, i, x} :: rest, v} -> {
                     mem := gen(IndexMem{p, i}, env, none)
+                    if (struct_of(arg(mem, 1)) != none) fail(f"{name}: {arg(mem, 1)} is a struct, write a field with .name")
+                    value := gen(x, env, arg(mem, 1))
+                    emit(Store{string::int_to_string(arg(info_of(name, arg(mem, 1)), 1)), arg(mem, 0), value})
+                    gen(Block{rest, v}, env, want)
+                }
+              | Block{StoreF{a, f, x} :: rest, v} -> {
+                    mem := gen(FieldMem{a, f}, env, none)
                     value := gen(x, env, arg(mem, 1))
                     emit(Store{string::int_to_string(arg(info_of(name, arg(mem, 1)), 1)), arg(mem, 0), value})
                     gen(Block{rest, v}, env, want)
@@ -693,7 +752,37 @@ end
         }
     }
 
+    struct_layout(structs, s) := match s {
+        StructDef{owner, fs} -> {
+            offset := 0
+            align := 1
+            placed := []
+            fs.each(p -> {
+                t := arg(p, 1)
+                if (is_float(t)) fail(f"struct {owner}: the field {arg(p, 0)} must be an integer or a pointer, not {t}")
+                check_type(owner, t, structs)
+                if (placed.any(q -> arg(q, 0) == arg(p, 0))) fail(f"struct {owner}: the field {arg(p, 0)} is defined twice")
+                size := arg(info_of(owner, t), 1) / 8
+                offset = (offset + size - 1) / size * size
+                placed = placed.append([(arg(p, 0), t, offset)])
+                offset = offset + size
+                if (size > align) align = size
+            })
+            (owner, placed, (offset + align - 1) / align * align, align)
+        }
+    }
+
     export compile(items) := {
+        struct_defs := items.filter(f -> match f {
+            StructDef{_, _} -> true
+          | _ -> false
+        })
+        struct_defs.each(s -> {
+            n := arg(s, 0)
+            if (struct_defs.filter(o -> arg(o, 0) == n).length() > 1) fail(f"struct {n} is defined twice")
+            if (is_float(n) or int_types.find(i -> arg(i, 0) == n) != none) fail(f"struct {n}: the name is a type")
+        })
+        structs := struct_defs.map(s -> struct_layout(struct_defs, s))
         statics := items.filter(f -> match f {
             StaticDef{_, _, _} -> true
           | _ -> false
@@ -701,7 +790,7 @@ end
         globals := statics.map(s -> match s {
             StaticDef{n, t, _} -> {
                 if (is_float(t) or is_pointer(t)) fail(f"static {n}: the type must be an integer, not {t}")
-                check_type(n, t)
+                check_type(n, t, structs)
                 (n, t)
             }
         })
@@ -718,13 +807,14 @@ end
             }
         })
         sigs := items.filter(f -> match f {
-            StaticDef{_, _, _} -> false
-          | _ -> true
+            FnDef{_, _, _, _} -> true
+          | ExternDef{_, _, _} -> true
+          | _ -> false
         }).map(f -> match f {
             FnDef{n, ps, r, _} -> (n, ps.map(p -> arg(p, 1)), r)
           | ExternDef{n, ps, r} -> {
-                check_type(n, r)
-                ps.each(p -> check_type(n, arg(p, 1)))
+                check_type(n, r, structs)
+                ps.each(p -> check_type(n, arg(p, 1), structs))
                 (n, ps.map(p -> arg(p, 1)), r)
             }
         })
@@ -733,7 +823,7 @@ end
         lowered := items.filter(f -> match f {
             FnDef{_, _, _, _} -> true
           | _ -> false
-        }).map(f -> lower_fn(sigs, globals, f))
+        }).map(f -> lower_fn(sigs, globals, structs, f))
         datas := lowered.concat_map(l -> arg(l, 1))
         support := runtime()
         uses_fmod := lowered.any(l -> arg(arg(l, 0), 2).any(i -> match i { Call{_, Sym{s}, _} -> s == "rt.fmod" | _ -> false }))
@@ -745,7 +835,7 @@ end
 }
 
 (() -> {
-    keywords := ["fn", "extern", "static", "let", "mut", "while", "if", "else", "as"]
+    keywords := ["fn", "extern", "static", "struct", "let", "mut", "while", "if", "else", "as"]
     name_char(c) := c != none and (string::is_alnum(c) or c == ord("_"))
     scan_name(ps, p0) := {
         p := parser_skip_ws(ps, p0)
@@ -813,8 +903,17 @@ end
                           | native_unary
             native_unary ::= "-" a:native_unary { NegE{a} }
                            | native_postfix
-            native_postfix ::= a:native_postfix "[" i:native_expr "]" { IndexE{a, i} }
-                             | native_atom
+            native_suffix ::= "[" i:native_expr "]" { ("index", i) }
+                            | "." f:native_name { ("field", f) }
+            native_suffixes ::= s:native_suffix r:native_suffixes { s :: r }
+                              | s:native_suffix { [s] }
+            native_postfix ::= a:native_atom ss:native_suffixes? {
+                r := a
+                if (arity(ss) > 0) arg(ss, 0).each(s -> {
+                    r = if (arg(s, 0) == "index") IndexE{r, arg(s, 1)} else FieldE{r, arg(s, 1)}
+                })
+                r
+            }
             native_atom ::= t:native_float { FloatE{t} }
                           | v:integer { IntE{v} }
                           | native_if
@@ -832,8 +931,11 @@ end
             native_if_stmt ::= 'if c:native_expr t:native_body u:native_else_stmt? { IfS{c, t, if (arity(u) == 0) none else arg(u, 0)} }
             native_stmt ::= 'let 'mut n:native_name "=" e:native_expr ";" { MutS{n, e} }
                           | 'let n:native_name "=" e:native_expr ";" { LetS{n, e} }
-                          | n:native_name "=" e:native_expr ";" { AssignS{n, e} }
-                          | p:native_name "[" i:native_expr "]" "=" e:native_expr ";" { StoreS{VarE{p}, i, e} }
+                          | t:native_postfix "=" e:native_expr ";" { match t {
+                                VarE{n} -> AssignS{n, e}
+                              | IndexE{p, i} -> StoreS{p, i, e}
+                              | FieldE{a, f} -> StoreF{a, f, e}
+                            } }
                           | f:native_name "(" xs:native_args? ")" ";" { ExprS{CallE{f, if (arity(xs) == 0) [] else arg(xs, 0)}} }
                           | 'while c:native_expr b:native_body { WhileS{c, b} }
                           | native_if_stmt
@@ -844,7 +946,11 @@ end
             native_extern ::= 'extern 'fn n:native_name "(" ps:native_params? ")" "->" t:native_type ";" { ExternDef{n, if (arity(ps) == 0) [] else arg(ps, 0), t} }
             native_static ::= 'static 'mut n:native_name ":" t:native_type "=" v:integer ";" { StaticDef{n, t, v} }
                             | 'static 'mut n:native_name ":" t:native_type "=" "-" v:integer ";" { StaticDef{n, t, 0 - v} }
-            native_item ::= native_fn | native_extern | native_static
+            native_fields ::= f:native_param "," r:native_fields { f :: r }
+                            | f:native_param "," { [f] }
+                            | f:native_param { [f] }
+            native_struct ::= 'struct n:native_name "{" fs:native_fields? "}" { StructDef{n, if (arity(fs) == 0) [] else arg(fs, 0)} }
+            native_item ::= native_fn | native_extern | native_static | native_struct
             native_fns ::= f:native_item r:native_fns { f :: r }
                          | f:native_item { [f] }
             native ::= fs:native_fns? { native::compile(if (arity(fs) == 0) [] else arg(fs, 0)) }
