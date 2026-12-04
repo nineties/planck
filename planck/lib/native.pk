@@ -54,10 +54,6 @@ import string
 "   enum. match e { E::A => x, E::B => y, 3 => z, _ => w }  chooses an arm by "
 "   the value of an enum or an integer; it covers every variant or has an arm "
 "   _ . As a statement, each arm is a block { ... } with no comma. "
-"   [t] is a slice, a pointer and a length, of an integer or pointer type t, as in "
-"   s: [u8]. It is a value like a small struct: s.ptr is the *t and s.len is the "
-"   u64, and s[i] reads the element i and ends the program with the code 101 when "
-"   i is not less than s.len. An element of a slice is not written. "
 module native {
     fail(msg) := error::at(Loc{"native", 0, 0}, msg)
 
@@ -285,10 +281,6 @@ end
 
     pointee(t) := string::substring(t, 1, string::length(t))
 
-    is_slice(t) := t != none and string::length(t) > 2 and string::char_code(t, 0) == ord("[")
-
-    slice_elem(t) := string::substring(t, 1, string::length(t) - 1)
-
     float_width(t) := if (t == "f32") "s" else "d"
 
     info_of(types, owner, t) := if (is_pointer(t)) (t, 64, false) else {
@@ -296,11 +288,7 @@ end
         if (found == none) fail(f"{owner}: unknown type {t}") else found
     }
 
-    check_type(owner, t, structs, types) := if (is_slice(t)) {
-        e := slice_elem(t)
-        if (is_pointer(e)) check_type(owner, e, structs, types)
-        else if (is_float(e) or types.find(i -> arg(i, 0) == e) == none) fail(f"{owner}: unknown type {t}")
-    } else if (is_pointer(t)) {
+    check_type(owner, t, structs, types) := if (is_pointer(t)) {
         p := pointee(t)
         if (is_pointer(p)) check_type(owner, p, structs, types)
         else if (is_float(p) or (types.find(i -> arg(i, 0) == p) == none and structs.find(s -> arg(s, 0) == p) == none))
@@ -395,9 +383,7 @@ end
             }
             global_of(g) := globals.find(o -> arg(o, 0) == g)
             is_enum(t) := t != none and enums.find(e -> arg(e, 0) == t) != none
-            struct_of(t) := if (t == none) none
-                else if (is_slice(t)) (t, [("ptr", string::concat("*", slice_elem(t)), 0), ("len", "u64", 8)], 16, 8)
-                else structs.find(s -> arg(s, 0) == t)
+            struct_of(t) := if (t == none) none else structs.find(s -> arg(s, 0) == t)
             big_struct(t) := struct_of(t) != none and arg(struct_of(t), 1).length() > 2
             elem_size(t) := if (struct_of(t) != none) arg(struct_of(t), 2) else arg(info_of(types, name, t), 1) / 8
             field_of(t, f) := {
@@ -437,21 +423,6 @@ end
                 datas = datas.append([Data{label, list::range(0, string::length(text)).map(i -> string::char_code(text, i))}])
                 emit(WriteErr{label})
                 emit(Call{none, Sym{"rt.put_f64"}, [value]})
-                emit(WriteErr{"rt.nl"})
-                emit(Exit{Imm{101}})
-            }
-            fail_index(at, count) := {
-                first := f"{name}.msg_{counter}"
-                second := f"{name}.msg_{counter + 1}"
-                counter = counter + 2
-                head := f"{name}: the index "
-                tail := " is out of range of the length "
-                datas = datas.append([Data{first, list::range(0, string::length(head)).map(i -> string::char_code(head, i))}])
-                datas = datas.append([Data{second, list::range(0, string::length(tail)).map(i -> string::char_code(tail, i))}])
-                emit(WriteErr{first})
-                emit(Call{none, Sym{"rt.put_uint"}, [at]})
-                emit(WriteErr{second})
-                emit(Call{none, Sym{"rt.put_uint"}, [count]})
                 emit(WriteErr{"rt.nl"})
                 emit(Exit{Imm{101}})
             }
@@ -539,7 +510,7 @@ end
               | NotE{a} -> type_of(a, env)
               | IndexE{p, _} -> {
                     pt := type_of(p, env)
-                    if (is_pointer(pt)) pointee(pt) else if (is_slice(pt)) slice_elem(pt) else none
+                    if (is_pointer(pt)) pointee(pt) else none
                 }
               | FieldE{a, f} -> {
                     fld := field_of(type_of(a, env), f)
@@ -613,23 +584,12 @@ end
                 }
               | IndexMem{p, i} -> {
                     pt := settle(type_of(p, env), none)
-                    sliced := is_slice(pt)
-                    if (not(sliced) and not(is_pointer(pt))) fail(f"{name}: {pt} is not a pointer or a slice, it cannot be indexed")
-                    elem := if (sliced) slice_elem(pt) else pointee(pt)
-                    parts := if (sliced) gen(StructArgs{p, pt}, env, none) else [gen(p, env, pt)]
-                    base := parts.nth(0)
+                    if (not(is_pointer(pt))) fail(f"{name}: {pt} is not a pointer, it cannot be indexed")
+                    elem := pointee(pt)
+                    base := gen(p, env, pt)
                     it := settle(type_of(i, env), none)
                     if (is_float(it) or is_pointer(it)) fail(f"{name}: an index must be an integer, not {it}")
-                    given := gen(i, env, it)
-                    idx := if (sliced) {
-                        at := new_reg("u64", "t")
-                        emit(Mov{at, given})
-                        inside := fresh("in_range")
-                        emit(Br{"ult", at, parts.nth(1), inside})
-                        fail_index(at, parts.nth(1))
-                        emit(Label{inside})
-                        at
-                    } else given
+                    idx := gen(i, env, it)
                     size := elem_size(elem)
                     (match idx {
                         Imm{v} -> Mem{base, none, 1, v * size}
@@ -942,7 +902,6 @@ end
                     gen(Block{rest, v}, env, want)
                 }
               | Block{StoreS{p, i, x} :: rest, v} -> {
-                    if (is_slice(settle(type_of(p, env), none))) fail(f"{name}: an element of a slice is not written")
                     mem := gen(IndexMem{p, i}, env, none)
                     if (struct_of(arg(mem, 1)) != none) fail(f"{name}: {arg(mem, 1)} is a struct, write a field with .name")
                     value := gen(x, env, arg(mem, 1))
@@ -1184,7 +1143,6 @@ end
         parser_define_rule(g, 'native_float, scan_float)
         grammar(g) {
             native_type ::= "*" t:native_name { string::concat("*", t) }
-                          | "[" t:native_type "]" { string::concat("[", string::concat(t, "]")) }
                           | native_name
             native_param ::= n:native_name ":" t:native_type { (n, t) }
             native_params ::= p:native_param "," r:native_params { p :: r }
