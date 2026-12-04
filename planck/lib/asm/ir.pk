@@ -21,6 +21,8 @@ import string
 "   ret A  /  ret  /  jmp L  /  br.cc A, B, L "
 "   write_err NAME  writes the bytes of the data NAME to the standard error "
 "   exit A          ends the process with the status A "
+"   %d = syscall N, A, ...   the Linux system call N with at most 6 arguments "
+"                   A, ...; the result is %d "
 "   write_buf A, B  writes B bytes from the address A to the standard error "
 "   data NAME 1, 2, 3  /  zero NAME N   bytes outside the functions; "
 "   addr NAME among the bytes of data is the 64 bit address of NAME "
@@ -67,6 +69,7 @@ module ir {
       | U2F{_, _, a} -> regs_of(a)
       | Exit{a} -> regs_of(a)
       | WriteBuf{a, b} -> regs_of(a).append(regs_of(b))
+      | Syscall{_, xs} -> xs.concat_map(regs_of)
       | F2I{_, _, a} -> regs_of(a)
       | FCvt{_, _, a} -> regs_of(a)
       | FBits{_, _, a} -> regs_of(a)
@@ -83,6 +86,7 @@ module ir {
       | Cmp{_, d, _, _} -> regs_of(d)
       | Load{_, d, _} -> regs_of(d)
       | Addr{d, _} -> regs_of(d)
+      | Syscall{d, _} -> regs_of(d)
       | Call{d, _, _} -> if (d == none) [] else regs_of(d)
       | FMov{d, _} -> regs_of(d)
       | FConst{_, d, _} -> regs_of(d)
@@ -173,7 +177,11 @@ module ir {
                       | "[" b:asm_reg "+" i:asm_reg d:asm_disp "]" { Mem{b, i, 1, d} }
                       | "[" b:asm_reg d:asm_disp "]" { Mem{b, none, 1, d} }
 
-            asm_int_dest ::= d:asm_reg "=" 'mov a:asm_operand { Mov{d, a} }
+            asm_operands ::= a:asm_operand "," r:asm_operands { a :: r }
+                           | a:asm_operand { [a] }
+
+            asm_int_dest ::= d:asm_reg "=" 'syscall xs:asm_operands { Syscall{d, xs} }
+                | d:asm_reg "=" 'mov a:asm_operand { Mov{d, a} }
                 | d:asm_reg "=" op:asm_binop a:asm_operand "," b:asm_operand { Bin{op, d, a, b} }
                 | d:asm_reg "=" op:('neg | 'not) a:asm_operand { Un{op, d, a} }
                 | d:asm_reg "=" 'cmp nospace(".") cc:asm_cc a:asm_operand "," b:asm_operand { Cmp{cc, d, a, b} }

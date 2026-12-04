@@ -564,6 +564,20 @@ module x86_64 {
                 u8(95)
                 u8(94)
             }
+          | Syscall{d, xs} -> {
+                if (xs.length() > 7) panic("asm: a system call takes at most 6 arguments")
+                for (r in [[86], [87], [65, 80], [65, 81]]) for (b in r) u8(b)
+                for (k in 0..6) {
+                    if (k < xs.length()) put(10, xs.nth(k)) else mov_ri(10, 0)
+                    u8(65)
+                    u8(82)
+                }
+                for (r in [[65, 89], [65, 88], [65, 90], [90], [94], [95], [88]]) for (b in r) u8(b)
+                u8(15)
+                u8(5)
+                for (r in [[65, 89], [65, 88], [95], [94]]) for (b in r) u8(b)
+                def(d, 0)
+            }
           | Exit{a} -> {
                 put(7, a)
                 mov_ri(0, 60)
