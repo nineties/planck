@@ -18,6 +18,8 @@ import string
 "   store.8|16|32|64 [%base + %index*scale + disp], A "
 "   %d = addr NAME                the address of a function or a data "
 "   %d = call NAME(A, ...)  /  %d = callr %f(A, ...)  /  call without %d "
+"   %d = alloca N   the address of N bytes of the stack of the function, kept "
+"   until it returns, 16 bytes aligned "
 "   %d, %e = call NAME(A, ...)  /  %d, %e = callr %f(A, ...)  take two integer "
 "   results of ret2 A, B, which a function returns in rax and rdx "
 "   ret A  /  ret  /  jmp L  /  br.cc A, B, L "
@@ -91,6 +93,7 @@ module ir {
       | Load{_, d, _} -> regs_of(d)
       | Addr{d, _} -> regs_of(d)
       | Syscall{d, _} -> regs_of(d)
+      | Alloca{d, _} -> regs_of(d)
       | Call{d, _, _} -> if (d == none) [] else regs_of(d)
       | Call2{d, e, _, _} -> regs_of(d).append(regs_of(e))
       | FMov{d, _} -> regs_of(d)
@@ -186,6 +189,7 @@ module ir {
                            | a:asm_operand { [a] }
 
             asm_int_dest ::= d:asm_reg "=" 'syscall xs:asm_operands { Syscall{d, xs} }
+                | d:asm_reg "=" 'alloca n:integer { Alloca{d, n} }
                 | d:asm_reg "=" 'mov a:asm_operand { Mov{d, a} }
                 | d:asm_reg "=" op:asm_binop a:asm_operand "," b:asm_operand { Bin{op, d, a, b} }
                 | d:asm_reg "=" op:('neg | 'not) a:asm_operand { Un{op, d, a} }

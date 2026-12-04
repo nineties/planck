@@ -1,0 +1,35 @@
+# Copyright (C) 2026 nineties
+
+import test (*)
+import asm
+import asm::x86_64
+import asm::elf
+import native
+import native::heap
+import os
+
+exe := "tmp-native-struct-big.bin"
+
+run(prog) := {
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([prog, heap::program])), "main"))
+    os::chmod(exe, 493)
+    unwrap(os::run(f"./{exe}", (), "", ""))[0]
+}
+
+section("large structs by value")
+check(run(native{| extern fn alloc(n: u64) -> *u8; struct T { a: i64, b: u8, c: i64 }
+    fn sum(t: T) -> i64 { t.a * 100 + t.b as i64 * 10 + t.c }
+    fn load(q: *T) -> T { q[1] }
+    fn fwd(t: T) -> T { t }
+    fn main() -> i64 { let q = alloc(2 * size_of(T)) as *T; q[1].a = 1; q[1].b = 2; q[1].c = 3;
+        let s = fwd(load(q)); q[1].a = 9; let u = s; sum(u) + sum(q[1]) % 100 } |}), 146)
+
+section("large structs, loops")
+check(run(native{| extern fn alloc(n: u64) -> *u8; struct T { a: i64, b: i64, c: i64 }
+    fn pick(t: T, k: i64) -> i64 { t.c + k }
+    fn main() -> i64 { let q = alloc(size_of(T)) as *T; q[0].a = 1; q[0].b = 2; q[0].c = 3;
+        let mut i = 0; let mut n = 0;
+        while (i < 100000) { let t = q[0]; n = pick(t, 1) - 3; i = i + 1; }
+        n + i % 7 } |}), 6)
+
+finish()

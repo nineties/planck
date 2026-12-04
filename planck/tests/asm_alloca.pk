@@ -1,0 +1,37 @@
+# Copyright (C) 2026 nineties
+
+import test (*)
+import asm
+import asm::x86_64
+import asm::elf
+import os
+
+exe := "tmp-asm-alloca.bin"
+
+run(prog) := {
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, prog), "main"))
+    os::chmod(exe, 493)
+    unwrap(os::run(f"./{exe}", (), "", ""))[0]
+}
+
+section("alloca")
+check(run(asm{|
+    func fill(%p, %v)
+      store.64 [%p], %v
+      %w = add %v, 1
+      store.64 [%p + 8], %w
+      ret
+    end
+    func main()
+      %p = alloca 24
+      %q = alloca 16
+      call fill(%p, 20)
+      call fill(%q, 3)
+      %a = load.64 [%p + 8]
+      %b = load.64 [%q]
+      %c = add %a, %b
+      ret %c
+    end
+|}), 24)
+
+finish()

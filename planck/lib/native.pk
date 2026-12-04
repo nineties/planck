@@ -294,7 +294,6 @@ end
     check_param(owner, t, structs, types) := {
         st := structs.find(s -> arg(s, 0) == t)
         if (st == none) check_type(owner, t, structs, types)
-        else if (arg(st, 1).length() > 2) fail(f"{owner}: the struct {t} has more than two fields, it cannot be passed by value yet")
     }
 
     pow2(n) := {
@@ -342,6 +341,7 @@ end
             check_param(name, ret, structs, types)
             params.each(p -> check_param(name, arg(p, 1), structs, types))
             code := []
+            entry := []
             datas := []
             counter := 0
             fresh(base) := {
@@ -371,6 +371,7 @@ end
             global_of(g) := globals.find(o -> arg(o, 0) == g)
             is_enum(t) := t != none and enums.find(e -> arg(e, 0) == t) != none
             struct_of(t) := if (t == none) none else structs.find(s -> arg(s, 0) == t)
+            big_struct(t) := struct_of(t) != none and arg(struct_of(t), 1).length() > 2
             elem_size(t) := if (struct_of(t) != none) arg(struct_of(t), 2) else arg(info_of(types, name, t), 1) / 8
             field_of(t, f) := {
                 sname := if (is_pointer(t) and struct_of(pointee(t)) != none) pointee(t) else t
@@ -412,6 +413,16 @@ end
                 emit(WriteErr{"rt.nl"})
                 emit(Exit{Imm{101}})
             }
+            alloca(size) := {
+                d := new_reg("u64", "a")
+                entry = entry.append([Alloca{d, size}])
+                d
+            }
+            copy_struct(st, m, dst) := arg(struct_of(st), 1).each(x -> {
+                v := new_reg(arg(x, 1), "t")
+                emit(Load{load_kind(arg(x, 1)), v, Mem{arg(m, 0), arg(m, 1), arg(m, 2), arg(m, 3) + arg(x, 2)}})
+                emit(Store{string::int_to_string(arg(info_of(types, name, arg(x, 1)), 1)), Mem{dst, none, 1, arg(x, 2)}, v})
+            })
             float_const(w, text) := {
                 k := FReg{fresh("$k")}
                 emit(FConst{w, k, if (w == "s") ieee::single_bits(text) else ieee::double_bits(text)})
@@ -587,7 +598,13 @@ end
                         VarE{n} -> env.find(o -> arg(o, 0) == n)
                       | _ -> none
                     }
-                    if (held != none and struct_of(arg(held, 2)) != none) {
+                    if (held != none and big_struct(arg(held, 2))) {
+                        fld := field_of(arg(held, 2), f)
+                        if (fld == none) fail(f"{name}: the struct {arg(held, 2)} has no field {f}")
+                        d := new_reg(arg(fld, 1), "t")
+                        emit(Load{load_kind(arg(fld, 1)), d, Mem{Reg{arg(held, 1)}, none, 1, arg(fld, 2)}})
+                        d
+                    } else if (held != none and struct_of(arg(held, 2)) != none) {
                         fld := arg(held, 1).find(x -> arg(x, 0) == f)
                         if (fld == none) fail(f"{name}: the struct {arg(held, 2)} has no field {f}")
                         d := new_reg(arg(fld, 2), "t")
@@ -609,25 +626,34 @@ end
               | CallS{g, args} -> {
                     rt := arg(sig_of(g), 2)
                     xs := gen(ArgsOf{g, args}, env, none)
+                    if (big_struct(rt)) {
+                        buf := alloca(arg(struct_of(rt), 2))
+                        emit(Call{none, Sym{g}, buf :: xs})
+                        [buf]
+                    } else {
                     ds := arg(struct_of(rt), 1).map(x -> new_reg(arg(x, 1), "t"))
                     if (ds.length() == 1) emit(Call{ds.nth(0), Sym{g}, xs})
                     else if (ds.length() == 2) emit(Call2{ds.nth(0), ds.nth(1), Sym{g}, xs})
                     else fail(f"{name}: the struct {rt} has no fields")
                     ds
+                    }
                 }
               | StructArgs{a, st} -> {
                     have := settle(type_of(a, env), none)
                     if (have != st) fail(f"{name}: {st} is needed but the type is {have}")
-                    if (arg(struct_of(st), 1).length() > 2) fail(f"{name}: {st} is a struct of more than two fields, it cannot be held by value yet, read a field with .name")
                     match a {
                         VarE{n} -> {
                             held := env.find(o -> arg(o, 0) == n)
                             if (held == none or struct_of(arg(held, 2)) == none) fail(f"{name}: {n} is not a struct value")
-                            arg(held, 1).map(x -> Reg{arg(x, 1)})
+                            if (big_struct(st)) [Reg{arg(held, 1)}] else arg(held, 1).map(x -> Reg{arg(x, 1)})
                         }
                       | IndexE{p, i} -> {
                             m := arg(gen(IndexMem{p, i}, env, none), 0)
-                            arg(struct_of(st), 1).map(x -> {
+                            if (big_struct(st)) {
+                                buf := alloca(arg(struct_of(st), 2))
+                                copy_struct(st, m, buf)
+                                [buf]
+                            } else arg(struct_of(st), 1).map(x -> {
                                 d := new_reg(arg(x, 1), "t")
                                 emit(Load{load_kind(arg(x, 1)), d, Mem{arg(m, 0), arg(m, 1), arg(m, 2), arg(m, 3) + arg(x, 2)}})
                                 d
@@ -819,7 +845,11 @@ end
                     lt := settle(type_of(x, env), none)
                     vals := gen(StructArgs{x, lt}, env, none)
                     fs := arg(struct_of(lt), 1)
-                    held := list::range(0, fs.length()).map(i -> {
+                    held := if (big_struct(lt)) {
+                        r := new_reg("u64", n)
+                        emit(Mov{r, vals.nth(0)})
+                        arg(r, 0)
+                    } else list::range(0, fs.length()).map(i -> {
                         r := new_reg(arg(fs.nth(i), 1), f"{n}_{arg(fs.nth(i), 0)}")
                         move(arg(fs.nth(i), 1), r, vals.nth(i))
                         (arg(fs.nth(i), 0), arg(r, 0), arg(fs.nth(i), 1))
@@ -896,16 +926,21 @@ end
               | Block{IfS{_, _, _} :: _, _} -> fail(f"{name}: the condition of if must be a comparison")
               }
             }
-            param_entry(p) := if (struct_of(arg(p, 1)) == none) (arg(p, 0), arg(new_reg(arg(p, 1), arg(p, 0)), 0), arg(p, 1), false)
+            param_entry(p) := if (struct_of(arg(p, 1)) == none or big_struct(arg(p, 1))) (arg(p, 0), arg(new_reg(if (big_struct(arg(p, 1))) "u64" else arg(p, 1), arg(p, 0)), 0), arg(p, 1), false)
                 else (arg(p, 0), arg(struct_of(arg(p, 1)), 1).map(x ->
                     (arg(x, 0), arg(new_reg(arg(x, 1), f"{arg(p, 0)}_{arg(x, 0)}"), 0), arg(x, 1))), arg(p, 1), false)
             regs := params.map(param_entry)
+            retp := if (big_struct(ret)) new_reg("u64", "ret") else none
             result := gen(body, regs, ret)
             if (struct_of(ret) == none) emit(Ret{result})
+            else if (big_struct(ret)) {
+                copy_struct(ret, Mem{result.nth(0), none, 1, 0}, retp)
+                emit(Ret{none})
+            }
             else if (result.length() == 1) emit(Ret{result.nth(0)})
             else if (result.length() == 2) emit(Ret2{result.nth(0), result.nth(1)})
             else fail(f"{name}: the struct {ret} has no fields")
-            (Func{name, regs.concat_map(r -> if (struct_of(arg(r, 2)) == none) [arg(r, 1)] else arg(r, 1).map(x -> arg(x, 1))), code}, datas)
+            (Func{name, (if (retp == none) [] else [arg(retp, 0)]).append(regs.concat_map(r -> if (struct_of(arg(r, 2)) == none or big_struct(arg(r, 2))) [arg(r, 1)] else arg(r, 1).map(x -> arg(x, 1)))), entry.append(code)}, datas)
         }
     }
 

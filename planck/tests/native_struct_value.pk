@@ -38,7 +38,6 @@ check(run(native{| extern fn alloc(n: u64) -> *u8; struct P { a: u8 }
     fn main() -> i64 { let q = alloc(size_of(P)) as *P; q[0].a = 9; let s = load(q); s.a as i64 } |}), 9)
 
 section("errors")
-check(failure_of(() -> parser_parse(syntax_parser, 'native, "struct T { a: i64, b: i64, c: i64 } fn f(t: T) -> i64 { 1 }")), "f: the struct T has more than two fields, it cannot be passed by value yet")
 check(failure_of(() -> parser_parse(syntax_parser, 'native, "struct P { a: i64, b: i64 } fn f(p: P) -> i64 { p }")), "f: i64 is needed but the type is P, use as")
 check(failure_of(() -> parser_parse(syntax_parser, 'native, "struct P { a: i64, b: i64 } fn f(p: P) -> i64 { p.c }")), "f: the struct P has no field c")
 
