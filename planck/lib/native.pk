@@ -22,7 +22,9 @@ import string
 "   Integers of different types are not mixed: e as t changes the type. An "
 "   expression is an integer, a name, a call of a function of the same "
 "   text, - + - * / %, e as t, (e), { let ...; e } or if c e1 else e2, where "
-"   c is a comparison a == b, a != b, a < b, a <= b, a > b or a >= b. "
+"   c is a comparison a == b, a != b, a < b, a <= b, a > b or a >= b, or "
+"   conditions joined by && and ||, which stop at the first one that decides "
+"   (&& binds tighter than ||), and (c) groups them. "
 "   A pointer type is *t for an integer type t, as in p: *u32. p[i] reads the "
 "   element i of p and p[i] = v; writes it, with no check of the range. A "
 "   pointer is changed to and from an integer, or to another pointer, by as, "
@@ -343,6 +345,13 @@ end
       | "rem" -> if (signed) "rem" else "urem"
       | "shr" -> if (signed) "sar" else "shr"
       | _ -> op
+    }
+
+    is_cond(c) := match c {
+        CmpE{_, _, _} -> true
+      | AndE{_, _} -> true
+      | OrE{_, _} -> true
+      | _ -> false
     }
 
     inverse_of(cc) := match cc {
@@ -789,16 +798,41 @@ end
                     emit(Label{done})
                     res
                 }
-              | JumpUnless{cc, a, b, target} -> {
+              | Jump{CmpE{cc, a, b}, on_true, target} -> {
                     ct := settle(join(type_of(a, env), type_of(b, env)), none)
                     x := gen(a, env, ct)
                     y := gen(b, env, ct)
                     if (is_float(ct)) {
-                        ok := fresh("true")
-                        emit(FBr{cc, float_width(ct), x, y, ok})
-                        emit(Jmp{target})
-                        emit(Label{ok})
-                    } else emit(Br{condition_of(inverse_of(cc), arg(info_of(types, name, ct), 2)), x, y, target})
+                        if (on_true) emit(FBr{cc, float_width(ct), x, y, target}) else {
+                            ok := fresh("true")
+                            emit(FBr{cc, float_width(ct), x, y, ok})
+                            emit(Jmp{target})
+                            emit(Label{ok})
+                        }
+                    } else {
+                        signed := arg(info_of(types, name, ct), 2)
+                        emit(Br{condition_of(if (on_true) cc else inverse_of(cc), signed), x, y, target})
+                    }
+                    none
+                }
+              | Jump{AndE{a, b}, on_true, target} -> if (on_true) {
+                    skip := fresh("and")
+                    gen(Jump{a, false, skip}, env, none)
+                    gen(Jump{b, true, target}, env, none)
+                    emit(Label{skip})
+                    none
+                } else {
+                    gen(Jump{a, false, target}, env, none)
+                    gen(Jump{b, false, target}, env, none)
+                }
+              | Jump{OrE{a, b}, on_true, target} -> if (on_true) {
+                    gen(Jump{a, true, target}, env, none)
+                    gen(Jump{b, true, target}, env, none)
+                } else {
+                    ok := fresh("or")
+                    gen(Jump{a, true, ok}, env, none)
+                    gen(Jump{b, false, target}, env, none)
+                    emit(Label{ok})
                     none
                 }
               | BinE{op, a, b} -> {
@@ -860,6 +894,8 @@ end
                     d
                 }
               | CmpE{_, _, _} -> fail(f"{name}: a comparison is only the condition of if")
+              | AndE{_, _} -> fail(f"{name}: && is only in the condition of if or while")
+              | OrE{_, _} -> fail(f"{name}: || is only in the condition of if or while")
               | CallE{"size_of", [VarE{sname}]} -> {
                     if (struct_of(sname) == none) fail(f"{name}: size_of takes a struct, {sname} is not one")
                     Imm{arg(struct_of(sname), 2)}
@@ -878,27 +914,16 @@ end
                     emit(Call{d, Sym{g}, xs})
                     d
                 }
-              | IfE{CmpE{cc, a, b}, t, u} -> {
-                    ct := settle(join(type_of(a, env), type_of(b, env)), none)
-                    x := gen(a, env, ct)
-                    y := gen(b, env, ct)
+              | IfE{c, t, u} if (is_cond(c)) -> {
                     rt := settle(join(type_of(t, env), type_of(u, env)), want)
                     other := fresh("else")
                     done := fresh("end")
                     res := new_reg(rt, "t")
-                    if (is_float(ct)) {
-                        emit(FBr{cc, float_width(ct), x, y, other})
-                        move(rt, res, gen(u, env, rt))
-                        emit(Jmp{done})
-                        emit(Label{other})
-                        move(rt, res, gen(t, env, rt))
-                    } else {
-                        emit(Br{condition_of(inverse_of(cc), arg(info_of(types, name, ct), 2)), x, y, other})
-                        move(rt, res, gen(t, env, rt))
-                        emit(Jmp{done})
-                        emit(Label{other})
-                        move(rt, res, gen(u, env, rt))
-                    }
+                    gen(Jump{c, false, other}, env, none)
+                    move(rt, res, gen(t, env, rt))
+                    emit(Jmp{done})
+                    emit(Label{other})
+                    move(rt, res, gen(u, env, rt))
                     emit(Label{done})
                     res
                 }
@@ -963,21 +988,21 @@ end
                     gen(MatchE{s, arms, false}, env, none)
                     gen(Block{rest, v}, env, want)
                 }
-              | Block{WhileS{CmpE{cc, a, b}, body} :: rest, v} -> {
+              | Block{WhileS{c, body} :: rest, v} if (is_cond(c)) -> {
                     top := fresh("loop")
                     end := fresh("loop_end")
                     emit(Label{top})
-                    gen(JumpUnless{cc, a, b, end}, env, none)
+                    gen(Jump{c, false, end}, env, none)
                     gen(body, env, none)
                     emit(Jmp{top})
                     emit(Label{end})
                     gen(Block{rest, v}, env, want)
                 }
               | Block{WhileS{_, _} :: _, _} -> fail(f"{name}: the condition of while must be a comparison")
-              | Block{IfS{CmpE{cc, a, b}, t, u} :: rest, v} -> {
+              | Block{IfS{c, t, u} :: rest, v} if (is_cond(c)) -> {
                     other := fresh("else")
                     done := fresh("end")
-                    gen(JumpUnless{cc, a, b, other}, env, none)
+                    gen(Jump{c, false, other}, env, none)
                     gen(t, env, none)
                     if (u == none) emit(Label{other}) else {
                         emit(Jmp{done})
@@ -1192,6 +1217,13 @@ end
             native_args ::= e:native_expr "," r:native_args { e :: r }
                           | e:native_expr { [e] }
 
+            native_cond ::= native_cmp
+                          | "(" c:native_or ")" { c }
+            native_and ::= a:native_and "&&" b:native_cond { AndE{a, b} }
+                         | native_cond
+            native_or ::= a:native_or "||" b:native_and { OrE{a, b} }
+                        | native_and
+
             native_cmp ::= a:native_bor "==" b:native_bor { CmpE{"eq", a, b} }
                          | a:native_bor "!=" b:native_bor { CmpE{"ne", a, b} }
                          | a:native_bor "<=" b:native_bor { CmpE{"le", a, b} }
@@ -1256,7 +1288,7 @@ end
             native_match_stmt ::= 'match s:native_expr "{" as:native_arm_stmts "}" { MatchS{s, as} }
             native_if ::= 'if c:native_expr t:native_block 'else u:native_else { IfE{c, t, u} }
             native_else ::= native_block | native_if
-            native_expr ::= native_cmp | native_bor
+            native_expr ::= native_or | native_bor
 
             native_body ::= "{" ss:native_stmts "}" { Block{ss, UnitE{}} }
             native_else_stmt ::= 'else b:native_body { b }

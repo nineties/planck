@@ -1,0 +1,179 @@
+# Copyright (C) 2026 nineties
+
+import test (*)
+import asm
+import asm::x86_64
+import asm::elf
+import native
+import os
+
+exe := "tmp-native-logic.bin"
+
+run(prog) := {
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([prog])), "main"))
+    os::chmod(exe, 493)
+    unwrap(os::run(f"./{exe}", (), "", ""))[0]
+}
+
+failure_of(thunk) := handle { thunk(); "no error" } with (Error{_, msg}, k) -> msg
+
+lib := native{|
+    static mut hits: u64 = 0;
+    fn bump() -> i64 {
+        hits = hits + 1;
+        1
+    }
+    fn both(a: i64, b: i64) -> i64 { if a < 10 && b < 10 { 1 } else { 0 } }
+    fn either(a: i64, b: i64) -> i64 { if a == 1 || b == 1 { 1 } else { 0 } }
+    fn grouped(a: i64, b: i64) -> i64 { if (a < 5 || a > 10) && b != 0 { 1 } else { 0 } }
+    fn layered(a: i64, b: i64, c: i64) -> i64 { if a == 1 || b == 1 && c == 1 { 1 } else { 0 } }
+    fn lazy_and(a: i64) -> i64 { if a == 0 && bump() == 1 { 1 } else { 0 } }
+    fn lazy_or(a: i64) -> i64 { if a == 0 || bump() == 1 { 1 } else { 0 } }
+    fn hit_count() -> i64 { hits as i64 }
+    fn count_up() -> i64 {
+        let mut i = 0;
+        let mut j = 100;
+        while i < 10 && j > 95 {
+            i = i + 1;
+            j = j - 1;
+        }
+        i
+    }
+    fn outside(a: i64) -> i64 {
+        let mut r = 0;
+        if a < 0 || a > 9 {
+            r = 1;
+        }
+        r
+    }
+    fn three(a: i64, b: i64, c: i64) -> i64 { if a > 0 && b > 0 && c > 0 { 1 } else if a < 0 || b < 0 || c < 0 { 2 } else { 3 } }
+|}
+
+section("conditions")
+check(run(asm::link([lib, asm{|
+    func main()
+      %r = call both(3, 4)
+      ret %r
+    end
+|}])), 1)
+check(run(asm::link([lib, asm{|
+    func main()
+      %r = call both(3, 40)
+      ret %r
+    end
+|}])), 0)
+check(run(asm::link([lib, asm{|
+    func main()
+      %r = call both(30, 4)
+      ret %r
+    end
+|}])), 0)
+check(run(asm::link([lib, asm{|
+    func main()
+      %r = call either(0, 1)
+      ret %r
+    end
+|}])), 1)
+check(run(asm::link([lib, asm{|
+    func main()
+      %r = call either(1, 0)
+      ret %r
+    end
+|}])), 1)
+check(run(asm::link([lib, asm{|
+    func main()
+      %r = call either(0, 0)
+      ret %r
+    end
+|}])), 0)
+check(run(asm::link([lib, asm{|
+    func main()
+      %r = call grouped(3, 1)
+      ret %r
+    end
+|}])), 1)
+check(run(asm::link([lib, asm{|
+    func main()
+      %r = call grouped(7, 1)
+      ret %r
+    end
+|}])), 0)
+check(run(asm::link([lib, asm{|
+    func main()
+      %r = call grouped(12, 0)
+      ret %r
+    end
+|}])), 0)
+check(run(asm::link([lib, asm{|
+    func main()
+      %r = call layered(1, 0, 0)
+      ret %r
+    end
+|}])), 1)
+check(run(asm::link([lib, asm{|
+    func main()
+      %r = call layered(0, 1, 0)
+      ret %r
+    end
+|}])), 0)
+check(run(asm::link([lib, asm{|
+    func main()
+      %r = call layered(0, 1, 1)
+      ret %r
+    end
+|}])), 1)
+check(run(asm::link([lib, asm{|
+    func main()
+      %r = call count_up()
+      ret %r
+    end
+|}])), 5)
+check(run(asm::link([lib, asm{|
+    func main()
+      %r = call outside(12)
+      ret %r
+    end
+|}])), 1)
+check(run(asm::link([lib, asm{|
+    func main()
+      %r = call outside(5)
+      ret %r
+    end
+|}])), 0)
+check(run(asm::link([lib, asm{|
+    func main()
+      %r = call three(1, 1, 1)
+      ret %r
+    end
+|}])), 1)
+check(run(asm::link([lib, asm{|
+    func main()
+      %r = call three(1, -1, 1)
+      ret %r
+    end
+|}])), 2)
+check(run(asm::link([lib, asm{|
+    func main()
+      %r = call three(1, 0, 1)
+      ret %r
+    end
+|}])), 3)
+
+section("short circuit")
+check(run(asm::link([lib, asm{|
+    func main()
+      %a = call lazy_and(1)
+      %b = call lazy_or(0)
+      %c = call lazy_and(0)
+      %d = call lazy_or(1)
+      %r = call hit_count()
+      ret %r
+    end
+|}])), 2)
+
+section("errors")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(a: i64) -> i64 { 1 < 2 && 2 < 3 }")), "f: && is only in the condition of if or while")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(a: i64) -> i64 { 1 < 2 || 2 < 3 }")), "f: || is only in the condition of if or while")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(a: i64) -> i64 { if a { 1 } else { 2 } }")), "f: the condition of if must be a comparison")
+
+finish()
