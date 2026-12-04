@@ -18,6 +18,8 @@ import string
 "   store.8|16|32|64 [%base + %index*scale + disp], A "
 "   %d = addr NAME                the address of a function or a data "
 "   %d = call NAME(A, ...)  /  %d = callr %f(A, ...)  /  call without %d "
+"   %d, %e = call NAME(A, ...)  /  %d, %e = callr %f(A, ...)  take two integer "
+"   results of ret2 A, B, which a function returns in rax and rdx "
 "   ret A  /  ret  /  jmp L  /  br.cc A, B, L "
 "   write_err NAME  writes the bytes of the data NAME to the standard error "
 "   exit A          ends the process with the status A "
@@ -59,6 +61,8 @@ module ir {
       | Addr{_, _} -> []
       | Call{_, t, args} -> regs_of(t).append(args.concat_map(regs_of))
       | Ret{a} -> if (a == none) [] else regs_of(a)
+      | Call2{_, _, t, args} -> regs_of(t).append(args.concat_map(regs_of))
+      | Ret2{a, b} -> regs_of(a).append(regs_of(b))
       | Br{_, a, b, _} -> regs_of(a).append(regs_of(b))
       | FMov{_, a} -> regs_of(a)
       | FBin{_, _, _, a, b} -> regs_of(a).append(regs_of(b))
@@ -88,6 +92,7 @@ module ir {
       | Addr{d, _} -> regs_of(d)
       | Syscall{d, _} -> regs_of(d)
       | Call{d, _, _} -> if (d == none) [] else regs_of(d)
+      | Call2{d, e, _, _} -> regs_of(d).append(regs_of(e))
       | FMov{d, _} -> regs_of(d)
       | FConst{_, d, _} -> regs_of(d)
       | FBin{_, _, d, _, _} -> regs_of(d)
@@ -207,18 +212,22 @@ module ir {
                 | 'call n:asm_name xs:asm_args { Call{none, Sym{n}, xs} }
                 | 'callr f:asm_reg xs:asm_args { Call{none, f, xs} }
 
+            asm_call2 ::= d:asm_reg "," e:asm_reg "=" 'call n:asm_name xs:asm_args { Call2{d, e, Sym{n}, xs} }
+                | d:asm_reg "," e:asm_reg "=" 'callr f:asm_reg xs:asm_args { Call2{d, e, f, xs} }
+
             asm_no_dest ::= 'store nospace(".") k:asm_store_kind m:asm_mem "," a:asm_operand { Store{k, m, a} }
                 | 'fstore w:asm_width m:asm_mem "," a:asm_freg { FStore{w, m, a} }
                 | 'fbr nospace(".") cc:asm_fcc w:asm_width a:asm_freg "," b:asm_freg "," l:asm_name { FBr{cc, w, a, b, l} }
                 | 'write_err n:asm_name { WriteErr{n} }
                 | 'exit a:asm_operand { Exit{a} }
                 | 'write_buf a:asm_operand "," b:asm_operand { WriteBuf{a, b} }
+                | 'ret2 a:asm_operand "," b:asm_operand { Ret2{a, b} }
                 | 'ret same a:asm_any { Ret{a} }
                 | 'ret { Ret{none} }
                 | 'jmp l:asm_name { Jmp{l} }
                 | 'br nospace(".") cc:asm_cc a:asm_operand "," b:asm_operand "," l:asm_name { Br{cc, a, b, l} }
 
-            asm_line ::= asm_int_dest | asm_float_dest | asm_call | asm_no_dest
+            asm_line ::= asm_int_dest | asm_float_dest | asm_call2 | asm_call | asm_no_dest
                        | n:asm_name nospace(":") { Label{n} }
 
             asm_param ::= "%" n:asm_tight_name { n }

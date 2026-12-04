@@ -445,7 +445,7 @@ module x86_64 {
           | _ -> false
         }
 
-        call(d, target, args) := {
+        call(d, e, target, args) := {
             ints := args.filter(a -> not(is_float_operand(a)))
             floats := args.filter(is_float_operand)
             if (floats.length() > 8) panic("asm: a call takes at most 8 float arguments")
@@ -478,6 +478,7 @@ module x86_64 {
                 FReg{_} -> fdef(d, 0)
               | _ -> if (d != none) def(d, 0)
             }
+            if (e != none) def(e, 2)
         }
 
         inst(i) := match i {
@@ -534,7 +535,8 @@ module x86_64 {
                 call_to(s)
                 def(d, 0)
             }
-          | Call{d, target, args} -> call(d, target, args)
+          | Call{d, target, args} -> call(d, none, target, args)
+          | Call2{d, e, target, args} -> call(d, e, target, args)
           | WriteErr{s} -> {
                 u8(86)
                 u8(87)
@@ -583,6 +585,11 @@ module x86_64 {
                 mov_ri(0, 60)
                 u8(15)
                 u8(5)
+            }
+          | Ret2{a, b} -> {
+                put(2, b)
+                put(0, a)
+                epilogue()
             }
           | Ret{a} -> {
                 match a {

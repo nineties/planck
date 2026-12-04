@@ -1,0 +1,36 @@
+# Copyright (C) 2026 nineties
+
+import test (*)
+import asm
+import asm::x86_64
+import asm::elf
+import os
+
+exe := "tmp-asm-pair.bin"
+
+run(prog) := {
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, prog), "main"))
+    os::chmod(exe, 493)
+    unwrap(os::run(f"./{exe}", (), "", ""))[0]
+}
+
+section("two results")
+check(run(asm{|
+    func swap(%a, %b)
+      ret2 %b, %a
+    end
+    func main()
+      %x, %y = call swap(3, 4)
+      %z = call keep(%x, %y)
+      %r = mul %x, 10
+      %r2 = add %r, %y
+      %r3 = add %r2, %z
+      ret %r3
+    end
+    func keep(%a, %b)
+      %s = add %a, %b
+      ret %s
+    end
+|}), 50)
+
+finish()
