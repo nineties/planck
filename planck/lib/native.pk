@@ -61,6 +61,7 @@ import string
 "   s: [u8]. It is a value like a small struct: s.ptr is the *t and s.len is the "
 "   u64, and s[i] reads the element i and ends the program with the code 101 when "
 "   i is not less than s.len. An element of a slice is not written. "
+"   An array [1, 2, 3] is a slice of integer literals, a [i64] or the [t] that its place needs. "
 "   A string \"abc\" is a [u8] of its bytes; the escapes are \\n \\t \\r \\0 \\\\ and \\\". "
 module native {
     fail(msg) := error::at(Loc{"native", 0, 0}, msg)
@@ -326,11 +327,11 @@ end
         r
     }
 
-    is_flex(t) := t == "{int}" or t == "{float}"
+    is_flex(t) := t == "{int}" or t == "{float}" or t == "{array}"
 
     settle(t, want) := if (t != none and not(is_flex(t))) t
         else if (want != none) want
-        else if (t == "{float}") "f64" else "i64"
+        else if (t == "{float}") "f64" else if (t == "{array}") "[i64]" else "i64"
 
     condition_of(cc, signed) := if (signed) cc else match cc {
         "lt" -> "ult"
@@ -528,6 +529,7 @@ end
                 IntE{_} -> "{int}"
               | FloatE{_} -> "{float}"
               | StrE{_} -> "[u8]"
+              | ArrE{_} -> "{array}"
               | VarE{n} -> {
                     found := env.find(o -> arg(o, 0) == n)
                     if (found != none) arg(found, 2) else {
@@ -587,6 +589,7 @@ end
               leaf := match e {
                   VarE{_} -> true
                 | StrE{_} -> true
+                | ArrE{_} -> true
                 | IndexE{_, _} -> true
                 | CallE{_, _} -> true
                 | _ -> false
@@ -727,7 +730,7 @@ end
                     }
                 }
               | StructArgs{a, st} -> {
-                    have := settle(type_of(a, env), none)
+                    have := settle(type_of(a, env), st)
                     if (have != st) fail(f"{name}: {st} is needed but the type is {have}")
                     match a {
                         VarE{n} -> {
@@ -748,6 +751,29 @@ end
                             })
                         }
                       | CallE{g, args} -> gen(CallS{g, args}, env, none)
+                      | ArrE{items} -> {
+                            if (not(is_slice(st))) fail(f"{name}: an array literal is a slice, not {st}")
+                            et := slice_elem(st)
+                            size := arg(info_of(types, name, et), 1) / 8
+                            bytes := items.concat_map(item -> {
+                                v := match item {
+                                    IntE{n} -> n
+                                  | NegE{IntE{n}} -> 0 - n
+                                  | _ -> fail(f"{name}: an element of an array literal is an integer")
+                                }
+                                literal(et, v)
+                                m := if (v < 0) v + pow2(size * 8) else v
+                                list::range(0, size).map(k -> m / pow2(8 * k) % 256)
+                            })
+                            label := f"{name}.arr_{counter}"
+                            counter = counter + 1
+                            datas = datas.append([Data{label, bytes}])
+                            start := new_reg(string::concat("*", et), "t")
+                            emit(Addr{start, label})
+                            count := new_reg("u64", "t")
+                            emit(Mov{count, Imm{items.length()}})
+                            [start, count]
+                        }
                       | StrE{bytes} -> {
                             label := f"{name}.str_{counter}"
                             counter = counter + 1
@@ -768,6 +794,8 @@ end
                     emit(Load{load_kind(arg(mem, 1)), d, arg(mem, 0)})
                     d
                 }
+              | StrE{_} -> fail(f"{name}: a string literal is a [u8], use it where a slice is needed")
+              | ArrE{_} -> fail(f"{name}: an array literal is a slice, use it where a slice is needed")
               | UnitE{} -> none
               | PathE{e, v} -> {
                     if (not(is_enum(e))) fail(f"{name}: {e} is not an enum")
@@ -903,6 +931,7 @@ end
               | CastE{a, t} -> {
                     check_type(name, t, structs, types)
                     s := settle(type_of(a, env), none)
+                    if (struct_of(s) != none) fail(f"{name}: {s} as {t}: a struct or a slice is not converted")
                     if (is_enum(t) and s != t) fail(f"{name}: {s} as {t}: an integer is not converted to an enum, use match")
                     if ((is_float(s) and is_pointer(t)) or (is_pointer(s) and is_float(t))) fail(f"{name}: {s} as {t}: a pointer and a float do not convert, use u64")
                     x := gen(a, env, s)
@@ -1324,6 +1353,7 @@ end
             native_atom ::= t:native_float { FloatE{t} }
                           | t:native_string { StrE{t} }
                           | v:integer { IntE{v} }
+                          | "[" xs:native_args? "]" { ArrE{if (arity(xs) == 0) [] else arg(xs, 0)} }
                           | native_if
                           | f:native_name "(" xs:native_args? ")" { CallE{f, if (arity(xs) == 0) [] else arg(xs, 0)} }
                           | e:native_name "::" v:native_name { PathE{e, v} }

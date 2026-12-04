@@ -1,0 +1,39 @@
+# Copyright (C) 2026 nineties
+
+import test (*)
+import asm
+import asm::x86_64
+import asm::elf
+import native
+import native::heap
+import os
+
+exe := "tmp-native-array.bin"
+
+run(prog) := {
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([prog, heap::program])), "main"))
+    os::chmod(exe, 493)
+    unwrap(os::run(f"./{exe}", (), "", ""))[0]
+}
+
+failure_of(thunk) := handle { thunk(); "no error" } with (Error{_, msg}, k) -> msg
+
+section("array literal")
+check(run(native{| fn main() -> i64 { let a = [10, 20, 30]; a.len as i64 * 100 + a[1] - 200 } |}), 120)
+check(run(native{| fn at(s: [u8], i: u64) -> i64 { s[i] as i64 }
+    fn main() -> i64 { at([5, 6, 255], 2) } |}), 255)
+check(run(native{| fn at(s: [i16], i: u64) -> i64 { s[i] as i64 }
+    fn main() -> i64 { at([5, -300, 7], 1) + 400 } |}), 100)
+check(run(native{| fn nums() -> [i64] { [1, 2, 3, 4] }
+    fn main() -> i64 { let n = nums(); n[0] + n[3] + n.len as i64 } |}), 9)
+check(run(native{| fn main() -> i64 { let e = []; e.len as i64 } |}), 0)
+check(run(native{| fn main() -> i64 { let a = [-1, 2]; a[0] + 10 } |}), 9)
+check(run(native{| fn main() -> i64 { let a = [1, 2]; let i = 2 as u64; a[i] } |}), 101)
+
+section("errors")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(s: [u8]) -> i64 { 0 } fn g() -> i64 { f([256]) }")), "g: 256 is out of range of u8")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(s: [u8]) -> i64 { 0 } fn g() -> i64 { f([1 + 2]) }")), "g: an element of an array literal is an integer")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(s: [i8]) -> i64 { 0 } fn g() -> i64 { f(\"a\") }")), "g: [i8] is needed but the type is [u8]")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f() -> i64 { [1] }")), "f: an array literal is a slice, use it where a slice is needed")
+
+finish()
