@@ -61,6 +61,7 @@ import string
 "   s: [u8]. It is a value like a small struct: s.ptr is the *t and s.len is the "
 "   u64, and s[i] reads the element i and ends the program with the code 101 when "
 "   i is not less than s.len. An element of a slice is not written. "
+"   A string \"abc\" is a [u8] of its bytes; the escapes are \\n \\t \\r \\0 \\\\ and \\\". "
 module native {
     fail(msg) := error::at(Loc{"native", 0, 0}, msg)
 
@@ -526,6 +527,7 @@ end
             type_of(e, env) := match e {
                 IntE{_} -> "{int}"
               | FloatE{_} -> "{float}"
+              | StrE{_} -> "[u8]"
               | VarE{n} -> {
                     found := env.find(o -> arg(o, 0) == n)
                     if (found != none) arg(found, 2) else {
@@ -584,6 +586,7 @@ end
               if (have != none and not(is_flex(have)) and have != want) fail(f"{name}: {want} is needed but the type is {have}, use as")
               leaf := match e {
                   VarE{_} -> true
+                | StrE{_} -> true
                 | IndexE{_, _} -> true
                 | CallE{_, _} -> true
                 | _ -> false
@@ -745,6 +748,16 @@ end
                             })
                         }
                       | CallE{g, args} -> gen(CallS{g, args}, env, none)
+                      | StrE{bytes} -> {
+                            label := f"{name}.str_{counter}"
+                            counter = counter + 1
+                            datas = datas.append([Data{label, bytes}])
+                            start := new_reg("*u8", "t")
+                            emit(Addr{start, label})
+                            count := new_reg("u64", "t")
+                            emit(Mov{count, Imm{bytes.length()}})
+                            [start, count]
+                        }
                       | _ -> fail(f"{name}: a struct value is a struct variable, p[i] or a call")
                     }
                 }
@@ -1186,6 +1199,33 @@ end
         r
     }
     is_char(ps, q, ch) := parser_char_at(ps, q) == ord(ch)
+    escape_code(c) := if (c == ord("n")) 10 else if (c == ord("t")) 9 else if (c == ord("r")) 13
+        else if (c == ord("0")) 0 else if (c == ord("\\")) 92 else if (c == ord("\"")) 34 else none
+    scan_string(ps, p0) := {
+        p := parser_skip_ws(ps, p0)
+        if (not(is_char(ps, p, "\""))) parser_fail(ps, p) else {
+            q := p + 1
+            bytes := []
+            broken := false
+            while (not(broken) and parser_char_at(ps, q) != none and not(is_char(ps, q, "\""))) {
+                c := parser_char_at(ps, q)
+                if (is_char(ps, q, "\\")) {
+                    e := if (parser_char_at(ps, q + 1) == none) none else escape_code(parser_char_at(ps, q + 1))
+                    if (e == none) broken = true else {
+                        bytes = bytes.append([e])
+                        q = q + 2
+                    }
+                } else {
+                    bytes = bytes.append([c])
+                    q = q + 1
+                }
+            }
+            if (broken or parser_char_at(ps, q) == none) parser_fail(ps, p) else {
+                parser_set_value(ps, bytes)
+                q + 1
+            }
+        }
+    }
     scan_float(ps, p0) := {
         p := parser_skip_ws(ps, p0)
         q := digits_end(ps, p)
@@ -1223,6 +1263,7 @@ end
         parser_define_rule(g, 'integer, planck_token_int)
         parser_define_rule(g, 'native_name, scan_name)
         parser_define_rule(g, 'native_float, scan_float)
+        parser_define_rule(g, 'native_string, scan_string)
         grammar(g) {
             native_type ::= "*" t:native_name { string::concat("*", t) }
                           | "[" t:native_type "]" { string::concat("[", string::concat(t, "]")) }
@@ -1281,6 +1322,7 @@ end
                 r
             }
             native_atom ::= t:native_float { FloatE{t} }
+                          | t:native_string { StrE{t} }
                           | v:integer { IntE{v} }
                           | native_if
                           | f:native_name "(" xs:native_args? ")" { CallE{f, if (arity(xs) == 0) [] else arg(xs, 0)} }

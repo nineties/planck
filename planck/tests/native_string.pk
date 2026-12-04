@@ -1,0 +1,36 @@
+# Copyright (C) 2026 nineties
+
+import test (*)
+import asm
+import asm::x86_64
+import asm::elf
+import native
+import native::heap
+import os
+
+exe := "tmp-native-string.bin"
+
+run(prog) := {
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([prog, heap::program])), "main"))
+    os::chmod(exe, 493)
+    unwrap(os::run(f"./{exe}", (), "", ""))[0]
+}
+
+failure_of(thunk) := handle { thunk(); "no error" } with (Error{_, msg}, k) -> msg
+
+section("string literal")
+check(run(native{| fn main() -> i64 { let s = "hello"; s.len as i64 * 10 + s[1] as i64 - 100 } |}), 51)
+check(run(native{| fn first(s: [u8]) -> i64 { s[0] as i64 + s.len as i64 }
+    fn main() -> i64 { first("A!") } |}), 67)
+check(run(native{| fn word() -> [u8] { "xyz" }
+    fn main() -> i64 { let w = word(); w[2] as i64 - w[0] as i64 + w.len as i64 } |}), 5)
+check(run(native{| fn main() -> i64 { let s = "a\nb\t\\\"\0"; s.len as i64 * 10 + s[1] as i64 - 70 } |}), 10)
+check(run(native{| fn main() -> i64 { let s = "a\nb\t\\\"\0"; s[4] as i64 + s[5] as i64 + s[6] as i64 } |}), 126)
+check(run(native{| fn main() -> i64 { let s = ""; let t = "ab"; s.len as i64 + t.len as i64 } |}), 2)
+check(run(native{| fn main() -> i64 { let s = "ab"; let i = 2 as u64; s[i] as i64 } |}), 101)
+
+section("errors")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f() -> i64 { \"a\" }")), "f: i64 is needed but the type is [u8], use as")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(s: [i8]) -> i64 { 0 } fn g() -> i64 { f(\"a\") }")), "g: [i8] is needed but the type is [u8]")
+
+finish()
