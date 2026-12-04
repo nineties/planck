@@ -1,0 +1,151 @@
+# Copyright (C) 2026 nineties
+
+import test (*)
+import asm
+import asm::x86_64
+import asm::elf
+import native
+import os
+
+exe := "tmp-native-return.bin"
+
+run(prog) := {
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([prog])), "main"))
+    os::chmod(exe, 493)
+    unwrap(os::run(f"./{exe}", (), "", ""))[0]
+}
+
+failure_of(thunk) := handle { thunk(); "no error" } with (Error{_, msg}, k) -> msg
+
+lib := native{|
+    struct P { a: i64, b: i64 }
+    fn first_negative(a: i64, b: i64) -> i64 {
+        if a < 0 {
+            return 1;
+        }
+        if b < 0 {
+            return 2;
+        }
+        3
+    }
+    fn up(n: i64) -> i64 {
+        let mut i = 0;
+        while i < 100 {
+            if i == n {
+                break;
+            }
+            i = i + 1;
+        }
+        i
+    }
+    fn nested() -> i64 {
+        let mut c = 0;
+        let mut i = 0;
+        while i < 3 {
+            let mut j = 0;
+            while j < 10 {
+                if j == 2 {
+                    break;
+                }
+                j = j + 1;
+                c = c + 1;
+            }
+            i = i + 1;
+        }
+        c
+    }
+    fn search(n: i64) -> i64 {
+        let mut i = 0;
+        while i < 10 {
+            if i * i == n {
+                return i;
+            }
+            i = i + 1;
+        }
+        255
+    }
+    fn pick(p: *P, i: u64) -> P {
+        if i == 0 {
+            return p[0];
+        }
+        p[1]
+    }
+    fn picked(p: *P, i: u64) -> i64 {
+        let q = pick(p, i);
+        q.a * 10 + q.b
+    }
+|}
+
+section("return")
+check(run(asm::link([lib, asm{|
+    func main()
+      %r = call first_negative(-1, -1)
+      ret %r
+    end
+|}])), 1)
+check(run(asm::link([lib, asm{|
+    func main()
+      %r = call first_negative(1, -1)
+      ret %r
+    end
+|}])), 2)
+check(run(asm::link([lib, asm{|
+    func main()
+      %r = call first_negative(1, 1)
+      ret %r
+    end
+|}])), 3)
+check(run(asm::link([lib, asm{|
+    func main()
+      %r = call search(49)
+      ret %r
+    end
+|}])), 7)
+check(run(asm::link([lib, asm{|
+    func main()
+      %r = call search(50)
+      ret %r
+    end
+|}])), 255)
+check(run(asm::link([lib, asm{|
+    data pairs 1,0,0,0,0,0,0,0, 2,0,0,0,0,0,0,0, 3,0,0,0,0,0,0,0, 4,0,0,0,0,0,0,0
+    func main()
+      %p = addr pairs
+      %r = call picked(%p, 0)
+      ret %r
+    end
+|}])), 12)
+check(run(asm::link([lib, asm{|
+    data pairs 1,0,0,0,0,0,0,0, 2,0,0,0,0,0,0,0, 3,0,0,0,0,0,0,0, 4,0,0,0,0,0,0,0
+    func main()
+      %p = addr pairs
+      %r = call picked(%p, 1)
+      ret %r
+    end
+|}])), 34)
+
+section("break")
+check(run(asm::link([lib, asm{|
+    func main()
+      %r = call up(7)
+      ret %r
+    end
+|}])), 7)
+check(run(asm::link([lib, asm{|
+    func main()
+      %r = call up(200)
+      ret %r
+    end
+|}])), 100)
+check(run(asm::link([lib, asm{|
+    func main()
+      %r = call nested()
+      ret %r
+    end
+|}])), 6)
+
+section("errors")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f() -> i64 { break; 1 }")), "f: break is outside of while")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(a: u8) -> i64 { return a; 1 }")), "f: i64 is needed but the type is u8, use as")
+
+finish()

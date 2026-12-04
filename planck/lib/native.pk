@@ -32,6 +32,7 @@ import string
 "   Memory comes from alloc(n) and free(p) of native::heap, declared with "
 "   extern fn. A statement is let x = e;  let mut x = e;  x = e;  p[i] = e;  f(...);  "
 "   while c { ... }  or if c { ... } else { ... }, where c is a comparison; "
+"   return e;  leaves the function with e, and break;  leaves the innermost while; "
 "   only a variable declared with let mut is assigned. "
 "   extern fn name(a: t, ...) -> t;  declares a function that another source "
 "   defines; asm::link joins the two programs. static mut name: t = n;  "
@@ -566,6 +567,18 @@ end
               | Block{_ :: rest, v} -> type_of(Block{rest, v}, env)
               | _ -> none
             }
+            retp := if (big_struct(ret)) new_reg("u64", "ret") else none
+            loop_ends := []
+            finish(result) := {
+                if (struct_of(ret) == none) emit(Ret{result})
+                else if (big_struct(ret)) {
+                    copy_struct(ret, Mem{result.nth(0), none, 1, 0}, retp)
+                    emit(Ret{none})
+                }
+                else if (result.length() == 1) emit(Ret{result.nth(0)})
+                else if (result.length() == 2) emit(Ret2{result.nth(0), result.nth(1)})
+                else fail(f"{name}: the struct {ret} has no fields")
+            }
             gen(e, env, want) := {
               have := type_of(e, env)
               if (have != none and not(is_flex(have)) and have != want) fail(f"{name}: {want} is needed but the type is {have}, use as")
@@ -991,11 +1004,23 @@ end
               | Block{WhileS{c, body} :: rest, v} if (is_cond(c)) -> {
                     top := fresh("loop")
                     end := fresh("loop_end")
+                    outer := loop_ends
                     emit(Label{top})
                     gen(Jump{c, false, end}, env, none)
+                    loop_ends = end :: outer
                     gen(body, env, none)
+                    loop_ends = outer
                     emit(Jmp{top})
                     emit(Label{end})
+                    gen(Block{rest, v}, env, want)
+                }
+              | Block{ReturnS{e} :: rest, v} -> {
+                    finish(gen(e, env, ret))
+                    gen(Block{rest, v}, env, want)
+                }
+              | Block{BreakS{} :: rest, v} -> {
+                    if (loop_ends.length() == 0) fail(f"{name}: break is outside of while")
+                    emit(Jmp{loop_ends.nth(0)})
                     gen(Block{rest, v}, env, want)
                 }
               | Block{WhileS{_, _} :: _, _} -> fail(f"{name}: the condition of while must be a comparison")
@@ -1019,16 +1044,7 @@ end
                 else (arg(p, 0), arg(struct_of(arg(p, 1)), 1).map(x ->
                     (arg(x, 0), arg(new_reg(arg(x, 1), f"{arg(p, 0)}_{arg(x, 0)}"), 0), arg(x, 1))), arg(p, 1), false)
             regs := params.map(param_entry)
-            retp := if (big_struct(ret)) new_reg("u64", "ret") else none
-            result := gen(body, regs, ret)
-            if (struct_of(ret) == none) emit(Ret{result})
-            else if (big_struct(ret)) {
-                copy_struct(ret, Mem{result.nth(0), none, 1, 0}, retp)
-                emit(Ret{none})
-            }
-            else if (result.length() == 1) emit(Ret{result.nth(0)})
-            else if (result.length() == 2) emit(Ret2{result.nth(0), result.nth(1)})
-            else fail(f"{name}: the struct {ret} has no fields")
+            finish(gen(body, regs, ret))
             (Func{name, (if (retp == none) [] else [arg(retp, 0)]).append(regs.concat_map(r -> if (struct_of(arg(r, 2)) == none or big_struct(arg(r, 2))) [arg(r, 1)] else arg(r, 1).map(x -> arg(x, 1)))), entry.append(code)}, datas)
         }
     }
@@ -1150,7 +1166,7 @@ end
 }
 
 (() -> {
-    keywords := ["fn", "extern", "static", "struct", "enum", "import", "match", "let", "mut", "while", "if", "else", "as"]
+    keywords := ["fn", "extern", "static", "struct", "enum", "import", "match", "let", "mut", "while", "if", "else", "as", "return", "break"]
     name_char(c) := c != none and (string::is_alnum(c) or c == ord("_"))
     scan_name(ps, p0) := {
         p := parser_skip_ws(ps, p0)
@@ -1302,6 +1318,8 @@ end
                               | FieldE{a, f} -> StoreF{a, f, e}
                             } }
                           | f:native_name "(" xs:native_args? ")" ";" { ExprS{CallE{f, if (arity(xs) == 0) [] else arg(xs, 0)}} }
+                          | 'return e:native_expr ";" { ReturnS{e} }
+                          | 'break ";" { BreakS{} }
                           | 'while c:native_expr b:native_body { WhileS{c, b} }
                           | native_if_stmt
                           | native_match_stmt
