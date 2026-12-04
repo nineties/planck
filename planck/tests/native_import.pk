@@ -1,0 +1,34 @@
+# Copyright (C) 2026 nineties
+
+import test (*)
+import asm
+import asm::x86_64
+import asm::elf
+import native
+import native::heap
+import os
+
+exe := "tmp-native-import.bin"
+
+run(prog) := {
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([prog, heap::program])), "main"))
+    os::chmod(exe, 493)
+    unwrap(os::run(f"./{exe}", (), "", ""))[0]
+}
+
+failure_of(thunk) := handle { thunk(); "no error" } with (Error{_, msg}, k) -> msg
+
+section("import")
+check(run(asm::link([
+    native{| import "planck/tests/native_import/types.native"; extern fn alloc(n: u64) -> *u8;
+        fn make(a: i64, b: i64) -> *Pt { let p = alloc(size_of(Pt)) as *Pt; p.x = a; p.y = b; p.k = Kind::Big; p } |},
+    native{| import "planck/tests/native_import/types.native"; extern fn make(a: i64, b: i64) -> *Pt;
+        fn main() -> i64 { let p = make(3, 4); match p.k { Kind::Big => p.x * 10 + p.y, _ => 0 } } |}])), 34)
+check(run(native{| import "planck/tests/native_import/outer.native";
+    fn main() -> i64 { size_of(Pt) as i64 + size_of(Wrap) as i64 } |}), 40)
+
+section("errors")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "import \"planck/tests/native_import/none.native\";")), "import planck/tests/native_import/none.native: the file cannot be read")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "import \"planck/tests/native_import/with_fn.native\";")), "import planck/tests/native_import/with_fn.native: only struct, enum and import are allowed")
+
+finish()

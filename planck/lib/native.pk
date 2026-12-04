@@ -4,6 +4,7 @@ import asm::ieee
 import asm::ir
 import error
 import list
+import os
 import string
 
 " native{| ... |} is the value Prog{funcs, datas} of asm::ir, made from a "
@@ -38,6 +39,10 @@ import string
 "   p.a reads the field, p.a = e; writes it, p[i].a and p[i].a = e; reach the "
 "   element i, and size_of(S) is the size as u64. A struct is not a value that "
 "   a variable holds or a function takes. "
+"   import \"path\";  takes the structs and enums of the file path, which is read "
+"   from the working directory and holds only struct, enum and import, as if "
+"   they were written here; the sources that asm::link joins share the types "
+"   in this way. "
 "   enum E { A, B }  declares a type whose values are E::A and E::B, kept in a "
 "   byte; they are compared and converted to an integer by as, not to the "
 "   enum. match e { E::A => x, E::B => y, 3 => z, _ => w }  chooses an arm by "
@@ -842,7 +847,24 @@ end
         }
     }
 
-    export compile(items) := {
+    export compile(source, parse_items) := {
+        loaded := []
+        expand(its, path) := its.concat_map(i -> match i {
+            ImportDef{file} -> if (loaded.member(file)) [] else {
+                loaded = loaded.append([file])
+                text := match os::read_file(file) {
+                    Ok{t} -> t
+                  | Err{_} -> fail(f"import {file}: the file cannot be read")
+                }
+                r := arg(parse_items(text), 0)
+                if (type(r) == MExpr and head(r) == 'SyntaxError) fail(f"import {file}: syntax error")
+                expand(r, file)
+            }
+          | StructDef{_, _} -> [i]
+          | EnumDef{_, _} -> [i]
+          | _ -> if (path == none) [i] else fail(f"import {path}: only struct, enum and import are allowed")
+        })
+        items := expand(source, none)
         struct_defs := items.filter(f -> match f {
             StructDef{_, _} -> true
           | _ -> false
@@ -922,7 +944,7 @@ end
 }
 
 (() -> {
-    keywords := ["fn", "extern", "static", "struct", "enum", "match", "let", "mut", "while", "if", "else", "as"]
+    keywords := ["fn", "extern", "static", "struct", "enum", "import", "match", "let", "mut", "while", "if", "else", "as"]
     name_char(c) := c != none and (string::is_alnum(c) or c == ord("_"))
     scan_name(ps, p0) := {
         p := parser_skip_ws(ps, p0)
@@ -958,8 +980,24 @@ end
             }
         }
     }
+    scan_path(ps, p0) := {
+        p := parser_skip_ws(ps, p0)
+        q := p + 1
+        if (not(is_char(ps, p, "\""))) parser_fail(ps, p) else {
+            while (parser_char_at(ps, q) != none and not(is_char(ps, q, "\""))) q = q + 1
+            if (parser_char_at(ps, q) == none) parser_fail(ps, p) else {
+                parser_set_value(ps, parser_text(ps, p + 1, q))
+                q + 1
+            }
+        }
+    }
     make_grammar() := {
         g := parser_new()
+        parser_define_rule(g, 'native_path, scan_path)
+        parser_define_rule(g, 'native_reader, (ps, p) -> {
+            parser_set_value(ps, text -> parser_parse(make_grammar(), 'native_items, text))
+            p
+        })
         parser_define_rule(g, 'integer, planck_token_int)
         parser_define_rule(g, 'native_name, scan_name)
         parser_define_rule(g, 'native_float, scan_float)
@@ -1057,10 +1095,12 @@ end
                               | v:native_name "," { [v] }
                               | v:native_name { [v] }
             native_enum ::= 'enum n:native_name "{" vs:native_variants? "}" { EnumDef{n, if (arity(vs) == 0) [] else arg(vs, 0)} }
-            native_item ::= native_fn | native_extern | native_static | native_struct | native_enum
+            native_import ::= 'import f:native_path ";" { ImportDef{f} }
+            native_item ::= native_fn | native_extern | native_static | native_struct | native_enum | native_import
             native_fns ::= f:native_item r:native_fns { f :: r }
                          | f:native_item { [f] }
-            native ::= fs:native_fns? { native::compile(if (arity(fs) == 0) [] else arg(fs, 0)) }
+            native_items ::= fs:native_fns? { if (arity(fs) == 0) [] else arg(fs, 0) }
+            native ::= h:native_reader fs:native_fns? { native::compile(if (arity(fs) == 0) [] else arg(fs, 0), h) }
         }
     }
     parser_define_rule(syntax_parser, 'native, (ps, p) -> parser_call_other_rule(ps, make_grammar(), 'native, p))
