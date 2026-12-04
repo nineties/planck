@@ -1,0 +1,22 @@
+# Copyright (C) 2026 nineties
+
+import os
+import getopt
+import string
+import pretty
+import asm::linker
+
+spec := [Opt{"o", "output", true}, Opt{"e", "entry", true}]
+
+main(args) := {
+    r := getopt::parse(spec, args, 1)
+    if (head(r) == 'Parsed and arg(r, 0).has("output") and array_len(arg(r, 1)) > 0) {
+        options := arg(r, 0)
+        linker::link_files(arg(r, 1), options.get("entry", "main"), options.get("output", ""))
+    } else {
+        print("usage: link -o output [-e entry] file ...")
+        os::exit(2)
+    }
+}
+
+main(os::argv())

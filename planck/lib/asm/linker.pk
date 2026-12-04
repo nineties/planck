@@ -1,0 +1,151 @@
+# Copyright (C) 2026 nineties
+
+import asm::elf
+import asm::object
+import bytes
+import list
+import os
+import table
+import vector
+
+" linker::link(objects, archives, entry, origin) joins the objects made by "
+"   asm::assemble_object into Image{code, symbols}, which "
+"   elf::x86_64_executable takes. archives is a list of lists of objects: "
+"   a member of them is taken when it defines a name that is used but not "
+"   defined yet, until nothing is added. origin is the address of the first "
+"   byte of the code (elf::code_address). A name that is export is seen by "
+"   all objects and cannot be defined twice. Of a shared name, the first "
+"   one is kept. A local name is seen only in its own object. "
+" linker::link_files(paths, entry, output) reads the files made by "
+"   object::write and object::write_archive, and writes the executable. "
+module linker {
+    two32 := 4294967296
+
+    pieces_of(obj) := match obj {
+        Object{ps} -> ps
+    }
+
+    name_of(p) := match p {
+        Piece{n, _, _, _, _} -> n
+    }
+
+    vis_of(p) := match p {
+        Piece{_, v, _, _, _} -> v
+    }
+
+    relocs_of(p) := match p {
+        Piece{_, _, _, _, rs} -> rs
+    }
+
+    target_of(r) := match r {
+        Rel{_, _, t} -> t
+    }
+
+    defines(obj, name) := pieces_of(obj).any(p -> vis_of(p) != "local" and name_of(p) == name)
+
+    own_names(obj) := {
+        t := table::new()
+        for (p in pieces_of(obj)) t.set(name_of(p), true)
+        t
+    }
+
+    undefined_in(included, entry) := {
+        defined := table::new()
+        for (o in included) for (p in pieces_of(o)) if (vis_of(p) != "local") defined.set(name_of(p), true)
+        undefined := table::new()
+        if (not(defined.has(entry))) undefined.set(entry, true)
+        for (o in included) {
+            own := own_names(o)
+            for (p in pieces_of(o)) for (r in relocs_of(p)) {
+                t := target_of(r)
+                if (not(own.has(t)) and not(defined.has(t))) undefined.set(t, true)
+            }
+        }
+        undefined
+    }
+
+    select(objects, archives, entry) := {
+        included := objects
+        pending := archives.concat_map(a -> a)
+        go := true
+        while (go) {
+            undefined := undefined_in(included, entry)
+            hit := pending.find(m -> pieces_of(m).any(p -> vis_of(p) != "local" and undefined.has(name_of(p))))
+            if (hit == none) go = false else {
+                included = included.append([hit])
+                pending = pending.filter(m -> m != hit)
+            }
+        }
+        included
+    }
+
+    export link(objects, archives, entry, origin) := {
+        included := select(objects, archives, entry)
+        flat := vector::new()
+        owner := vector::new()
+        locals := vector::new()
+        global := table::new()
+        dropped := table::new()
+        for (o in included) {
+            own := table::new()
+            locals.push(own)
+            for (p in pieces_of(o)) {
+                k := flat.len()
+                flat.push(p)
+                owner.push(locals.len() - 1)
+                own.set(name_of(p), k)
+                if (vis_of(p) != "local") {
+                    if (global.has(name_of(p))) {
+                        if (vis_of(p) == "shared" and vis_of(flat.get(global.get(name_of(p), 0))) == "shared") dropped.set(k, true)
+                        else panic(f"link: {name_of(p)} is defined twice")
+                    } else global.set(name_of(p), k)
+                }
+            }
+        }
+        resolve(k, name) := {
+            own := locals.get(owner.get(k))
+            if (own.has(name) and vis_of(flat.get(own.get(name, 0))) == "local") own.get(name, 0)
+            else if (global.has(name)) global.get(name, 0)
+            else panic(f"link: {name} is not defined")
+        }
+        out := bytes::new()
+        offsets := table::new()
+        for (k in 0..flat.len() - 1) if (not(dropped.has(k))) match flat.get(k) {
+            Piece{_, _, align, bs, _} -> {
+                out.align(align)
+                offsets.set(k, out.len())
+                for (b in bs) out.u8(b)
+            }
+        }
+        for (k in 0..flat.len() - 1) if (not(dropped.has(k))) {
+            for (r in relocs_of(flat.get(k))) match r {
+                Rel{kind, at, name} -> {
+                    place := offsets.get(k, 0) + at
+                    target := offsets.get(resolve(k, name), 0)
+                    if (kind == "pc32") out.set_u32(place, (target - (place + 4)) % two32)
+                    else {
+                        address := origin + target
+                        out.set_u32(place, address % two32)
+                        out.set_u32(place + 4, address // two32)
+                    }
+                }
+            }
+        }
+        symbols := table::new()
+        for (kv in global) symbols.set(kv[0], offsets.get(kv[1], 0))
+        Image{out.to_list(), symbols}
+    }
+
+    export link_files(paths, entry, output) := {
+        objects := []
+        archives := []
+        for (path in paths) {
+            data := unwrap(os::read_bytes(path))
+            if (object::kind(data) == "archive") archives = archives.append([object::read_archive(data)])
+            else objects = objects.append([object::read(data)])
+        }
+        image := link(objects, archives, entry, elf::code_address)
+        os::write_bytes(output, elf::x86_64_executable(image, entry))
+        os::chmod(output, 493)
+    }
+}

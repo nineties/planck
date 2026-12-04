@@ -55,16 +55,19 @@ module x86_64 {
 
     slot_disp(s) := -8 * (s + 1)
 
-    compile(funcs, datas) := {
+    build(funcs, datas, marks) := {
         out := bytes::new()
         syms := table::new()
+        order := vector::new()
+        addrs := vector::new()
 
         u8(n) := out.u8(n)
         u32(n) := out.u32(n % two32)
 
-        define(name) := {
+        define(name, align) := {
             if (syms.has(name)) panic(f"asm: {name} is defined twice")
             syms.set(name, out.len())
+            order.push((name, out.len(), align))
         }
 
         op_rr(w, ops, reg, rm) := {
@@ -523,7 +526,7 @@ module x86_64 {
             Func{name, params, body} -> match alloc {
                 Alloc{locs, used, nslots} -> {
                     while (out.len() % 16 != 0) u8(204)
-                    define(name)
+                    define(name, 16)
                     cur_locs = locs
                     cur_used = used
                     labels = table::new()
@@ -570,24 +573,54 @@ module x86_64 {
         for (d in datas) match d {
             Data{name, bs} -> {
                 while (out.len() % 8 != 0) u8(0)
-                define(name)
-                for (b in bs) u8(b)
+                define(name, 8)
+                for (b in bs) match b {
+                    DAddr{s} -> {
+                        addrs.push((out.len(), s))
+                        u32(0)
+                        u32(0)
+                    }
+                  | _ -> u8(b)
+                }
             }
         }
         for (kv in consts) {
             while (out.len() % 8 != 0) u8(0)
-            define(f".fc.{kv[0]}")
+            define(f".fc.{kv[0]}", 8)
             bits := kv[1][1]
             u32(bits)
             if (kv[1][0] == "d") u32(bits // two32)
         }
-        for (c in calls.to_list()) {
-            if (not(syms.has(c[1]))) panic(f"asm: {c[1]} is not defined")
-            out.set_u32(c[0], (syms.get(c[1], 0) - (c[0] + 4)) % two32)
+        object_of() := {
+            ends := order.to_list().map(o -> o[1]).drop(1).append([out.len()])
+            starts := order.to_list()
+            pieces := list::range(0, starts.length()).map(i -> {
+                name := starts.nth(i)[0]
+                from := starts.nth(i)[1]
+                to := ends.nth(i)
+                inside(at) := at >= from and at < to
+                near := calls.to_list().filter(c -> inside(c[0])).map(c -> Rel{"pc32", c[0] - from, c[1]})
+                far := addrs.to_list().filter(c -> inside(c[0])).map(c -> Rel{"abs64", c[0] - from, c[1]})
+                rels := near.append(far)
+                Piece{name, marks.get(name, "local"), starts.nth(i)[2],
+                    list::range(from, to).map(j -> out.get(j)), rels}
+            })
+            Object{pieces}
         }
-        Image{out.to_list(), syms}
+        image_of() := {
+            if (addrs.len() > 0) panic("asm: the address of a symbol in data needs the linker")
+            for (c in calls.to_list()) {
+                if (not(syms.has(c[1]))) panic(f"asm: {c[1]} is not defined")
+                out.set_u32(c[0], (syms.get(c[1], 0) - (c[0] + 4)) % two32)
+            }
+            Image{out.to_list(), syms}
+        }
+        if (marks == none) image_of() else object_of()
     }
 
+    compile(funcs, datas) := build(funcs, datas, none)
+    compile_object(funcs, datas, marks) := build(funcs, datas, marks)
+
     export machine := Machine{"x86_64", caller_saved, callee_saved,
-        float_caller_saved, [], compile}
+        float_caller_saved, [], compile, compile_object}
 }
