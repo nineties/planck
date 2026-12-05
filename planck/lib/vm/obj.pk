@@ -1,0 +1,405 @@
+# Copyright (C) 2026 nineties
+
+import native
+
+" obj::program is the value Prog{funcs, datas} of asm::ir for the values and "
+"   the objects of the heap of the VM, written in native. The types Heap and "
+"   Kind are in planck/lib/vm/types.native, which a source that uses the "
+"   heap takes with import. A value is a u64: an integer n is 2n+1 (n has "
+"   63 bits), and a reference is the byte position of the header of an "
+"   object in the words h.w of the heap, a multiple of 8. An object is a "
+"   header, size << 6 | kind << 2 | r << 1 | 1, and size words. The kinds "
+"   are Big, Float, Complex, String, Symbol, MExpr, Array, Plain, Lambda, "
+"   Fusion, Builtin, Cont, Env, Type and Data, numbered 0 to 13 and 15 as "
+"   in the header; Spare is 14. The words 0 to 16 of the heap are the roots of "
+"   the image (7 to 15 are the types of the values that kind_of cannot tell: "
+"   the type of an integer, a string, a symbol, an M-expression, a "
+"   function, an array, a plain array, a float and a complex number). "
+"   The heap is the old generation, the words 0 to h.ns, and the nursery, "
+"   the words h.ns to h.ne. alloc_obj(h, kind, size) makes an object with "
+"   zeros in the nursery, or in the old generation when size is h.big_size or "
+"   more or the nursery is full, and sets h.want when a collection is "
+"   wanted; it never collects. A word that is put in an object that is "
+"   already made is put with obj_put, which remembers an object of the old "
+"   generation that refers to the nursery. Strings, symbols and M-expressions "
+"   are interned: fin_string, fin_mexpr and intern_sym give the one object "
+"   that is equal to a new one, so that equal ones are the same reference. "
+"   heap_new(words, nursery, tab_cap, rem_cap, rec_cap) makes a heap; tab_cap "
+"   is a power of two and at most words. A program that uses it declares "
+"   the functions with extern fn and joins it with asm::link to obj::program "
+"   and heap::program, which gives alloc. "
+module obj {
+    export program := native{|
+        import "planck/lib/vm/types.native";
+        extern fn alloc(n: u64) -> *u8;
+
+        fn die(m: [u8]) -> i64 {
+            syscall(1, 2, m.ptr as u64, m.len);
+            let nl = "\n";
+            syscall(1, 2, nl.ptr as u64, nl.len);
+            syscall(231, 101);
+            0
+        }
+
+        fn mk_int(n: i64) -> u64 {
+            if n < 0 - 4611686018427387904 { die("integer overflow"); }
+            if n > 4611686018427387903 { die("integer overflow"); }
+            (n as u64) * 2 + 1
+        }
+
+        fn int_of(v: u64) -> i64 { (v as i64) >> 1 }
+
+        fn is_int(v: u64) -> u64 { v & 1 }
+
+        fn kind_from(n: u64) -> Kind {
+            match n & 15 {
+                0 => Kind::Big,
+                1 => Kind::Float,
+                2 => Kind::Complex,
+                3 => Kind::String,
+                4 => Kind::Symbol,
+                5 => Kind::MExpr,
+                6 => Kind::Array,
+                7 => Kind::Plain,
+                8 => Kind::Lambda,
+                9 => Kind::Fusion,
+                10 => Kind::Builtin,
+                11 => Kind::Cont,
+                12 => Kind::Env,
+                13 => Kind::Type,
+                14 => Kind::Spare,
+                _ => Kind::Data
+            }
+        }
+
+        fn kind_of(h: *Heap, v: u64) -> Kind { kind_from(h.w[v >> 3] >> 2) }
+
+        fn obj_size(h: *Heap, v: u64) -> u64 { h.w[v >> 3] >> 6 }
+
+        fn obj_get(h: *Heap, o: u64, j: u64) -> u64 { h.w[(o >> 3) + j] }
+
+        fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap {
+            let h = alloc(size_of(Heap)) as *Heap;
+            h.w = alloc(words * 8) as *u64;
+            h.t = alloc(words * 8) as *u64;
+            h.rem = alloc(rem_cap * 8) as *u64;
+            h.tab = alloc(tab_cap * 8) as *u64;
+            h.rec = alloc(rec_cap * 8) as *u64;
+            h.ns = words - nursery;
+            h.ne = words;
+            h.free = h.ns;
+            h.old_top = 17;
+            h.want_at = words;
+            h.old_want = h.ns;
+            h.big_size = nursery / 4;
+            h.rem_cap = rem_cap;
+            h.tab_cap = tab_cap;
+            h.rec_cap = rec_cap;
+            h
+        }
+
+        fn remember(h: *Heap, idx: u64) -> i64 {
+            let c = h.nrem;
+            if c >= h.rem_cap {
+                h.rem_over = 1;
+                return 0;
+            }
+            h.rem[c] = idx;
+            h.nrem = c + 1;
+            0
+        }
+
+        fn wb(h: *Heap, o: u64, v: u64) -> i64 {
+            if (v & 1) == 1 { return 0; }
+            if (v >> 3) < h.ns { return 0; }
+            if (o >> 3) >= h.ns { return 0; }
+            remember(h, o >> 3)
+        }
+
+        fn obj_put(h: *Heap, o: u64, j: u64, v: u64) -> i64 {
+            h.w[(o >> 3) + j] = v;
+            wb(h, o, v)
+        }
+
+        fn alloc_obj(h: *Heap, kind: Kind, size: u64) -> u64 {
+            let head = size * 64 + (kind as u64) * 4 + 1;
+            let at = h.free;
+            if size < h.big_size && at + 1 + size <= h.ne {
+                h.w[at] = head;
+                let mut i = 0 as u64;
+                while i < size {
+                    h.w[at + 1 + i] = 0;
+                    i = i + 1;
+                }
+                h.free = at + 1 + size;
+                if at + 1 + size >= h.want_at { h.want = 1; }
+                return at * 8;
+            }
+            let ot = h.old_top;
+            if ot + 1 + size > h.ns { die("out of memory"); }
+            h.w[ot] = head;
+            let mut i = 0 as u64;
+            while i < size {
+                h.w[ot + 1 + i] = 0;
+                i = i + 1;
+            }
+            h.old_top = ot + 1 + size;
+            if ot + 1 + size > h.old_want { h.want = 1; }
+            if size < h.big_size { h.want = 1; }
+            remember(h, ot);
+            ot * 8
+        }
+
+        fn str_len(h: *Heap, s: u64) -> u64 { h.w[(s >> 3) + 1] }
+
+        fn str_byte(h: *Heap, s: u64, i: u64) -> u64 {
+            let b = h.w as *u8;
+            b[s + 16 + i] as u64
+        }
+
+        fn str_chars(h: *Heap, s: u64) -> u64 {
+            let n = str_len(h, s);
+            let mut c = 0 as u64;
+            let mut i = 0 as u64;
+            while i < n {
+                if (str_byte(h, s, i) & 192) != 128 { c = c + 1; }
+                i = i + 1;
+            }
+            c
+        }
+
+        fn char_pos(h: *Heap, s: u64, i: u64) -> i64 {
+            let n = str_len(h, s);
+            let mut c = 0 as u64;
+            let mut b = 0 as u64;
+            while b < n {
+                if (str_byte(h, s, b) & 192) != 128 {
+                    if c == i { return b as i64; }
+                    c = c + 1;
+                }
+                b = b + 1;
+            }
+            if c == i { return n as i64; }
+            0 - 1
+        }
+
+        fn char_at(h: *Heap, s: u64, b: u64) -> u64 {
+            let c0 = str_byte(h, s, b);
+            if c0 < 128 { return c0; }
+            let c1 = str_byte(h, s, b + 1) & 63;
+            if c0 < 224 { return ((c0 & 31) << 6) | c1; }
+            let c2 = str_byte(h, s, b + 2) & 63;
+            if c0 < 240 { return ((c0 & 15) << 12) | (c1 << 6) | c2; }
+            ((c0 & 7) << 18) | (c1 << 12) | (c2 << 6) | (str_byte(h, s, b + 3) & 63)
+        }
+
+        fn new_string(h: *Heap, n: u64) -> u64 {
+            let s = alloc_obj(h, Kind::String, 1 + (n + 7) / 8);
+            h.w[(s >> 3) + 1] = n;
+            s
+        }
+
+        fn set_byte(h: *Heap, s: u64, i: u64, b: u64) -> i64 {
+            let p = h.w as *u8;
+            p[s + 16 + i] = b as u8;
+            0
+        }
+
+        fn str_eq(h: *Heap, x: u64, y: u64) -> u64 {
+            let n = str_len(h, x);
+            if n != str_len(h, y) { return 0; }
+            let words = (n + 7) / 8;
+            let mut i = 0 as u64;
+            while i < words {
+                if h.w[(x >> 3) + 2 + i] != h.w[(y >> 3) + 2 + i] { return 0; }
+                i = i + 1;
+            }
+            1
+        }
+
+        fn mexpr_arity(h: *Heap, m: u64) -> u64 { obj_size(h, m) - 1 }
+
+        fn mexpr_head(h: *Heap, m: u64) -> u64 { h.w[(m >> 3) + 1] }
+
+        fn mexpr_arg(h: *Heap, m: u64, i: u64) -> u64 { h.w[(m >> 3) + 2 + i] }
+
+        fn mixh(acc: u64, x: u64) -> u64 { (acc * 1000003 + x + 12345) & 4294967295 }
+
+        fn arg_key(h: *Heap, a: u64) -> u64 {
+            if (a & 1) == 1 { return a; }
+            if kind_of(h, a) == Kind::Big {
+                let mut acc = 17 as u64;
+                let n = 2 + h.w[(a >> 3) + 2];
+                let mut i = 0 as u64;
+                while i < n {
+                    acc = mixh(acc, h.w[(a >> 3) + 1 + i]);
+                    i = i + 1;
+                }
+                return acc;
+            }
+            a
+        }
+
+        fn key_hash(h: *Heap, v: u64) -> u64 {
+            let k = kind_of(h, v);
+            if k == Kind::String {
+                let n = str_len(h, v);
+                let mut acc = n;
+                let mut i = 0 as u64;
+                while i < (n + 7) / 8 {
+                    acc = mixh(acc, h.w[(v >> 3) + 2 + i]);
+                    i = i + 1;
+                }
+                return acc;
+            }
+            if k == Kind::Symbol { return mixh(4, h.w[(v >> 3) + 1]); }
+            let mut acc = mixh(5, mexpr_head(h, v));
+            let n = mexpr_arity(h, v);
+            let mut i = 0 as u64;
+            while i < n {
+                acc = mixh(acc, arg_key(h, mexpr_arg(h, v, i)));
+                i = i + 1;
+            }
+            acc
+        }
+
+        fn big_same(h: *Heap, a: u64, b: u64) -> u64 {
+            let n = 1 + obj_size(h, a);
+            if n != 1 + obj_size(h, b) { return 0; }
+            let mut i = 1 as u64;
+            while i < n {
+                if h.w[(a >> 3) + i] != h.w[(b >> 3) + i] { return 0; }
+                i = i + 1;
+            }
+            1
+        }
+
+        fn arg_same(h: *Heap, a: u64, b: u64) -> u64 {
+            if a == b { return 1; }
+            if (a & 1) == 1 || (b & 1) == 1 { return 0; }
+            if kind_of(h, a) == Kind::Big && kind_of(h, b) == Kind::Big { return big_same(h, a, b); }
+            0
+        }
+
+        fn key_eq(h: *Heap, a: u64, b: u64) -> u64 {
+            let k = kind_of(h, a);
+            if k != kind_of(h, b) { return 0; }
+            if k == Kind::String { return str_eq(h, a, b); }
+            if k == Kind::Symbol {
+                if h.w[(a >> 3) + 1] == h.w[(b >> 3) + 1] { return 1; }
+                return 0;
+            }
+            if mexpr_head(h, a) != mexpr_head(h, b) { return 0; }
+            let n = mexpr_arity(h, a);
+            if n != mexpr_arity(h, b) { return 0; }
+            let mut i = 0 as u64;
+            while i < n {
+                if arg_same(h, mexpr_arg(h, a, i), mexpr_arg(h, b, i)) == 0 { return 0; }
+                i = i + 1;
+            }
+            1
+        }
+
+        fn it_slot(h: *Heap, v: u64) -> u64 {
+            let hh = key_hash(h, v);
+            (hh ^ (hh >> 13)) & (h.tab_cap - 1)
+        }
+
+        fn it_put(h: *Heap, v: u64) -> u64 {
+            let mask = h.tab_cap - 1;
+            let mut i = it_slot(h, v);
+            while h.tab[i] > 1 {
+                i = (i + 1) & mask;
+            }
+            if h.tab[i] == 0 { h.tab_used = h.tab_used + 1; }
+            h.tab[i] = v;
+            i
+        }
+
+        fn it_find(h: *Heap, v: u64) -> u64 {
+            let mask = h.tab_cap - 1;
+            let mut i = it_slot(h, v);
+            let mut go = 1;
+            while go == 1 {
+                let e = h.tab[i];
+                if e == 0 {
+                    go = 0;
+                } else {
+                    if e != 1 {
+                        if key_eq(h, e, v) == 1 {
+                            if e != v && (v >> 3) >= h.ns && h.free == (v >> 3) + 1 + obj_size(h, v) { h.free = v >> 3; }
+                            return e;
+                        }
+                    }
+                    i = (i + 1) & mask;
+                }
+            }
+            let sl = it_put(h, v);
+            let n = h.rec_n;
+            if n < h.rec_cap {
+                h.rec[n] = sl;
+                h.rec_n = n + 1;
+            } else {
+                h.rec_over = 1;
+            }
+            if h.tab_used > h.tab_cap / 2 {
+                h.want = 1;
+                h.old_want = 0;
+            }
+            if h.tab_used >= h.tab_cap / 8 * 7 { die("the table of the interned objects is full"); }
+            v
+        }
+
+        fn fin_string(h: *Heap, s: u64) -> u64 { it_find(h, s) }
+
+        fn fin_mexpr(h: *Heap, m: u64) -> u64 { it_find(h, m) }
+
+        fn intern_sym(h: *Heap, s: u64) -> u64 {
+            let name = it_find(h, s);
+            let sym = alloc_obj(h, Kind::Symbol, 2);
+            h.w[(sym >> 3) + 1] = name;
+            h.w[(sym >> 3) + 2] = 1;
+            it_find(h, sym)
+        }
+
+        fn new_mexpr(h: *Heap, head: u64, n: u64) -> u64 {
+            let m = alloc_obj(h, Kind::MExpr, 1 + n);
+            h.w[(m >> 3) + 1] = head;
+            m
+        }
+
+        fn set_arg(h: *Heap, m: u64, i: u64, v: u64) -> i64 {
+            h.w[(m >> 3) + 2 + i] = v;
+            0
+        }
+
+        fn type_type(h: *Heap) -> u64 { h.w[(h.w[7] >> 3) + 4] }
+
+        fn type_of(h: *Heap, v: u64) -> u64 {
+            if (v & 1) == 1 { return h.w[7]; }
+            match kind_of(h, v) {
+                Kind::Data => h.w[(v >> 3) + 2],
+                Kind::Type => h.w[(v >> 3) + 4],
+                Kind::String => h.w[8],
+                Kind::Symbol => h.w[9],
+                Kind::MExpr => h.w[10],
+                Kind::Array => h.w[12],
+                Kind::Plain => h.w[13],
+                Kind::Float => h.w[14],
+                Kind::Complex => h.w[15],
+                Kind::Big => h.w[7],
+                _ => h.w[11]
+            }
+        }
+
+        fn is_kind(h: *Heap, v: u64, k: Kind) -> u64 {
+            if (v & 1) == 1 { return 0; }
+            if kind_of(h, v) == k { return 1; }
+            0
+        }
+
+        fn data_arity(h: *Heap, d: u64) -> u64 { obj_size(h, d) - 2 }
+
+        fn data_arg(h: *Heap, d: u64, i: u64) -> u64 { h.w[(d >> 3) + 3 + i] }
+    |}
+}

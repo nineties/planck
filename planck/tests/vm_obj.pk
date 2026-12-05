@@ -1,0 +1,237 @@
+# Copyright (C) 2026 nineties
+
+import test (*)
+import asm
+import asm::x86_64
+import asm::elf
+import native
+import native::heap
+import vm::obj
+import os
+
+exe := "tmp-vm-obj.bin"
+
+run(prog) := {
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([prog, obj::program, heap::program])), "main"))
+    os::chmod(exe, 493)
+    unwrap(os::run(f"./{exe}", (), "", ""))[0]
+}
+
+section("integers and headers")
+check(run(native{| import "planck/lib/vm/types.native";
+    extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
+    extern fn mk_int(n: i64) -> u64;
+    extern fn int_of(v: u64) -> i64;
+    extern fn is_int(v: u64) -> u64;
+    extern fn alloc_obj(h: *Heap, kind: Kind, size: u64) -> u64;
+    extern fn kind_of(h: *Heap, v: u64) -> Kind;
+    extern fn obj_size(h: *Heap, v: u64) -> u64;
+    extern fn obj_get(h: *Heap, o: u64, j: u64) -> u64;
+    extern fn obj_put(h: *Heap, o: u64, j: u64, v: u64) -> i64;
+    fn main() -> i64 {
+        let h = heap_new(65536, 16384, 1024, 256, 256);
+        if mk_int(3) != 7 { return 1; }
+        if mk_int(0 - 1) != 4294967295 * 4294967296 + 4294967295 { return 2; }
+        if int_of(mk_int(0 - 5)) != 0 - 5 { return 3; }
+        if int_of(mk_int(4611686018427387903)) != 4611686018427387903 { return 4; }
+        if int_of(mk_int(0 - 4611686018427387904)) != 0 - 4611686018427387904 { return 5; }
+        if is_int(7) != 1 || is_int(64) != 0 { return 6; }
+        let a = alloc_obj(h, Kind::Env, 2);
+        if a != h.ns * 8 { return 7; }
+        if h.w[h.ns] != 2 * 64 + 12 * 4 + 1 { return 8; }
+        if kind_of(h, a) != Kind::Env || obj_size(h, a) != 2 { return 9; }
+        if obj_get(h, a, 1) != 0 || obj_get(h, a, 2) != 0 { return 10; }
+        let b = alloc_obj(h, Kind::Data, 3);
+        if b != a + 24 || kind_of(h, b) != Kind::Data { return 11; }
+        if h.free != h.ns + 7 { return 12; }
+        obj_put(h, a, 1, mk_int(9));
+        if int_of(obj_get(h, a, 1)) != 9 { return 13; }
+        if h.nrem != 0 { return 14; }
+        0
+    } |}), 0)
+
+section("old generation and the remembered set")
+check(run(native{| import "planck/lib/vm/types.native";
+    extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
+    extern fn mk_int(n: i64) -> u64;
+    extern fn alloc_obj(h: *Heap, kind: Kind, size: u64) -> u64;
+    extern fn obj_put(h: *Heap, o: u64, j: u64, v: u64) -> i64;
+    fn main() -> i64 {
+        let h = heap_new(65536, 16384, 1024, 4, 256);
+        let young = alloc_obj(h, Kind::Env, 2);
+        let old = alloc_obj(h, Kind::Array, 5000);
+        if old != 17 * 8 { return 1; }
+        if h.old_top != 17 + 5001 { return 2; }
+        if h.nrem != 1 || h.rem[0] != 17 { return 3; }
+        if h.free != h.ns + 3 { return 4; }
+        obj_put(h, old, 2, mk_int(1));
+        if h.nrem != 1 { return 5; }
+        obj_put(h, old, 2, young);
+        if h.nrem != 2 || h.rem[1] != 17 { return 6; }
+        obj_put(h, young, 1, old);
+        if h.nrem != 2 { return 7; }
+        obj_put(h, old, 3, old);
+        if h.nrem != 2 { return 8; }
+        obj_put(h, old, 3, young);
+        obj_put(h, old, 3, young);
+        if h.nrem != 4 || h.rem_over != 0 { return 9; }
+        obj_put(h, old, 3, young);
+        if h.rem_over != 1 || h.nrem != 4 { return 10; }
+        0
+    } |}), 0)
+
+section("strings")
+check(run(native{| import "planck/lib/vm/types.native";
+    extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
+    extern fn new_string(h: *Heap, n: u64) -> u64;
+    extern fn set_byte(h: *Heap, s: u64, i: u64, b: u64) -> i64;
+    extern fn str_len(h: *Heap, s: u64) -> u64;
+    extern fn str_byte(h: *Heap, s: u64, i: u64) -> u64;
+    extern fn str_eq(h: *Heap, x: u64, y: u64) -> u64;
+    extern fn str_chars(h: *Heap, s: u64) -> u64;
+    extern fn char_pos(h: *Heap, s: u64, i: u64) -> i64;
+    extern fn char_at(h: *Heap, s: u64, b: u64) -> u64;
+    extern fn kind_of(h: *Heap, v: u64) -> Kind;
+    extern fn obj_size(h: *Heap, v: u64) -> u64;
+    fn main() -> i64 {
+        let h = heap_new(65536, 16384, 1024, 256, 256);
+        let s = new_string(h, 9);
+        if kind_of(h, s) != Kind::String || obj_size(h, s) != 3 { return 1; }
+        if str_len(h, s) != 9 { return 2; }
+        let mut i = 0 as u64;
+        while i < 9 { set_byte(h, s, i, 65 + i); i = i + 1; }
+        if str_byte(h, s, 0) != 65 || str_byte(h, s, 8) != 73 { return 3; }
+        if h.w[(s >> 3) + 2] != 5208208757389214273 { return 4; }
+        if h.w[(s >> 3) + 3] != 73 { return 5; }
+        let t = new_string(h, 9);
+        i = 0;
+        while i < 9 { set_byte(h, t, i, 65 + i); i = i + 1; }
+        if str_eq(h, s, t) != 1 { return 6; }
+        set_byte(h, t, 8, 74);
+        if str_eq(h, s, t) != 0 { return 7; }
+        let u = new_string(h, 8);
+        if str_eq(h, s, u) != 0 { return 8; }
+        let k = new_string(h, 6);
+        set_byte(h, k, 0, 227); set_byte(h, k, 1, 129); set_byte(h, k, 2, 130);
+        set_byte(h, k, 3, 227); set_byte(h, k, 4, 129); set_byte(h, k, 5, 132);
+        if str_chars(h, k) != 2 || str_chars(h, s) != 9 { return 9; }
+        if char_at(h, k, 0) != 12354 || char_at(h, k, 3) != 12356 { return 10; }
+        if char_pos(h, k, 1) != 3 || char_pos(h, k, 2) != 6 || char_pos(h, k, 3) != 0 - 1 { return 11; }
+        let e = new_string(h, 0);
+        if obj_size(h, e) != 1 || str_chars(h, e) != 0 || char_pos(h, e, 0) != 0 { return 12; }
+        0
+    } |}), 0)
+
+section("interning")
+check(run(native{| import "planck/lib/vm/types.native";
+    extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
+    extern fn mk_int(n: i64) -> u64;
+    extern fn alloc_obj(h: *Heap, kind: Kind, size: u64) -> u64;
+    extern fn new_string(h: *Heap, n: u64) -> u64;
+    extern fn set_byte(h: *Heap, s: u64, i: u64, b: u64) -> i64;
+    extern fn fin_string(h: *Heap, s: u64) -> u64;
+    extern fn intern_sym(h: *Heap, s: u64) -> u64;
+    extern fn new_mexpr(h: *Heap, head: u64, n: u64) -> u64;
+    extern fn set_arg(h: *Heap, m: u64, i: u64, v: u64) -> i64;
+    extern fn fin_mexpr(h: *Heap, m: u64) -> u64;
+    extern fn mexpr_arity(h: *Heap, m: u64) -> u64;
+    extern fn mexpr_head(h: *Heap, m: u64) -> u64;
+    extern fn mexpr_arg(h: *Heap, m: u64, i: u64) -> u64;
+    extern fn kind_of(h: *Heap, v: u64) -> Kind;
+    extern fn obj_get(h: *Heap, o: u64, j: u64) -> u64;
+    fn str2(h: *Heap, a: u64, b: u64) -> u64 {
+        let s = new_string(h, 2);
+        set_byte(h, s, 0, a);
+        set_byte(h, s, 1, b);
+        fin_string(h, s)
+    }
+    fn big1(h: *Heap, d: u64) -> u64 {
+        let b = alloc_obj(h, Kind::Big, 3);
+        h.w[(b >> 3) + 2] = 1;
+        h.w[(b >> 3) + 3] = d;
+        b
+    }
+    fn sym(h: *Heap, a: u64, b: u64) -> u64 {
+        let s = new_string(h, 2);
+        set_byte(h, s, 0, a);
+        set_byte(h, s, 1, b);
+        intern_sym(h, s)
+    }
+    fn node(h: *Heap, head: u64, x: u64, y: u64) -> u64 {
+        let m = new_mexpr(h, head, 2);
+        set_arg(h, m, 0, x);
+        set_arg(h, m, 1, y);
+        fin_mexpr(h, m)
+    }
+    fn main() -> i64 {
+        let h = heap_new(65536, 16384, 1024, 256, 256);
+        let a = str2(h, 104, 105);
+        let top = h.free;
+        let b = str2(h, 104, 105);
+        if a != b { return 1; }
+        if h.free != top { return 2; }
+        let c = str2(h, 104, 106);
+        if c == a { return 3; }
+        if h.tab_used != 2 || h.rec_n != 2 { return 4; }
+        let s1 = sym(h, 104, 105);
+        let s2 = sym(h, 104, 105);
+        if s1 != s2 || kind_of(h, s1) != Kind::Symbol { return 5; }
+        if obj_get(h, s1, 1) != a { return 6; }
+        let s3 = sym(h, 104, 106);
+        if s3 == s1 { return 7; }
+        let m1 = node(h, s1, mk_int(1), mk_int(2));
+        let m2 = node(h, s1, mk_int(1), mk_int(2));
+        let m3 = node(h, s1, mk_int(1), mk_int(3));
+        let m4 = node(h, s3, mk_int(1), mk_int(2));
+        if m1 != m2 || m1 == m3 || m1 == m4 { return 8; }
+        if mexpr_arity(h, m1) != 2 || mexpr_head(h, m1) != s1 || mexpr_arg(h, m1, 1) != mk_int(2) { return 9; }
+        let n1 = node(h, s1, big1(h, 99), m1);
+        let n2 = node(h, s1, big1(h, 99), m1);
+        let n3 = node(h, s1, big1(h, 98), m1);
+        if n1 != n2 || n1 == n3 { return 10; }
+        let o1 = node(h, s1, n1, n1);
+        let o2 = node(h, s1, n2, n1);
+        if o1 != o2 { return 11; }
+        0
+    } |}), 0)
+
+section("types")
+check(run(native{| import "planck/lib/vm/types.native";
+    extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
+    extern fn mk_int(n: i64) -> u64;
+    extern fn alloc_obj(h: *Heap, kind: Kind, size: u64) -> u64;
+    extern fn type_of(h: *Heap, v: u64) -> u64;
+    extern fn type_type(h: *Heap) -> u64;
+    extern fn is_kind(h: *Heap, v: u64, k: Kind) -> u64;
+    extern fn data_arity(h: *Heap, d: u64) -> u64;
+    extern fn data_arg(h: *Heap, d: u64, i: u64) -> u64;
+    fn main() -> i64 {
+        let h = heap_new(65536, 16384, 1024, 256, 256);
+        let mut i = 7 as u64;
+        while i < 16 { h.w[i] = mk_int(100 + i as i64); i = i + 1; }
+        let ty = alloc_obj(h, Kind::Type, 4);
+        h.w[(ty >> 3) + 4] = ty;
+        h.w[7] = ty;
+        let ta = alloc_obj(h, Kind::Type, 4);
+        h.w[(ta >> 3) + 4] = ty;
+        if type_type(h) != ty || type_of(h, ta) != ty { return 1; }
+        if type_of(h, mk_int(5)) != ty { return 2; }
+        let d = alloc_obj(h, Kind::Data, 4);
+        h.w[(d >> 3) + 2] = ta;
+        h.w[(d >> 3) + 3] = mk_int(11);
+        h.w[(d >> 3) + 4] = mk_int(12);
+        if type_of(h, d) != ta || data_arity(h, d) != 2 || data_arg(h, d, 1) != mk_int(12) { return 3; }
+        if type_of(h, alloc_obj(h, Kind::String, 1)) != mk_int(108) { return 4; }
+        if type_of(h, alloc_obj(h, Kind::Symbol, 2)) != mk_int(109) { return 5; }
+        if type_of(h, alloc_obj(h, Kind::MExpr, 1)) != mk_int(110) { return 6; }
+        if type_of(h, alloc_obj(h, Kind::Lambda, 3)) != mk_int(111) { return 7; }
+        if type_of(h, alloc_obj(h, Kind::Array, 2)) != mk_int(112) { return 8; }
+        if type_of(h, alloc_obj(h, Kind::Plain, 3)) != mk_int(113) { return 9; }
+        if type_of(h, alloc_obj(h, Kind::Float, 1)) != mk_int(114) { return 10; }
+        if type_of(h, alloc_obj(h, Kind::Complex, 2)) != mk_int(115) { return 11; }
+        if type_of(h, alloc_obj(h, Kind::Big, 3)) != ty { return 12; }
+        if is_kind(h, d, Kind::Data) != 1 || is_kind(h, d, Kind::Env) != 0 || is_kind(h, mk_int(1), Kind::Data) != 0 { return 13; }
+        0
+    } |}), 0)
+
+finish()
