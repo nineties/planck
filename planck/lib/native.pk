@@ -58,10 +58,11 @@ import string
 "   enum. match e { E::A => x, E::B => y, 3 => z, _ => w }  chooses an arm by "
 "   the value of an enum or an integer; it covers every variant or has an arm "
 "   _ . As a statement, each arm is a block { ... } with no comma. "
-"   [t] is a slice, a pointer and a length, of an integer or pointer type t, as in "
+"   [t] is a slice, a pointer and a length, of an integer, float or pointer type t, as in "
 "   s: [u8]. It is a value like a small struct: s.ptr is the *t and s.len is the "
 "   u64, and s[i] reads the element i and ends the program with the code 101 when "
 "   i is not less than s.len. An element of a slice is not written. "
+"   *f64 and *f32 point to floats of 8 and 4 bytes: p[i] reads the float i and p[i] = e; writes it. "
 "   An array [1, 2, 3] is a slice of integer literals, a [i64] or the [t] that its place needs. "
 "   A string \"abc\" is a [u8] of its bytes; the escapes are \\n \\t \\r \\0 \\\\ and \\\". "
 module native {
@@ -305,11 +306,11 @@ end
     check_type(owner, t, structs, types) := if (is_slice(t)) {
         e := slice_elem(t)
         if (is_pointer(e)) check_type(owner, e, structs, types)
-        else if (is_float(e) or types.find(i -> arg(i, 0) == e) == none) fail(f"{owner}: unknown type {t}")
+        else if (not(is_float(e)) and types.find(i -> arg(i, 0) == e) == none) fail(f"{owner}: unknown type {t}")
     } else if (is_pointer(t)) {
         p := pointee(t)
         if (is_pointer(p)) check_type(owner, p, structs, types)
-        else if (is_float(p) or (types.find(i -> arg(i, 0) == p) == none and structs.find(s -> arg(s, 0) == p) == none))
+        else if (not(is_float(p)) and (types.find(i -> arg(i, 0) == p) == none and structs.find(s -> arg(s, 0) == p) == none))
             fail(f"{owner}: unknown type {t}")
     } else if (not(is_float(t))) info_of(types, owner, t)
 
@@ -412,7 +413,7 @@ end
                 else if (is_slice(t)) (t, [("ptr", string::concat("*", slice_elem(t)), 0), ("len", "u64", 8)], 16, 8)
                 else structs.find(s -> arg(s, 0) == t)
             big_struct(t) := struct_of(t) != none and arg(struct_of(t), 1).length() > 2
-            elem_size(t) := if (struct_of(t) != none) arg(struct_of(t), 2) else arg(info_of(types, name, t), 1) / 8
+            elem_size(t) := if (struct_of(t) != none) arg(struct_of(t), 2) else if (is_float(t)) (if (t == "f32") 4 else 8) else arg(info_of(types, name, t), 1) / 8
             field_of(t, f) := {
                 sname := if (is_pointer(t) and struct_of(pointee(t)) != none) pointee(t) else t
                 s := struct_of(sname)
@@ -436,6 +437,8 @@ end
                 i := info_of(types, name, t)
                 if (arg(i, 1) == 64) "64" else string::concat(if (arg(i, 2)) "s" else "u", string::int_to_string(arg(i, 1)))
             }
+            load_value(t, d, m) := emit(if (is_float(t)) FLoad{float_width(t), d, m} else Load{load_kind(t), d, m})
+            store_value(t, m, v) := emit(if (is_float(t)) FStore{float_width(t), m, v} else Store{string::int_to_string(arg(info_of(types, name, t), 1)), m, v})
             cut(d, t) := {
                 i := info_of(types, name, t)
                 k := 64 - arg(i, 1)
@@ -819,7 +822,7 @@ end
                     mem := gen(IndexMem{p, i}, env, none)
                     if (struct_of(arg(mem, 1)) != none) fail(f"{name}: {arg(mem, 1)} is a struct, read a field with .name")
                     d := new_reg(arg(mem, 1), "t")
-                    emit(Load{load_kind(arg(mem, 1)), d, arg(mem, 0)})
+                    load_value(arg(mem, 1), d, arg(mem, 0))
                     d
                 }
               | StrE{_} -> fail(f"{name}: a string literal is a [u8], use it where a slice is needed")
@@ -1067,7 +1070,7 @@ end
                         }
                     } else {
                         value := gen(x, env, arg(mem, 1))
-                        emit(Store{string::int_to_string(arg(info_of(types, name, arg(mem, 1)), 1)), arg(mem, 0), value})
+                        store_value(arg(mem, 1), arg(mem, 0), value)
                     }
                     gen(Block{rest, v}, env, want)
                 }
