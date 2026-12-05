@@ -3,28 +3,122 @@
 import native
 
 " prim_str::program is the value Prog{funcs, datas} of asm::ir for the "
-"   builtins of planck0 on strings, symbols and M-expressions that take "
-"   valid arguments: p_str_len, p_str_cat, p_str_cmp, p_sym_name, "
-"   p_mexpr_head and p_mexpr_arity. Each takes the heap and values of "
-"   obj::program and returns a value. A string that is made is given by "
-"   fin_string, so that equal strings are the same reference. A program "
-"   that uses it declares the functions with extern fn and joins it with "
-"   asm::link to prim_str::program, obj::program and heap::program. "
+"   builtins of planck0 on strings, symbols and M-expressions, written in "
+"   native: p_str_len, p_str_ord, p_str_chr, p_str_sub, p_str_cat, "
+"   p_str_join, p_str_find, p_str_cmp, p_sym_intern, p_sym_name, "
+"   p_mexpr_head, p_mexpr_arity, p_mexpr_arg, p_mexpr_new, p_mexpr_args "
+"   and p_type. Each takes the heap and the values of the arguments of "
+"   str_len, str_ord, str_chr, str_sub, str_cat, str_join, str_find, "
+"   str_cmp, sym_intern, sym_name, mexpr_head, mexpr_arity, mexpr_arg, "
+"   mexpr_new, mexpr_args and type of planck0, and returns the same value. "
+"   A wrong argument calls fail_value(h, message, value) or "
+"   fail_text(message), which a program that uses prim_str::program "
+"   defines, declared with extern fn; they print the message of planck0 "
+"   and stop, and the function returns what they return. A string that is "
+"   made is given by fin_string, so that equal strings are the same "
+"   reference. A program that uses the functions declares them with extern "
+"   fn and joins it with asm::link to prim_str::program, obj::program and "
+"   heap::program. "
 module prim_str {
     export program := native{|
         import "planck/lib/vm/types.native";
         extern fn mk_int(n: i64) -> u64;
+        extern fn int_of(v: u64) -> i64;
+        extern fn is_kind(h: *Heap, v: u64, k: Kind) -> u64;
+        extern fn alloc_obj(h: *Heap, kind: Kind, size: u64) -> u64;
+        extern fn obj_put(h: *Heap, o: u64, j: u64, v: u64) -> i64;
         extern fn str_len(h: *Heap, s: u64) -> u64;
         extern fn str_byte(h: *Heap, s: u64, i: u64) -> u64;
         extern fn new_string(h: *Heap, n: u64) -> u64;
         extern fn set_byte(h: *Heap, s: u64, i: u64, b: u64) -> i64;
         extern fn fin_string(h: *Heap, s: u64) -> u64;
+        extern fn intern_sym(h: *Heap, s: u64) -> u64;
+        extern fn new_mexpr(h: *Heap, head: u64, n: u64) -> u64;
+        extern fn set_arg(h: *Heap, m: u64, i: u64, v: u64) -> i64;
+        extern fn fin_mexpr(h: *Heap, m: u64) -> u64;
         extern fn mexpr_head(h: *Heap, m: u64) -> u64;
         extern fn mexpr_arity(h: *Heap, m: u64) -> u64;
+        extern fn mexpr_arg(h: *Heap, m: u64, i: u64) -> u64;
+        extern fn type_of(h: *Heap, v: u64) -> u64;
+        extern fn fail_value(h: *Heap, msg: [u8], v: u64) -> i64;
+        extern fn fail_text(msg: [u8]) -> i64;
 
-        fn p_str_len(h: *Heap, s: u64) -> u64 { mk_int(str_len(h, s) as i64) }
+        fn ps_sym(h: *Heap, m: [u8]) -> u64 {
+            let s = new_string(h, m.len);
+            let p = m.ptr;
+            let mut i = 0 as u64;
+            while i < m.len {
+                set_byte(h, s, i, p[i] as u64);
+                i = i + 1;
+            }
+            intern_sym(h, s)
+        }
+
+        fn ps_is_num(h: *Heap, v: u64) -> u64 {
+            if (v & 1) == 1 { return 1; }
+            is_kind(h, v, Kind::Big)
+        }
+
+        fn ps_index(v: u64) -> i64 {
+            if (v & 1) == 1 { return int_of(v); }
+            0 - 1
+        }
+
+        fn ps_tuple3(h: *Heap, a: u64, b: u64, c: u64) -> u64 {
+            let m = new_mexpr(h, ps_sym(h, "Tuple"), 3);
+            set_arg(h, m, 0, a);
+            set_arg(h, m, 1, b);
+            set_arg(h, m, 2, c);
+            fin_mexpr(h, m)
+        }
+
+        fn p_str_len(h: *Heap, s: u64) -> u64 {
+            if is_kind(h, s, Kind::String) == 0 { return fail_value(h, "str_len: String is expected: ", s) as u64; }
+            mk_int(str_len(h, s) as i64)
+        }
+
+        fn p_str_ord(h: *Heap, s: u64, i: u64) -> u64 {
+            if is_kind(h, s, Kind::String) == 0 { return fail_value(h, "str_ord: String is expected: ", s) as u64; }
+            if ps_is_num(h, i) == 0 { return fail_value(h, "str_ord: integer is expected: ", i) as u64; }
+            let n = ps_index(i);
+            let len = str_len(h, s) as i64;
+            if n < 0 || n >= len { return fail_value(h, "str_ord: index out of range: ", i) as u64; }
+            mk_int(str_byte(h, s, n as u64) as i64)
+        }
+
+        fn p_str_chr(h: *Heap, c: u64) -> u64 {
+            if ps_is_num(h, c) == 0 { return fail_value(h, "str_chr: integer is expected: ", c) as u64; }
+            let n = ps_index(c);
+            if n < 0 || n > 1114111 { return fail_value(h, "str_chr: out of range: ", c) as u64; }
+            if n > 127 { return fail_value(h, "str_chr: not implemented for a multibyte character: ", c) as u64; }
+            let s = new_string(h, 1);
+            set_byte(h, s, 0, n as u64);
+            fin_string(h, s)
+        }
+
+        fn p_str_sub(h: *Heap, s: u64, i: u64, j: u64) -> u64 {
+            if is_kind(h, s, Kind::String) == 0 { return fail_value(h, "str_sub: String is expected: ", s) as u64; }
+            if ps_is_num(h, i) == 0 { return fail_value(h, "str_sub: integer is expected: ", i) as u64; }
+            if ps_is_num(h, j) == 0 { return fail_value(h, "str_sub: integer is expected: ", j) as u64; }
+            let a = ps_index(i);
+            let b = ps_index(j);
+            let len = str_len(h, s) as i64;
+            if a < 0 || b > len || a > b {
+                return fail_value(h, "str_sub: index out of range: ", ps_tuple3(h, s, i, j)) as u64;
+            }
+            let n = (b - a) as u64;
+            let r = new_string(h, n);
+            let mut k = 0 as u64;
+            while k < n {
+                set_byte(h, r, k, str_byte(h, s, (a as u64) + k));
+                k = k + 1;
+            }
+            fin_string(h, r)
+        }
 
         fn p_str_cat(h: *Heap, a: u64, b: u64) -> u64 {
+            if is_kind(h, a, Kind::String) == 0 { return fail_value(h, "str_cat: String is expected: ", a) as u64; }
+            if is_kind(h, b, Kind::String) == 0 { return fail_value(h, "str_cat: String is expected: ", b) as u64; }
             let n = str_len(h, a);
             let m = str_len(h, b);
             let r = new_string(h, n + m);
@@ -41,7 +135,63 @@ module prim_str {
             fin_string(h, r)
         }
 
+        fn p_str_join(h: *Heap, a: u64) -> u64 {
+            let mut count = 0 as u64;
+            let mut listed = 0 as u64;
+            if is_kind(h, a, Kind::Array) == 1 {
+                count = h.w[(a >> 3) + 1];
+                listed = 1;
+            }
+            if listed == 0 && is_kind(h, a, Kind::MExpr) == 1 && mexpr_head(h, a) == ps_sym(h, "Tuple") {
+                count = mexpr_arity(h, a);
+                listed = 1;
+            }
+            if listed == 0 { return fail_value(h, "str_join: Array or Tuple is expected: ", a) as u64; }
+            let mut total = 0 as u64;
+            let mut i = 0 as u64;
+            while i < count {
+                let item = h.w[(a >> 3) + 2 + i];
+                if is_kind(h, item, Kind::String) == 0 { return fail_value(h, "str_join: String is expected: ", item) as u64; }
+                total = total + str_len(h, item);
+                i = i + 1;
+            }
+            let r = new_string(h, total);
+            let mut at = 0 as u64;
+            let mut q = 0 as u64;
+            while q < count {
+                let item = h.w[(a >> 3) + 2 + q];
+                let n = str_len(h, item);
+                let mut k = 0 as u64;
+                while k < n {
+                    set_byte(h, r, at + k, str_byte(h, item, k));
+                    k = k + 1;
+                }
+                at = at + n;
+                q = q + 1;
+            }
+            fin_string(h, r)
+        }
+
+        fn p_str_find(h: *Heap, s: u64, part: u64, from: u64) -> u64 {
+            if is_kind(h, s, Kind::String) == 0 { return fail_value(h, "str_find: String is expected: ", s) as u64; }
+            if is_kind(h, part, Kind::String) == 0 { return fail_value(h, "str_find: String is expected: ", part) as u64; }
+            if ps_is_num(h, from) == 0 { return fail_value(h, "str_find: integer is expected: ", from) as u64; }
+            let n = str_len(h, s) as i64;
+            let m = str_len(h, part) as i64;
+            let mut i = ps_index(from);
+            if i < 0 || i > n { return fail_value(h, "str_find: index out of range: ", from) as u64; }
+            while i + m <= n {
+                let mut k = 0 as i64;
+                while k < m && str_byte(h, s, (i + k) as u64) == str_byte(h, part, k as u64) { k = k + 1; }
+                if k == m { return mk_int(i); }
+                i = i + 1;
+            }
+            ps_sym(h, "none")
+        }
+
         fn p_str_cmp(h: *Heap, a: u64, b: u64) -> u64 {
+            if is_kind(h, a, Kind::String) == 0 { return fail_value(h, "str_cmp: String is expected: ", a) as u64; }
+            if is_kind(h, b, Kind::String) == 0 { return fail_value(h, "str_cmp: String is expected: ", b) as u64; }
             let na = str_len(h, a);
             let nb = str_len(h, b);
             let mut n = na;
@@ -59,10 +209,74 @@ module prim_str {
             mk_int(0)
         }
 
-        fn p_sym_name(h: *Heap, s: u64) -> u64 { h.w[(s >> 3) + 1] }
+        fn p_sym_intern(h: *Heap, s: u64) -> u64 {
+            if is_kind(h, s, Kind::String) == 0 { return fail_value(h, "sym_intern: String is expected: ", s) as u64; }
+            let n = str_len(h, s);
+            let mut i = 0 as u64;
+            while i < n {
+                if str_byte(h, s, i) == 0 { return fail_value(h, "sym_intern: string contains NULL: ", s) as u64; }
+                i = i + 1;
+            }
+            intern_sym(h, s)
+        }
 
-        fn p_mexpr_head(h: *Heap, m: u64) -> u64 { mexpr_head(h, m) }
+        fn p_sym_name(h: *Heap, s: u64) -> u64 {
+            if is_kind(h, s, Kind::Symbol) == 0 { return fail_value(h, "sym_name: Symbol is expected: ", s) as u64; }
+            h.w[(s >> 3) + 1]
+        }
 
-        fn p_mexpr_arity(h: *Heap, m: u64) -> u64 { mk_int(mexpr_arity(h, m) as i64) }
+        fn p_mexpr_head(h: *Heap, m: u64) -> u64 {
+            if is_kind(h, m, Kind::MExpr) == 0 { return fail_value(h, "mexpr_head: Mexpr is expected: ", m) as u64; }
+            mexpr_head(h, m)
+        }
+
+        fn p_mexpr_arity(h: *Heap, m: u64) -> u64 {
+            if is_kind(h, m, Kind::MExpr) == 0 { return fail_value(h, "mexpr_arity: Mexpr is expected: ", m) as u64; }
+            mk_int(mexpr_arity(h, m) as i64)
+        }
+
+        fn p_mexpr_arg(h: *Heap, m: u64, i: u64) -> u64 {
+            if is_kind(h, m, Kind::MExpr) == 0 { return fail_value(h, "mexpr_arg: Mexpr is expected: ", m) as u64; }
+            if ps_is_num(h, i) == 0 { return fail_value(h, "mexpr_arg: integer is expected: ", i) as u64; }
+            let n = ps_index(i);
+            let arity = mexpr_arity(h, m) as i64;
+            if n < 0 || n >= arity { return fail_value(h, "mexpr_arg: index out of range: ", i) as u64; }
+            mexpr_arg(h, m, n as u64)
+        }
+
+        fn p_mexpr_new(h: *Heap, head: u64, args: u64) -> u64 {
+            if is_kind(h, head, Kind::Symbol) == 0 { return fail_value(h, "mexpr_new: Symbol is expected: ", head) as u64; }
+            let mut count = 0 as u64;
+            if is_kind(h, args, Kind::Array) == 1 {
+                count = h.w[(args >> 3) + 1];
+            }
+            if is_kind(h, args, Kind::Array) == 0 {
+                if is_kind(h, args, Kind::MExpr) == 0 { return fail_value(h, "mexpr_new: Mexpr is expected: ", args) as u64; }
+                if mexpr_head(h, args) != ps_sym(h, "Tuple") { return fail_text("mexpr_new: M-expr with head Tuple is expected") as u64; }
+                count = mexpr_arity(h, args);
+            }
+            let m = new_mexpr(h, head, count);
+            let mut i = 0 as u64;
+            while i < count {
+                set_arg(h, m, i, h.w[(args >> 3) + 2 + i]);
+                i = i + 1;
+            }
+            fin_mexpr(h, m)
+        }
+
+        fn p_mexpr_args(h: *Heap, m: u64) -> u64 {
+            if is_kind(h, m, Kind::MExpr) == 0 { return fail_value(h, "mexpr_args: Mexpr is expected: ", m) as u64; }
+            let n = mexpr_arity(h, m);
+            let a = alloc_obj(h, Kind::Array, 1 + n);
+            h.w[(a >> 3) + 1] = n;
+            let mut i = 0 as u64;
+            while i < n {
+                obj_put(h, a, 2 + i, mexpr_arg(h, m, i));
+                i = i + 1;
+            }
+            a
+        }
+
+        fn p_type(h: *Heap, v: u64) -> u64 { type_of(h, v) }
     |}
 }

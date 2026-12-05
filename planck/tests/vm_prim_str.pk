@@ -12,24 +12,36 @@ import os
 
 exe := "tmp-vm-prim-str.bin"
 
-run(prog) := {
-    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([prog, obj::program, prim_str::program, heap::program])), "main"))
-    os::chmod(exe, 493)
-    unwrap(os::run(f"./{exe}", (), "", ""))[0]
-}
-
-section("strings")
-check(run(native{| import "planck/lib/vm/types.native";
-    extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
-    extern fn mk_int(n: i64) -> u64;
+helpers := native{| import "planck/lib/vm/types.native";
+    extern fn alloc(n: u64) -> *u8;
     extern fn new_string(h: *Heap, n: u64) -> u64;
     extern fn set_byte(h: *Heap, s: u64, i: u64, b: u64) -> i64;
     extern fn fin_string(h: *Heap, s: u64) -> u64;
-    extern fn str_len(h: *Heap, s: u64) -> u64;
-    extern fn str_byte(h: *Heap, s: u64, i: u64) -> u64;
-    extern fn p_str_len(h: *Heap, s: u64) -> u64;
-    extern fn p_str_cat(h: *Heap, a: u64, b: u64) -> u64;
-    extern fn p_str_cmp(h: *Heap, a: u64, b: u64) -> u64;
+    extern fn intern_sym(h: *Heap, s: u64) -> u64;
+    extern fn new_mexpr(h: *Heap, head: u64, n: u64) -> u64;
+    extern fn set_arg(h: *Heap, m: u64, i: u64, v: u64) -> i64;
+    extern fn fin_mexpr(h: *Heap, m: u64) -> u64;
+    extern fn alloc_obj(h: *Heap, kind: Kind, size: u64) -> u64;
+    extern fn obj_put(h: *Heap, o: u64, j: u64, v: u64) -> i64;
+
+    fn fail_value(h: *Heap, msg: [u8], v: u64) -> i64 {
+        let b = alloc(2);
+        b[0] = 73;
+        if (v & 1) == 0 { b[0] = (65 + ((h.w[v >> 3] >> 2) & 15)) as u8; }
+        b[1] = 10;
+        syscall(1, 2, msg.ptr as u64, msg.len);
+        syscall(1, 2, b as u64, 2);
+        12345
+    }
+
+    fn fail_text(msg: [u8]) -> i64 {
+        let b = alloc(1);
+        b[0] = 10;
+        syscall(1, 2, msg.ptr as u64, msg.len);
+        syscall(1, 2, b as u64, 1);
+        54321
+    }
+
     fn mk(h: *Heap, t: [u8]) -> u64 {
         let p = t.ptr as *u8;
         let s = new_string(h, t.len);
@@ -40,6 +52,48 @@ check(run(native{| import "planck/lib/vm/types.native";
         }
         fin_string(h, s)
     }
+
+    fn sy(h: *Heap, t: [u8]) -> u64 { intern_sym(h, mk(h, t)) }
+
+    fn mx2(h: *Heap, head: u64, a: u64, b: u64) -> u64 {
+        let m = new_mexpr(h, head, 2);
+        set_arg(h, m, 0, a);
+        set_arg(h, m, 1, b);
+        fin_mexpr(h, m)
+    }
+
+    fn arr2(h: *Heap, a: u64, b: u64) -> u64 {
+        let r = alloc_obj(h, Kind::Array, 3);
+        h.w[(r >> 3) + 1] = 2;
+        obj_put(h, r, 2, a);
+        obj_put(h, r, 3, b);
+        r
+    } |}
+
+run(prog) := {
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([prog, helpers, obj::program, prim_str::program, heap::program])), "main"))
+    os::chmod(exe, 493)
+    r := unwrap(os::run(f"./{exe}", (), "", ""))
+    (r[0], r[2])
+}
+
+section("strings")
+check(run(native{| import "planck/lib/vm/types.native";
+    extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
+    extern fn mk_int(n: i64) -> u64;
+    extern fn str_byte(h: *Heap, s: u64, i: u64) -> u64;
+    extern fn mk(h: *Heap, t: [u8]) -> u64;
+    extern fn sy(h: *Heap, t: [u8]) -> u64;
+    extern fn arr2(h: *Heap, a: u64, b: u64) -> u64;
+    extern fn mx2(h: *Heap, head: u64, a: u64, b: u64) -> u64;
+    extern fn p_str_len(h: *Heap, s: u64) -> u64;
+    extern fn p_str_ord(h: *Heap, s: u64, i: u64) -> u64;
+    extern fn p_str_chr(h: *Heap, c: u64) -> u64;
+    extern fn p_str_sub(h: *Heap, s: u64, i: u64, j: u64) -> u64;
+    extern fn p_str_cat(h: *Heap, a: u64, b: u64) -> u64;
+    extern fn p_str_join(h: *Heap, a: u64) -> u64;
+    extern fn p_str_find(h: *Heap, s: u64, part: u64, from: u64) -> u64;
+    extern fn p_str_cmp(h: *Heap, a: u64, b: u64) -> u64;
     fn main() -> i64 {
         let h = heap_new(65536, 16384, 1024, 256, 256);
         let a = mk(h, "foo");
@@ -55,48 +109,124 @@ check(run(native{| import "planck/lib/vm/types.native";
         if p_str_cmp(h, a, b) != mk_int(1) || p_str_cmp(h, b, a) != mk_int(0 - 1) { return 7; }
         if p_str_cmp(h, mk(h, "fo"), a) != mk_int(0 - 1) || p_str_cmp(h, a, mk(h, "fo")) != mk_int(1) { return 8; }
         if p_str_cmp(h, e, a) != mk_int(0 - 1) || p_str_cmp(h, e, e) != mk_int(0) { return 9; }
+        if p_str_cat(h, mk(h, "12345678"), mk(h, "abcdefgh")) != mk(h, "12345678abcdefgh") { return 10; }
+        if p_str_ord(h, a, mk_int(1)) != mk_int(111) || p_str_ord(h, b, mk_int(0)) != mk_int(98) { return 11; }
+        if p_str_chr(h, mk_int(97)) != mk(h, "a") || str_byte(h, p_str_chr(h, mk_int(127)), 0) != 127 || p_str_len(h, p_str_chr(h, mk_int(0))) != mk_int(1) { return 12; }
+        if p_str_sub(h, b, mk_int(1), mk_int(4)) != mk(h, "arb") { return 13; }
+        if p_str_sub(h, b, mk_int(2), mk_int(2)) != e || p_str_sub(h, b, mk_int(0), mk_int(6)) != b { return 14; }
+        if p_str_find(h, b, mk(h, "baz"), mk_int(0)) != mk_int(3) { return 15; }
+        if p_str_find(h, b, mk(h, "b"), mk_int(1)) != mk_int(3) { return 16; }
+        if p_str_find(h, b, mk(h, "zz"), mk_int(0)) != sy(h, "none") { return 17; }
+        if p_str_find(h, b, e, mk_int(6)) != mk_int(6) || p_str_find(h, e, e, mk_int(0)) != mk_int(0) { return 18; }
+        if p_str_join(h, arr2(h, a, b)) != mk(h, "foobarbaz") { return 19; }
+        if p_str_join(h, mx2(h, sy(h, "Tuple"), b, a)) != mk(h, "barbazfoo") { return 20; }
+        if p_str_join(h, arr2(h, e, e)) != e { return 21; }
         0
-    } |}), 0)
+    } |}), (0, ""))
 
-section("symbols and M-expressions")
+section("symbols, M-expressions and types")
+check(run(native{| import "planck/lib/vm/types.native";
+    extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
+    extern fn mk_int(n: i64) -> u64;
+    extern fn mk(h: *Heap, t: [u8]) -> u64;
+    extern fn sy(h: *Heap, t: [u8]) -> u64;
+    extern fn arr2(h: *Heap, a: u64, b: u64) -> u64;
+    extern fn mx2(h: *Heap, head: u64, a: u64, b: u64) -> u64;
+    extern fn new_mexpr(h: *Heap, head: u64, n: u64) -> u64;
+    extern fn fin_mexpr(h: *Heap, m: u64) -> u64;
+    extern fn is_kind(h: *Heap, v: u64, k: Kind) -> u64;
+    extern fn p_sym_intern(h: *Heap, s: u64) -> u64;
+    extern fn p_sym_name(h: *Heap, s: u64) -> u64;
+    extern fn p_mexpr_head(h: *Heap, m: u64) -> u64;
+    extern fn p_mexpr_arity(h: *Heap, m: u64) -> u64;
+    extern fn p_mexpr_arg(h: *Heap, m: u64, i: u64) -> u64;
+    extern fn p_mexpr_new(h: *Heap, head: u64, args: u64) -> u64;
+    extern fn p_mexpr_args(h: *Heap, m: u64) -> u64;
+    extern fn p_type(h: *Heap, v: u64) -> u64;
+    fn main() -> i64 {
+        let h = heap_new(65536, 16384, 1024, 256, 256);
+        let name = mk(h, "Apply");
+        let sym = p_sym_intern(h, name);
+        if p_sym_name(h, sym) != name { return 1; }
+        if p_sym_intern(h, mk(h, "Apply")) != sym || sy(h, "Apply") != sym { return 2; }
+        let f = mx2(h, sym, mk_int(1), mk_int(2));
+        if p_mexpr_head(h, f) != sym { return 3; }
+        if p_mexpr_arity(h, f) != mk_int(2) { return 4; }
+        let z = fin_mexpr(h, new_mexpr(h, sym, 0));
+        if p_mexpr_arity(h, z) != mk_int(0) { return 5; }
+        if p_mexpr_arg(h, f, mk_int(0)) != mk_int(1) || p_mexpr_arg(h, f, mk_int(1)) != mk_int(2) { return 6; }
+        if p_mexpr_new(h, sym, arr2(h, mk_int(1), mk_int(2))) != f { return 7; }
+        if p_mexpr_new(h, sym, mx2(h, sy(h, "Tuple"), mk_int(1), mk_int(2))) != f { return 8; }
+        if p_mexpr_new(h, sym, p_mexpr_args(h, z)) != z { return 9; }
+        let args = p_mexpr_args(h, f);
+        if is_kind(h, args, Kind::Array) != 1 || h.w[(args >> 3) + 1] != 2 { return 10; }
+        if h.w[(args >> 3) + 2] != mk_int(1) || h.w[(args >> 3) + 3] != mk_int(2) { return 11; }
+        let mut i = 7 as u64;
+        while i < 16 { h.w[i] = mk_int(100 + i as i64); i = i + 1; }
+        if p_type(h, mk_int(3)) != mk_int(107) || p_type(h, name) != mk_int(108) { return 12; }
+        if p_type(h, sym) != mk_int(109) || p_type(h, f) != mk_int(110) { return 13; }
+        0
+    } |}), (0, ""))
+
+section("errors")
 check(run(native{| import "planck/lib/vm/types.native";
     extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
     extern fn mk_int(n: i64) -> u64;
     extern fn new_string(h: *Heap, n: u64) -> u64;
     extern fn set_byte(h: *Heap, s: u64, i: u64, b: u64) -> i64;
     extern fn fin_string(h: *Heap, s: u64) -> u64;
-    extern fn intern_sym(h: *Heap, s: u64) -> u64;
-    extern fn new_mexpr(h: *Heap, head: u64, n: u64) -> u64;
-    extern fn set_arg(h: *Heap, m: u64, i: u64, v: u64) -> i64;
-    extern fn fin_mexpr(h: *Heap, m: u64) -> u64;
+    extern fn mk(h: *Heap, t: [u8]) -> u64;
+    extern fn sy(h: *Heap, t: [u8]) -> u64;
+    extern fn arr2(h: *Heap, a: u64, b: u64) -> u64;
+    extern fn mx2(h: *Heap, head: u64, a: u64, b: u64) -> u64;
+    extern fn p_str_len(h: *Heap, s: u64) -> u64;
+    extern fn p_str_ord(h: *Heap, s: u64, i: u64) -> u64;
+    extern fn p_str_chr(h: *Heap, c: u64) -> u64;
+    extern fn p_str_sub(h: *Heap, s: u64, i: u64, j: u64) -> u64;
+    extern fn p_str_cat(h: *Heap, a: u64, b: u64) -> u64;
+    extern fn p_str_join(h: *Heap, a: u64) -> u64;
+    extern fn p_str_find(h: *Heap, s: u64, part: u64, from: u64) -> u64;
+    extern fn p_str_cmp(h: *Heap, a: u64, b: u64) -> u64;
+    extern fn p_sym_intern(h: *Heap, s: u64) -> u64;
     extern fn p_sym_name(h: *Heap, s: u64) -> u64;
     extern fn p_mexpr_head(h: *Heap, m: u64) -> u64;
     extern fn p_mexpr_arity(h: *Heap, m: u64) -> u64;
-    fn mk(h: *Heap, t: [u8]) -> u64 {
-        let p = t.ptr as *u8;
-        let s = new_string(h, t.len);
-        let mut i = 0 as u64;
-        while i < t.len {
-            set_byte(h, s, i, p[i] as u64);
-            i = i + 1;
-        }
-        fin_string(h, s)
-    }
+    extern fn p_mexpr_arg(h: *Heap, m: u64, i: u64) -> u64;
+    extern fn p_mexpr_new(h: *Heap, head: u64, args: u64) -> u64;
+    extern fn p_mexpr_args(h: *Heap, m: u64) -> u64;
     fn main() -> i64 {
         let h = heap_new(65536, 16384, 1024, 256, 256);
-        let name = mk(h, "Apply");
-        let sym = intern_sym(h, name);
-        if p_sym_name(h, sym) != name { return 1; }
-        if intern_sym(h, mk(h, "Apply")) != sym { return 2; }
-        let m = new_mexpr(h, sym, 2);
-        set_arg(h, m, 0, mk_int(1));
-        set_arg(h, m, 1, mk_int(2));
-        let f = fin_mexpr(h, m);
-        if p_mexpr_head(h, f) != sym { return 3; }
-        if p_mexpr_arity(h, f) != mk_int(2) { return 4; }
-        let z = fin_mexpr(h, new_mexpr(h, sym, 0));
-        if p_mexpr_arity(h, z) != mk_int(0) { return 5; }
+        let a = mk(h, "foo");
+        let sym = sy(h, "Apply");
+        let m2 = mx2(h, sym, mk_int(1), mk_int(2));
+        let raw = new_string(h, 1);
+        set_byte(h, raw, 0, 0);
+        let nul = fin_string(h, raw);
+        if p_str_len(h, mk_int(5)) != 12345 { return 1; }
+        p_str_cat(h, a, sym);
+        p_str_cat(h, sym, a);
+        p_str_cmp(h, a, mk_int(1));
+        p_str_ord(h, a, mk_int(3));
+        p_str_ord(h, a, mk_int(0 - 1));
+        p_str_ord(h, a, a);
+        p_str_ord(h, mk_int(1), mk_int(0));
+        p_str_chr(h, mk_int(200));
+        p_str_chr(h, mk_int(1114112));
+        p_str_sub(h, a, mk_int(2), mk_int(1));
+        p_str_sub(h, a, mk_int(0), mk_int(4));
+        p_str_find(h, a, a, mk_int(4));
+        p_sym_intern(h, nul);
+        p_sym_name(h, a);
+        p_mexpr_head(h, a);
+        p_mexpr_arity(h, a);
+        p_mexpr_arg(h, m2, mk_int(2));
+        p_mexpr_new(h, a, arr2(h, a, a));
+        p_mexpr_new(h, sym, mk_int(1));
+        p_mexpr_new(h, sym, m2);
+        p_str_join(h, mk_int(1));
+        p_str_join(h, mx2(h, sy(h, "Tuple"), a, mk_int(1)));
+        p_mexpr_args(h, a);
         0
-    } |}), 0)
+    } |}), (0, "str_len: String is expected: I\nstr_cat: String is expected: E\nstr_cat: String is expected: E\nstr_cmp: String is expected: I\nstr_ord: index out of range: I\nstr_ord: index out of range: I\nstr_ord: integer is expected: D\nstr_ord: String is expected: I\nstr_chr: not implemented for a multibyte character: I\nstr_chr: out of range: I\nstr_sub: index out of range: F\nstr_sub: index out of range: F\nstr_find: index out of range: I\nsym_intern: string contains NULL: D\nsym_name: Symbol is expected: D\nmexpr_head: Mexpr is expected: D\nmexpr_arity: Mexpr is expected: D\nmexpr_arg: index out of range: I\nmexpr_new: Symbol is expected: D\nmexpr_new: Mexpr is expected: I\nmexpr_new: M-expr with head Tuple is expected\nstr_join: Array or Tuple is expected: I\nstr_join: String is expected: I\nmexpr_args: Mexpr is expected: D\n"))
 
 finish()
