@@ -1,0 +1,376 @@
+# Copyright (C) 2026 nineties
+
+import test (*)
+import asm
+import asm::x86_64
+import asm::elf
+import native
+import native::heap
+import vm::obj
+import vm::gc
+import os
+
+exe := "tmp-vm-gc.bin"
+
+scenarios := native{| import "planck/lib/vm/types.native";
+    extern fn alloc(n: u64) -> *u8;
+    extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
+    extern fn mk_int(n: i64) -> u64;
+    extern fn int_of(v: u64) -> i64;
+    extern fn alloc_obj(h: *Heap, kind: Kind, size: u64) -> u64;
+    extern fn kind_of(h: *Heap, v: u64) -> Kind;
+    extern fn obj_get(h: *Heap, o: u64, j: u64) -> u64;
+    extern fn obj_put(h: *Heap, o: u64, j: u64, v: u64) -> i64;
+    extern fn new_string(h: *Heap, n: u64) -> u64;
+    extern fn set_byte(h: *Heap, s: u64, i: u64, b: u64) -> i64;
+    extern fn fin_string(h: *Heap, s: u64) -> u64;
+    extern fn intern_sym(h: *Heap, s: u64) -> u64;
+    extern fn new_mexpr(h: *Heap, head: u64, n: u64) -> u64;
+    extern fn set_arg(h: *Heap, m: u64, i: u64, v: u64) -> i64;
+    extern fn fin_mexpr(h: *Heap, m: u64) -> u64;
+    extern fn gc_begin(h: *Heap) -> i64;
+    extern fn gc_root(h: *Heap, p: *u64, n: u64) -> i64;
+    extern fn gc_root_records(h: *Heap, p: *u64, count: u64, stride: u64, width: u64) -> i64;
+    extern fn gc_end(h: *Heap) -> i64;
+
+    fn env(h: *Heap, parent: u64, v: u64) -> u64 {
+        let e = alloc_obj(h, Kind::Env, 2);
+        h.w[(e >> 3) + 1] = parent;
+        h.w[(e >> 3) + 2] = v;
+        e
+    }
+
+    fn chain(h: *Heap, n: u64) -> u64 {
+        let mut c = mk_int(0);
+        let mut i = 1 as u64;
+        while i <= n {
+            c = env(h, c, mk_int(i as i64));
+            i = i + 1;
+        }
+        c
+    }
+
+    fn chain_sum(h: *Heap, c: u64) -> i64 {
+        let mut cur = c;
+        let mut sum = 0;
+        while (cur & 1) == 0 {
+            sum = sum + int_of(obj_get(h, cur, 2));
+            cur = obj_get(h, cur, 1);
+        }
+        sum
+    }
+
+    fn garbage(h: *Heap, n: u64) -> i64 {
+        let mut i = 0 as u64;
+        while i < n {
+            env(h, mk_int(0), mk_int(0));
+            i = i + 1;
+        }
+        0
+    }
+
+    fn collect(h: *Heap, roots: *u64, n: u64) -> i64 {
+        gc_begin(h);
+        gc_root(h, roots, n);
+        gc_end(h)
+    }
+
+    fn str2(h: *Heap, a: u64, b: u64) -> u64 {
+        let s = new_string(h, 2);
+        set_byte(h, s, 0, a);
+        set_byte(h, s, 1, b);
+        fin_string(h, s)
+    }
+
+    fn sym2(h: *Heap, a: u64, b: u64) -> u64 {
+        let s = new_string(h, 2);
+        set_byte(h, s, 0, a);
+        set_byte(h, s, 1, b);
+        intern_sym(h, s)
+    }
+
+    fn node(h: *Heap, head: u64, x: u64, y: u64) -> u64 {
+        let m = new_mexpr(h, head, 2);
+        set_arg(h, m, 0, x);
+        set_arg(h, m, 1, y);
+        fin_mexpr(h, m)
+    }
+
+    fn live_entries(h: *Heap) -> u64 {
+        let mut n = 0 as u64;
+        let mut i = 0 as u64;
+        while i < h.tab_cap {
+            if h.tab[i] > 1 { n = n + 1; }
+            i = i + 1;
+        }
+        n
+    }
+
+    fn scenario_minor() -> i64 {
+        let h = heap_new(65536, 16384, 1024, 256, 256);
+        let roots = alloc(128) as *u64;
+        garbage(h, 50);
+        roots[0] = chain(h, 10);
+        garbage(h, 50);
+        if chain_sum(h, roots[0]) != 55 { return 1; }
+        collect(h, roots, 1);
+        if h.minors != 1 || h.majors != 0 { return 2; }
+        if roots[0] >= h.ns * 8 { return 3; }
+        if chain_sum(h, roots[0]) != 55 { return 4; }
+        if h.old_top != 17 + 30 { return 5; }
+        if h.free != h.ns || h.want != 0 { return 6; }
+        let mut last = roots[0];
+        while (obj_get(h, last, 1) & 1) == 0 { last = obj_get(h, last, 1); }
+        let young = env(h, mk_int(0), mk_int(100));
+        obj_put(h, last, 1, young);
+        garbage(h, 20);
+        collect(h, roots, 1);
+        if chain_sum(h, roots[0]) != 155 { return 7; }
+        if h.old_top != 17 + 33 { return 8; }
+        roots[0] = mk_int(0);
+        collect(h, roots, 1);
+        if h.old_top != 17 + 33 || h.minors != 3 { return 9; }
+        0
+    }
+
+    fn scenario_overflow() -> i64 {
+        let h = heap_new(65536, 16384, 1024, 2, 256);
+        let roots = alloc(128) as *u64;
+        let olds = alloc(128) as *u64;
+        roots[0] = chain(h, 10);
+        collect(h, roots, 1);
+        let mut cur = roots[0];
+        let mut k = 0 as u64;
+        while (cur & 1) == 0 {
+            olds[k] = cur;
+            k = k + 1;
+            cur = obj_get(h, cur, 1);
+        }
+        if k != 10 { return 1; }
+        let mut i = 0 as u64;
+        while i < 6 {
+            let y = env(h, mk_int(0), mk_int(i as i64 + 1));
+            obj_put(h, olds[i], 2, y);
+            i = i + 1;
+        }
+        if h.rem_over != 1 || h.nrem != 2 { return 2; }
+        collect(h, roots, 1);
+        if h.rem_over != 0 || h.nrem != 0 { return 3; }
+        i = 0;
+        while i < 6 {
+            let y = obj_get(h, olds[i], 2);
+            if y >= h.ns * 8 { return 4; }
+            if kind_of(h, y) != Kind::Env { return 5; }
+            if int_of(obj_get(h, y, 2)) != i as i64 + 1 { return 6; }
+            i = i + 1;
+        }
+        if h.old_top != 17 + 30 + 18 { return 7; }
+        0
+    }
+
+    fn scenario_major() -> i64 {
+        let h = heap_new(65536, 16384, 1024, 256, 256);
+        let roots = alloc(128) as *u64;
+        roots[0] = chain(h, 10);
+        collect(h, roots, 2);
+        roots[0] = mk_int(0);
+        roots[1] = chain(h, 5);
+        h.w[3] = roots[1];
+        garbage(h, 30);
+        collect(h, roots, 2);
+        if h.old_top != 17 + 30 + 15 || h.majors != 0 { return 1; }
+        h.old_want = 0;
+        garbage(h, 10);
+        collect(h, roots, 2);
+        if h.majors != 1 || h.minors != 2 { return 2; }
+        if h.old_top != 17 + 15 { return 3; }
+        if chain_sum(h, roots[1]) != 15 { return 4; }
+        if roots[1] != h.w[3] { return 5; }
+        if h.free != h.ns || h.want != 0 { return 6; }
+        if h.old_want <= h.old_top || h.old_want > h.ns { return 7; }
+        let z = env(h, roots[1], mk_int(1));
+        roots[0] = z;
+        collect(h, roots, 2);
+        if chain_sum(h, roots[0]) != 16 || h.old_top != 17 + 18 { return 8; }
+        0
+    }
+
+    fn scenario_intern(rec_cap: u64, major: u64) -> i64 {
+        let h = heap_new(65536, 16384, 1024, 256, rec_cap);
+        let roots = alloc(128) as *u64;
+        let a = str2(h, 104, 105);
+        let b = str2(h, 104, 106);
+        let c = str2(h, 104, 107);
+        let s = sym2(h, 104, 105);
+        let m = node(h, s, mk_int(1), mk_int(2));
+        node(h, s, mk_int(9), mk_int(9));
+        roots[0] = a;
+        roots[1] = b;
+        roots[2] = s;
+        roots[3] = m;
+        if live_entries(h) != 6 { return 1; }
+        if major == 1 { h.old_want = 0; }
+        collect(h, roots, 4);
+        if h.minors + h.majors != 1 || h.majors != major { return 2; }
+        if live_entries(h) != 4 { return 3; }
+        if str2(h, 104, 105) != roots[0] { return 4; }
+        if str2(h, 104, 106) != roots[1] { return 5; }
+        if sym2(h, 104, 105) != roots[2] { return 6; }
+        if node(h, roots[2], mk_int(1), mk_int(2)) != roots[3] { return 7; }
+        if live_entries(h) != 4 { return 8; }
+        roots[4] = str2(h, 104, 107);
+        if live_entries(h) != 5 { return 9; }
+        let m2 = node(h, roots[2], mk_int(5), roots[3]);
+        roots[5] = m2;
+        collect(h, roots, 6);
+        if h.minors + h.majors != 2 { return 10; }
+        if live_entries(h) != 6 { return 11; }
+        if str2(h, 104, 107) != roots[4] || str2(h, 104, 105) != roots[0] { return 12; }
+        if node(h, roots[2], mk_int(5), roots[3]) != roots[5] { return 13; }
+        0
+    }
+
+    fn scenario_layouts() -> i64 {
+        let h = heap_new(65536, 16384, 1024, 256, 256);
+        let roots = alloc(128) as *u64;
+        let g = env(h, mk_int(0), mk_int(0));
+        let e1 = env(h, mk_int(0), mk_int(41));
+        let e2 = env(h, mk_int(0), mk_int(42));
+        let sym = alloc_obj(h, Kind::Symbol, 2);
+        h.w[(sym >> 3) + 1] = mk_int(7);
+        h.w[(sym >> 3) + 2] = g;
+        let cont = alloc_obj(h, Kind::Cont, 19);
+        let cw = (cont >> 3) as u64;
+        h.w[cw + 1] = g;
+        h.w[cw + 2] = g;
+        h.w[cw + 3] = 2;
+        h.w[cw + 4] = e1;
+        h.w[cw + 5] = e2;
+        h.w[cw + 6] = mk_int(3);
+        h.w[cw + 7] = g;
+        h.w[cw + 8] = g;
+        h.w[cw + 9] = g;
+        h.w[cw + 10] = g;
+        h.w[cw + 11] = e2;
+        h.w[cw + 12] = e1;
+        h.w[cw + 13] = mk_int(4);
+        h.w[cw + 14] = g;
+        h.w[cw + 15] = g;
+        h.w[cw + 16] = g;
+        h.w[cw + 17] = g;
+        h.w[cw + 18] = e1;
+        h.w[cw + 19] = e2;
+        let lam = alloc_obj(h, Kind::Lambda, 3);
+        let lw = (lam >> 3) as u64;
+        h.w[lw + 1] = g;
+        h.w[lw + 2] = e1;
+        h.w[lw + 3] = e2;
+        let bi = alloc_obj(h, Kind::Builtin, 4);
+        let bw = (bi >> 3) as u64;
+        h.w[bw + 1] = g;
+        h.w[bw + 2] = g;
+        h.w[bw + 3] = g;
+        h.w[bw + 4] = sym;
+        let pl = alloc_obj(h, Kind::Plain, 3);
+        let pw = (pl >> 3) as u64;
+        h.w[pw + 1] = g;
+        h.w[pw + 2] = g;
+        h.w[pw + 3] = g;
+        let st = alloc_obj(h, Kind::String, 2);
+        let sw = (st >> 3) as u64;
+        h.w[sw + 1] = 8;
+        h.w[sw + 2] = g;
+        let dt = alloc_obj(h, Kind::Data, 3);
+        let dw = (dt >> 3) as u64;
+        h.w[dw + 1] = g;
+        h.w[dw + 2] = e1;
+        h.w[dw + 3] = e2;
+        let ar = alloc_obj(h, Kind::Array, 3);
+        let aw = (ar >> 3) as u64;
+        h.w[aw + 1] = g;
+        h.w[aw + 2] = e2;
+        h.w[aw + 3] = e1;
+        roots[0] = cont;
+        roots[1] = lam;
+        roots[2] = bi;
+        roots[3] = pl;
+        roots[4] = st;
+        roots[5] = dt;
+        roots[6] = ar;
+        collect(h, roots, 7);
+        if h.old_top != 17 + 53 { return 1; }
+        let c2 = (roots[0] >> 3) as u64;
+        if h.w[c2 + 1] != g || h.w[c2 + 2] != g || h.w[c2 + 3] != 2 { return 2; }
+        if h.w[c2 + 7] != g || h.w[c2 + 10] != g || h.w[c2 + 14] != g || h.w[c2 + 17] != g { return 3; }
+        let x1 = h.w[c2 + 4];
+        let x2 = h.w[c2 + 5];
+        if int_of(obj_get(h, x1, 2)) != 41 || int_of(obj_get(h, x2, 2)) != 42 { return 4; }
+        if h.w[c2 + 12] != x1 || h.w[c2 + 11] != x2 || h.w[c2 + 18] != x1 || h.w[c2 + 19] != x2 { return 5; }
+        if h.w[c2 + 6] != mk_int(3) || h.w[c2 + 13] != mk_int(4) { return 6; }
+        let l2 = (roots[1] >> 3) as u64;
+        if h.w[l2 + 1] != g || h.w[l2 + 2] != x1 || h.w[l2 + 3] != x2 { return 7; }
+        let b2 = (roots[2] >> 3) as u64;
+        if h.w[b2 + 1] != g || h.w[b2 + 2] != g || h.w[b2 + 3] != g { return 8; }
+        let sy = h.w[b2 + 4];
+        if kind_of(h, sy) != Kind::Symbol || obj_get(h, sy, 1) != mk_int(7) || obj_get(h, sy, 2) != g { return 9; }
+        let p2 = (roots[3] >> 3) as u64;
+        if h.w[p2 + 1] != g || h.w[p2 + 2] != g || h.w[p2 + 3] != g { return 10; }
+        if obj_get(h, roots[4], 2) != g { return 11; }
+        let d2 = (roots[5] >> 3) as u64;
+        if h.w[d2 + 1] != g || h.w[d2 + 2] != x1 || h.w[d2 + 3] != x2 { return 12; }
+        let a2 = (roots[6] >> 3) as u64;
+        if h.w[a2 + 1] != g || h.w[a2 + 2] != x2 || h.w[a2 + 3] != x1 { return 13; }
+        0
+    }
+
+    fn scenario_records() -> i64 {
+        let h = heap_new(65536, 16384, 1024, 256, 256);
+        let recs = alloc(8 * 12) as *u64;
+        let g = env(h, mk_int(0), mk_int(0));
+        let mut i = 0 as u64;
+        while i < 4 {
+            recs[i * 3] = env(h, mk_int(0), mk_int(i as i64 + 1));
+            recs[i * 3 + 1] = mk_int(i as i64);
+            recs[i * 3 + 2] = g;
+            i = i + 1;
+        }
+        gc_begin(h);
+        gc_root_records(h, recs, 4, 3, 2);
+        gc_end(h);
+        if h.old_top != 17 + 12 { return 1; }
+        i = 0;
+        while i < 4 {
+            if int_of(obj_get(h, recs[i * 3], 2)) != i as i64 + 1 { return 2; }
+            if recs[i * 3 + 1] != mk_int(i as i64) || recs[i * 3 + 2] != g { return 3; }
+            i = i + 1;
+        }
+        0
+    }
+|}
+
+run(prog) := {
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([prog, scenarios, obj::program, gc::program, heap::program])), "main"))
+    os::chmod(exe, 493)
+    unwrap(os::run(f"./{exe}", (), "", ""))[0]
+}
+
+section("minor collection")
+check(run(native{| extern fn scenario_minor() -> i64; fn main() -> i64 { scenario_minor() } |}), 0)
+
+section("remembered set overflow")
+check(run(native{| extern fn scenario_overflow() -> i64; fn main() -> i64 { scenario_overflow() } |}), 0)
+
+section("major collection")
+check(run(native{| extern fn scenario_major() -> i64; fn main() -> i64 { scenario_major() } |}), 0)
+
+section("interned objects")
+check(run(native{| extern fn scenario_intern(rec_cap: u64, major: u64) -> i64; fn main() -> i64 { scenario_intern(256, 0) } |}), 0)
+check(run(native{| extern fn scenario_intern(rec_cap: u64, major: u64) -> i64; fn main() -> i64 { scenario_intern(2, 0) } |}), 0)
+check(run(native{| extern fn scenario_intern(rec_cap: u64, major: u64) -> i64; fn main() -> i64 { scenario_intern(256, 1) } |}), 0)
+check(run(native{| extern fn scenario_intern(rec_cap: u64, major: u64) -> i64; fn main() -> i64 { scenario_intern(2, 1) } |}), 0)
+
+section("object layouts")
+check(run(native{| extern fn scenario_layouts() -> i64; fn main() -> i64 { scenario_layouts() } |}), 0)
+check(run(native{| extern fn scenario_records() -> i64; fn main() -> i64 { scenario_records() } |}), 0)
+
+finish()

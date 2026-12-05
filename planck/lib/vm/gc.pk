@@ -1,0 +1,299 @@
+# Copyright (C) 2026 nineties
+
+import native
+
+" gc::program is the value Prog{funcs, datas} of asm::ir for the generational "
+"   copying collector of the heap of obj::program. A collection is done in "
+"   three steps, between two operations of the VM and not inside alloc_obj: "
+"   gc_begin(h) chooses a minor or a major collection, then gc_root(h, p, n) "
+"   makes the n words from p new, and gc_root_records(h, p, count, stride, "
+"   width) makes the first width words of each of count records of stride "
+"   words new, for every place that holds values outside the heap (the "
+"   registers, the frames, constants), then gc_end(h) copies the live "
+"   objects and leaves h.free at h.ns. A minor collection copies the live "
+"   objects of the nursery to the end of the old generation; its roots "
+"   are those places and the objects that obj_put remembered. A major "
+"   collection also makes the words 0 to 16 of the heap new and copies the "
+"   live objects of both generations to the array h.t and back, so that the "
+"   old generation is compact. A moved object leaves the header "
+"   (new index << 2) | 3. The table of the interned objects does not keep "
+"   the objects alive; its entries of the dead objects are deleted and "
+"   the others get the new references and the slots of the new hashes. "
+module gc {
+    export program := native{|
+        import "planck/lib/vm/types.native";
+        extern fn kind_from(n: u64) -> Kind;
+        extern fn it_put(h: *Heap, v: u64) -> u64;
+        extern fn remember(h: *Heap, idx: u64) -> i64;
+
+        fn cont_slot(a: *u64, at: u64, j: u64) -> u64 {
+            if j <= 3 { return 0; }
+            let k = j - 4;
+            if k < 7 * a[at + 3] {
+                if k % 7 < 3 { return 1; }
+                return 0;
+            }
+            1
+        }
+
+        fn is_slot(a: *u64, at: u64, kind: Kind, j: u64) -> u64 {
+            match kind {
+                Kind::MExpr => 1,
+                Kind::Env => 1,
+                Kind::Type => 1,
+                Kind::Array => if j >= 2 { 1 } else { 0 },
+                Kind::Lambda => if j >= 2 { 1 } else { 0 },
+                Kind::Fusion => if j >= 2 { 1 } else { 0 },
+                Kind::Data => if j >= 2 { 1 } else { 0 },
+                Kind::Symbol => if j == 1 { 1 } else { 0 },
+                Kind::Builtin => if j == 4 { 1 } else { 0 },
+                Kind::Cont => cont_slot(a, at, j),
+                _ => 0
+            }
+        }
+
+        fn has_slots(kind: Kind) -> u64 {
+            match kind {
+                Kind::Big => 0,
+                Kind::Float => 0,
+                Kind::Complex => 0,
+                Kind::String => 0,
+                Kind::Plain => 0,
+                _ => 1
+            }
+        }
+
+        fn fwd(h: *Heap, v: u64) -> u64 {
+            if (v & 1) == 1 { return v; }
+            let idx = v >> 3;
+            if idx < 17 { return v; }
+            if h.major == 0 && idx < h.ns { return v; }
+            let hd = h.w[idx];
+            if (hd & 2) != 0 { return (hd >> 2) * 8; }
+            let n = 1 + (hd >> 6);
+            let tc = h.t_top;
+            let mut i = 0 as u64;
+            while i < n {
+                h.t[tc + i] = h.w[idx + i];
+                i = i + 1;
+            }
+            let ni = h.t_base + tc;
+            h.t_top = tc + n;
+            h.w[idx] = ni * 4 + 3;
+            ni * 8
+        }
+
+        fn scan(h: *Heap, a: *u64, at: u64) -> u64 {
+            let hd = a[at];
+            let kind = kind_from(hd >> 2);
+            let size = hd >> 6;
+            if has_slots(kind) == 1 {
+                let mut j = 1 as u64;
+                while j <= size {
+                    if is_slot(a, at, kind, j) == 1 { a[at + j] = fwd(h, a[at + j]); }
+                    j = j + 1;
+                }
+            }
+            1 + size
+        }
+
+        fn gc_root(h: *Heap, p: *u64, n: u64) -> i64 {
+            let mut i = 0 as u64;
+            while i < n {
+                p[i] = fwd(h, p[i]);
+                i = i + 1;
+            }
+            0
+        }
+
+        fn gc_root_records(h: *Heap, p: *u64, count: u64, stride: u64, width: u64) -> i64 {
+            let mut r = 0 as u64;
+            while r < count {
+                gc_root(h, (p as u64 + r * stride * 8) as *u64, width);
+                r = r + 1;
+            }
+            0
+        }
+
+        fn gc_begin(h: *Heap) -> i64 {
+            let used = h.free - h.ns;
+            let mut major = 0 as u64;
+            if h.old_top + used >= h.ns { major = 1; }
+            if h.old_top > h.old_want { major = 1; }
+            h.major = major;
+            if major == 1 {
+                h.t_top = 17;
+                h.t_base = 0;
+                let mut i = 0 as u64;
+                while i < 17 {
+                    h.t[i] = fwd(h, h.w[i]);
+                    i = i + 1;
+                }
+            } else {
+                h.t_top = 0;
+                h.t_base = h.old_top;
+                let mut i = 0 as u64;
+                while i < 17 {
+                    h.w[i] = fwd(h, h.w[i]);
+                    i = i + 1;
+                }
+            }
+            0
+        }
+
+        fn it_map(h: *Heap, e: u64) -> u64 {
+            let idx = e >> 3;
+            if h.major == 0 && idx < h.ns { return e; }
+            let hd = h.w[idx];
+            if (hd & 2) != 0 { return (hd >> 2) * 8; }
+            0
+        }
+
+        fn it_remove(h: *Heap, sl: u64) -> i64 {
+            let mask = h.tab_cap - 1;
+            h.tab[sl] = 1;
+            if h.tab[(sl + 1) & mask] == 0 {
+                let mut i = sl;
+                while h.tab[i] == 1 {
+                    h.tab[i] = 0;
+                    h.tab_used = h.tab_used - 1;
+                    i = (i + mask) & mask;
+                }
+            }
+            0
+        }
+
+        fn it_after_minor(h: *Heap) -> i64 {
+            let n = h.rec_n;
+            let mut i = 0 as u64;
+            while i < n {
+                let sl = h.rec[i];
+                let ne = it_map(h, h.tab[sl]);
+                it_remove(h, sl);
+                h.rec[i] = ne;
+                i = i + 1;
+            }
+            i = 0;
+            while i < n {
+                let ne = h.rec[i];
+                if ne != 0 { it_put(h, ne); }
+                i = i + 1;
+            }
+            0
+        }
+
+        fn it_map_all(h: *Heap) -> i64 {
+            let mut i = 0 as u64;
+            while i < h.tab_cap {
+                let e = h.tab[i];
+                if e > 1 {
+                    let ne = it_map(h, e);
+                    if ne == 0 { h.tab[i] = 1; } else { h.tab[i] = ne; }
+                }
+                i = i + 1;
+            }
+            0
+        }
+
+        fn it_rebuild(h: *Heap) -> i64 {
+            let mut k = 0 as u64;
+            let mut i = 0 as u64;
+            while i < h.tab_cap {
+                let e = h.tab[i];
+                if e > 1 {
+                    h.t[k] = e;
+                    k = k + 1;
+                }
+                h.tab[i] = 0;
+                i = i + 1;
+            }
+            h.tab_used = 0;
+            let mut j = 0 as u64;
+            while j < k {
+                it_put(h, h.t[j]);
+                j = j + 1;
+            }
+            0
+        }
+
+        fn gc_minor(h: *Heap) -> i64 {
+            let ot = h.old_top;
+            if h.rem_over != 0 {
+                let mut at = 17 as u64;
+                while at < ot {
+                    at = at + scan(h, h.w, at);
+                }
+            } else {
+                let n = h.nrem;
+                let mut i = 0 as u64;
+                while i < n {
+                    scan(h, h.w, h.rem[i] );
+                    i = i + 1;
+                }
+            }
+            let mut sp = 0 as u64;
+            while sp < h.t_top {
+                sp = sp + scan(h, h.t, sp);
+            }
+            let tc = h.t_top;
+            let mut i = 0 as u64;
+            while i < tc {
+                h.w[ot + i] = h.t[i];
+                i = i + 1;
+            }
+            h.old_top = ot + tc;
+            if h.rec_over != 0 {
+                it_map_all(h);
+                it_rebuild(h);
+            } else {
+                it_after_minor(h);
+            }
+            h.minors = h.minors + 1;
+            0
+        }
+
+        fn gc_major(h: *Heap) -> i64 {
+            let mut sp = 17 as u64;
+            while sp < h.t_top {
+                sp = sp + scan(h, h.t, sp);
+            }
+            let tc = h.t_top;
+            it_map_all(h);
+            let mut i = 0 as u64;
+            while i < tc {
+                h.w[i] = h.t[i];
+                i = i + 1;
+            }
+            h.old_top = tc;
+            it_rebuild(h);
+            h.majors = h.majors + 1;
+            0
+        }
+
+        fn gc_end(h: *Heap) -> i64 {
+            let major = h.major;
+            if major == 1 { gc_major(h); } else { gc_minor(h); }
+            h.rec_n = 0;
+            h.rec_over = 0;
+            h.free = h.ns;
+            h.nrem = 0;
+            h.rem_over = 0;
+            h.want = 0;
+            if major == 1 {
+                let top = h.old_top;
+                let mut slack = h.slack;
+                if slack == 0 { slack = (h.ns - top) / 2; }
+                let mut thr = top + slack;
+                let nursery = h.ne - h.ns;
+                let mut cap = 0 as u64;
+                if h.ns > nursery { cap = h.ns - nursery; }
+                if thr > cap { thr = cap; }
+                if thr < top { thr = top; }
+                h.old_want = thr;
+            } else {
+                if h.old_top > h.old_want { h.want = 1; }
+            }
+            0
+        }
+    |}
+}
