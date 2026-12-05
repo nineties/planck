@@ -12,7 +12,7 @@ import native
 "   or the same Ok{...} and Err{IoError{stage, path}}. A wrong argument "
 "   calls fail_value(h, message, value) or fail_text(message), which a "
 "   program that uses sys::program defines, declared with extern fn; they "
-"   print the message of planck0 and stop. A program that uses the "
+"   print the message of planck0; the function returns what they return. A program that uses the "
 "   functions declares them with extern fn and joins its source with "
 "   asm::link to sys::program, obj::program and heap::program. An array is "
 "   an object of kind Array whose word 1 is the length and whose words "
@@ -80,30 +80,24 @@ module sys {
             fin_mexpr(h, m)
         }
 
-        fn sys_need_string(h: *Heap, v: u64, msg: [u8]) -> i64 {
-            if is_kind(h, v, Kind::String) == 0 { fail_value(h, msg, v); }
-            0
-        }
-
-        fn sys_no_null(h: *Heap, s: u64, msg: [u8]) -> i64 {
+        fn sys_has_null(h: *Heap, s: u64) -> u64 {
             let n = str_len(h, s);
             let mut i = 0 as u64;
             while i < n {
-                if str_byte(h, s, i) == 0 { fail_value(h, msg, s); }
+                if str_byte(h, s, i) == 0 { return 1; }
                 i = i + 1;
             }
             0
         }
 
-        fn sys_ranged(h: *Heap, v: u64, max: i64, not_int: [u8], range: [u8]) -> u64 {
+        fn sys_range_fault(h: *Heap, v: u64, max: i64) -> u64 {
             if (v & 1) == 1 {
                 let k = int_of(v);
-                if k < 0 || k > max { fail_value(h, range, v); }
-                return k as u64;
+                if k < 0 || k > max { return 2; }
+                return 0;
             }
-            if is_kind(h, v, Kind::Big) == 1 { fail_value(h, range, v); }
-            fail_value(h, not_int, v);
-            0
+            if is_kind(h, v, Kind::Big) == 1 { return 2; }
+            1
         }
 
         fn sys_cstr(h: *Heap, s: u64) -> *u8 {
@@ -117,18 +111,18 @@ module sys {
             c
         }
 
-        fn sys_ascii(h: *Heap, s: u64, msg: [u8]) -> i64 {
+        fn sys_is_ascii(h: *Heap, s: u64) -> u64 {
             let n = str_len(h, s);
             let mut i = 0 as u64;
             while i < n {
-                if str_byte(h, s, i) >= 128 { fail_text(msg); }
+                if str_byte(h, s, i) >= 128 { return 0; }
                 i = i + 1;
             }
-            0
+            1
         }
 
         fn sys_put(h: *Heap, s: u64) -> u64 {
-            sys_need_string(h, s, "os_put: String is expected: ");
+            if is_kind(h, s, Kind::String) == 0 { return fail_value(h, "os_put: String is expected: ", s) as u64; }
             let n = str_len(h, s);
             let p = sys_text(h, s);
             let mut done = 0 as u64;
@@ -141,7 +135,10 @@ module sys {
         }
 
         fn sys_exit(h: *Heap, n: u64) -> u64 {
-            let k = sys_ranged(h, n, 255, "os_exit: integer is expected: ", "os_exit: out of range: ");
+            let f = sys_range_fault(h, n, 255);
+            if f == 1 { return fail_value(h, "os_exit: integer is expected: ", n) as u64; }
+            if f == 2 { return fail_value(h, "os_exit: out of range: ", n) as u64; }
+            let k = int_of(n) as u64;
             syscall(231, k);
             0
         }
@@ -149,7 +146,10 @@ module sys {
         fn sys_time_ns(h: *Heap) -> u64 {
             let ts = alloc(16) as *u64;
             let r = syscall(228, 0, ts as u64);
-            if sys_failed(r) == 1 { fail_value(h, "os_time_ns failed", sys_none(h)); }
+            if sys_failed(r) == 1 {
+                free(ts as *u8);
+                return fail_value(h, "os_time_ns failed", sys_none(h)) as u64;
+            }
             let ns = ts[0] * 1000000000 + ts[1];
             free(ts as *u8);
             mk_int(ns as i64)
@@ -158,8 +158,8 @@ module sys {
         fn sys_gc_count(h: *Heap) -> u64 { mk_int((h.minors + h.majors) as i64) }
 
         fn sys_read_file(h: *Heap, path: u64) -> u64 {
-            sys_need_string(h, path, "os_read_file: String is expected: ");
-            sys_no_null(h, path, "os_read_file: string contains NULL: ");
+            if is_kind(h, path, Kind::String) == 0 { return fail_value(h, "os_read_file: String is expected: ", path) as u64; }
+            if sys_has_null(h, path) == 1 { return fail_value(h, "os_read_file: string contains NULL: ", path) as u64; }
             let c = sys_cstr(h, path);
             let fd = syscall(2, c as u64, 0, 0);
             free(c);
@@ -182,14 +182,14 @@ module sys {
             }
             syscall(3, fd);
             if got < size { return sys_io_err(h, "read", path); }
-            sys_ascii(h, s, "os_read_file: not implemented for a string with multibyte characters");
+            if sys_is_ascii(h, s) == 0 { return fail_text("os_read_file: not implemented for a string with multibyte characters") as u64; }
             sys_ok(h, fin_string(h, s))
         }
 
         fn sys_write_file(h: *Heap, path: u64, s: u64) -> u64 {
-            sys_need_string(h, path, "os_write_file: String is expected: ");
-            sys_no_null(h, path, "os_write_file: string contains NULL: ");
-            sys_need_string(h, s, "os_write_file: String is expected: ");
+            if is_kind(h, path, Kind::String) == 0 { return fail_value(h, "os_write_file: String is expected: ", path) as u64; }
+            if sys_has_null(h, path) == 1 { return fail_value(h, "os_write_file: string contains NULL: ", path) as u64; }
+            if is_kind(h, s, Kind::String) == 0 { return fail_value(h, "os_write_file: String is expected: ", s) as u64; }
             let c = sys_cstr(h, path);
             let fd = syscall(2, c as u64, 577, 420);
             free(c);
@@ -210,9 +210,12 @@ module sys {
         }
 
         fn sys_chmod(h: *Heap, path: u64, mode: u64) -> u64 {
-            sys_need_string(h, path, "os_chmod: String is expected: ");
-            sys_no_null(h, path, "os_chmod: string contains NULL: ");
-            let k = sys_ranged(h, mode, 4095, "os_chmod: integer is expected: ", "os_chmod: out of range: ");
+            if is_kind(h, path, Kind::String) == 0 { return fail_value(h, "os_chmod: String is expected: ", path) as u64; }
+            if sys_has_null(h, path) == 1 { return fail_value(h, "os_chmod: string contains NULL: ", path) as u64; }
+            let f = sys_range_fault(h, mode, 4095);
+            if f == 1 { return fail_value(h, "os_chmod: integer is expected: ", mode) as u64; }
+            if f == 2 { return fail_value(h, "os_chmod: out of range: ", mode) as u64; }
+            let k = int_of(mode) as u64;
             let c = sys_cstr(h, path);
             let r = syscall(90, c as u64, k);
             free(c);
@@ -244,8 +247,8 @@ module sys {
         }
 
         fn sys_list_dir(h: *Heap, path: u64) -> u64 {
-            sys_need_string(h, path, "os_list_dir: String is expected: ");
-            sys_no_null(h, path, "os_list_dir: string contains NULL: ");
+            if is_kind(h, path, Kind::String) == 0 { return fail_value(h, "os_list_dir: String is expected: ", path) as u64; }
+            if sys_has_null(h, path) == 1 { return fail_value(h, "os_list_dir: string contains NULL: ", path) as u64; }
             let c = sys_cstr(h, path);
             let fd = syscall(2, c as u64, 65536, 0);
             free(c);
@@ -268,7 +271,7 @@ module sys {
                             set_byte(h, s, j, buf[off + 19 + j] as u64);
                             j = j + 1;
                         }
-                        sys_ascii(h, s, "os_list_dir: not implemented for a string with multibyte characters");
+                        if sys_is_ascii(h, s) == 0 { return fail_text("os_list_dir: not implemented for a string with multibyte characters") as u64; }
                         if count == cap {
                             let bigger = alloc(cap * 16) as *u64;
                             let mut q = 0 as u64;

@@ -26,6 +26,22 @@ stubs := native{| import "planck/lib/vm/types.native";
         0
     } |}
 
+returning_stubs := native{| import "planck/lib/vm/types.native";
+    fn fail_value(h: *Heap, msg: [u8], v: u64) -> i64 {
+        syscall(1, 2, msg.ptr as u64, msg.len);
+        12345
+    }
+    fn fail_text(msg: [u8]) -> i64 {
+        syscall(1, 2, msg.ptr as u64, msg.len);
+        54321
+    } |}
+
+run_returning(prog) := {
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([prog, returning_stubs, obj::program, heap::program, sys::program])), "main"))
+    os::chmod(exe, 493)
+    unwrap(os::run(f"./{exe}", (), "", ""))
+}
+
 run(prog) := {
     os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([prog, stubs, obj::program, heap::program, sys::program])), "main"))
     os::chmod(exe, 493)
@@ -91,6 +107,30 @@ r := run(native{| import "planck/lib/vm/types.native";
     } |})
 check(r[0], 7)
 check(r[2], "os_exit: out of range: ")
+
+section("a wrong argument returns what the failure function returns")
+r := run_returning(native{| import "planck/lib/vm/types.native";
+    extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
+    extern fn mk_int(n: i64) -> u64;
+    extern fn sys_put(h: *Heap, s: u64) -> u64;
+    extern fn sys_exit(h: *Heap, n: u64) -> u64;
+    extern fn sys_chmod(h: *Heap, path: u64, mode: u64) -> u64;
+    extern fn sys_read_file(h: *Heap, path: u64) -> u64;
+    extern fn sys_write_file(h: *Heap, path: u64, s: u64) -> u64;
+    extern fn sys_list_dir(h: *Heap, path: u64) -> u64;
+    fn main() -> i64 {
+        let h = heap_new(65536, 16384, 1024, 256, 256);
+        if sys_put(h, mk_int(3)) != 12345 { return 1; }
+        if sys_exit(h, mk_int(256)) != 12345 { return 2; }
+        if sys_exit(h, mk_int(0 - 1)) != 12345 { return 3; }
+        if sys_chmod(h, mk_int(1), mk_int(493)) != 12345 { return 4; }
+        if sys_read_file(h, mk_int(1)) != 12345 { return 5; }
+        if sys_write_file(h, mk_int(1), mk_int(1)) != 12345 { return 6; }
+        if sys_list_dir(h, mk_int(1)) != 12345 { return 7; }
+        10
+    } |})
+check(r[0], 10)
+check(r[2], "os_put: String is expected: os_exit: out of range: os_exit: out of range: os_chmod: String is expected: os_read_file: String is expected: os_write_file: String is expected: os_list_dir: String is expected: ")
 
 section("files")
 os::write_file("tmp-vm-sys-in.txt", "abc\ndef")
