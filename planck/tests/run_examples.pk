@@ -3,13 +3,23 @@
 import string
 import os
 
-examples_main(planck0, dir) := {
+examples_main(planck0, dir, shard, shards) := {
     failed := 0
     names := unwrap(os::list_dir(dir))
+    in_shard(name) := {
+        rank := 0
+        j := 0
+        while (j < array_len(names)) {
+            other := names[j]
+            if (other.ends_with(".pk") and string::string_less(other, name)) rank = rank + 1
+            j = j + 1
+        }
+        rank % shards == shard
+    }
     i := 0
     while (i < array_len(names)) {
         name := names[i]
-        if (name.ends_with(".pk")) {
+        if (name.ends_with(".pk") and in_shard(name)) {
             base := f"{dir}/{string::substring(name, 0, string::length(name) - 3)}"
             r := unwrap(os::run(planck0, Tuple{f"{base}.pk"}, "", ""))
             if (r[0] != 0) {
@@ -30,4 +40,10 @@ examples_main(planck0, dir) := {
 }
 
 examples_args := os::argv()
-examples_main(examples_args[1], "planck/examples")
+examples_sharded := array_len(examples_args) > 3
+examples_main(
+    examples_args[1],
+    "planck/examples",
+    if (examples_sharded) string::parse_int(examples_args[2]) else 0,
+    if (examples_sharded) string::parse_int(examples_args[3]) else 1
+)

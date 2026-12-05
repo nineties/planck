@@ -9,8 +9,14 @@ import native::heap
 import vm::obj
 import vm::gc
 import os
+import string
 
 exe := "tmp-vm-gc.bin"
+gc_args := os::argv()
+gc_sharded := array_len(gc_args) > 2
+gc_shard := if (gc_sharded) string::parse_int(gc_args[1]) else 0
+gc_shards := if (gc_sharded) string::parse_int(gc_args[2]) else 1
+gc_selected(n) := n % gc_shards == gc_shard
 
 scenarios := native{| import "planck/lib/vm/types.native";
     extern fn alloc(n: u64) -> *u8;
@@ -355,22 +361,22 @@ run(prog) := {
 }
 
 section("minor collection")
-check(run(native{| extern fn scenario_minor() -> i64; fn main() -> i64 { scenario_minor() } |}), 0)
+if (gc_selected(0)) check(run(native{| extern fn scenario_minor() -> i64; fn main() -> i64 { scenario_minor() } |}), 0)
 
 section("remembered set overflow")
-check(run(native{| extern fn scenario_overflow() -> i64; fn main() -> i64 { scenario_overflow() } |}), 0)
+if (gc_selected(1)) check(run(native{| extern fn scenario_overflow() -> i64; fn main() -> i64 { scenario_overflow() } |}), 0)
 
 section("major collection")
-check(run(native{| extern fn scenario_major() -> i64; fn main() -> i64 { scenario_major() } |}), 0)
+if (gc_selected(2)) check(run(native{| extern fn scenario_major() -> i64; fn main() -> i64 { scenario_major() } |}), 0)
 
 section("interned objects")
-check(run(native{| extern fn scenario_intern(rec_cap: u64, major: u64) -> i64; fn main() -> i64 { scenario_intern(256, 0) } |}), 0)
-check(run(native{| extern fn scenario_intern(rec_cap: u64, major: u64) -> i64; fn main() -> i64 { scenario_intern(2, 0) } |}), 0)
-check(run(native{| extern fn scenario_intern(rec_cap: u64, major: u64) -> i64; fn main() -> i64 { scenario_intern(256, 1) } |}), 0)
-check(run(native{| extern fn scenario_intern(rec_cap: u64, major: u64) -> i64; fn main() -> i64 { scenario_intern(2, 1) } |}), 0)
+if (gc_selected(3)) check(run(native{| extern fn scenario_intern(rec_cap: u64, major: u64) -> i64; fn main() -> i64 { scenario_intern(256, 0) } |}), 0)
+if (gc_selected(4)) check(run(native{| extern fn scenario_intern(rec_cap: u64, major: u64) -> i64; fn main() -> i64 { scenario_intern(2, 0) } |}), 0)
+if (gc_selected(5)) check(run(native{| extern fn scenario_intern(rec_cap: u64, major: u64) -> i64; fn main() -> i64 { scenario_intern(256, 1) } |}), 0)
+if (gc_selected(6)) check(run(native{| extern fn scenario_intern(rec_cap: u64, major: u64) -> i64; fn main() -> i64 { scenario_intern(2, 1) } |}), 0)
 
 section("object layouts")
-check(run(native{| extern fn scenario_layouts() -> i64; fn main() -> i64 { scenario_layouts() } |}), 0)
-check(run(native{| extern fn scenario_records() -> i64; fn main() -> i64 { scenario_records() } |}), 0)
+if (gc_selected(7)) check(run(native{| extern fn scenario_layouts() -> i64; fn main() -> i64 { scenario_layouts() } |}), 0)
+if (gc_selected(8)) check(run(native{| extern fn scenario_records() -> i64; fn main() -> i64 { scenario_records() } |}), 0)
 
 finish()
