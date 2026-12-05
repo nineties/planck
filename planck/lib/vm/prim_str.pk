@@ -1,0 +1,68 @@
+# Copyright (C) 2026 nineties
+
+import native
+
+" prim_str::program is the value Prog{funcs, datas} of asm::ir for the "
+"   builtins of planck0 on strings, symbols and M-expressions that take "
+"   valid arguments: p_str_len, p_str_cat, p_str_cmp, p_sym_name, "
+"   p_mexpr_head and p_mexpr_arity. Each takes the heap and values of "
+"   obj::program and returns a value. A string that is made is given by "
+"   fin_string, so that equal strings are the same reference. A program "
+"   that uses it declares the functions with extern fn and joins it with "
+"   asm::link to prim_str::program, obj::program and heap::program. "
+module prim_str {
+    export program := native{|
+        import "planck/lib/vm/types.native";
+        extern fn mk_int(n: i64) -> u64;
+        extern fn str_len(h: *Heap, s: u64) -> u64;
+        extern fn str_byte(h: *Heap, s: u64, i: u64) -> u64;
+        extern fn new_string(h: *Heap, n: u64) -> u64;
+        extern fn set_byte(h: *Heap, s: u64, i: u64, b: u64) -> i64;
+        extern fn fin_string(h: *Heap, s: u64) -> u64;
+        extern fn mexpr_head(h: *Heap, m: u64) -> u64;
+        extern fn mexpr_arity(h: *Heap, m: u64) -> u64;
+
+        fn p_str_len(h: *Heap, s: u64) -> u64 { mk_int(str_len(h, s) as i64) }
+
+        fn p_str_cat(h: *Heap, a: u64, b: u64) -> u64 {
+            let n = str_len(h, a);
+            let m = str_len(h, b);
+            let r = new_string(h, n + m);
+            let mut i = 0 as u64;
+            while i < n {
+                set_byte(h, r, i, str_byte(h, a, i));
+                i = i + 1;
+            }
+            let mut j = 0 as u64;
+            while j < m {
+                set_byte(h, r, n + j, str_byte(h, b, j));
+                j = j + 1;
+            }
+            fin_string(h, r)
+        }
+
+        fn p_str_cmp(h: *Heap, a: u64, b: u64) -> u64 {
+            let na = str_len(h, a);
+            let nb = str_len(h, b);
+            let mut n = na;
+            if nb < n { n = nb; }
+            let mut i = 0 as u64;
+            while i < n {
+                let x = str_byte(h, a, i);
+                let y = str_byte(h, b, i);
+                if x < y { return mk_int(0 - 1); }
+                if x > y { return mk_int(1); }
+                i = i + 1;
+            }
+            if na < nb { return mk_int(0 - 1); }
+            if na > nb { return mk_int(1); }
+            mk_int(0)
+        }
+
+        fn p_sym_name(h: *Heap, s: u64) -> u64 { h.w[(s >> 3) + 1] }
+
+        fn p_mexpr_head(h: *Heap, m: u64) -> u64 { mexpr_head(h, m) }
+
+        fn p_mexpr_arity(h: *Heap, m: u64) -> u64 { mk_int(mexpr_arity(h, m) as i64) }
+    |}
+}
