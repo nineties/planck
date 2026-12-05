@@ -1,0 +1,54 @@
+Def{stage_native_parse, parse}
+Def{stage_base, none}
+Def{stage_seen, Apply{array_new, Tuple{256}}}
+Def{stage_seen_n, 0}
+Def{stage_rf, Apply{array_new, Tuple{20000}}}
+Def{stage_rt, Apply{array_new, Tuple{20000}}}
+Def{stage_n, 0}
+Def{stage_key, none}
+Def{stage_record, none}
+Apply{Lambda{Tuple{}, Do{
+    Def{os_read_file, os_read_file},
+    Def{hash, hash},
+    Def{str_join, str_join},
+    Def{is_base, Lambda{Tuple{p},
+        If{Apply{equal, Tuple{p, "planck/peg.pk"}}, true,
+        If{Apply{equal, Tuple{p, "planck/syntax.pk"}}, true,
+        If{Apply{equal, Tuple{p, "planck/runtime.pk"}}, true,
+            Apply{equal, Tuple{p, "planck/lib/import.pk"}}}}}}},
+    Def{read, Lambda{Tuple{p}, Apply{unwrap, Tuple{Apply{os_read_file, Tuple{p}}}}}},
+    Set{stage_key, Lambda{Tuple{path, src}, Do{
+        If{Apply{equal, Tuple{stage_base, none}},
+            Set{stage_base,
+                Apply{text, Tuple{Apply{hash, Tuple{Apply{str_join, Tuple{Tuple{
+                    Apply{read, Tuple{"../planck/init.pk"}},
+                    Apply{read, Tuple{"planck/peg.pk"}},
+                    Apply{read, Tuple{"planck/syntax.pk"}},
+                    Apply{read, Tuple{"planck/runtime.pk"}},
+                    Apply{read, Tuple{"planck/lib/import.pk"}}}}}}}}}},
+            none},
+        If{Apply{is_base, Tuple{path}},
+            Apply{str_join, Tuple{Tuple{stage_base, ":", path, ":",
+                Apply{text, Tuple{Apply{hash, Tuple{src}}}}}}},
+            Apply{str_join, Tuple{Tuple{stage_base, ":", path, ":",
+                Apply{text, Tuple{Apply{hash, Tuple{src}}}}, ":",
+                Apply{eval, Tuple{Quote{Apply{text, Tuple{Apply{parser_grammar_hash, Tuple{syntax_parser}}}}}, Apply{env_global, Tuple{}}}}}}}}}}},
+    Set{stage_record, Lambda{Tuple{path, e}, Do{
+        Def{i, 0},
+        Def{seen, false},
+        While{Apply{int_lt, Tuple{i, stage_seen_n}}, Do{
+            If{Apply{equal, Tuple{Apply{array_get, Tuple{stage_seen, i}}, path}},
+                Set{seen, true}, none},
+            Set{i, Apply{int_add, Tuple{i, 1}}}}},
+        If{seen, none, Do{
+            Apply{array_set, Tuple{stage_seen, stage_seen_n, path}},
+            Set{stage_seen_n, Apply{int_add, Tuple{stage_seen_n, 1}}},
+            Apply{array_set, Tuple{stage_rf, stage_n, path}},
+            Apply{array_set, Tuple{stage_rt, stage_n,
+                Apply{mexpr_new, Tuple{Quote{Key},
+                    Tuple{Apply{stage_key, Tuple{path, Apply{read, Tuple{path}}}}}}}}},
+            Set{stage_n, Apply{int_add, Tuple{stage_n, 1}}}}},
+        Apply{array_set, Tuple{stage_rf, stage_n, path}},
+        Apply{array_set, Tuple{stage_rt, stage_n, e}},
+        Set{stage_n, Apply{int_add, Tuple{stage_n, 1}}}}}},
+    none}}, Tuple{}}

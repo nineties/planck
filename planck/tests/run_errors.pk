@@ -6,6 +6,8 @@ errors_args := os::argv()
 errors_planck0 := errors_args[1]
 errors_dir := "planck/tests/errors"
 errors_names := unwrap(os::list_dir(errors_dir))
+load("planck/tests/support/stage.pk", env_global())
+errors_stage := stage::prepare(errors_planck0)
 errors_failed := 0
 errors_sharded := array_len(errors_args) > 3
 errors_shard := if (errors_sharded) string::parse_int(errors_args[2]) else 0
@@ -26,7 +28,7 @@ errors_check(name) := {
     n := string::length(name)
     if (n > 3 and string::substring(name, n - 3, n) == ".pk" and errors_in_shard(name)) {
         base := f"{errors_dir}/{string::substring(name, 0, n - 3)}"
-        r := unwrap(os::run(errors_planck0, Tuple{f"{base}.pk"}, "", ""))
+        r := unwrap(os::run(errors_planck0, Tuple{f"{base}.pk"}, "", errors_stage))
         if (r[0] == 0) {
             print(f"{base}.pk: should stop")
             errors_failed = errors_failed + 1
@@ -49,4 +51,5 @@ while (i < array_len(errors_names)) {
     errors_check(errors_names[i])
     i = i + 1
 }
+stage::remove(errors_stage)
 if (errors_failed > 0) os::exit(1)

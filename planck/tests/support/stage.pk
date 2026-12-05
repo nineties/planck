@@ -1,0 +1,64 @@
+# Copyright (C) 2026 nineties
+
+import os
+import string
+
+module stage {
+    run(program, args) := {
+        r := unwrap(os::run(program, args, "", ""))
+        if (r[0] != 0) panic(f"stage: {program} failed: {r[1]}{r[2]}")
+        r
+    }
+
+    find(text, key) := {
+        n := string::find_from(text, key, 0)
+        if (n == none) panic(f"stage: planck/init.pk has no {key}")
+        n
+    }
+
+    init_text(building) := {
+        init := unwrap(os::read_file("planck/init.pk"))
+        common := unwrap(os::read_file("planck/tests/support/stage_common.pk"))
+        use := unwrap(os::read_file("planck/tests/support/stage_use.pk"))
+        a := find(init, "Def{load, Apply{Lambda")
+        b := find(init, "Apply{load, Tuple{\"planck/peg.pk\"")
+        c := find(init, "Apply{eval, Tuple{e, env}},")
+        if (c < a or b < c) panic("stage: planck/init.pk has changed shape")
+        header := "Def{stage_dir, \".\"}\n"
+        recorder := if (building) "Apply{stage_record, Tuple{path, e}},\n" else ""
+        loader := if (building) "" else use
+        string::join_array((
+            string::substring(init, 0, a), header, common,
+            string::substring(init, a, c), recorder,
+            string::substring(init, c, b), loader,
+            string::substring(init, b, string::length(init))))
+    }
+
+    link_all(names, target, into, skip1, skip2) := {
+        i := 0
+        while (i < array_len(names)) {
+            name := names[i]
+            if (name != skip1 and name != skip2)
+                run("/bin/ln", ("-s", f"{target}/{name}", f"{into}/{name}"))
+            i = i + 1
+        }
+    }
+
+    export prepare(planck0) := {
+        dir := ".planck-stage"
+        run("/bin/rm", ("-rf", dir))
+        top := unwrap(os::list_dir("."))
+        inner := unwrap(os::list_dir("planck"))
+        run("/bin/mkdir", ("-p", f"{dir}/planck", f"{dir}/cache"))
+        link_all(top, "..", dir, "planck", ".git")
+        link_all(inner, "../../planck", f"{dir}/planck", "init.pk", "init.pk")
+        os::write_file(f"{dir}/planck/init.pk", init_text(true))
+        r := unwrap(os::run(planck0, Tuple{"planck/tests/support/stage_build.pk"}, "", dir))
+        if (r[0] != 0) panic(f"stage: the cache build failed: {r[1]}{r[2]}")
+        print(r[1])
+        os::write_file(f"{dir}/planck/init.pk", init_text(false))
+        dir
+    }
+
+    export remove(dir) := run("/bin/rm", ("-rf", dir))
+}
