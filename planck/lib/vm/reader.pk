@@ -160,19 +160,17 @@ module reader {
                 if c == 98 || c == 66 { i = i + 1; base = 2; }
             }
             let mut value = 0 as u64;
-            while 1 == 1 {
-                let dd = parse_digit(parse_peek(p, i));
-                if dd < 0 {
-                    if negative == 1 { return Parsed{v: mk_int(0 - (value as i64)), at: i}; }
-                    return Parsed{v: mk_int(value as i64), at: i};
-                }
+            let mut dd = parse_digit(parse_peek(p, i));
+            while dd >= 0 {
                 let d = dd as u64;
                 if d >= base { return Parsed{v: parse_error(p, "malformed integer literal"), at: i + 1}; }
                 if value > (limit - d) / base { die("integer overflow"); }
                 value = value * base + d;
                 i = i + 1;
+                dd = parse_digit(parse_peek(p, i));
             }
-            Parsed{v: 0, at: i}
+            if negative == 1 { return Parsed{v: mk_int(0 - (value as i64)), at: i}; }
+            Parsed{v: mk_int(value as i64), at: i}
         }
 
         fn parse_string(p: *Parser, at: u64) -> Parsed {
