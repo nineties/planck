@@ -1,0 +1,249 @@
+# Copyright (C) 2026 nineties
+
+import test (*)
+import asm
+import asm::x86_64
+import asm::elf
+import native
+import native::heap
+import vm::obj
+import vm::reader
+import os
+
+exe := "tmp-vm-reader.bin"
+
+run(prog) := {
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([prog, reader::program, obj::program, heap::program])), "main"))
+    os::chmod(exe, 493)
+    unwrap(os::run(f"./{exe}", (), "", ""))[0]
+}
+
+run_error(prog) := {
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([prog, reader::program, obj::program, heap::program])), "main"))
+    os::chmod(exe, 493)
+    unwrap(os::run(f"./{exe}", (), "", ""))
+}
+
+helpers := native{| import "planck/lib/vm/types.native";
+    extern fn alloc(n: u64) -> *u8;
+    extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
+    extern fn mk_int(n: i64) -> u64;
+    extern fn new_string(h: *Heap, n: u64) -> u64;
+    extern fn set_byte(h: *Heap, s: u64, i: u64, b: u64) -> i64;
+    extern fn fin_string(h: *Heap, s: u64) -> u64;
+    extern fn intern_sym(h: *Heap, s: u64) -> u64;
+    extern fn new_mexpr(h: *Heap, head: u64, n: u64) -> u64;
+    extern fn set_arg(h: *Heap, m: u64, i: u64, v: u64) -> i64;
+    extern fn fin_mexpr(h: *Heap, m: u64) -> u64;
+    extern fn parse_one(h: *Heap, s: *u8, n: u64, at: *u64) -> u64;
+
+    fn parse_at(h: *Heap, src: [u8], at: *u64) -> u64 { parse_one(h, src.ptr, src.len, at) }
+    fn cell() -> *u64 {
+        let c = alloc(8) as *u64;
+        c[0] = 0;
+        c
+    }
+    fn str_of(h: *Heap, t: [u8]) -> u64 {
+        let s = new_string(h, t.len);
+        let mut i = 0 as u64;
+        while i < t.len { set_byte(h, s, i, t[i] as u64); i = i + 1; }
+        s
+    }
+    fn fstr(h: *Heap, t: [u8]) -> u64 { fin_string(h, str_of(h, t)) }
+    fn sym(h: *Heap, t: [u8]) -> u64 { intern_sym(h, str_of(h, t)) }
+    fn m0(h: *Heap, head: [u8]) -> u64 { fin_mexpr(h, new_mexpr(h, sym(h, head), 0)) }
+    fn m1(h: *Heap, head: [u8], a: u64) -> u64 {
+        let m = new_mexpr(h, sym(h, head), 1);
+        set_arg(h, m, 0, a);
+        fin_mexpr(h, m)
+    }
+    fn m2(h: *Heap, head: [u8], a: u64, b: u64) -> u64 {
+        let m = new_mexpr(h, sym(h, head), 2);
+        set_arg(h, m, 0, a);
+        set_arg(h, m, 1, b);
+        fin_mexpr(h, m)
+    }
+    fn m3(h: *Heap, head: [u8], a: u64, b: u64, c: u64) -> u64 {
+        let m = new_mexpr(h, sym(h, head), 3);
+        set_arg(h, m, 0, a);
+        set_arg(h, m, 1, b);
+        set_arg(h, m, 2, c);
+        fin_mexpr(h, m)
+    }
+    fn new_heap() -> *Heap { heap_new(1048576, 262144, 16384, 4096, 4096) }
+    fn same(h: *Heap, src: [u8], want: u64, end: u64) -> i64 {
+        let at = cell();
+        let v = parse_at(h, src, at);
+        if v != want { return 1; }
+        if at[0] != end { return 2; }
+        0
+    }
+    fn syntax_error(h: *Heap, src: [u8], message: [u8], end: u64) -> i64 {
+        same(h, src, m1(h, "SyntaxError", fstr(h, message)), end)
+    }
+|}
+
+section("integers")
+check(run(asm::link([helpers, native{| import "planck/lib/vm/types.native";
+    extern fn new_heap() -> *Heap;
+    extern fn mk_int(n: i64) -> u64;
+    extern fn same(h: *Heap, src: [u8], want: u64, end: u64) -> i64;
+    fn main() -> i64 {
+        let h = new_heap();
+        if same(h, "42", mk_int(42), 2) != 0 { return 1; }
+        if same(h, "  7  ", mk_int(7), 5) != 0 { return 2; }
+        if same(h, "0", mk_int(0), 1) != 0 { return 3; }
+        if same(h, "017", mk_int(15), 3) != 0 { return 4; }
+        if same(h, "0x1F", mk_int(31), 4) != 0 { return 5; }
+        if same(h, "0o17", mk_int(15), 4) != 0 { return 6; }
+        if same(h, "0b101", mk_int(5), 5) != 0 { return 7; }
+        if same(h, "-5", mk_int(0 - 5), 2) != 0 { return 8; }
+        if same(h, "-0x10", mk_int(0 - 16), 5) != 0 { return 9; }
+        if same(h, "4611686018427387903", mk_int(4611686018427387903), 19) != 0 { return 10; }
+        if same(h, "-4611686018427387904", mk_int(0 - 4611686018427387904), 20) != 0 { return 11; }
+        if same(h, "12 34", mk_int(12), 3) != 0 { return 12; }
+        0
+    } |}])), 0)
+
+section("strings and symbols")
+check(run(asm::link([helpers, native{| import "planck/lib/vm/types.native";
+    extern fn new_heap() -> *Heap;
+    extern fn sym(h: *Heap, t: [u8]) -> u64;
+    extern fn fstr(h: *Heap, t: [u8]) -> u64;
+    extern fn new_string(h: *Heap, n: u64) -> u64;
+    extern fn set_byte(h: *Heap, s: u64, i: u64, b: u64) -> i64;
+    extern fn fin_string(h: *Heap, s: u64) -> u64;
+    extern fn same(h: *Heap, src: [u8], want: u64, end: u64) -> i64;
+    fn main() -> i64 {
+        let h = new_heap();
+        if same(h, "abc", sym(h, "abc"), 3) != 0 { return 1; }
+        if same(h, "_x9 ", sym(h, "_x9"), 4) != 0 { return 2; }
+        if same(h, "%add", sym(h, "%add"), 4) != 0 { return 3; }
+        if same(h, "\"hi\"", fstr(h, "hi"), 4) != 0 { return 4; }
+        if same(h, "\"\"", fstr(h, ""), 2) != 0 { return 5; }
+        if same(h, "\"a\\n\\t\\\\\\\"\\0\\r\"", fstr(h, "a\n\t\\\"\0\r"), 15) != 0 { return 6; }
+        let e = new_string(h, 5);
+        set_byte(h, e, 0, 7);
+        set_byte(h, e, 1, 8);
+        set_byte(h, e, 2, 11);
+        set_byte(h, e, 3, 12);
+        set_byte(h, e, 4, 39);
+        if same(h, "\"\\a\\b\\v\\f\\'\"", fin_string(h, e), 12) != 0 { return 7; }
+        0
+    } |}])), 0)
+
+section("M-expressions")
+check(run(asm::link([helpers, native{| import "planck/lib/vm/types.native";
+    extern fn new_heap() -> *Heap;
+    extern fn mk_int(n: i64) -> u64;
+    extern fn sym(h: *Heap, t: [u8]) -> u64;
+    extern fn fstr(h: *Heap, t: [u8]) -> u64;
+    extern fn m0(h: *Heap, head: [u8]) -> u64;
+    extern fn m1(h: *Heap, head: [u8], a: u64) -> u64;
+    extern fn m2(h: *Heap, head: [u8], a: u64, b: u64) -> u64;
+    extern fn m3(h: *Heap, head: [u8], a: u64, b: u64, c: u64) -> u64;
+    extern fn same(h: *Heap, src: [u8], want: u64, end: u64) -> i64;
+    extern fn cell() -> *u64;
+    extern fn parse_at(h: *Heap, src: [u8], at: *u64) -> u64;
+    fn main() -> i64 {
+        let h = new_heap();
+        if same(h, "Nil{}", m0(h, "Nil"), 5) != 0 { return 1; }
+        if same(h, "Nil{ }", m0(h, "Nil"), 6) != 0 { return 2; }
+        if same(h, "Add{1, -2}", m2(h, "Add", mk_int(1), mk_int(0 - 2)), 10) != 0 { return 3; }
+        if same(h, "  Add {1,2 , x}  ", m3(h, "Add", mk_int(1), mk_int(2), sym(h, "x")), 17) != 0 { return 4; }
+        if same(h, "F{G{1}, \"s\"}", m2(h, "F", m1(h, "G", mk_int(1)), fstr(h, "s")), 12) != 0 { return 5; }
+        if same(h, "F{1}{2}", m1(h, "F", mk_int(1)), 4) != 0 { return 6; }
+        if same(h, "", m0(h, "Eof"), 0) != 0 { return 7; }
+        if same(h, " \t\r\n ", m0(h, "Eof"), 5) != 0 { return 8; }
+        let at = cell();
+        let a = parse_at(h, "A{1} B{2}", at);
+        if a != m1(h, "A", mk_int(1)) || at[0] != 5 { return 9; }
+        let b = parse_at(h, "A{1} B{2}", at);
+        if b != m1(h, "B", mk_int(2)) || at[0] != 9 { return 10; }
+        let c = parse_at(h, "A{1} B{2}", at);
+        if c != m0(h, "Eof") || at[0] != 9 { return 11; }
+        0
+    } |}])), 0)
+
+section("syntax errors")
+check(run(asm::link([helpers, native{| import "planck/lib/vm/types.native";
+    extern fn new_heap() -> *Heap;
+    extern fn syntax_error(h: *Heap, src: [u8], message: [u8], end: u64) -> i64;
+    fn main() -> i64 {
+        let h = new_heap();
+        if syntax_error(h, "08", "malformed integer literal", 2) != 0 { return 1; }
+        if syntax_error(h, "0b12", "malformed integer literal", 4) != 0 { return 2; }
+        if syntax_error(h, "$", "unexpected character", 1) != 0 { return 3; }
+        if syntax_error(h, "F{1, $}", "unexpected character", 6) != 0 { return 4; }
+        if syntax_error(h, "F{1", "unterminated M-expr", 3) != 0 { return 5; }
+        if syntax_error(h, "F{1,", "unexpected end of input", 4) != 0 { return 6; }
+        if syntax_error(h, "F{1 2}", "unterminated M-expr", 4) != 0 { return 7; }
+        if syntax_error(h, "\"abc", "unterminated string literal", 4) != 0 { return 8; }
+        if syntax_error(h, "\"ab\ncd\"", "unterminated string literal", 4) != 0 { return 9; }
+        if syntax_error(h, "\"a\\qb\"", "invalid escaped character", 3) != 0 { return 10; }
+        if syntax_error(h, "\"a\\", "invalid escaped character", 3) != 0 { return 11; }
+        if syntax_error(h, "-x", "unexpected character", 1) != 0 { return 12; }
+        0
+    } |}])), 0)
+
+section("limits")
+check(run(asm::link([helpers, native{| import "planck/lib/vm/types.native";
+    extern fn alloc(n: u64) -> *u8;
+    extern fn new_heap() -> *Heap;
+    extern fn cell() -> *u64;
+    extern fn kind_of(h: *Heap, v: u64) -> Kind;
+    extern fn mexpr_head(h: *Heap, v: u64) -> u64;
+    extern fn mexpr_arg(h: *Heap, v: u64, i: u64) -> u64;
+    extern fn fstr(h: *Heap, t: [u8]) -> u64;
+    extern fn sym(h: *Heap, t: [u8]) -> u64;
+    extern fn parse_one(h: *Heap, s: *u8, n: u64, at: *u64) -> u64;
+    fn nested(depth: u64) -> *u8 {
+        let buf = alloc(depth * 3 + 1);
+        let mut i = 0 as u64;
+        while i < depth {
+            buf[i * 2] = 97;
+            buf[i * 2 + 1] = 123;
+            i = i + 1;
+        }
+        buf[depth * 2] = 49;
+        let mut j = 0 as u64;
+        while j < depth {
+            buf[depth * 2 + 1 + j] = 125;
+            j = j + 1;
+        }
+        buf
+    }
+    fn list(n: u64) -> *u8 {
+        let buf = alloc(n * 2 + 4);
+        buf[0] = 97;
+        buf[1] = 123;
+        let mut i = 0 as u64;
+        while i < n {
+            buf[2 + i * 2] = 49;
+            buf[3 + i * 2] = 44;
+            i = i + 1;
+        }
+        buf[2 + n * 2] = 49;
+        buf[3 + n * 2] = 125;
+        buf
+    }
+    fn main() -> i64 {
+        let h = new_heap();
+        let at = cell();
+        let ok = parse_one(h, nested(4096), 4096 * 3 + 1, at);
+        if kind_of(h, ok) != Kind::MExpr || at[0] != 4096 * 3 + 1 { return 1; }
+        at[0] = 0;
+        let bad = parse_one(h, nested(4097), 4097 * 3 + 1, at);
+        if mexpr_head(h, bad) != sym(h, "SyntaxError") { return 2; }
+        if mexpr_arg(h, bad, 0) != fstr(h, "M-exprs are nested too deep") { return 3; }
+        at[0] = 0;
+        let wide = parse_one(h, list(1000), 1000 * 2 + 4, at);
+        if kind_of(h, wide) != Kind::MExpr || at[0] != 1000 * 2 + 4 { return 4; }
+        at[0] = 0;
+        let many = parse_one(h, list(300000), 300000 * 2 + 4, at);
+        if mexpr_head(h, many) != sym(h, "SyntaxError") { return 5; }
+        if mexpr_arg(h, many, 0) != fstr(h, "too many arguments") { return 6; }
+        0
+    } |}])), 0)
+
+finish()
