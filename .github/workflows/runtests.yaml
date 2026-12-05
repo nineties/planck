@@ -36,9 +36,13 @@ jobs:
         run: |
           errors_shards=6
           examples_shards=4
+          gc_shards=9
           heavy="vm_gc.pk native.pk native_bignum.pk"
           {
-            for name in $heavy; do
+            for s in $(seq 0 $((gc_shards - 1))); do
+              echo "{\"title\":\"vm_gc $((s + 1))/$gc_shards\",\"kind\":\"gc\",\"name\":\"\",\"shard\":$s,\"shards\":$gc_shards}"
+            done
+            for name in native.pk native_bignum.pk; do
               echo "{\"title\":\"$name\",\"kind\":\"file\",\"name\":\"$name\",\"shard\":0,\"shards\":1}"
             done
             for s in $(seq 0 $((errors_shards - 1))); do
@@ -87,6 +91,9 @@ jobs:
               else
                 ./planck0 "planck/tests/$NAME" < /dev/null
               fi
+              ;;
+            gc)
+              ./planck0 planck/tests/vm_gc.pk "$SHARD" "$SHARDS" < /dev/null
               ;;
             errors)
               ./planck0 planck/tests/run_errors.pk ./planck0 "$SHARD" "$SHARDS" < /dev/null
