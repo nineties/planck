@@ -21,7 +21,8 @@ run(prog) := {
 run_error(prog) := {
     os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([prog, reader::program, obj::program, heap::program])), "main"))
     os::chmod(exe, 493)
-    unwrap(os::run(f"./{exe}", (), "", ""))
+    r := unwrap(os::run(f"./{exe}", (), "", ""))
+    (r[0], r[2])
 }
 
 helpers := native{| import "planck/lib/vm/types.native";
@@ -243,6 +244,59 @@ check(run(asm::link([helpers, native{| import "planck/lib/vm/types.native";
         let many = parse_one(h, list(300000), 300000 * 2 + 4, at);
         if mexpr_head(h, many) != sym(h, "SyntaxError") { return 5; }
         if mexpr_arg(h, many, 0) != fstr(h, "too many arguments") { return 6; }
+        0
+    } |}])), 0)
+
+section("multibyte characters")
+check(run_error(native{| import "planck/lib/vm/types.native";
+    extern fn alloc(n: u64) -> *u8;
+    extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
+    extern fn parse_one(h: *Heap, s: *u8, n: u64, at: *u64) -> u64;
+    fn main() -> i64 {
+        let h = heap_new(1048576, 262144, 16384, 4096, 4096);
+        let at = alloc(8) as *u64;
+        at[0] = 0;
+        let buf = alloc(4);
+        buf[0] = 34;
+        buf[1] = 195;
+        buf[2] = 169;
+        buf[3] = 34;
+        parse_one(h, buf, 4, at);
+        0
+    } |}), (101, "string literal: not implemented for a string with multibyte characters\n"))
+
+section("string length")
+check(run(asm::link([helpers, native{| import "planck/lib/vm/types.native";
+    extern fn alloc(n: u64) -> *u8;
+    extern fn new_heap() -> *Heap;
+    extern fn cell() -> *u64;
+    extern fn kind_of(h: *Heap, v: u64) -> Kind;
+    extern fn mexpr_head(h: *Heap, v: u64) -> u64;
+    extern fn mexpr_arg(h: *Heap, v: u64, i: u64) -> u64;
+    extern fn fstr(h: *Heap, t: [u8]) -> u64;
+    extern fn sym(h: *Heap, t: [u8]) -> u64;
+    extern fn parse_one(h: *Heap, s: *u8, n: u64, at: *u64) -> u64;
+    fn quoted(n: u64) -> *u8 {
+        let buf = alloc(n + 2);
+        buf[0] = 34;
+        let mut i = 0 as u64;
+        while i < n {
+            buf[1 + i] = 97;
+            i = i + 1;
+        }
+        buf[n + 1] = 34;
+        buf
+    }
+    fn main() -> i64 {
+        let h = new_heap();
+        let at = cell();
+        let fits = parse_one(h, quoted(65534), 65536, at);
+        if kind_of(h, fits) != Kind::String || at[0] != 65536 { return 1; }
+        at[0] = 0;
+        let bad = parse_one(h, quoted(65535), 65537, at);
+        if mexpr_head(h, bad) != sym(h, "SyntaxError") { return 2; }
+        if mexpr_arg(h, bad, 0) != fstr(h, "string literal is too long") { return 3; }
+        if at[0] != 65536 { return 4; }
         0
     } |}])), 0)
 
