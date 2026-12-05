@@ -1,0 +1,47 @@
+# Copyright (C) 2026 nineties
+
+import test (*)
+import asm
+import asm::x86_64
+import asm::elf
+import native
+import native::heap
+import os
+
+exe := "tmp-native-struct-literal.bin"
+
+run(prog) := {
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([prog, heap::program])), "main"))
+    os::chmod(exe, 493)
+    unwrap(os::run(f"./{exe}", (), "", ""))[0]
+}
+
+failure_of(thunk) := handle { thunk(); "no error" } with (Error{_, msg}, k) -> msg
+
+section("values")
+check(run(native{| struct P { a: i64, b: i64 }
+    fn f(p: P) -> i64 { p.a * 10 + p.b }
+    fn main() -> i64 { let q = P{a: 3, b: 4}; f(q) + f(P{a: 1, b: 2}) } |}), 46)
+check(run(native{| struct P { a: i64, b: i64 }
+    fn make(x: i64) -> P { P{b: x + 1, a: x} }
+    fn main() -> i64 { let q = make(5); q.a * 10 + q.b } |}), 56)
+check(run(native{| struct P { a: u8 }
+    fn main() -> i64 { let q = P{a: 9}; q.a as i64 } |}), 9)
+
+section("big struct")
+check(run(native{| struct B { a: i64, b: i64, c: i64 }
+    fn sum(x: B) -> i64 { x.a + x.b * 10 + x.c * 100 }
+    fn main() -> i64 { let q = B{c: 2, a: 1, b: 3}; sum(q) } |}), 231)
+
+section("whole write")
+check(run(native{| extern fn alloc(n: u64) -> *u8; struct P { a: i64, b: i64 }
+    fn main() -> i64 { let q = alloc(3 * size_of(P)) as *P; q[2] = P{b: 7, a: 5}; q[1] = P{a: 1, b: 2}; q[2].a * 10 + q[2].b + q[1].b } |}), 59)
+check(run(native{| extern fn alloc(n: u64) -> *u8; struct B { a: i64, b: i64, c: i64 }
+    fn main() -> i64 { let q = alloc(2 * size_of(B)) as *B; q[1] = B{a: 1, b: 2, c: 3}; q[1].a + q[1].b * 10 + q[1].c * 100 } |}), 65)
+
+section("errors")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "struct P { a: i64, b: i64 } fn f() -> i64 { let q = P{a: 1}; 1 }")), "f: the struct P needs the field b")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "struct P { a: i64, b: i64 } fn f() -> i64 { let q = P{a: 1, b: 2, c: 3}; 1 }")), "f: the struct P has no field c")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "struct P { a: i64, b: i64 } fn f() -> i64 { let q = P{a: 1, a: 2, b: 3}; 1 }")), "f: the field a of P is written twice")
+
+finish()

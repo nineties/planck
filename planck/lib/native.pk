@@ -47,7 +47,8 @@ import string
 "   element i, and size_of(S) is the size as u64. A struct of at most two "
 "   fields is a value that a function takes and returns, and that let holds: "
 "   it is a struct variable, p[i] or a call, its fields go in registers, and "
-"   a struct variable is read with .field. "
+"   a struct variable is read with .field. S{a: 1, b: 2} makes a struct value: every field once, "
+"   in any order; it is held by let, passed, returned, or written whole by p[i] = S{...}; . "
 "   import \"path\";  takes the structs and enums of the file path, which is read "
 "   from the working directory and holds only struct, enum and import, as if "
 "   they were written here; the sources that asm::link joins share the types "
@@ -530,6 +531,7 @@ end
               | FloatE{_} -> "{float}"
               | StrE{_} -> "[u8]"
               | ArrE{_} -> "{array}"
+              | StructLitE{n, _} -> if (struct_of(n) != none and not(is_slice(n))) n else none
               | VarE{n} -> {
                     found := env.find(o -> arg(o, 0) == n)
                     if (found != none) arg(found, 2) else {
@@ -590,6 +592,7 @@ end
                   VarE{_} -> true
                 | StrE{_} -> true
                 | ArrE{_} -> true
+                | StructLitE{_, _} -> true
                 | IndexE{_, _} -> true
                 | CallE{_, _} -> true
                 | _ -> false
@@ -729,6 +732,20 @@ end
                     ds
                     }
                 }
+              | LitVals{n, fs} -> {
+                    sd := struct_of(n)
+                    if (sd == none or is_slice(n)) fail(f"{name}: {n} is not a struct")
+                    defs := arg(sd, 1)
+                    fs.each(f -> {
+                        if (defs.find(x -> arg(x, 0) == arg(f, 0)) == none) fail(f"{name}: the struct {n} has no field {arg(f, 0)}")
+                        if (fs.filter(g -> arg(g, 0) == arg(f, 0)).length() > 1) fail(f"{name}: the field {arg(f, 0)} of {n} is written twice")
+                    })
+                    defs.each(x -> {
+                        if (fs.find(f -> arg(f, 0) == arg(x, 0)) == none) fail(f"{name}: the struct {n} needs the field {arg(x, 0)}")
+                    })
+                    done := fs.map(f -> (arg(f, 0), gen(arg(f, 1), env, arg(defs.find(x -> arg(x, 0) == arg(f, 0)), 1))))
+                    defs.map(x -> arg(done.find(d -> arg(d, 0) == arg(x, 0)), 1))
+                }
               | StructArgs{a, st} -> {
                     have := settle(type_of(a, env), st)
                     if (have != st) fail(f"{name}: {st} is needed but the type is {have}")
@@ -773,6 +790,17 @@ end
                             count := new_reg("u64", "t")
                             emit(Mov{count, Imm{items.length()}})
                             [start, count]
+                        }
+                      | StructLitE{n, fs} -> {
+                            vals := gen(LitVals{n, fs}, env, none)
+                            if (big_struct(st)) {
+                                buf := alloca(arg(struct_of(st), 2))
+                                list::range(0, vals.length()).each(i -> {
+                                    x := arg(struct_of(st), 1).nth(i)
+                                    emit(Store{string::int_to_string(arg(info_of(types, name, arg(x, 1)), 1)), Mem{buf, none, 1, arg(x, 2)}, vals.nth(i)})
+                                })
+                                [buf]
+                            } else vals
                         }
                       | StrE{bytes} -> {
                             label := f"{name}.str_{counter}"
@@ -1024,9 +1052,23 @@ end
               | Block{StoreS{p, i, x} :: rest, v} -> {
                     if (is_slice(settle(type_of(p, env), none))) fail(f"{name}: an element of a slice is not written")
                     mem := gen(IndexMem{p, i}, env, none)
-                    if (struct_of(arg(mem, 1)) != none) fail(f"{name}: {arg(mem, 1)} is a struct, write a field with .name")
-                    value := gen(x, env, arg(mem, 1))
-                    emit(Store{string::int_to_string(arg(info_of(types, name, arg(mem, 1)), 1)), arg(mem, 0), value})
+                    if (struct_of(arg(mem, 1)) != none) {
+                        m := arg(mem, 0)
+                        match x {
+                            StructLitE{n, fs} -> {
+                                if (n != arg(mem, 1)) fail(f"{name}: {arg(mem, 1)} is needed but the type is {n}")
+                                vals := gen(LitVals{n, fs}, env, none)
+                                list::range(0, vals.length()).each(i -> {
+                                    fld := arg(struct_of(n), 1).nth(i)
+                                    emit(Store{string::int_to_string(arg(info_of(types, name, arg(fld, 1)), 1)), Mem{arg(m, 0), arg(m, 1), arg(m, 2), arg(m, 3) + arg(fld, 2)}, vals.nth(i)})
+                                })
+                            }
+                          | _ -> fail(f"{name}: {arg(mem, 1)} is a struct, write a field with .name or the whole with a struct literal")
+                        }
+                    } else {
+                        value := gen(x, env, arg(mem, 1))
+                        emit(Store{string::int_to_string(arg(info_of(types, name, arg(mem, 1)), 1)), arg(mem, 0), value})
+                    }
                     gen(Block{rest, v}, env, want)
                 }
               | Block{StoreF{a, f, x} :: rest, v} -> {
@@ -1358,9 +1400,14 @@ end
                           | f:native_name "(" xs:native_args? ")" { CallE{f, if (arity(xs) == 0) [] else arg(xs, 0)} }
                           | e:native_name "::" v:native_name { PathE{e, v} }
                           | native_match
+                          | n:native_name "{" fs:native_field_inits "}" { StructLitE{n, fs} }
                           | n:native_name { VarE{n} }
                           | "(" e:native_expr ")" { e }
                           | native_block
+            native_field_init ::= f:native_name ":" e:native_expr { (f, e) }
+            native_field_inits ::= f:native_field_init "," r:native_field_inits { f :: r }
+                                 | f:native_field_init "," { [f] }
+                                 | f:native_field_init { [f] }
             native_pat ::= e:native_name "::" v:native_name { PathP{e, v} }
                          | "-" v:integer { IntP{0 - v} }
                          | v:integer { IntP{v} }
