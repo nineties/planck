@@ -6,6 +6,7 @@ Def{stage_rf, Apply{array_new, Tuple{20000}}}
 Def{stage_rt, Apply{array_new, Tuple{20000}}}
 Def{stage_n, 0}
 Def{stage_key, none}
+Def{stage_begin, none}
 Def{stage_record, none}
 Apply{Lambda{Tuple{}, Do{
     Def{os_read_file, os_read_file},
@@ -33,21 +34,23 @@ Apply{Lambda{Tuple{}, Do{
             Apply{str_join, Tuple{Tuple{stage_base, ":", path, ":",
                 Apply{text, Tuple{Apply{hash, Tuple{src}}}}, ":",
                 Apply{eval, Tuple{Quote{Apply{text, Tuple{Apply{parser_grammar_hash, Tuple{syntax_parser}}}}}, Apply{env_global, Tuple{}}}}}}}}}}},
-    Set{stage_record, Lambda{Tuple{path, e}, Do{
+    Set{stage_begin, Lambda{Tuple{path}, Do{
         Def{i, 0},
         Def{seen, false},
         While{Apply{int_lt, Tuple{i, stage_seen_n}}, Do{
             If{Apply{equal, Tuple{Apply{array_get, Tuple{stage_seen, i}}, path}},
                 Set{seen, true}, none},
             Set{i, Apply{int_add, Tuple{i, 1}}}}},
-        If{seen, none, Do{
+        If{seen, false, Do{
             Apply{array_set, Tuple{stage_seen, stage_seen_n, path}},
             Set{stage_seen_n, Apply{int_add, Tuple{stage_seen_n, 1}}},
             Apply{array_set, Tuple{stage_rf, stage_n, path}},
             Apply{array_set, Tuple{stage_rt, stage_n,
                 Apply{mexpr_new, Tuple{Quote{Key},
                     Tuple{Apply{stage_key, Tuple{path, Apply{read, Tuple{path}}}}}}}}},
-            Set{stage_n, Apply{int_add, Tuple{stage_n, 1}}}}},
+            Set{stage_n, Apply{int_add, Tuple{stage_n, 1}}},
+            true}}}}},
+    Set{stage_record, Lambda{Tuple{path, e}, Do{
         Apply{array_set, Tuple{stage_rf, stage_n, path}},
         Apply{array_set, Tuple{stage_rt, stage_n, e}},
         Set{stage_n, Apply{int_add, Tuple{stage_n, 1}}}}}},

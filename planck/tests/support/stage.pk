@@ -23,13 +23,15 @@ module stage {
         a := find(init, "Def{load, Apply{Lambda")
         b := find(init, "Apply{load, Tuple{\"planck/peg.pk\"")
         c := find(init, "Apply{eval, Tuple{e, env}},")
-        if (c < a or b < c) panic("stage: planck/init.pk has changed shape")
+        d := find(init, "Def{r, none},")
+        if (c < a or d < a or c < d or b < c) panic("stage: planck/init.pk has changed shape")
         header := "Def{stage_dir, \".\"}\n"
-        recorder := if (building) "Apply{stage_record, Tuple{path, e}},\n" else ""
+        opener := if (building) "Def{stage_rec, Apply{stage_begin, Tuple{path}}},\n" else ""
+        recorder := if (building) "If{stage_rec, Apply{stage_record, Tuple{path, e}}, none},\n" else ""
         loader := if (building) "" else use
         string::join_array((
             string::substring(init, 0, a), header, common,
-            string::substring(init, a, c), recorder,
+            string::substring(init, a, d), opener, string::substring(init, d, c), recorder,
             string::substring(init, c, b), loader,
             string::substring(init, b, string::length(init))))
     }
