@@ -1,0 +1,318 @@
+# Copyright (C) 2026 nineties
+
+import native
+
+" sys::program is the value Prog{funcs, datas} of asm::ir for the operating "
+"   system functions of the VM that need neither the arguments nor the "
+"   environment of the process, written in native with Linux system calls: "
+"   sys_put, sys_exit, sys_time_ns, sys_read_file, sys_write_file, sys_chmod, "
+"   sys_list_dir and sys_gc_count. Each takes the heap h and the values of "
+"   the arguments of os_put, os_exit, os_time_ns, os_read_file, os_write_file, "
+"   os_chmod, os_list_dir and gc_count of planck0, and gives the same value "
+"   or the same Ok{...} and Err{IoError{stage, path}}. A wrong argument "
+"   calls fail_value(h, message, value) or fail_text(message), which a "
+"   program that uses sys::program defines, declared with extern fn; they "
+"   print the message of planck0 and stop. A program that uses the "
+"   functions declares them with extern fn and joins its source with "
+"   asm::link to sys::program, obj::program and heap::program. An array is "
+"   an object of kind Array whose word 1 is the length and whose words "
+"   from 2 are the elements. "
+module sys {
+    export program := native{|
+        import "planck/lib/vm/types.native";
+        extern fn alloc(n: u64) -> *u8;
+        extern fn free(p: *u8) -> i64;
+        extern fn alloc_obj(h: *Heap, kind: Kind, size: u64) -> u64;
+        extern fn obj_put(h: *Heap, o: u64, j: u64, v: u64) -> i64;
+        extern fn mk_int(n: i64) -> u64;
+        extern fn int_of(v: u64) -> i64;
+        extern fn is_kind(h: *Heap, v: u64, k: Kind) -> u64;
+        extern fn str_len(h: *Heap, s: u64) -> u64;
+        extern fn str_byte(h: *Heap, s: u64, i: u64) -> u64;
+        extern fn new_string(h: *Heap, n: u64) -> u64;
+        extern fn set_byte(h: *Heap, s: u64, i: u64, b: u64) -> i64;
+        extern fn fin_string(h: *Heap, s: u64) -> u64;
+        extern fn intern_sym(h: *Heap, s: u64) -> u64;
+        extern fn new_mexpr(h: *Heap, head: u64, n: u64) -> u64;
+        extern fn set_arg(h: *Heap, m: u64, i: u64, v: u64) -> i64;
+        extern fn fin_mexpr(h: *Heap, m: u64) -> u64;
+        extern fn fail_value(h: *Heap, msg: [u8], v: u64) -> i64;
+        extern fn fail_text(msg: [u8]) -> i64;
+
+        fn sys_failed(r: u64) -> u64 {
+            let limit = 0 as u64 - 4096;
+            if r > limit { return 1; }
+            0
+        }
+
+        fn sys_text(h: *Heap, s: u64) -> u64 { (h.w as u64) + s + 16 }
+
+        fn sys_sym(h: *Heap, m: [u8]) -> u64 {
+            let s = new_string(h, m.len);
+            let p = m.ptr;
+            let mut i = 0 as u64;
+            while i < m.len {
+                set_byte(h, s, i, p[i] as u64);
+                i = i + 1;
+            }
+            intern_sym(h, s)
+        }
+
+        fn sys_none(h: *Heap) -> u64 { sys_sym(h, "none") }
+
+        fn sys_ok(h: *Heap, v: u64) -> u64 {
+            let ok = sys_sym(h, "Ok");
+            let m = new_mexpr(h, ok, 1);
+            set_arg(h, m, 0, v);
+            fin_mexpr(h, m)
+        }
+
+        fn sys_io_err(h: *Heap, stage: [u8], path: u64) -> u64 {
+            let st = sys_sym(h, stage);
+            let io = sys_sym(h, "IoError");
+            let err = sys_sym(h, "Err");
+            let inner = new_mexpr(h, io, 2);
+            set_arg(h, inner, 0, st);
+            set_arg(h, inner, 1, path);
+            let fi = fin_mexpr(h, inner);
+            let m = new_mexpr(h, err, 1);
+            set_arg(h, m, 0, fi);
+            fin_mexpr(h, m)
+        }
+
+        fn sys_need_string(h: *Heap, v: u64, msg: [u8]) -> i64 {
+            if is_kind(h, v, Kind::String) == 0 { fail_value(h, msg, v); }
+            0
+        }
+
+        fn sys_no_null(h: *Heap, s: u64, msg: [u8]) -> i64 {
+            let n = str_len(h, s);
+            let mut i = 0 as u64;
+            while i < n {
+                if str_byte(h, s, i) == 0 { fail_value(h, msg, s); }
+                i = i + 1;
+            }
+            0
+        }
+
+        fn sys_ranged(h: *Heap, v: u64, max: i64, not_int: [u8], range: [u8]) -> u64 {
+            if (v & 1) == 1 {
+                let k = int_of(v);
+                if k < 0 || k > max { fail_value(h, range, v); }
+                return k as u64;
+            }
+            if is_kind(h, v, Kind::Big) == 1 { fail_value(h, range, v); }
+            fail_value(h, not_int, v);
+            0
+        }
+
+        fn sys_cstr(h: *Heap, s: u64) -> *u8 {
+            let n = str_len(h, s);
+            let c = alloc(n + 1);
+            let mut i = 0 as u64;
+            while i < n {
+                c[i] = str_byte(h, s, i) as u8;
+                i = i + 1;
+            }
+            c
+        }
+
+        fn sys_ascii(h: *Heap, s: u64, msg: [u8]) -> i64 {
+            let n = str_len(h, s);
+            let mut i = 0 as u64;
+            while i < n {
+                if str_byte(h, s, i) >= 128 { fail_text(msg); }
+                i = i + 1;
+            }
+            0
+        }
+
+        fn sys_put(h: *Heap, s: u64) -> u64 {
+            sys_need_string(h, s, "os_put: String is expected: ");
+            let n = str_len(h, s);
+            let p = sys_text(h, s);
+            let mut done = 0 as u64;
+            while done < n {
+                let r = syscall(1, 1, p + done, n - done);
+                if sys_failed(r) == 1 || r == 0 { break; }
+                done = done + r;
+            }
+            sys_none(h)
+        }
+
+        fn sys_exit(h: *Heap, n: u64) -> u64 {
+            let k = sys_ranged(h, n, 255, "os_exit: integer is expected: ", "os_exit: out of range: ");
+            syscall(231, k);
+            0
+        }
+
+        fn sys_time_ns(h: *Heap) -> u64 {
+            let ts = alloc(16) as *u64;
+            let r = syscall(228, 0, ts as u64);
+            if sys_failed(r) == 1 { fail_value(h, "os_time_ns failed", sys_none(h)); }
+            let ns = ts[0] * 1000000000 + ts[1];
+            free(ts as *u8);
+            mk_int(ns as i64)
+        }
+
+        fn sys_gc_count(h: *Heap) -> u64 { mk_int((h.minors + h.majors) as i64) }
+
+        fn sys_read_file(h: *Heap, path: u64) -> u64 {
+            sys_need_string(h, path, "os_read_file: String is expected: ");
+            sys_no_null(h, path, "os_read_file: string contains NULL: ");
+            let c = sys_cstr(h, path);
+            let fd = syscall(2, c as u64, 0, 0);
+            free(c);
+            if sys_failed(fd) == 1 { return sys_io_err(h, "open", path); }
+            let st = alloc(144) as *u64;
+            let r = syscall(5, fd, st as u64);
+            let size = st[6];
+            free(st as *u8);
+            if sys_failed(r) == 1 {
+                syscall(3, fd);
+                return sys_io_err(h, "fstat", path);
+            }
+            let s = new_string(h, size);
+            let base = sys_text(h, s);
+            let mut got = 0 as u64;
+            while got < size {
+                let m = syscall(0, fd, base + got, size - got);
+                if sys_failed(m) == 1 || m == 0 { break; }
+                got = got + m;
+            }
+            syscall(3, fd);
+            if got < size { return sys_io_err(h, "read", path); }
+            sys_ascii(h, s, "os_read_file: not implemented for a string with multibyte characters");
+            sys_ok(h, fin_string(h, s))
+        }
+
+        fn sys_write_file(h: *Heap, path: u64, s: u64) -> u64 {
+            sys_need_string(h, path, "os_write_file: String is expected: ");
+            sys_no_null(h, path, "os_write_file: string contains NULL: ");
+            sys_need_string(h, s, "os_write_file: String is expected: ");
+            let c = sys_cstr(h, path);
+            let fd = syscall(2, c as u64, 577, 420);
+            free(c);
+            if sys_failed(fd) == 1 { return sys_io_err(h, "open", path); }
+            let n = str_len(h, s);
+            let p = sys_text(h, s);
+            let mut done = 0 as u64;
+            while done < n {
+                let r = syscall(1, fd, p + done, n - done);
+                if sys_failed(r) == 1 || r == 0 {
+                    syscall(3, fd);
+                    return sys_io_err(h, "write", path);
+                }
+                done = done + r;
+            }
+            syscall(3, fd);
+            sys_ok(h, sys_none(h))
+        }
+
+        fn sys_chmod(h: *Heap, path: u64, mode: u64) -> u64 {
+            sys_need_string(h, path, "os_chmod: String is expected: ");
+            sys_no_null(h, path, "os_chmod: string contains NULL: ");
+            let k = sys_ranged(h, mode, 4095, "os_chmod: integer is expected: ", "os_chmod: out of range: ");
+            let c = sys_cstr(h, path);
+            let r = syscall(90, c as u64, k);
+            free(c);
+            if sys_failed(r) == 1 { return sys_io_err(h, "chmod", path); }
+            sys_ok(h, sys_none(h))
+        }
+
+        fn sys_name_less(h: *Heap, a: u64, b: u64) -> u64 {
+            let na = str_len(h, a);
+            let nb = str_len(h, b);
+            let mut i = 0 as u64;
+            while i < na && i < nb {
+                let x = str_byte(h, a, i);
+                let y = str_byte(h, b, i);
+                if x != y {
+                    if x < y { return 1; }
+                    return 0;
+                }
+                i = i + 1;
+            }
+            if na < nb { return 1; }
+            0
+        }
+
+        fn sys_is_dot(buf: *u8, at: u64, len: u64) -> u64 {
+            if len == 1 && buf[at] == 46 { return 1; }
+            if len == 2 && buf[at] == 46 && buf[at + 1] == 46 { return 1; }
+            0
+        }
+
+        fn sys_list_dir(h: *Heap, path: u64) -> u64 {
+            sys_need_string(h, path, "os_list_dir: String is expected: ");
+            sys_no_null(h, path, "os_list_dir: string contains NULL: ");
+            let c = sys_cstr(h, path);
+            let fd = syscall(2, c as u64, 65536, 0);
+            free(c);
+            if sys_failed(fd) == 1 { return sys_io_err(h, "open", path); }
+            let buf = alloc(4096);
+            let mut names = alloc(512) as *u64;
+            let mut cap = 64 as u64;
+            let mut count = 0 as u64;
+            let mut n = syscall(217, fd, buf as u64, 4096);
+            while n > 0 && n <= 4096 {
+                let mut off = 0 as u64;
+                while off < n {
+                    let reclen = (buf[off + 16] as u64) | ((buf[off + 17] as u64) << 8);
+                    let mut len = 0 as u64;
+                    while buf[off + 19 + len] != 0 { len = len + 1; }
+                    if sys_is_dot(buf, off + 19, len) == 0 {
+                        let s = new_string(h, len);
+                        let mut j = 0 as u64;
+                        while j < len {
+                            set_byte(h, s, j, buf[off + 19 + j] as u64);
+                            j = j + 1;
+                        }
+                        sys_ascii(h, s, "os_list_dir: not implemented for a string with multibyte characters");
+                        if count == cap {
+                            let bigger = alloc(cap * 16) as *u64;
+                            let mut q = 0 as u64;
+                            while q < count {
+                                bigger[q] = names[q];
+                                q = q + 1;
+                            }
+                            free(names as *u8);
+                            names = bigger;
+                            cap = cap * 2;
+                        }
+                        names[count] = fin_string(h, s);
+                        count = count + 1;
+                    }
+                    off = off + reclen;
+                }
+                n = syscall(217, fd, buf as u64, 4096);
+            }
+            syscall(3, fd);
+            free(buf);
+            if sys_failed(n) == 1 {
+                free(names as *u8);
+                return sys_io_err(h, "read", path);
+            }
+            let mut j = 1 as u64;
+            while j < count {
+                let cur = names[j];
+                let mut k = j;
+                while k > 0 && sys_name_less(h, cur, names[k - 1]) == 1 {
+                    names[k] = names[k - 1];
+                    k = k - 1;
+                }
+                names[k] = cur;
+                j = j + 1;
+            }
+            let a = alloc_obj(h, Kind::Array, 1 + count);
+            h.w[(a >> 3) + 1] = count;
+            let mut i = 0 as u64;
+            while i < count {
+                obj_put(h, a, 2 + i, names[i]);
+                i = i + 1;
+            }
+            free(names as *u8);
+            sys_ok(h, a)
+        }
+    |}
+}
