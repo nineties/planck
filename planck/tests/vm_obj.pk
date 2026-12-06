@@ -415,4 +415,47 @@ check(run(native{| import "planck/lib/vm/types.native";
         0
     } |}), 0)
 
+section("type, builtin and data")
+check(run(native{| import "planck/lib/vm/types.native";
+    extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
+    extern fn mk_int(n: i64) -> u64;
+    extern fn int_of(v: u64) -> i64;
+    extern fn alloc_obj(h: *Heap, kind: Kind, size: u64) -> u64;
+    extern fn kind_of(h: *Heap, v: u64) -> Kind;
+    extern fn obj_size(h: *Heap, v: u64) -> u64;
+    extern fn type_type(h: *Heap) -> u64;
+    extern fn type_of(h: *Heap, v: u64) -> u64;
+    extern fn obj_put(h: *Heap, o: u64, j: u64, v: u64) -> i64;
+    extern fn data_arity(h: *Heap, d: u64) -> u64;
+    extern fn data_arg(h: *Heap, d: u64, i: u64) -> u64;
+    extern fn type_name_of(h: *Heap, t: u64) -> u64;
+    extern fn new_type(h: *Heap, name: u64, fields: u64) -> u64;
+    extern fn new_builtin(h: *Heap, id: u64, arity: u64, ref: u64) -> u64;
+    extern fn builtin_ref(h: *Heap, b: u64) -> u64;
+    extern fn new_data(h: *Heap, ty: u64, n: u64) -> u64;
+    extern fn data_type(h: *Heap, d: u64) -> u64;
+    fn main() -> i64 {
+        let h = heap_new(65536, 16384, 1024, 256, 256);
+        let ty = alloc_obj(h, Kind::Type, 4);
+        h.w[(ty >> 3) + 4] = ty;
+        h.w[7] = ty;
+        let nm = mk_int(77);
+        let fl = mk_int(78);
+        let t = new_type(h, nm, fl);
+        if kind_of(h, t) != Kind::Type || obj_size(h, t) != 4 { return 1; }
+        if type_name_of(h, t) != nm || h.w[(t >> 3) + 1] != 0 || h.w[(t >> 3) + 3] != fl { return 2; }
+        if type_of(h, t) != ty || type_type(h) != ty { return 3; }
+        let u = new_type(h, nm, fl);
+        if u == t { return 4; }
+        let w = new_builtin(h, 5, 1, t);
+        if kind_of(h, w) != Kind::Builtin || obj_size(h, w) != 4 { return 5; }
+        if builtin_ref(h, w) != t || int_of(h.w[(w >> 3) + 2]) != 5 || int_of(h.w[(w >> 3) + 3]) != 1 { return 6; }
+        let d = new_data(h, builtin_ref(h, w), 1);
+        obj_put(h, d, 3, mk_int(42));
+        if kind_of(h, d) != Kind::Data || data_type(h, d) != t || type_of(h, d) != t { return 7; }
+        if data_arity(h, d) != 1 || data_arg(h, d, 0) != mk_int(42) { return 8; }
+        if data_type(h, new_data(h, u, 0)) != u { return 9; }
+        0
+    } |}), 0)
+
 finish()
