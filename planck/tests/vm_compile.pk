@@ -87,6 +87,32 @@ helpers := native{| import "planck/lib/vm/types.native";
         if verify_instrs(h, out[0] as *u32, out[1], out[2], out[4], 0, cty) != 0 { return 4; }
         0
     }
+    fn build_nested(h: *Heap, g: u64, cty: u64, depth: u64) -> *u64 {
+        let open = "F{";
+        let close = "}";
+        let one = "1";
+        let buf = alloc(depth * 3 + 8);
+        let mut n = 0 as u64;
+        let mut i = 0 as u64;
+        while i < depth {
+            buf[n] = open[0];
+            buf[n + 1] = open[1];
+            n = n + 2;
+            i = i + 1;
+        }
+        buf[n] = one[0];
+        n = n + 1;
+        i = 0;
+        while i < depth {
+            buf[n] = close[0];
+            n = n + 1;
+            i = i + 1;
+        }
+        let out = alloc(40) as *u64;
+        let at = alloc(8) as *u64;
+        compile_expr(h, 0, g, cty, parse_one(h, buf, n, at), out);
+        out
+    }
 |}
 
 section("constants, variables and calls")
@@ -333,6 +359,66 @@ check(run(asm::link([helpers, native{| import "planck/lib/vm/types.native";
         0
     } |}])), 0)
 
+section("environment slots and growth")
+check(run(asm::link([helpers, native{| import "planck/lib/vm/types.native";
+    extern fn new_heap() -> *Heap;
+    extern fn sym(h: *Heap, t: [u8]) -> u64;
+    extern fn fresh_type(h: *Heap) -> u64;
+    extern fn new_global(h: *Heap, tty: u64) -> u64;
+    extern fn etab_define(h: *Heap, t: u64, cty: u64, sym: u64) -> u64;
+    extern fn ins_abc(op: Op, a: u64, b: u64, c: u64) -> u64;
+    extern fn ins_ad(op: Op, a: u64, d: u64) -> u64;
+    extern fn ins_j(op: Op, sj: u64) -> u64;
+    extern fn build(h: *Heap, g: u64, cty: u64, src: [u8]) -> *u64;
+    extern fn word(out: *u64, i: u64) -> u64;
+    extern fn shape(h: *Heap, cty: u64, out: *u64, n: u64, nr: u64, nk: u64) -> i64;
+
+    fn main() -> i64 {
+        let h = new_heap();
+        let cty = fresh_type(h);
+        let g = new_global(h, fresh_type(h));
+        etab_define(h, g, cty, sym(h, "f"));
+
+        let o1 = build(h, g, cty, "While{Apply{f, Tuple{}}, Do{Def{n, 0}, Set{n, 1}, n}}");
+        if shape(h, cty, o1, 13, 1, 1) != 0 { return 1; }
+        if word(o1, 0) != ins_ad(Op::NewEnv, 0, 1) { return 2; }
+        if word(o1, 8) != ins_abc(Op::EnvSet, 0, 0, 0) { return 3; }
+        if word(o1, 9) != ins_abc(Op::EnvGet, 0, 0, 0) { return 4; }
+        if word(o1, 10) != ins_j(Op::Jmp, (0 as u64) - 10) { return 5; }
+
+        let o2 = build(h, g, cty, "While{Apply{f, Tuple{}}, Do{Def{n, 0}, Def{m, 2}, Set{n, 1}, m}}");
+        if shape(h, cty, o2, 15, 2, 1) != 0 { return 6; }
+        if word(o2, 0) != ins_ad(Op::NewEnv, 0, 1) { return 7; }
+        if word(o2, 1) != ins_ad(Op::GetGlobal, 1, 0) { return 8; }
+        if word(o2, 6) != ins_abc(Op::EnvSet, 1, 0, 0) { return 9; }
+        if word(o2, 8) != ins_abc(Op::Move, 0, 1, 0) { return 10; }
+        if word(o2, 10) != ins_abc(Op::EnvSet, 1, 0, 0) { return 11; }
+        if word(o2, 11) != ins_abc(Op::Move, 1, 0, 0) { return 12; }
+        if word(o2, 12) != ins_j(Op::Jmp, (0 as u64) - 12) { return 13; }
+
+        let o3 = build(h, g, cty, "While{Perform{3}, Do{Def{n, 0}, Set{n, 1}}}");
+        if shape(h, cty, o3, 12, 1, 0) != 0 { return 14; }
+        if word(o3, 0) != ins_ad(Op::NewEnv, 0, 1) { return 15; }
+        if word(o3, 2) != ins_abc(Op::Perform, 0, 0, 0) { return 16; }
+        if word(o3, 6) != ins_abc(Op::EnvSet, 0, 0, 0) { return 17; }
+        if word(o3, 8) != ins_abc(Op::EnvSet, 0, 0, 0) { return 18; }
+
+        let o4 = build(h, g, cty, "While{true, Do{Def{n, 0}, Set{n, 1}}}");
+        if word(o4, 0) == ins_ad(Op::NewEnv, 0, 1) { return 19; }
+
+        let o5 = build(h, g, cty, "If{true, Do{Def{a0, 0}, Def{a1, 1}, Def{a2, 2}, Def{a3, 3}, Def{a4, 4}, Def{a5, 5}, Def{a6, 6}, Def{a7, 7}, Def{a8, 8}, Def{a9, 9}, Def{a10, 10}, Def{a11, 11}, Def{a12, 12}, Def{a13, 13}, Def{a14, 14}, Def{a15, 15}, Def{a16, 16}, Def{a17, 17}, a0, a17}, 0}");
+        if shape(h, cty, o5, 44, 19, 1) != 0 { return 20; }
+        if word(o5, 2) != ins_j(Op::Jmp, 39) { return 21; }
+        if word(o5, 3) != ins_ad(Op::LoadI, 18, 0) { return 22; }
+        if word(o5, 4) != ins_abc(Op::Move, 0, 18, 0) { return 23; }
+        if word(o5, 37) != ins_ad(Op::LoadI, 18, 17) { return 24; }
+        if word(o5, 38) != ins_abc(Op::Move, 17, 18, 0) { return 25; }
+        if word(o5, 39) != ins_abc(Op::Move, 18, 0, 0) { return 26; }
+        if word(o5, 40) != ins_abc(Op::Move, 18, 17, 0) { return 27; }
+        if word(o5, 41) != ins_abc(Op::Ret, 18, 0, 0) { return 28; }
+        0
+    } |}])), 0)
+
 section("compile errors")
 check(run_error(asm::link([helpers, native{| import "planck/lib/vm/types.native";
     extern fn new_heap() -> *Heap;
@@ -382,5 +468,20 @@ check(run_error(asm::link([helpers, native{| import "planck/lib/vm/types.native"
         build(h, g, cty, "Do{If{true, Def{y, 1}, 2}, y}");
         0
     } |}])), (1, "compile error: undefined variable: y\n"))
+
+check(run_error(asm::link([helpers, native{| import "planck/lib/vm/types.native";
+    extern fn new_heap() -> *Heap;
+    extern fn fresh_type(h: *Heap) -> u64;
+    extern fn new_global(h: *Heap, tty: u64) -> u64;
+    extern fn build_nested(h: *Heap, g: u64, cty: u64, depth: u64) -> *u64;
+
+    fn main() -> i64 {
+        let h = new_heap();
+        let cty = fresh_type(h);
+        let g = new_global(h, fresh_type(h));
+        build_nested(h, g, cty, 100);
+        build_nested(h, g, cty, 300);
+        0
+    } |}])), (1, "compile error: the expression needs more than 256 registers\n"))
 
 finish()
