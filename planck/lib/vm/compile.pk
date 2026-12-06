@@ -1,0 +1,616 @@
+# Copyright (C) 2026 nineties
+
+import native
+
+" compile::program is the value Prog{funcs, datas} of asm::ir for the code "
+"   generator of the VM, written in native. compile_expr(h, scope, global, "
+"   cty, e, out) compiles the expression e, a value of the heap of "
+"   planck/lib/vm/obj.pk that reader::program makes, into the instructions "
+"   of one code of arity 0 that ends with RET or TCALL, and writes five "
+"   words into out, which has room for five u64: the address of the "
+"   instructions, a u32 array, their number, the number of registers, the "
+"   address of the constants, a u64 array, and their number. The caller "
+"   frees the two addresses with free. The variables are the cells of the "
+"   global variables of planck/lib/vm/env.pk: scope and global are the "
+"   scope of the environment and the global table as in scope_find, and cty "
+"   is the type of a cell; a Def or a Declare makes a new cell with "
+"   scope_define at the time of the compile, as the compiler of planck0 "
+"   does, and a variable that has no cell stops the program with a message "
+"   that begins with compile error, by die of obj::program. The constants "
+"   are the values of the expression as they are, the cells of the "
+"   variables and the symbols true and false; none is LOADNONE. It "
+"   compiles integers, strings, symbols, Apply, At, Do, If, While, Def, "
+"   Declare and Set of a global variable, Quote, QuasiQuote, Perform and "
+"   the construction of an M-expression, a Tuple or a Cons; a function, a "
+"   local variable and a pattern stop the program with a message that "
+"   begins with compile error. The calls of the names of the builtins are "
+"   calls of the cells. A program that uses it declares compile_expr with "
+"   extern fn and joins it with asm::link to compile::program, "
+"   env::program, obj::program and heap::program. "
+module compile {
+    export program := native{|
+        import "planck/lib/vm/types.native";
+        extern fn alloc(n: u64) -> *u8;
+        extern fn free(p: *u8) -> i64;
+        extern fn die(m: [u8]) -> i64;
+        extern fn int_of(v: u64) -> i64;
+        extern fn is_kind(h: *Heap, v: u64, k: Kind) -> u64;
+        extern fn obj_get(h: *Heap, o: u64, j: u64) -> u64;
+        extern fn str_len(h: *Heap, s: u64) -> u64;
+        extern fn new_string(h: *Heap, n: u64) -> u64;
+        extern fn set_byte(h: *Heap, s: u64, i: u64, b: u64) -> i64;
+        extern fn intern_sym(h: *Heap, s: u64) -> u64;
+        extern fn mexpr_arity(h: *Heap, m: u64) -> u64;
+        extern fn mexpr_head(h: *Heap, m: u64) -> u64;
+        extern fn mexpr_arg(h: *Heap, m: u64, i: u64) -> u64;
+        extern fn ins_abc(op: Op, a: u64, b: u64, c: u64) -> u64;
+        extern fn ins_ad(op: Op, a: u64, d: u64) -> u64;
+        extern fn ins_j(op: Op, sj: u64) -> u64;
+        extern fn scope_find(h: *Heap, scope: u64, global: u64, sym: u64) -> u64;
+        extern fn scope_find_here(h: *Heap, scope: u64, global: u64, sym: u64) -> u64;
+        extern fn scope_define(h: *Heap, scope: u64, global: u64, cty: u64, sym: u64) -> u64;
+
+        struct Cx {
+            h: *Heap,
+            scope: u64,
+            global: u64,
+            cty: u64,
+            code: *u64,
+            kind: *u64,
+            ncode: u64,
+            capcode: u64,
+            consts: *u64,
+            nk: u64,
+            capk: u64,
+            ntmp: u64,
+            nlabel: u64,
+            block: u64,
+            s_apply: u64,
+            s_at: u64,
+            s_do: u64,
+            s_if: u64,
+            s_while: u64,
+            s_def: u64,
+            s_declare: u64,
+            s_set: u64,
+            s_quote: u64,
+            s_quasi: u64,
+            s_unquote: u64,
+            s_perform: u64,
+            s_tuple: u64,
+            s_cons: u64,
+            s_true: u64,
+            s_false: u64,
+            s_none: u64,
+            s_lambda: u64,
+            s_fusion: u64,
+            s_handle: u64,
+            s_rest: u64
+        }
+
+        fn cc_sym(h: *Heap, t: [u8]) -> u64 {
+            let s = new_string(h, t.len);
+            let mut i = 0 as u64;
+            while i < t.len {
+                set_byte(h, s, i, t[i] as u64);
+                i = i + 1;
+            }
+            intern_sym(h, s)
+        }
+
+        fn cc_new(h: *Heap, scope: u64, global: u64, cty: u64) -> *Cx {
+            let c = alloc(size_of(Cx)) as *Cx;
+            c.h = h;
+            c.scope = scope;
+            c.global = global;
+            c.cty = cty;
+            c.capcode = 64;
+            c.code = alloc(c.capcode * 8) as *u64;
+            c.kind = alloc(c.capcode * 8) as *u64;
+            c.capk = 16;
+            c.consts = alloc(c.capk * 8) as *u64;
+            c.s_apply = cc_sym(h, "Apply");
+            c.s_at = cc_sym(h, "At");
+            c.s_do = cc_sym(h, "Do");
+            c.s_if = cc_sym(h, "If");
+            c.s_while = cc_sym(h, "While");
+            c.s_def = cc_sym(h, "Def");
+            c.s_declare = cc_sym(h, "Declare");
+            c.s_set = cc_sym(h, "Set");
+            c.s_quote = cc_sym(h, "Quote");
+            c.s_quasi = cc_sym(h, "QuasiQuote");
+            c.s_unquote = cc_sym(h, "UnQuote");
+            c.s_perform = cc_sym(h, "Perform");
+            c.s_tuple = cc_sym(h, "Tuple");
+            c.s_cons = cc_sym(h, "Cons");
+            c.s_true = cc_sym(h, "true");
+            c.s_false = cc_sym(h, "false");
+            c.s_none = cc_sym(h, "none");
+            c.s_lambda = cc_sym(h, "Lambda");
+            c.s_fusion = cc_sym(h, "Fusion");
+            c.s_handle = cc_sym(h, "Handle");
+            c.s_rest = cc_sym(h, "_Rest");
+            c
+        }
+
+        fn cc_die_name(h: *Heap, m: [u8], sym: u64) -> i64 {
+            let name = obj_get(h, sym, 1);
+            let b = h.w as *u8;
+            syscall(1, 2, m.ptr as u64, m.len);
+            syscall(1, 2, (b as u64) + name + 16, str_len(h, name));
+            die("")
+        }
+
+        fn cc_push(c: *Cx, w: u64, k: u64) -> i64 {
+            if c.ncode == c.capcode {
+                let cap = c.capcode * 2;
+                let nc = alloc(cap * 8) as *u64;
+                let nkd = alloc(cap * 8) as *u64;
+                let mut i = 0 as u64;
+                while i < c.ncode {
+                    nc[i] = c.code[i];
+                    nkd[i] = c.kind[i];
+                    i = i + 1;
+                }
+                free(c.code as *u8);
+                free(c.kind as *u8);
+                c.code = nc;
+                c.kind = nkd;
+                c.capcode = cap;
+            }
+            c.code[c.ncode] = w;
+            c.kind[c.ncode] = k;
+            c.ncode = c.ncode + 1;
+            0
+        }
+
+        fn cc_emit(c: *Cx, w: u64) -> i64 { cc_push(c, w, 0) }
+
+        fn cc_jump(c: *Cx, label: u64) -> i64 { cc_push(c, label, 1) }
+
+        fn cc_label(c: *Cx, label: u64) -> i64 { cc_push(c, label, 2) }
+
+        fn cc_fresh(c: *Cx) -> u64 {
+            let l = c.nlabel;
+            c.nlabel = l + 1;
+            l
+        }
+
+        fn cc_t(c: *Cx, k: u64) -> u64 {
+            if k >= 256 { die("compile error: the expression needs more than 256 registers"); }
+            if k >= c.ntmp { c.ntmp = k + 1; }
+            k
+        }
+
+        fn cc_k(c: *Cx, v: u64) -> u64 {
+            let mut i = 0 as u64;
+            while i < c.nk {
+                if c.consts[i] == v { return i; }
+                i = i + 1;
+            }
+            if c.nk >= 65536 { die("compile error: too many constants"); }
+            if c.nk == c.capk {
+                let cap = c.capk * 2;
+                let nc = alloc(cap * 8) as *u64;
+                let mut j = 0 as u64;
+                while j < c.nk {
+                    nc[j] = c.consts[j];
+                    j = j + 1;
+                }
+                free(c.consts as *u8);
+                c.consts = nc;
+                c.capk = cap;
+            }
+            c.consts[c.nk] = v;
+            c.nk = c.nk + 1;
+            c.nk - 1
+        }
+
+        fn cc_loadk(c: *Cx, d: u64, v: u64) -> i64 {
+            let r = cc_t(c, d);
+            cc_emit(c, ins_ad(Op::LoadK, r, cc_k(c, v)))
+        }
+
+        fn cc_loadnone(c: *Cx, d: u64) -> i64 { cc_emit(c, ins_abc(Op::LoadNone, cc_t(c, d), 1, 0)) }
+
+        fn cc_is_mexpr(c: *Cx, e: u64) -> u64 { is_kind(c.h, e, Kind::MExpr) }
+
+        fn cc_is_symbol(c: *Cx, e: u64) -> u64 { is_kind(c.h, e, Kind::Symbol) }
+
+        fn cc_is_form(c: *Cx, e: u64, head: u64, n: u64) -> u64 {
+            if cc_is_mexpr(c, e) == 0 { return 0; }
+            if mexpr_head(c.h, e) != head { return 0; }
+            if mexpr_arity(c.h, e) != n { return 0; }
+            1
+        }
+
+        fn cc_is_literal(c: *Cx, x: u64) -> u64 {
+            if x == c.s_true || x == c.s_false || x == c.s_none { return 1; }
+            0
+        }
+
+        fn cc_strip_at(c: *Cx, e: u64) -> u64 {
+            if cc_is_form(c, e, c.s_at, 2) == 1 { return mexpr_arg(c.h, e, 1); }
+            e
+        }
+
+        fn cc_int(c: *Cx, e: u64, d: u64) -> i64 {
+            let n = int_of(e);
+            if n >= 0 - 32768 && n < 32768 { return cc_emit(c, ins_ad(Op::LoadI, cc_t(c, d), n as u64)); }
+            cc_loadk(c, d, e)
+        }
+
+        fn cc_cell(c: *Cx, x: u64) -> u64 {
+            let cell = scope_find(c.h, c.scope, c.global, x);
+            if cell == 0 { cc_die_name(c.h, "compile error: undefined variable: ", x); }
+            cell
+        }
+
+        fn cc_var(c: *Cx, x: u64, d: u64) -> i64 {
+            if x == c.s_true || x == c.s_false { return cc_loadk(c, d, x); }
+            if x == c.s_none { return cc_loadnone(c, d); }
+            let cell = cc_cell(c, x);
+            let r = cc_t(c, d);
+            cc_emit(c, ins_ad(Op::GetGlobal, r, cc_k(c, cell)))
+        }
+
+        fn cc_args(c: *Cx, args: u64, d: u64) -> u64 {
+            let n = mexpr_arity(c.h, args);
+            let mut i = 0 as u64;
+            while i < n {
+                cc_cx(c, mexpr_arg(c.h, args, i), d + 1 + i);
+                i = i + 1;
+            }
+            cc_t(c, d + n);
+            n
+        }
+
+        fn cc_call(c: *Cx, e: u64, d: u64, tail: u64) -> u64 {
+            let args = mexpr_arg(c.h, e, 1);
+            if cc_is_mexpr(c, args) == 0 { die("compile error: malformed Apply"); }
+            if mexpr_head(c.h, args) != c.s_tuple { die("compile error: malformed Apply"); }
+            cc_cx(c, mexpr_arg(c.h, e, 0), d);
+            let n = cc_args(c, args, d);
+            if tail == 1 {
+                cc_emit(c, ins_abc(Op::TCall, 0, d, n));
+                return 1;
+            }
+            cc_emit(c, ins_abc(Op::Call, d, d, n));
+            0
+        }
+
+        fn cc_block_begin(c: *Cx) -> i64 {
+            c.block = c.block + 1;
+            0
+        }
+
+        fn cc_block_end(c: *Cx) -> i64 {
+            c.block = c.block - 1;
+            0
+        }
+
+        fn cc_cond(c: *Cx, e0: u64, l: u64, k: u64, d: u64) -> i64 {
+            let h = c.h;
+            let e = cc_strip_at(c, e0);
+            if cc_is_form(c, e, c.s_if, 3) == 1 {
+                let a = mexpr_arg(h, e, 0);
+                if mexpr_arg(h, e, 2) == c.s_false {
+                    let b = mexpr_arg(h, e, 1);
+                    if k == 0 {
+                        cc_cond(c, a, l, 0, d);
+                        cc_cond(c, b, l, 0, d);
+                    } else {
+                        let l1 = cc_fresh(c);
+                        cc_cond(c, a, l1, 0, d);
+                        cc_cond(c, b, l, 1, d);
+                        cc_label(c, l1);
+                    }
+                    return 0;
+                }
+                if mexpr_arg(h, e, 1) == c.s_true {
+                    let b = mexpr_arg(h, e, 2);
+                    if k == 1 {
+                        cc_cond(c, a, l, 1, d);
+                        cc_cond(c, b, l, 1, d);
+                    } else {
+                        let l1 = cc_fresh(c);
+                        cc_cond(c, a, l1, 1, d);
+                        cc_cond(c, b, l, 0, d);
+                        cc_label(c, l1);
+                    }
+                    return 0;
+                }
+            }
+            cc_cx(c, e0, d);
+            cc_emit(c, ins_abc(Op::Test, cc_t(c, d), 0, k));
+            cc_jump(c, l)
+        }
+
+        fn cc_if(c: *Cx, e: u64, d: u64) -> i64 {
+            let lelse = cc_fresh(c);
+            let lend = cc_fresh(c);
+            cc_cond(c, mexpr_arg(c.h, e, 0), lelse, 0, d);
+            cc_block_begin(c);
+            cc_cx(c, mexpr_arg(c.h, e, 1), d);
+            cc_block_end(c);
+            cc_jump(c, lend);
+            cc_label(c, lelse);
+            cc_block_begin(c);
+            cc_cx(c, mexpr_arg(c.h, e, 2), d);
+            cc_block_end(c);
+            cc_label(c, lend)
+        }
+
+        fn cc_while(c: *Cx, e: u64, d: u64) -> i64 {
+            let lstart = cc_fresh(c);
+            let lend = cc_fresh(c);
+            cc_label(c, lstart);
+            cc_cond(c, mexpr_arg(c.h, e, 0), lend, 0, d);
+            cc_block_begin(c);
+            cc_cx(c, mexpr_arg(c.h, e, 1), d);
+            cc_block_end(c);
+            cc_jump(c, lstart);
+            cc_label(c, lend);
+            cc_loadnone(c, d)
+        }
+
+        fn cc_do(c: *Cx, e: u64, d: u64) -> i64 {
+            let n = mexpr_arity(c.h, e);
+            if n == 0 { return cc_loadnone(c, d); }
+            let mut i = 0 as u64;
+            while i < n {
+                cc_cx(c, mexpr_arg(c.h, e, i), d);
+                i = i + 1;
+            }
+            0
+        }
+
+        fn cc_def(c: *Cx, e: u64, d: u64) -> i64 {
+            let h = c.h;
+            let x = mexpr_arg(h, e, 0);
+            let v = mexpr_arg(h, e, 1);
+            if cc_is_symbol(c, x) == 1 && cc_is_literal(c, x) == 1 && cc_is_form(c, v, c.s_quote, 1) == 1 {
+                if mexpr_arg(h, v, 0) == x { return cc_cx(c, v, d); }
+            }
+            if cc_is_symbol(c, x) == 0 { die("compile error: malformed Def"); }
+            if cc_is_literal(c, x) == 1 { die("compile error: malformed Def"); }
+            cc_cx(c, v, d);
+            if c.block != 0 { die("compile error: a local variable is not supported yet"); }
+            let cell = scope_define(h, c.scope, c.global, c.cty, x);
+            let r = cc_t(c, d);
+            cc_emit(c, ins_ad(Op::SetGlobal, r, cc_k(c, cell)))
+        }
+
+        fn cc_declare(c: *Cx, e: u64, d: u64) -> i64 {
+            let h = c.h;
+            let x = mexpr_arg(h, e, 0);
+            if cc_is_symbol(c, x) == 0 { die("compile error: malformed Declare"); }
+            if cc_is_literal(c, x) == 1 { die("compile error: malformed Declare"); }
+            cc_loadnone(c, d);
+            if c.block != 0 { die("compile error: a local variable is not supported yet"); }
+            if scope_find_here(h, c.scope, c.global, x) != 0 { return 0; }
+            let cell = scope_define(h, c.scope, c.global, c.cty, x);
+            let r = cc_t(c, d);
+            cc_emit(c, ins_ad(Op::SetGlobal, r, cc_k(c, cell)))
+        }
+
+        fn cc_set(c: *Cx, e: u64, d: u64) -> i64 {
+            let h = c.h;
+            let x = mexpr_arg(h, e, 0);
+            if cc_is_symbol(c, x) == 0 { die("compile error: malformed Set"); }
+            if cc_is_literal(c, x) == 1 { die("compile error: malformed Set"); }
+            cc_cx(c, mexpr_arg(h, e, 1), d);
+            let cell = cc_cell(c, x);
+            let r = cc_t(c, d);
+            cc_emit(c, ins_ad(Op::SetGlobal, r, cc_k(c, cell)))
+        }
+
+        fn cc_build(c: *Cx, hd: u64, n: u64, d: u64) -> i64 {
+            if hd == c.s_tuple {
+                cc_t(c, d + 1);
+                return cc_emit(c, ins_abc(Op::Tuple, cc_t(c, d), d + 1, n));
+            }
+            if hd == c.s_cons && n == 2 {
+                cc_t(c, d + 2);
+                return cc_emit(c, ins_abc(Op::Cons, cc_t(c, d), d + 1, d + 2));
+            }
+            cc_loadk(c, d, hd);
+            cc_emit(c, ins_abc(Op::Build, d, d, n))
+        }
+
+        fn cc_construct(c: *Cx, e: u64, d: u64) -> i64 {
+            let n = cc_args(c, e, d);
+            cc_build(c, mexpr_head(c.h, e), n, d)
+        }
+
+        fn cc_has_uq(c: *Cx, e: u64, nest: u64) -> u64 {
+            if cc_is_mexpr(c, e) == 0 { return 0; }
+            let hd = mexpr_head(c.h, e);
+            let mut nest2 = nest;
+            if hd == c.s_unquote {
+                if nest == 0 { return 1; }
+                nest2 = nest - 1;
+            }
+            if hd == c.s_quasi { nest2 = nest + 1; }
+            let n = mexpr_arity(c.h, e);
+            let mut i = 0 as u64;
+            while i < n {
+                if cc_has_uq(c, mexpr_arg(c.h, e, i), nest2) == 1 { return 1; }
+                i = i + 1;
+            }
+            0
+        }
+
+        fn cc_qq(c: *Cx, e: u64, nest: u64, d: u64) -> i64 {
+            if cc_has_uq(c, e, nest) == 0 { return cc_loadk(c, d, e); }
+            let hd = mexpr_head(c.h, e);
+            if hd == c.s_unquote && nest == 0 { return cc_cx(c, mexpr_arg(c.h, e, 0), d); }
+            let mut nest2 = nest;
+            if hd == c.s_unquote { nest2 = nest - 1; }
+            if hd == c.s_quasi { nest2 = nest + 1; }
+            let n = mexpr_arity(c.h, e);
+            let mut i = 0 as u64;
+            while i < n {
+                cc_qq(c, mexpr_arg(c.h, e, i), nest2, d + 1 + i);
+                i = i + 1;
+            }
+            cc_t(c, d + n);
+            cc_build(c, hd, n, d)
+        }
+
+        fn cc_mexpr(c: *Cx, e: u64, d: u64) -> i64 {
+            let h = c.h;
+            let hd = mexpr_head(h, e);
+            let n = mexpr_arity(h, e);
+            if hd == c.s_at && n == 2 {
+                let x = mexpr_arg(h, e, 1);
+                if cc_is_form(c, x, c.s_apply, 2) == 1 {
+                    cc_call(c, x, d, 0);
+                    return 0;
+                }
+                return cc_cx(c, x, d);
+            }
+            if hd == c.s_apply {
+                if n != 2 { die("compile error: malformed Apply"); }
+                cc_call(c, e, d, 0);
+                return 0;
+            }
+            if hd == c.s_def {
+                if n != 2 { die("compile error: malformed Def"); }
+                return cc_def(c, e, d);
+            }
+            if hd == c.s_declare {
+                if n != 1 { die("compile error: malformed Declare"); }
+                return cc_declare(c, e, d);
+            }
+            if hd == c.s_set {
+                if n != 2 { die("compile error: malformed Set"); }
+                return cc_set(c, e, d);
+            }
+            if hd == c.s_do { return cc_do(c, e, d); }
+            if hd == c.s_if {
+                if n != 3 { die("compile error: malformed If"); }
+                return cc_if(c, e, d);
+            }
+            if hd == c.s_while {
+                if n != 2 { die("compile error: malformed While"); }
+                return cc_while(c, e, d);
+            }
+            if hd == c.s_quote {
+                if n != 1 { die("compile error: malformed Quote"); }
+                return cc_loadk(c, d, mexpr_arg(h, e, 0));
+            }
+            if hd == c.s_quasi {
+                if n != 1 { die("compile error: malformed QuasiQuote"); }
+                return cc_qq(c, mexpr_arg(h, e, 0), 0, d);
+            }
+            if hd == c.s_unquote { die("compile error: UnQuote outside of QuasiQuote"); }
+            if hd == c.s_perform {
+                if n != 1 { die("compile error: malformed Perform"); }
+                cc_cx(c, mexpr_arg(h, e, 0), d);
+                return cc_emit(c, ins_abc(Op::Perform, cc_t(c, d), d, 0));
+            }
+            if hd == c.s_lambda { die("compile error: a function is not supported yet"); }
+            if hd == c.s_fusion { die("compile error: a function is not supported yet"); }
+            if hd == c.s_handle { die("compile error: a function is not supported yet"); }
+            if hd == c.s_rest { die("compile error: a pattern is not supported yet"); }
+            cc_construct(c, e, d)
+        }
+
+        fn cc_cx(c: *Cx, e: u64, d: u64) -> i64 {
+            if (e & 1) == 1 { return cc_int(c, e, d); }
+            if cc_is_symbol(c, e) == 1 { return cc_var(c, e, d); }
+            if cc_is_mexpr(c, e) == 1 { return cc_mexpr(c, e, d); }
+            cc_loadk(c, d, e)
+        }
+
+        fn cc_cxt(c: *Cx, e0: u64, d: u64) -> i64 {
+            let h = c.h;
+            let e = cc_strip_at(c, e0);
+            if cc_is_form(c, e, c.s_apply, 2) == 1 {
+                if cc_call(c, e, d, 1) == 0 { cc_emit(c, ins_abc(Op::Ret, cc_t(c, d), 0, 0)); }
+                return 0;
+            }
+            if cc_is_form(c, e, c.s_if, 3) == 1 {
+                let lelse = cc_fresh(c);
+                cc_cond(c, mexpr_arg(h, e, 0), lelse, 0, d);
+                cc_block_begin(c);
+                cc_cxt(c, mexpr_arg(h, e, 1), d);
+                cc_block_end(c);
+                cc_label(c, lelse);
+                cc_block_begin(c);
+                cc_cxt(c, mexpr_arg(h, e, 2), d);
+                cc_block_end(c);
+                return 0;
+            }
+            if cc_is_mexpr(c, e) == 1 {
+                if mexpr_head(h, e) == c.s_do && mexpr_arity(h, e) > 0 {
+                    let n = mexpr_arity(h, e);
+                    let mut i = 0 as u64;
+                    while i < n - 1 {
+                        cc_cx(c, mexpr_arg(h, e, i), d);
+                        i = i + 1;
+                    }
+                    return cc_cxt(c, mexpr_arg(h, e, n - 1), d);
+                }
+            }
+            cc_cx(c, e, d);
+            cc_emit(c, ins_abc(Op::Ret, cc_t(c, d), 0, 0))
+        }
+
+        fn cc_finish(c: *Cx, out: *u64) -> i64 {
+            let lpos = alloc((c.nlabel + 1) * 8) as *u64;
+            let mut n = 0 as u64;
+            let mut i = 0 as u64;
+            while i < c.ncode {
+                if c.kind[i] == 2 {
+                    lpos[c.code[i]] = n;
+                } else {
+                    n = n + 1;
+                }
+                i = i + 1;
+            }
+            let ins = alloc(n * 4 + 4) as *u32;
+            let mut j = 0 as u64;
+            i = 0;
+            while i < c.ncode {
+                let k = c.kind[i];
+                if k == 1 {
+                    let rel = (lpos[c.code[i]] as i64) - ((j as i64) + 1);
+                    if rel < 0 - 8388608 || rel > 8388607 { die("compile error: a jump is too far"); }
+                    ins[j] = ins_j(Op::Jmp, rel as u64) as u32;
+                    j = j + 1;
+                }
+                if k == 0 {
+                    ins[j] = c.code[i] as u32;
+                    j = j + 1;
+                }
+                i = i + 1;
+            }
+            free(lpos as *u8);
+            let consts = alloc(c.nk * 8 + 8) as *u64;
+            i = 0;
+            while i < c.nk {
+                consts[i] = c.consts[i];
+                i = i + 1;
+            }
+            out[0] = ins as u64;
+            out[1] = n;
+            out[2] = c.ntmp;
+            out[3] = consts as u64;
+            out[4] = c.nk;
+            0
+        }
+
+        fn compile_expr(h: *Heap, scope: u64, global: u64, cty: u64, e: u64, out: *u64) -> i64 {
+            let c = cc_new(h, scope, global, cty);
+            cc_cxt(c, e, 0);
+            cc_finish(c, out);
+            free(c.code as *u8);
+            free(c.kind as *u8);
+            free(c.consts as *u8);
+            free(c as *u8);
+            0
+        }
+    |}
+}

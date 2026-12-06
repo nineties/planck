@@ -1,0 +1,326 @@
+# Copyright (C) 2026 nineties
+
+import test (*)
+import asm
+import asm::x86_64
+import asm::elf
+import native
+import native::heap
+import vm::obj
+import vm::reader
+import vm::env
+import vm::verify
+import vm::compile
+import os
+
+exe := "tmp-vm-compile.bin"
+
+run(prog) := {
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([prog, compile::program, verify::program, env::program, reader::program, obj::program, heap::program])), "main"))
+    os::chmod(exe, 493)
+    unwrap(os::run(f"./{exe}", (), "", ""))[0]
+}
+
+run_error(prog) := {
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([prog, compile::program, verify::program, env::program, reader::program, obj::program, heap::program])), "main"))
+    os::chmod(exe, 493)
+    r := unwrap(os::run(f"./{exe}", (), "", ""))
+    (r[0], r[2])
+}
+
+helpers := native{| import "planck/lib/vm/types.native";
+    extern fn alloc(n: u64) -> *u8;
+    extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
+    extern fn mk_int(n: i64) -> u64;
+    extern fn alloc_obj(h: *Heap, kind: Kind, size: u64) -> u64;
+    extern fn new_string(h: *Heap, n: u64) -> u64;
+    extern fn set_byte(h: *Heap, s: u64, i: u64, b: u64) -> i64;
+    extern fn intern_sym(h: *Heap, s: u64) -> u64;
+    extern fn parse_one(h: *Heap, s: *u8, n: u64, at: *u64) -> u64;
+    extern fn etab_new(h: *Heap, tty: u64, cap: u64) -> u64;
+    extern fn etab_define(h: *Heap, t: u64, cty: u64, sym: u64) -> u64;
+    extern fn etab_find(h: *Heap, t: u64, sym: u64) -> u64;
+    extern fn compile_expr(h: *Heap, scope: u64, global: u64, cty: u64, e: u64, out: *u64) -> i64;
+    extern fn verify_instrs(h: *Heap, ins: *u32, n: u64, nr: u64, nk: u64, consts: u64, code_type: u64) -> i64;
+
+    fn new_heap() -> *Heap { heap_new(1048576, 262144, 16384, 4096, 4096) }
+
+    fn sym(h: *Heap, t: [u8]) -> u64 {
+        let s = new_string(h, t.len);
+        let mut i = 0 as u64;
+        while i < t.len {
+            set_byte(h, s, i, t[i] as u64);
+            i = i + 1;
+        }
+        intern_sym(h, s)
+    }
+
+    fn parse(h: *Heap, src: [u8]) -> u64 {
+        let at = alloc(8) as *u64;
+        parse_one(h, src.ptr, src.len, at)
+    }
+
+    fn fresh_type(h: *Heap) -> u64 { alloc_obj(h, Kind::Type, 4) }
+
+    fn new_global(h: *Heap, tty: u64) -> u64 { etab_new(h, tty, 64) }
+
+    fn build(h: *Heap, g: u64, cty: u64, src: [u8]) -> *u64 {
+        let out = alloc(40) as *u64;
+        compile_expr(h, 0, g, cty, parse(h, src), out);
+        out
+    }
+
+    fn word(out: *u64, i: u64) -> u64 {
+        let p = out[0] as *u32;
+        p[i] as u64
+    }
+
+    fn konst(out: *u64, i: u64) -> u64 {
+        let p = out[3] as *u64;
+        p[i]
+    }
+
+    fn shape(h: *Heap, cty: u64, out: *u64, n: u64, nr: u64, nk: u64) -> i64 {
+        if out[1] != n { return 1; }
+        if out[2] != nr { return 2; }
+        if out[4] != nk { return 3; }
+        if verify_instrs(h, out[0] as *u32, out[1], out[2], out[4], 0, cty) != 0 { return 4; }
+        0
+    }
+|}
+
+section("constants, variables and calls")
+check(run(asm::link([helpers, native{| import "planck/lib/vm/types.native";
+    extern fn new_heap() -> *Heap;
+    extern fn mk_int(n: i64) -> u64;
+    extern fn sym(h: *Heap, t: [u8]) -> u64;
+    extern fn parse(h: *Heap, src: [u8]) -> u64;
+    extern fn fresh_type(h: *Heap) -> u64;
+    extern fn new_global(h: *Heap, tty: u64) -> u64;
+    extern fn etab_define(h: *Heap, t: u64, cty: u64, sym: u64) -> u64;
+    extern fn etab_find(h: *Heap, t: u64, sym: u64) -> u64;
+    extern fn ins_abc(op: Op, a: u64, b: u64, c: u64) -> u64;
+    extern fn ins_ad(op: Op, a: u64, d: u64) -> u64;
+    extern fn ins_j(op: Op, sj: u64) -> u64;
+    extern fn build(h: *Heap, g: u64, cty: u64, src: [u8]) -> *u64;
+    extern fn word(out: *u64, i: u64) -> u64;
+    extern fn konst(out: *u64, i: u64) -> u64;
+    extern fn shape(h: *Heap, cty: u64, out: *u64, n: u64, nr: u64, nk: u64) -> i64;
+
+    fn main() -> i64 {
+        let h = new_heap();
+        let cty = fresh_type(h);
+        let g = new_global(h, fresh_type(h));
+        let f = etab_define(h, g, cty, sym(h, "f"));
+
+        let o1 = build(h, g, cty, "Apply{f, Tuple{1, 2}}");
+        if shape(h, cty, o1, 4, 3, 1) != 0 { return 1; }
+        if word(o1, 0) != ins_ad(Op::GetGlobal, 0, 0) { return 2; }
+        if word(o1, 1) != ins_ad(Op::LoadI, 1, 1) { return 3; }
+        if word(o1, 2) != ins_ad(Op::LoadI, 2, 2) { return 4; }
+        if word(o1, 3) != ins_abc(Op::TCall, 0, 0, 2) { return 5; }
+        if konst(o1, 0) != f { return 6; }
+
+        let o2 = build(h, g, cty, "Do{Def{x, 5}, x}");
+        if shape(h, cty, o2, 4, 1, 1) != 0 { return 7; }
+        let x = etab_find(h, g, sym(h, "x"));
+        if x == 0 { return 8; }
+        if word(o2, 0) != ins_ad(Op::LoadI, 0, 5) { return 9; }
+        if word(o2, 1) != ins_ad(Op::SetGlobal, 0, 0) { return 10; }
+        if word(o2, 2) != ins_ad(Op::GetGlobal, 0, 0) { return 11; }
+        if word(o2, 3) != ins_abc(Op::Ret, 0, 0, 0) { return 12; }
+        if konst(o2, 0) != x { return 13; }
+
+        let o3 = build(h, g, cty, "Declare{z}");
+        if shape(h, cty, o3, 3, 1, 1) != 0 { return 14; }
+        if word(o3, 0) != ins_abc(Op::LoadNone, 0, 1, 0) { return 15; }
+        if word(o3, 1) != ins_ad(Op::SetGlobal, 0, 0) { return 16; }
+        let z = etab_find(h, g, sym(h, "z"));
+        if konst(o3, 0) != z { return 17; }
+        let o4 = build(h, g, cty, "Declare{z}");
+        if shape(h, cty, o4, 2, 1, 0) != 0 { return 18; }
+        if etab_find(h, g, sym(h, "z")) != z { return 19; }
+
+        let o5 = build(h, g, cty, "Set{z, 3}");
+        if shape(h, cty, o5, 3, 1, 1) != 0 { return 20; }
+        if word(o5, 1) != ins_ad(Op::SetGlobal, 0, 0) { return 21; }
+        if konst(o5, 0) != z { return 22; }
+
+        let o6 = build(h, g, cty, "Do{true, false, none, 40000, -32768, \"hi\"}");
+        if shape(h, cty, o6, 7, 1, 4) != 0 { return 23; }
+        if word(o6, 0) != ins_ad(Op::LoadK, 0, 0) { return 24; }
+        if konst(o6, 0) != sym(h, "true") { return 25; }
+        if konst(o6, 1) != sym(h, "false") { return 26; }
+        if word(o6, 2) != ins_abc(Op::LoadNone, 0, 1, 0) { return 27; }
+        if konst(o6, 2) != mk_int(40000) { return 28; }
+        if word(o6, 4) != ins_ad(Op::LoadI, 0, 65536 - 32768) { return 29; }
+
+        let o7 = build(h, g, cty, "At{Loc{a, 1, 2}, Apply{f, Tuple{}}}");
+        if shape(h, cty, o7, 2, 1, 1) != 0 { return 30; }
+        if word(o7, 1) != ins_abc(Op::TCall, 0, 0, 0) { return 31; }
+        0
+    } |}])), 0)
+
+section("conditions and loops")
+check(run(asm::link([helpers, native{| import "planck/lib/vm/types.native";
+    extern fn new_heap() -> *Heap;
+    extern fn sym(h: *Heap, t: [u8]) -> u64;
+    extern fn fresh_type(h: *Heap) -> u64;
+    extern fn new_global(h: *Heap, tty: u64) -> u64;
+    extern fn etab_define(h: *Heap, t: u64, cty: u64, sym: u64) -> u64;
+    extern fn ins_abc(op: Op, a: u64, b: u64, c: u64) -> u64;
+    extern fn ins_ad(op: Op, a: u64, d: u64) -> u64;
+    extern fn ins_j(op: Op, sj: u64) -> u64;
+    extern fn build(h: *Heap, g: u64, cty: u64, src: [u8]) -> *u64;
+    extern fn word(out: *u64, i: u64) -> u64;
+    extern fn shape(h: *Heap, cty: u64, out: *u64, n: u64, nr: u64, nk: u64) -> i64;
+
+    fn main() -> i64 {
+        let h = new_heap();
+        let cty = fresh_type(h);
+        let g = new_global(h, fresh_type(h));
+        etab_define(h, g, cty, sym(h, "f"));
+
+        let o1 = build(h, g, cty, "If{Apply{f, Tuple{}}, 1, 2}");
+        if shape(h, cty, o1, 8, 1, 1) != 0 { return 1; }
+        if word(o1, 1) != ins_abc(Op::Call, 0, 0, 0) { return 2; }
+        if word(o1, 2) != ins_abc(Op::Test, 0, 0, 0) { return 3; }
+        if word(o1, 3) != ins_j(Op::Jmp, 2) { return 4; }
+        if word(o1, 4) != ins_ad(Op::LoadI, 0, 1) { return 5; }
+        if word(o1, 5) != ins_abc(Op::Ret, 0, 0, 0) { return 6; }
+        if word(o1, 6) != ins_ad(Op::LoadI, 0, 2) { return 7; }
+
+        let o2 = build(h, g, cty, "If{If{Apply{f, Tuple{}}, Apply{f, Tuple{}}, false}, 1, 2}");
+        if shape(h, cty, o2, 12, 1, 1) != 0 { return 8; }
+        if word(o2, 3) != ins_j(Op::Jmp, 6) { return 9; }
+        if word(o2, 7) != ins_j(Op::Jmp, 2) { return 10; }
+
+        let o3 = build(h, g, cty, "If{If{Apply{f, Tuple{}}, true, Apply{f, Tuple{}}}, 1, 2}");
+        if shape(h, cty, o3, 12, 1, 1) != 0 { return 11; }
+        if word(o3, 2) != ins_abc(Op::Test, 0, 0, 1) { return 12; }
+        if word(o3, 3) != ins_j(Op::Jmp, 4) { return 13; }
+        if word(o3, 6) != ins_abc(Op::Test, 0, 0, 0) { return 14; }
+        if word(o3, 7) != ins_j(Op::Jmp, 2) { return 15; }
+
+        let o4 = build(h, g, cty, "Do{If{Apply{f, Tuple{}}, 1, 2}, 3}");
+        if shape(h, cty, o4, 9, 1, 1) != 0 { return 16; }
+        if word(o4, 3) != ins_j(Op::Jmp, 2) { return 17; }
+        if word(o4, 5) != ins_j(Op::Jmp, 1) { return 18; }
+
+        let o5 = build(h, g, cty, "While{Apply{f, Tuple{}}, Do{}}");
+        if shape(h, cty, o5, 8, 1, 1) != 0 { return 19; }
+        if word(o5, 3) != ins_j(Op::Jmp, 2) { return 20; }
+        if word(o5, 4) != ins_abc(Op::LoadNone, 0, 1, 0) { return 21; }
+        if word(o5, 5) != ins_j(Op::Jmp, (0 as u64) - 6) { return 22; }
+        0
+    } |}])), 0)
+
+section("construction and quasi-quotation")
+check(run(asm::link([helpers, native{| import "planck/lib/vm/types.native";
+    extern fn new_heap() -> *Heap;
+    extern fn mk_int(n: i64) -> u64;
+    extern fn sym(h: *Heap, t: [u8]) -> u64;
+    extern fn parse(h: *Heap, src: [u8]) -> u64;
+    extern fn fresh_type(h: *Heap) -> u64;
+    extern fn new_global(h: *Heap, tty: u64) -> u64;
+    extern fn etab_define(h: *Heap, t: u64, cty: u64, sym: u64) -> u64;
+    extern fn ins_abc(op: Op, a: u64, b: u64, c: u64) -> u64;
+    extern fn ins_ad(op: Op, a: u64, d: u64) -> u64;
+    extern fn build(h: *Heap, g: u64, cty: u64, src: [u8]) -> *u64;
+    extern fn word(out: *u64, i: u64) -> u64;
+    extern fn konst(out: *u64, i: u64) -> u64;
+    extern fn shape(h: *Heap, cty: u64, out: *u64, n: u64, nr: u64, nk: u64) -> i64;
+
+    fn main() -> i64 {
+        let h = new_heap();
+        let cty = fresh_type(h);
+        let g = new_global(h, fresh_type(h));
+        let x = etab_define(h, g, cty, sym(h, "x"));
+
+        let o1 = build(h, g, cty, "Foo{1, Quote{bar}}");
+        if shape(h, cty, o1, 5, 3, 2) != 0 { return 1; }
+        if word(o1, 0) != ins_ad(Op::LoadI, 1, 1) { return 2; }
+        if word(o1, 1) != ins_ad(Op::LoadK, 2, 0) { return 3; }
+        if word(o1, 2) != ins_ad(Op::LoadK, 0, 1) { return 4; }
+        if word(o1, 3) != ins_abc(Op::Build, 0, 0, 2) { return 5; }
+        if konst(o1, 0) != sym(h, "bar") { return 6; }
+        if konst(o1, 1) != sym(h, "Foo") { return 7; }
+
+        let o2 = build(h, g, cty, "Tuple{1, 2}");
+        if shape(h, cty, o2, 4, 3, 0) != 0 { return 8; }
+        if word(o2, 2) != ins_abc(Op::Tuple, 0, 1, 2) { return 9; }
+
+        let o3 = build(h, g, cty, "Cons{1, 2}");
+        if shape(h, cty, o3, 4, 3, 0) != 0 { return 10; }
+        if word(o3, 2) != ins_abc(Op::Cons, 0, 1, 2) { return 11; }
+
+        let o4 = build(h, g, cty, "QuasiQuote{Foo{1, UnQuote{x}}}");
+        if shape(h, cty, o4, 5, 3, 3) != 0 { return 12; }
+        if word(o4, 0) != ins_ad(Op::LoadK, 1, 0) { return 13; }
+        if word(o4, 1) != ins_ad(Op::GetGlobal, 2, 1) { return 14; }
+        if word(o4, 3) != ins_abc(Op::Build, 0, 0, 2) { return 15; }
+        if konst(o4, 0) != mk_int(1) { return 16; }
+        if konst(o4, 1) != x { return 17; }
+
+        let o5 = build(h, g, cty, "QuasiQuote{Foo{1, Bar{2}}}");
+        if shape(h, cty, o5, 2, 1, 1) != 0 { return 18; }
+        if konst(o5, 0) != parse(h, "Foo{1, Bar{2}}") { return 19; }
+
+        let o6 = build(h, g, cty, "QuasiQuote{Foo{QuasiQuote{Bar{UnQuote{UnQuote{x}}}}}}");
+        if shape(h, cty, o6, 10, 5, 5) != 0 { return 20; }
+
+        let o7 = build(h, g, cty, "Perform{3}");
+        if shape(h, cty, o7, 3, 1, 0) != 0 { return 21; }
+        if word(o7, 1) != ins_abc(Op::Perform, 0, 0, 0) { return 22; }
+        0
+    } |}])), 0)
+
+section("compile errors")
+check(run_error(asm::link([helpers, native{| import "planck/lib/vm/types.native";
+    extern fn new_heap() -> *Heap;
+    extern fn sym(h: *Heap, t: [u8]) -> u64;
+    extern fn fresh_type(h: *Heap) -> u64;
+    extern fn new_global(h: *Heap, tty: u64) -> u64;
+    extern fn etab_define(h: *Heap, t: u64, cty: u64, sym: u64) -> u64;
+    extern fn build(h: *Heap, g: u64, cty: u64, src: [u8]) -> *u64;
+
+    fn main() -> i64 {
+        let h = new_heap();
+        let cty = fresh_type(h);
+        let g = new_global(h, fresh_type(h));
+        etab_define(h, g, cty, sym(h, "f"));
+        build(h, g, cty, "Apply{nosuch, Tuple{}}");
+        0
+    } |}])), (1, "compile error: undefined variable: nosuch\n"))
+check(run_error(asm::link([helpers, native{| import "planck/lib/vm/types.native";
+    extern fn new_heap() -> *Heap;
+    extern fn sym(h: *Heap, t: [u8]) -> u64;
+    extern fn fresh_type(h: *Heap) -> u64;
+    extern fn new_global(h: *Heap, tty: u64) -> u64;
+    extern fn etab_define(h: *Heap, t: u64, cty: u64, sym: u64) -> u64;
+    extern fn build(h: *Heap, g: u64, cty: u64, src: [u8]) -> *u64;
+
+    fn main() -> i64 {
+        let h = new_heap();
+        let cty = fresh_type(h);
+        let g = new_global(h, fresh_type(h));
+        etab_define(h, g, cty, sym(h, "f"));
+        build(h, g, cty, "Lambda{Tuple{x}, x}");
+        0
+    } |}])), (1, "compile error: a function is not supported yet\n"))
+check(run_error(asm::link([helpers, native{| import "planck/lib/vm/types.native";
+    extern fn new_heap() -> *Heap;
+    extern fn sym(h: *Heap, t: [u8]) -> u64;
+    extern fn fresh_type(h: *Heap) -> u64;
+    extern fn new_global(h: *Heap, tty: u64) -> u64;
+    extern fn etab_define(h: *Heap, t: u64, cty: u64, sym: u64) -> u64;
+    extern fn build(h: *Heap, g: u64, cty: u64, src: [u8]) -> *u64;
+
+    fn main() -> i64 {
+        let h = new_heap();
+        let cty = fresh_type(h);
+        let g = new_global(h, fresh_type(h));
+        etab_define(h, g, cty, sym(h, "f"));
+        build(h, g, cty, "If{true, Def{y, 1}, 2}");
+        0
+    } |}])), (1, "compile error: a local variable is not supported yet\n"))
