@@ -234,4 +234,185 @@ check(run(native{| import "planck/lib/vm/types.native";
         0
     } |}), 0)
 
+section("bytecode shape")
+check(run(native{| import "planck/lib/vm/types.native";
+    extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
+    extern fn alloc(n: u64) -> *u8;
+    extern fn mk_int(n: i64) -> u64;
+    extern fn int_of(v: u64) -> i64;
+    extern fn kind_of(h: *Heap, v: u64) -> Kind;
+    extern fn obj_size(h: *Heap, v: u64) -> u64;
+    extern fn obj_get(h: *Heap, o: u64, j: u64) -> u64;
+    extern fn data_arity(h: *Heap, d: u64) -> u64;
+    extern fn data_arg(h: *Heap, d: u64, i: u64) -> u64;
+    extern fn type_of(h: *Heap, v: u64) -> u64;
+    extern fn ins_op(w: u64) -> u64;
+    extern fn ins_a(w: u64) -> u64;
+    extern fn ins_b(w: u64) -> u64;
+    extern fn ins_c(w: u64) -> u64;
+    extern fn ins_d(w: u64) -> u64;
+    extern fn ins_x(w: u64) -> u64;
+    extern fn ins_sb(w: u64) -> i64;
+    extern fn ins_sc(w: u64) -> i64;
+    extern fn ins_sd(w: u64) -> i64;
+    extern fn ins_sj(w: u64) -> i64;
+    extern fn ins_abc(op: Op, a: u64, b: u64, c: u64) -> u64;
+    extern fn ins_ad(op: Op, a: u64, d: u64) -> u64;
+    extern fn ins_j(op: Op, sj: u64) -> u64;
+    extern fn ret_make(reg: u64, mode: u64, kind: u64) -> u64;
+    extern fn ret_reg(r: u64) -> u64;
+    extern fn ret_mode(r: u64) -> u64;
+    extern fn ret_kind(r: u64) -> u64;
+    extern fn new_code(h: *Heap, ty: u64) -> u64;
+    extern fn code_nregs(h: *Heap, c: u64) -> u64;
+    extern fn code_arity(h: *Heap, c: u64) -> u64;
+    extern fn code_instrs(h: *Heap, c: u64) -> u64;
+    extern fn code_consts(h: *Heap, c: u64) -> u64;
+    extern fn code_params(h: *Heap, c: u64) -> u64;
+    extern fn code_locs(h: *Heap, c: u64) -> u64;
+    extern fn code_file(h: *Heap, c: u64) -> u64;
+    extern fn code_set_nregs(h: *Heap, c: u64, v: u64) -> i64;
+    extern fn code_set_arity(h: *Heap, c: u64, v: u64) -> i64;
+    extern fn code_set_instrs(h: *Heap, c: u64, v: u64) -> i64;
+    extern fn code_set_consts(h: *Heap, c: u64, v: u64) -> i64;
+    extern fn code_set_params(h: *Heap, c: u64, v: u64) -> i64;
+    extern fn code_set_locs(h: *Heap, c: u64, v: u64) -> i64;
+    extern fn code_set_file(h: *Heap, c: u64, v: u64) -> i64;
+    extern fn new_cont(h: *Heap, reg: u64, frames: u64, regs: u64) -> u64;
+    extern fn cont_reg(h: *Heap, c: u64) -> u64;
+    extern fn cont_frames(h: *Heap, c: u64) -> u64;
+    extern fn cont_regs(h: *Heap, c: u64) -> u64;
+    extern fn cont_frame_put(h: *Heap, c: u64, i: u64, f: *Frame) -> i64;
+    extern fn cont_frame_get(h: *Heap, c: u64, i: u64, f: *Frame) -> i64;
+    extern fn cont_reg_get(h: *Heap, c: u64, i: u64) -> u64;
+    extern fn cont_reg_put(h: *Heap, c: u64, i: u64, v: u64) -> i64;
+    fn main() -> i64 {
+        if Op::Move as u64 != 0 { return 1; }
+        if Op::LoadI as u64 != 1 { return 1; }
+        if Op::LoadK as u64 != 2 { return 1; }
+        if Op::LoadNone as u64 != 3 { return 1; }
+        if Op::GetGlobal as u64 != 4 { return 1; }
+        if Op::SetGlobal as u64 != 5 { return 1; }
+        if Op::NewEnv as u64 != 6 { return 1; }
+        if Op::EnvGet as u64 != 7 { return 1; }
+        if Op::EnvSet as u64 != 8 { return 1; }
+        if Op::Jmp as u64 != 9 { return 1; }
+        if Op::Test as u64 != 10 { return 1; }
+        if Op::Teq as u64 != 11 { return 1; }
+        if Op::Tne as u64 != 12 { return 1; }
+        if Op::Tlt as u64 != 13 { return 1; }
+        if Op::Tge as u64 != 14 { return 1; }
+        if Op::TeqK as u64 != 15 { return 1; }
+        if Op::TneK as u64 != 16 { return 1; }
+        if Op::TeqI as u64 != 17 { return 1; }
+        if Op::TltI as u64 != 18 { return 1; }
+        if Op::TgeI as u64 != 19 { return 1; }
+        if Op::Call as u64 != 20 { return 1; }
+        if Op::TCall as u64 != 21 { return 1; }
+        if Op::Ret as u64 != 22 { return 1; }
+        if Op::Next as u64 != 23 { return 1; }
+        if Op::Halt as u64 != 24 { return 1; }
+        if Op::Closure as u64 != 25 { return 1; }
+        if Op::Fusion as u64 != 26 { return 1; }
+        if Op::Tuple as u64 != 27 { return 1; }
+        if Op::Cons as u64 != 28 { return 1; }
+        if Op::Build as u64 != 29 { return 1; }
+        if Op::Field as u64 != 30 { return 1; }
+        if Op::MatchEq as u64 != 31 { return 1; }
+        if Op::MatchHead as u64 != 32 { return 1; }
+        if Op::MatchType as u64 != 33 { return 1; }
+        if Op::Handle as u64 != 34 { return 1; }
+        if Op::Perform as u64 != 35 { return 1; }
+        if Op::Ext as u64 != 36 { return 1; }
+        if Op::Add as u64 != 37 { return 1; }
+        if Op::Sub as u64 != 38 { return 1; }
+        if Op::Mul as u64 != 39 { return 1; }
+        if Op::Div as u64 != 40 { return 1; }
+        if Op::Mod as u64 != 41 { return 1; }
+        if Op::AddI as u64 != 42 { return 1; }
+        if Op::Lt as u64 != 43 { return 1; }
+        if Op::Ge as u64 != 44 { return 1; }
+        if Op::Eq as u64 != 45 { return 1; }
+        if Op::Ne as u64 != 46 { return 1; }
+        if Op::Head as u64 != 47 { return 1; }
+        if Op::Arity as u64 != 48 { return 1; }
+        if Op::Arg as u64 != 49 { return 1; }
+        if Op::ArgI as u64 != 50 { return 1; }
+        if Op::Push as u64 != 51 { return 1; }
+        if Op::TypeOf as u64 != 52 { return 1; }
+        if Op::StrLen as u64 != 53 { return 1; }
+        if Op::Ord as u64 != 54 { return 1; }
+        if Op::AGet as u64 != 55 { return 1; }
+        if Op::AGetI as u64 != 56 { return 1; }
+        if Op::ASet as u64 != 57 { return 1; }
+        if Op::ALen as u64 != 58 { return 1; }
+        if Op::Hash as u64 != 59 { return 1; }
+        if Op::PlainGet as u64 != 60 { return 1; }
+        if Op::PlainSet as u64 != 61 { return 1; }
+        if size_of(Frame) != 56 { return 2; }
+        let w = ins_abc(Op::Sub, 2, 0, 3);
+        if w != 0x03000226 { return 3; }
+        if ins_op(w) != 0x26 || ins_a(w) != 2 || ins_b(w) != 0 || ins_c(w) != 3 { return 4; }
+        if ins_ad(Op::LoadI, 3, 1) != 0x00010301 { return 5; }
+        if ins_j(Op::Jmp, 1) != 0x00000109 { return 6; }
+        let c = ins_abc(Op::Call, 1, 1, 1);
+        if c != 0x01010114 { return 7; }
+        let n = ins_abc(Op::AddI, 4, 5, 0 - 3);
+        if ins_sc(n) != 0 - 3 || ins_c(n) != 253 || ins_sb(n) != 5 { return 8; }
+        let m = ins_ad(Op::LoadI, 9, 0 - 7);
+        if ins_sd(m) != 0 - 7 || ins_d(m) != 65529 || ins_a(m) != 9 { return 9; }
+        let j = ins_j(Op::Jmp, 0 - 2);
+        if ins_sj(j) != 0 - 2 || ins_x(j) != 16777214 || ins_op(j) != 9 { return 10; }
+        let e = ins_j(Op::Ext, 16777215);
+        if ins_x(e) != 16777215 || ins_op(e) != 36 || ins_sj(e) != 0 - 1 { return 11; }
+        let big = ins_abc(Op::Move, 255, 255, 255);
+        if ins_sb(big) != 0 - 1 || ins_a(big) != 255 { return 12; }
+        let r = ret_make(300, 2, 1);
+        if ret_reg(r) != 300 || ret_mode(r) != 2 || ret_kind(r) != 1 { return 13; }
+        if ret_make(65535, 3, 2) != 786431 { return 14; }
+        let h = heap_new(65536, 16384, 1024, 256, 256);
+        let ty = mk_int(77);
+        let code = new_code(h, ty);
+        if kind_of(h, code) != Kind::Data || obj_size(h, code) != 9 || data_arity(h, code) != 7 { return 15; }
+        if type_of(h, code) != ty { return 16; }
+        code_set_nregs(h, code, mk_int(5));
+        code_set_arity(h, code, mk_int(257));
+        code_set_instrs(h, code, mk_int(11));
+        code_set_consts(h, code, mk_int(12));
+        code_set_params(h, code, mk_int(0 - 1));
+        code_set_locs(h, code, mk_int(14));
+        code_set_file(h, code, mk_int(0 - 1));
+        if int_of(code_nregs(h, code)) != 5 || int_of(code_arity(h, code)) != 257 { return 17; }
+        if int_of(code_instrs(h, code)) != 11 || int_of(code_consts(h, code)) != 12 { return 18; }
+        if int_of(code_params(h, code)) != 0 - 1 || int_of(code_locs(h, code)) != 14 || int_of(code_file(h, code)) != 0 - 1 { return 19; }
+        if data_arg(h, code, 0) != mk_int(5) || data_arg(h, code, 6) != mk_int(0 - 1) { return 20; }
+        let k = new_cont(h, 3, 2, 4);
+        if kind_of(h, k) != Kind::Cont || obj_size(h, k) != 3 + 14 + 4 { return 21; }
+        if cont_reg(h, k) != 3 || cont_frames(h, k) != 2 || cont_regs(h, k) != 4 { return 22; }
+        let f = alloc(size_of(Frame)) as *Frame;
+        f.fun = mk_int(1);
+        f.env = mk_int(2);
+        f.alts = mk_int(3);
+        f.next = 4;
+        f.base = 5;
+        f.pc = 6;
+        f.ret = ret_make(7, 1, 0);
+        cont_frame_put(h, k, 0, f);
+        f.fun = mk_int(11);
+        f.next = 14;
+        f.ret = ret_make(17, 2, 1);
+        cont_frame_put(h, k, 1, f);
+        cont_reg_put(h, k, 0, mk_int(21));
+        cont_reg_put(h, k, 3, mk_int(24));
+        let g = alloc(size_of(Frame)) as *Frame;
+        cont_frame_get(h, k, 0, g);
+        if g.fun != mk_int(1) || g.env != mk_int(2) || g.alts != mk_int(3) { return 23; }
+        if g.next != 4 || g.base != 5 || g.pc != 6 || ret_reg(g.ret) != 7 || ret_mode(g.ret) != 1 { return 24; }
+        cont_frame_get(h, k, 1, g);
+        if g.fun != mk_int(11) || g.next != 14 || g.pc != 6 || ret_reg(g.ret) != 17 || ret_kind(g.ret) != 1 { return 25; }
+        if cont_reg_get(h, k, 0) != mk_int(21) || cont_reg_get(h, k, 3) != mk_int(24) || cont_reg_get(h, k, 1) != 0 { return 26; }
+        if obj_get(h, k, 2) != 3 || obj_get(h, k, 3) != 2 { return 27; }
+        0
+    } |}), 0)
+
 finish()

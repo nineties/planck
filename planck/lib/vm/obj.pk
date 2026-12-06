@@ -28,6 +28,17 @@ import native
 "   is a power of two and at most words. A program that uses it declares "
 "   the functions with extern fn and joins it with asm::link to obj::program "
 "   and heap::program, which gives alloc. "
+"   The shape of the bytecode: an instruction is a u32 whose bits 0 to 7 are "
+"   the op (the enum Op in types.native, numbered 0 to 61 in order); the form "
+"   ABC has A, B, C in the bits 8 to 15, 16 to 23, 24 to 31, the form AD has A "
+"   and D in the bits 8 to 15 and 16 to 31, and the form J has the signed "
+"   24 bits sJ, or the 24 bits X of Ext, in the bits 8 to 31. A Code is a Data "
+"   whose type is the one that the caller gives to new_code, with the fields "
+"   nregs, arity, instrs, consts, params, locs and file as the words 3 to 9, "
+"   all values. A frame of the stack is the struct Frame, 7 words; its ret is "
+"   reg | mode << 16 | kind << 18 (ret_make). A Cont has the words reg and the "
+"   count of frames, the frames of 7 words (new_cont, cont_frame_put and "
+"   cont_frame_get) and then the registers. "
 module obj {
     export program := native{|
         import "planck/lib/vm/types.native";
@@ -401,5 +412,134 @@ module obj {
         fn data_arity(h: *Heap, d: u64) -> u64 { obj_size(h, d) - 2 }
 
         fn data_arg(h: *Heap, d: u64, i: u64) -> u64 { h.w[(d >> 3) + 3 + i] }
+
+        fn ins_op(w: u64) -> u64 { w & 255 }
+
+        fn ins_a(w: u64) -> u64 { (w >> 8) & 255 }
+
+        fn ins_b(w: u64) -> u64 { (w >> 16) & 255 }
+
+        fn ins_c(w: u64) -> u64 { (w >> 24) & 255 }
+
+        fn ins_d(w: u64) -> u64 { (w >> 16) & 65535 }
+
+        fn ins_x(w: u64) -> u64 { (w >> 8) & 16777215 }
+
+        fn ins_sb(w: u64) -> i64 {
+            let b = ins_b(w);
+            if b >= 128 { (b as i64) - 256 } else { b as i64 }
+        }
+
+        fn ins_sc(w: u64) -> i64 {
+            let c = ins_c(w);
+            if c >= 128 { (c as i64) - 256 } else { c as i64 }
+        }
+
+        fn ins_sd(w: u64) -> i64 {
+            let d = ins_d(w);
+            if d >= 32768 { (d as i64) - 65536 } else { d as i64 }
+        }
+
+        fn ins_sj(w: u64) -> i64 {
+            let x = ins_x(w);
+            if x >= 8388608 { (x as i64) - 16777216 } else { x as i64 }
+        }
+
+        fn ins_abc(op: Op, a: u64, b: u64, c: u64) -> u64 {
+            (op as u64) | ((a & 255) << 8) | ((b & 255) << 16) | ((c & 255) << 24)
+        }
+
+        fn ins_ad(op: Op, a: u64, d: u64) -> u64 {
+            (op as u64) | ((a & 255) << 8) | ((d & 65535) << 16)
+        }
+
+        fn ins_j(op: Op, sj: u64) -> u64 {
+            (op as u64) | ((sj & 16777215) << 8)
+        }
+
+        fn ret_make(reg: u64, mode: u64, kind: u64) -> u64 {
+            (reg & 65535) | ((mode & 3) << 16) | ((kind & 3) << 18)
+        }
+
+        fn ret_reg(r: u64) -> u64 { r & 65535 }
+
+        fn ret_mode(r: u64) -> u64 { (r >> 16) & 3 }
+
+        fn ret_kind(r: u64) -> u64 { (r >> 18) & 3 }
+
+        fn new_code(h: *Heap, ty: u64) -> u64 {
+            let c = alloc_obj(h, Kind::Data, 9);
+            h.w[(c >> 3) + 2] = ty;
+            c
+        }
+
+        fn code_nregs(h: *Heap, c: u64) -> u64 { obj_get(h, c, 3) }
+
+        fn code_arity(h: *Heap, c: u64) -> u64 { obj_get(h, c, 4) }
+
+        fn code_instrs(h: *Heap, c: u64) -> u64 { obj_get(h, c, 5) }
+
+        fn code_consts(h: *Heap, c: u64) -> u64 { obj_get(h, c, 6) }
+
+        fn code_params(h: *Heap, c: u64) -> u64 { obj_get(h, c, 7) }
+
+        fn code_locs(h: *Heap, c: u64) -> u64 { obj_get(h, c, 8) }
+
+        fn code_file(h: *Heap, c: u64) -> u64 { obj_get(h, c, 9) }
+
+        fn code_set_nregs(h: *Heap, c: u64, v: u64) -> i64 { obj_put(h, c, 3, v) }
+
+        fn code_set_arity(h: *Heap, c: u64, v: u64) -> i64 { obj_put(h, c, 4, v) }
+
+        fn code_set_instrs(h: *Heap, c: u64, v: u64) -> i64 { obj_put(h, c, 5, v) }
+
+        fn code_set_consts(h: *Heap, c: u64, v: u64) -> i64 { obj_put(h, c, 6, v) }
+
+        fn code_set_params(h: *Heap, c: u64, v: u64) -> i64 { obj_put(h, c, 7, v) }
+
+        fn code_set_locs(h: *Heap, c: u64, v: u64) -> i64 { obj_put(h, c, 8, v) }
+
+        fn code_set_file(h: *Heap, c: u64, v: u64) -> i64 { obj_put(h, c, 9, v) }
+
+        fn new_cont(h: *Heap, reg: u64, frames: u64, regs: u64) -> u64 {
+            let c = alloc_obj(h, Kind::Cont, 3 + 7 * frames + regs);
+            h.w[(c >> 3) + 2] = reg;
+            h.w[(c >> 3) + 3] = frames;
+            c
+        }
+
+        fn cont_reg(h: *Heap, c: u64) -> u64 { obj_get(h, c, 2) }
+
+        fn cont_frames(h: *Heap, c: u64) -> u64 { obj_get(h, c, 3) }
+
+        fn cont_regs(h: *Heap, c: u64) -> u64 { obj_size(h, c) - 3 - 7 * cont_frames(h, c) }
+
+        fn cont_frame_put(h: *Heap, c: u64, i: u64, f: *Frame) -> i64 {
+            let j = 4 + 7 * i;
+            obj_put(h, c, j, f.fun);
+            obj_put(h, c, j + 1, f.env);
+            obj_put(h, c, j + 2, f.alts);
+            h.w[(c >> 3) + j + 3] = f.next;
+            h.w[(c >> 3) + j + 4] = f.base;
+            h.w[(c >> 3) + j + 5] = f.pc;
+            h.w[(c >> 3) + j + 6] = f.ret;
+            0
+        }
+
+        fn cont_frame_get(h: *Heap, c: u64, i: u64, f: *Frame) -> i64 {
+            let j = 4 + 7 * i;
+            f.fun = obj_get(h, c, j);
+            f.env = obj_get(h, c, j + 1);
+            f.alts = obj_get(h, c, j + 2);
+            f.next = obj_get(h, c, j + 3);
+            f.base = obj_get(h, c, j + 4);
+            f.pc = obj_get(h, c, j + 5);
+            f.ret = obj_get(h, c, j + 6);
+            0
+        }
+
+        fn cont_reg_get(h: *Heap, c: u64, i: u64) -> u64 { obj_get(h, c, 4 + 7 * cont_frames(h, c) + i) }
+
+        fn cont_reg_put(h: *Heap, c: u64, i: u64, v: u64) -> i64 { obj_put(h, c, 4 + 7 * cont_frames(h, c) + i, v) }
     |}
 }
