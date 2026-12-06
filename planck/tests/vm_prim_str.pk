@@ -64,7 +64,6 @@ helpers := native{| import "planck/lib/vm/types.native";
 
     fn arr2(h: *Heap, a: u64, b: u64) -> u64 {
         let r = alloc_obj(h, Kind::Array, 3);
-        h.w[(r >> 3) + 1] = 2;
         obj_put(h, r, 2, a);
         obj_put(h, r, 3, b);
         r
@@ -135,6 +134,7 @@ check(run(native{| import "planck/lib/vm/types.native";
     extern fn new_mexpr(h: *Heap, head: u64, n: u64) -> u64;
     extern fn fin_mexpr(h: *Heap, m: u64) -> u64;
     extern fn is_kind(h: *Heap, v: u64, k: Kind) -> u64;
+    extern fn obj_size(h: *Heap, v: u64) -> u64;
     extern fn p_sym_intern(h: *Heap, s: u64) -> u64;
     extern fn p_sym_name(h: *Heap, s: u64) -> u64;
     extern fn p_mexpr_head(h: *Heap, m: u64) -> u64;
@@ -159,7 +159,7 @@ check(run(native{| import "planck/lib/vm/types.native";
         if p_mexpr_new(h, sym, mx2(h, sy(h, "Tuple"), mk_int(1), mk_int(2))) != f { return 8; }
         if p_mexpr_new(h, sym, p_mexpr_args(h, z)) != z { return 9; }
         let args = p_mexpr_args(h, f);
-        if is_kind(h, args, Kind::Array) != 1 || h.w[(args >> 3) + 1] != 2 { return 10; }
+        if is_kind(h, args, Kind::Array) != 1 || obj_size(h, args) != 3 || h.w[(args >> 3) + 1] != 0 { return 10; }
         if h.w[(args >> 3) + 2] != mk_int(1) || h.w[(args >> 3) + 3] != mk_int(2) { return 11; }
         let mut i = 7 as u64;
         while i < 16 { h.w[i] = mk_int(100 + i as i64); i = i + 1; }

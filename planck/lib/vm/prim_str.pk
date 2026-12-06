@@ -25,6 +25,7 @@ module prim_str {
         extern fn mk_int(n: i64) -> u64;
         extern fn int_of(v: u64) -> i64;
         extern fn is_kind(h: *Heap, v: u64, k: Kind) -> u64;
+        extern fn obj_size(h: *Heap, v: u64) -> u64;
         extern fn alloc_obj(h: *Heap, kind: Kind, size: u64) -> u64;
         extern fn obj_put(h: *Heap, o: u64, j: u64, v: u64) -> i64;
         extern fn str_len(h: *Heap, s: u64) -> u64;
@@ -139,7 +140,7 @@ module prim_str {
             let mut count = 0 as u64;
             let mut listed = 0 as u64;
             if is_kind(h, a, Kind::Array) == 1 {
-                count = h.w[(a >> 3) + 1];
+                count = obj_size(h, a) - 1;
                 listed = 1;
             }
             if listed == 0 && is_kind(h, a, Kind::MExpr) == 1 && mexpr_head(h, a) == ps_sym(h, "Tuple") {
@@ -248,7 +249,7 @@ module prim_str {
             if is_kind(h, head, Kind::Symbol) == 0 { return fail_value(h, "mexpr_new: Symbol is expected: ", head) as u64; }
             let mut count = 0 as u64;
             if is_kind(h, args, Kind::Array) == 1 {
-                count = h.w[(args >> 3) + 1];
+                count = obj_size(h, args) - 1;
             }
             if is_kind(h, args, Kind::Array) == 0 {
                 if is_kind(h, args, Kind::MExpr) == 0 { return fail_value(h, "mexpr_new: Mexpr is expected: ", args) as u64; }
@@ -268,7 +269,6 @@ module prim_str {
             if is_kind(h, m, Kind::MExpr) == 0 { return fail_value(h, "mexpr_args: Mexpr is expected: ", m) as u64; }
             let n = mexpr_arity(h, m);
             let a = alloc_obj(h, Kind::Array, 1 + n);
-            h.w[(a >> 3) + 1] = n;
             let mut i = 0 as u64;
             while i < n {
                 obj_put(h, a, 2 + i, mexpr_arg(h, m, i));
