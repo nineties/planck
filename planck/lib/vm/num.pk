@@ -1,0 +1,201 @@
+# Copyright (C) 2026 nineties
+
+import native
+
+" num::program is the value Prog{funcs, datas} of asm::ir for the "
+"   integer builtins of planck0, written in native: p_int_add, p_int_sub, "
+"   p_int_lt, p_int_le, p_int_gt and p_int_ge. Each takes the heap and the "
+"   values of the arguments of int_add, int_sub, int_lt, int_le, int_gt and "
+"   int_ge of planck0, and returns the same value: an integer of 2n + 1 "
+"   when it is in the range of mk_int, otherwise a Big of obj, and the "
+"   symbol true or false for a comparison. The arithmetic of a Big is done "
+"   by bignum::program; the digits are copied between the Big of the heap "
+"   and the *u32 of bignum, and the *u32 is given back with big_free. A "
+"   wrong argument calls fail_value(h, message, value), which a program "
+"   that uses num::program defines, declared with extern fn; it prints the "
+"   message of planck0 and stops, and the function returns what it returns. "
+"   A program that uses the functions declares them with extern fn and "
+"   joins it with asm::link to num::program, obj::program, "
+"   bignum::program and heap::program. "
+module num {
+    export program := native{|
+        import "planck/lib/vm/types.native";
+        extern fn mk_int(n: i64) -> u64;
+        extern fn int_of(v: u64) -> i64;
+        extern fn is_kind(h: *Heap, v: u64, k: Kind) -> u64;
+        extern fn new_string(h: *Heap, n: u64) -> u64;
+        extern fn set_byte(h: *Heap, s: u64, i: u64, b: u64) -> i64;
+        extern fn intern_sym(h: *Heap, s: u64) -> u64;
+        extern fn obj_big_new(h: *Heap, neg: u64, n: u64) -> u64;
+        extern fn obj_big_neg(h: *Heap, b: u64) -> u64;
+        extern fn obj_big_len(h: *Heap, b: u64) -> u64;
+        extern fn obj_big_digit(h: *Heap, b: u64, i: u64) -> u64;
+        extern fn obj_big_set_digit(h: *Heap, b: u64, i: u64, d: u64) -> i64;
+        extern fn big_new(cap: u64) -> *u32;
+        extern fn big_free(a: *u32) -> i64;
+        extern fn big_from_i64(v: i64) -> *u32;
+        extern fn big_add(a: *u32, b: *u32) -> *u32;
+        extern fn big_sub(a: *u32, b: *u32) -> *u32;
+        extern fn fail_value(h: *Heap, msg: [u8], v: u64) -> i64;
+
+        fn nm_sym(h: *Heap, m: [u8]) -> u64 {
+            let s = new_string(h, m.len);
+            let p = m.ptr;
+            let mut i = 0 as u64;
+            while i < m.len {
+                set_byte(h, s, i, p[i] as u64);
+                i = i + 1;
+            }
+            intern_sym(h, s)
+        }
+
+        fn nm_is_num(h: *Heap, v: u64) -> u64 {
+            if (v & 1) == 1 { return 1; }
+            is_kind(h, v, Kind::Big)
+        }
+
+        fn nm_to_big(h: *Heap, v: u64) -> *u32 {
+            if (v & 1) == 1 { return big_from_i64(int_of(v)); }
+            let n = obj_big_len(h, v);
+            let r = big_new(n + 1);
+            r[0] = obj_big_neg(h, v) as u32;
+            r[1] = n as u32;
+            let mut i = 0 as u64;
+            while i < n {
+                r[3 + i] = obj_big_digit(h, v, i) as u32;
+                i = i + 1;
+            }
+            r
+        }
+
+        fn nm_from_big(h: *Heap, a: *u32) -> u64 {
+            let n = a[1] as u64;
+            let neg = a[0] as u64;
+            if n <= 2 {
+                let mut m = 0 as u64;
+                if n >= 1 { m = a[3] as u64; }
+                if n == 2 { m = m + (a[4] as u64) * 4294967296; }
+                if neg == 0 && m <= 4611686018427387903 {
+                    big_free(a);
+                    return mk_int(m as i64);
+                }
+                if neg == 1 && m <= 4611686018427387904 {
+                    big_free(a);
+                    return mk_int(0 - (m as i64));
+                }
+            }
+            let b = obj_big_new(h, neg, n);
+            let mut i = 0 as u64;
+            while i < n {
+                obj_big_set_digit(h, b, i, a[3 + i] as u64);
+                i = i + 1;
+            }
+            big_free(a);
+            b
+        }
+
+        fn nm_from_i64(h: *Heap, s: i64) -> u64 {
+            if s >= 0 - 4611686018427387904 && s <= 4611686018427387903 { return mk_int(s); }
+            nm_from_big(h, big_from_i64(s))
+        }
+
+        fn nm_mag_cmp(h: *Heap, a: u64, b: u64) -> i64 {
+            let an = obj_big_len(h, a);
+            let bn = obj_big_len(h, b);
+            if an < bn { return 0 - 1; }
+            if an > bn { return 1; }
+            let mut i = an;
+            while i > 0 {
+                i = i - 1;
+                let x = obj_big_digit(h, a, i);
+                let y = obj_big_digit(h, b, i);
+                if x < y { return 0 - 1; }
+                if x > y { return 1; }
+            }
+            0
+        }
+
+        fn nm_cmp(h: *Heap, a: u64, b: u64) -> i64 {
+            if (a & 1) == 1 && (b & 1) == 1 {
+                let x = a as i64;
+                let y = b as i64;
+                if x < y { return 0 - 1; }
+                if x > y { return 1; }
+                return 0;
+            }
+            if (a & 1) == 1 {
+                if obj_big_neg(h, b) == 1 { return 1; }
+                return 0 - 1;
+            }
+            if (b & 1) == 1 {
+                if obj_big_neg(h, a) == 1 { return 0 - 1; }
+                return 1;
+            }
+            let na = obj_big_neg(h, a);
+            if na != obj_big_neg(h, b) {
+                if na == 1 { return 0 - 1; }
+                return 1;
+            }
+            let r = nm_mag_cmp(h, a, b);
+            if na == 1 { return 0 - r; }
+            r
+        }
+
+        fn nm_truth(h: *Heap, t: u64) -> u64 {
+            if t == 1 { return nm_sym(h, "true"); }
+            nm_sym(h, "false")
+        }
+
+        fn p_int_add(h: *Heap, a: u64, b: u64) -> u64 {
+            if nm_is_num(h, a) == 0 { return fail_value(h, "int_add: integer is expected: ", a) as u64; }
+            if nm_is_num(h, b) == 0 { return fail_value(h, "int_add: integer is expected: ", b) as u64; }
+            if (a & 1) == 1 && (b & 1) == 1 { return nm_from_i64(h, int_of(a) + int_of(b)); }
+            let x = nm_to_big(h, a);
+            let y = nm_to_big(h, b);
+            let r = big_add(x, y);
+            big_free(x);
+            big_free(y);
+            nm_from_big(h, r)
+        }
+
+        fn p_int_sub(h: *Heap, a: u64, b: u64) -> u64 {
+            if nm_is_num(h, a) == 0 { return fail_value(h, "int_sub: integer is expected: ", a) as u64; }
+            if nm_is_num(h, b) == 0 { return fail_value(h, "int_sub: integer is expected: ", b) as u64; }
+            if (a & 1) == 1 && (b & 1) == 1 { return nm_from_i64(h, int_of(a) - int_of(b)); }
+            let x = nm_to_big(h, a);
+            let y = nm_to_big(h, b);
+            let r = big_sub(x, y);
+            big_free(x);
+            big_free(y);
+            nm_from_big(h, r)
+        }
+
+        fn p_int_lt(h: *Heap, a: u64, b: u64) -> u64 {
+            if nm_is_num(h, a) == 0 { return fail_value(h, "int_lt: integer is expected: ", a) as u64; }
+            if nm_is_num(h, b) == 0 { return fail_value(h, "int_lt: integer is expected: ", b) as u64; }
+            if nm_cmp(h, a, b) < 0 { return nm_truth(h, 1); }
+            nm_truth(h, 0)
+        }
+
+        fn p_int_le(h: *Heap, a: u64, b: u64) -> u64 {
+            if nm_is_num(h, a) == 0 { return fail_value(h, "int_le: integer is expected: ", a) as u64; }
+            if nm_is_num(h, b) == 0 { return fail_value(h, "int_le: integer is expected: ", b) as u64; }
+            if nm_cmp(h, a, b) <= 0 { return nm_truth(h, 1); }
+            nm_truth(h, 0)
+        }
+
+        fn p_int_gt(h: *Heap, a: u64, b: u64) -> u64 {
+            if nm_is_num(h, a) == 0 { return fail_value(h, "int_gt: integer is expected: ", a) as u64; }
+            if nm_is_num(h, b) == 0 { return fail_value(h, "int_gt: integer is expected: ", b) as u64; }
+            if nm_cmp(h, a, b) > 0 { return nm_truth(h, 1); }
+            nm_truth(h, 0)
+        }
+
+        fn p_int_ge(h: *Heap, a: u64, b: u64) -> u64 {
+            if nm_is_num(h, a) == 0 { return fail_value(h, "int_ge: integer is expected: ", a) as u64; }
+            if nm_is_num(h, b) == 0 { return fail_value(h, "int_ge: integer is expected: ", b) as u64; }
+            if nm_cmp(h, a, b) >= 0 { return nm_truth(h, 1); }
+            nm_truth(h, 0)
+        }
+    |}
+}
