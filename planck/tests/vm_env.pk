@@ -53,6 +53,8 @@ check(run(native{| import "planck/lib/vm/types.native";
     extern fn scope_find_here(h: *Heap, scope: u64, global: u64, sym: u64) -> u64;
     extern fn scope_define(h: *Heap, scope: u64, global: u64, cty: u64, sym: u64) -> u64;
     extern fn scope_remove(h: *Heap, scope: u64, global: u64, sym: u64) -> u64;
+    extern fn p_env_global(h: *Heap, ety: u64, global: u64) -> u64;
+    extern fn p_env_new(h: *Heap, ety: u64, tty: u64) -> u64;
 
     fn sym2(h: *Heap, a: u64, b: u64) -> u64 {
         let s = new_string(h, 2);
@@ -180,6 +182,28 @@ check(run(native{| import "planck/lib/vm/types.native";
         0
     }
 
+    fn scenario_prim() -> i64 {
+        let h = heap_new(65536, 16384, 1024, 256, 256);
+        let cty = alloc_obj(h, Kind::Type, 4);
+        let tty = alloc_obj(h, Kind::Type, 4);
+        let ety = alloc_obj(h, Kind::Type, 4);
+        let x = sym2(h, 120, 49);
+        let g = etab_new(h, tty, 4);
+        let gx = etab_define(h, g, cty, x);
+        let eg = p_env_global(h, ety, g);
+        if envv_is(h, eg, ety) != 1 || envv_table(h, eg) != g || scope_of(h, eg, g) != 0 { return 1; }
+        let en = p_env_new(h, ety, tty);
+        if envv_is(h, en, ety) != 1 { return 2; }
+        let t = envv_table(h, en);
+        if t == g || etab_is(h, t, tty) != 1 || etab_cap(h, t) != 1024 || etab_live(h, t) != 0 { return 3; }
+        if scope_of(h, en, g) != t || scope_find(h, t, g, x) != gx { return 4; }
+        let nx = scope_define(h, t, g, cty, x);
+        if scope_find(h, t, g, x) != nx || etab_find(h, g, x) != gx { return 5; }
+        let en2 = p_env_new(h, ety, tty);
+        if envv_table(h, en2) == t || etab_find(h, envv_table(h, en2), x) != 0 { return 6; }
+        0
+    }
+
     fn scenario_gc(major: u64) -> i64 {
         let h = heap_new(65536, 16384, 1024, 256, 256);
         let roots = alloc(64) as *u64;
@@ -237,6 +261,8 @@ check(run(native{| import "planck/lib/vm/types.native";
         if c != 0 { return 30 + c; }
         let d = scenario_scope();
         if d != 0 { return 40 + d; }
+        let g = scenario_prim();
+        if g != 0 { return 70 + g; }
         let e = scenario_gc(0);
         if e != 0 { return 50 + e; }
         let f = scenario_gc(1);
