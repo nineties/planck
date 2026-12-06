@@ -1,0 +1,30 @@
+# Copyright (C) 2026 nineties
+
+import test (*)
+import asm
+import asm::x86_64
+import asm::elf
+import native
+import native::heap
+import vm::builtin
+import os
+
+exe := "tmp-vm-builtin.bin"
+
+run(prog) := {
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([prog, builtin::program, heap::program])), "main"))
+    os::chmod(exe, 493)
+    unwrap(os::run(f"./{exe}", (), "", ""))[0]
+}
+
+section("builtin numbers")
+check(run(native{|
+    extern fn wrap_id() -> u64;
+    extern fn unwrap_id() -> u64;
+    fn main() -> i64 {
+        if wrap_id() != 0 { return 1; }
+        if unwrap_id() != 1 { return 2; }
+        0
+    } |}), 0)
+
+finish()
