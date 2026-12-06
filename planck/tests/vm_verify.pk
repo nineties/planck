@@ -24,7 +24,27 @@ check(run(native{| import "planck/lib/vm/types.native";
     extern fn ins_abc(op: Op, a: u64, b: u64, c: u64) -> u64;
     extern fn ins_ad(op: Op, a: u64, d: u64) -> u64;
     extern fn ins_j(op: Op, sj: u64) -> u64;
-    extern fn verify_instrs(ins: *u32, n: u64, nr: u64, nk: u64) -> i64;
+    extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
+    extern fn alloc_obj(h: *Heap, kind: Kind, size: u64) -> u64;
+    extern fn obj_put(h: *Heap, o: u64, j: u64, v: u64) -> i64;
+    extern fn new_code(h: *Heap, ty: u64) -> u64;
+    extern fn verify_instrs(h: *Heap, ins: *u32, n: u64, nr: u64, nk: u64, consts: u64, code_type: u64) -> i64;
+
+    fn vi(ins: *u32, n: u64, nr: u64, nk: u64) -> i64 {
+        verify_instrs(0 as *Heap, ins, n, nr, nk, 0, 0)
+    }
+
+    fn closure_case(code_constant: u64) -> i64 {
+        let h = heap_new(65536, 16384, 1024, 256, 256);
+        let ty = alloc_obj(h, Kind::Type, 5);
+        let consts = alloc_obj(h, Kind::Array, 2);
+        h.w[(consts >> 3) + 1] = 1;
+        if code_constant == 1 { obj_put(h, consts, 2, new_code(h, ty)); } else { obj_put(h, consts, 2, 3); }
+        let ins = alloc(8) as *u32;
+        ins[0] = ins_ad(Op::Closure, 0, 0) as u32;
+        ret_at(ins, 1);
+        verify_instrs(h, ins, 2, 4, 1, consts, ty)
+    }
 
     fn ret_at(ins: *u32, i: u64) -> i64 {
         ins[i] = ins_abc(Op::Ret, 0, 0, 0) as u32;
@@ -44,74 +64,74 @@ check(run(native{| import "planck/lib/vm/types.native";
         ins[8] = ins_abc(Op::Next, 0, 0, 0) as u32;
         ins[9] = ins_abc(Op::Call, 0, 1, 2) as u32;
         ins[10] = ins_abc(Op::Ret, 0, 0, 0) as u32;
-        verify_instrs(ins, 11, 4, 2)
+        vi(ins, 11, 4, 2)
     }
 
     fn ext() -> i64 {
         let ins = alloc(4) as *u32;
         ins[0] = ins_j(Op::Ext, 0) as u32;
-        verify_instrs(ins, 1, 4, 2)
+        vi(ins, 1, 4, 2)
     }
 
     fn beyond_the_opcodes() -> i64 {
         let ins = alloc(4) as *u32;
         ins[0] = 62;
-        verify_instrs(ins, 1, 4, 2)
+        vi(ins, 1, 4, 2)
     }
 
     fn register() -> i64 {
         let ins = alloc(8) as *u32;
         ins[0] = ins_abc(Op::Move, 0, 4, 0) as u32;
         ret_at(ins, 1);
-        verify_instrs(ins, 2, 4, 2)
+        vi(ins, 2, 4, 2)
     }
 
     fn register_range() -> i64 {
         let ins = alloc(8) as *u32;
         ins[0] = ins_abc(Op::LoadNone, 3, 2, 0) as u32;
         ret_at(ins, 1);
-        verify_instrs(ins, 2, 4, 2)
+        vi(ins, 2, 4, 2)
     }
 
     fn call_window() -> i64 {
         let ins = alloc(8) as *u32;
         ins[0] = ins_abc(Op::Call, 0, 3, 1) as u32;
         ret_at(ins, 1);
-        verify_instrs(ins, 2, 4, 2)
+        vi(ins, 2, 4, 2)
     }
 
     fn handle_window() -> i64 {
         let ins = alloc(8) as *u32;
         ins[0] = ins_abc(Op::Handle, 0, 3, 0) as u32;
         ret_at(ins, 1);
-        verify_instrs(ins, 2, 4, 2)
+        vi(ins, 2, 4, 2)
     }
 
     fn tcall_window() -> i64 {
         let ins = alloc(4) as *u32;
         ins[0] = ins_abc(Op::TCall, 0, 3, 1) as u32;
-        verify_instrs(ins, 1, 4, 2)
+        vi(ins, 1, 4, 2)
     }
 
     fn constant() -> i64 {
         let ins = alloc(8) as *u32;
         ins[0] = ins_ad(Op::LoadK, 0, 2) as u32;
         ret_at(ins, 1);
-        verify_instrs(ins, 2, 4, 2)
+        vi(ins, 2, 4, 2)
     }
 
     fn jump_forward() -> i64 {
         let ins = alloc(8) as *u32;
         ins[0] = ins_j(Op::Jmp, 1) as u32;
         ret_at(ins, 1);
-        verify_instrs(ins, 2, 4, 2)
+        vi(ins, 2, 4, 2)
     }
 
     fn jump_back() -> i64 {
         let ins = alloc(8) as *u32;
         ins[0] = ins_abc(Op::Move, 0, 1, 0) as u32;
         ins[1] = ins_j(Op::Jmp, 0 - 3) as u32;
-        verify_instrs(ins, 2, 4, 2)
+        vi(ins, 2, 4, 2)
     }
 
     fn condition_without_jmp() -> i64 {
@@ -119,14 +139,14 @@ check(run(native{| import "planck/lib/vm/types.native";
         ins[0] = ins_abc(Op::Teq, 0, 1, 0) as u32;
         ret_at(ins, 1);
         ret_at(ins, 2);
-        verify_instrs(ins, 3, 4, 2)
+        vi(ins, 3, 4, 2)
     }
 
     fn condition_at_the_end() -> i64 {
         let ins = alloc(8) as *u32;
         ins[0] = ins_abc(Op::Teq, 0, 1, 0) as u32;
         ins[1] = ins_j(Op::Jmp, 0) as u32;
-        verify_instrs(ins, 2, 4, 2)
+        vi(ins, 2, 4, 2)
     }
 
     fn condition_flag() -> i64 {
@@ -134,7 +154,7 @@ check(run(native{| import "planck/lib/vm/types.native";
         ins[0] = ins_abc(Op::Teq, 0, 1, 2) as u32;
         ins[1] = ins_j(Op::Jmp, 0) as u32;
         ret_at(ins, 2);
-        verify_instrs(ins, 3, 4, 2)
+        vi(ins, 3, 4, 2)
     }
 
     fn match_without_next() -> i64 {
@@ -142,18 +162,18 @@ check(run(native{| import "planck/lib/vm/types.native";
         ins[0] = ins_abc(Op::MatchType, 0, 1, 0) as u32;
         ret_at(ins, 1);
         ret_at(ins, 2);
-        verify_instrs(ins, 3, 4, 2)
+        vi(ins, 3, 4, 2)
     }
 
     fn last_instruction() -> i64 {
         let ins = alloc(4) as *u32;
         ins[0] = ins_ad(Op::LoadI, 0, 1) as u32;
-        verify_instrs(ins, 1, 4, 2)
+        vi(ins, 1, 4, 2)
     }
 
     fn no_instruction() -> i64 {
         let ins = alloc(4) as *u32;
-        verify_instrs(ins, 0, 4, 2)
+        vi(ins, 0, 4, 2)
     }
 
     fn run_case(i: u64) -> i64 {
@@ -174,7 +194,9 @@ check(run(native{| import "planck/lib/vm/types.native";
             13 => condition_flag(),
             14 => match_without_next(),
             15 => last_instruction(),
-            _ => no_instruction()
+            16 => no_instruction(),
+            17 => closure_case(1),
+            _ => closure_case(0)
         }
     }
 
@@ -233,6 +255,8 @@ check(run(native{| import "planck/lib/vm/types.native";
         if expect(14, "invalid bytecode: a match is not followed by NEXT or JMP\n") != 1 { return 15; }
         if expect(15, "invalid bytecode: the code does not end with RET, TCALL, JMP, HALT or NEXT\n") != 1 { return 16; }
         if expect(16, "invalid bytecode: a code has no instruction\n") != 1 { return 17; }
+        if expect(17, "") != 1 { return 18; }
+        if expect(18, "invalid bytecode: the constant of CLOSURE is not a code\n") != 1 { return 19; }
         0
     } |}), 0)
 

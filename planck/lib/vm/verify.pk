@@ -2,10 +2,12 @@
 
 " verify::program is the value Prog{funcs, datas} of asm::ir for the check of "
 "   the instructions of a code of the VM, written in native. "
-"   verify_instrs(ins, n, nr, nk) takes the n instructions ins of a code of "
-"   nr registers and nk constants and returns 0 when each of them has an "
+"   verify_instrs(h, ins, n, nr, nk, consts, code_type) takes the n "
+"   instructions ins of a code of nr registers and the Array consts of its "
+"   nk constants, code_type being the type of Code, and returns 0 when each of them has an "
 "   opcode that the machine has (Ext is not), the registers that it reads or "
-"   writes below nr, the constant indexes below nk, a jump to an instruction "
+"   writes below nr, the constant indexes below nk, a Closure whose "
+"   constant is a Code, a jump to an instruction "
 "   of the code, a condition followed by Jmp and one more instruction, a "
 "   match followed by Next or Jmp and one more instruction, and when the "
 "   last instruction is Jmp, TCall, Ret, Halt or Next. A code that is not "
@@ -17,6 +19,9 @@ module verify {
     export program := native{|
         import "planck/lib/vm/types.native";
         extern fn die(m: [u8]) -> i64;
+        extern fn obj_get(h: *Heap, o: u64, j: u64) -> u64;
+        extern fn obj_size(h: *Heap, o: u64) -> u64;
+        extern fn is_kind(h: *Heap, v: u64, k: Kind) -> u64;
         extern fn ins_op(w: u64) -> u64;
         extern fn ins_a(w: u64) -> u64;
         extern fn ins_b(w: u64) -> u64;
@@ -24,7 +29,7 @@ module verify {
         extern fn ins_d(w: u64) -> u64;
         extern fn ins_sj(w: u64) -> i64;
 
-        enum Shape { Bare, A, AB, ABC, AK, Count, Jump, CondA, CondAB, CondAK, MatchAB, MatchAK, MatchHead, Call, TCall, Tuple, Build, Handle, Unknown }
+        enum Shape { Bare, A, AB, ABC, AK, ClosureK, Count, Jump, CondA, CondAB, CondAK, MatchAB, MatchAK, MatchHead, Call, TCall, Tuple, Build, Handle, Unknown }
 
         fn op_from(n: u64) -> Op {
             match n {
@@ -120,7 +125,7 @@ module verify {
                 Op::Ret => Shape::A,
                 Op::Next => Shape::Bare,
                 Op::Halt => Shape::A,
-                Op::Closure => Shape::AK,
+                Op::Closure => Shape::ClosureK,
                 Op::Fusion => Shape::ABC,
                 Op::Tuple => Shape::Tuple,
                 Op::Cons => Shape::ABC,
@@ -175,6 +180,14 @@ module verify {
             0
         }
 
+        fn code_ok(h: *Heap, consts: u64, d: u64, code_type: u64) -> i64 {
+            let k = obj_get(h, consts, 2 + d);
+            if is_kind(h, k, Kind::Data) == 0 || obj_size(h, k) != 9 || obj_get(h, k, 2) != code_type {
+                die("invalid bytecode: the constant of CLOSURE is not a code");
+            }
+            0
+        }
+
         fn flag_ok(c: u64) -> i64 {
             if c > 1 { die("invalid bytecode: the field k of a condition is not 0 or 1"); }
             0
@@ -193,7 +206,7 @@ module verify {
             0
         }
 
-        fn verify_one(ins: *u32, pc: u64, n: u64, nr: u64, nk: u64) -> i64 {
+        fn verify_one(h: *Heap, ins: *u32, pc: u64, n: u64, nr: u64, nk: u64, consts: u64, code_type: u64) -> i64 {
             let w = ins[pc] as u64;
             let a = ins_a(w);
             let b = ins_b(w);
@@ -205,6 +218,7 @@ module verify {
                 Shape::AB => { reg_ok(a, nr); reg_ok(b, nr); }
                 Shape::ABC => { reg_ok(a, nr); reg_ok(b, nr); reg_ok(c, nr); }
                 Shape::AK => { reg_ok(a, nr); k_ok(d, nk); }
+                Shape::ClosureK => { reg_ok(a, nr); k_ok(d, nk); code_ok(h, consts, d, code_type); }
                 Shape::Count => { regs_ok(a, b, nr); }
                 Shape::Jump => {
                     let t = (pc as i64) + 1 + ins_sj(w);
@@ -226,11 +240,11 @@ module verify {
             0
         }
 
-        fn verify_instrs(ins: *u32, n: u64, nr: u64, nk: u64) -> i64 {
+        fn verify_instrs(h: *Heap, ins: *u32, n: u64, nr: u64, nk: u64, consts: u64, code_type: u64) -> i64 {
             if n < 1 { die("invalid bytecode: a code has no instruction"); }
             let mut pc = 0 as u64;
             while pc < n {
-                verify_one(ins, pc, n, nr, nk);
+                verify_one(h, ins, pc, n, nr, nk, consts, code_type);
                 pc = pc + 1;
             }
             let last = op_from(ins_op(ins[n - 1] as u64));
