@@ -290,6 +290,12 @@ scenarios := native{| import "planck/lib/vm/types.native";
         h.w[aw + 1] = g;
         h.w[aw + 2] = e2;
         h.w[aw + 3] = e1;
+        let ty = alloc_obj(h, Kind::Type, 4);
+        let tw = (ty >> 3) as u64;
+        h.w[tw + 1] = g;
+        h.w[tw + 2] = e1;
+        h.w[tw + 3] = e2;
+        h.w[tw + 4] = e1;
         roots[0] = cont;
         roots[1] = lam;
         roots[2] = bi;
@@ -297,8 +303,9 @@ scenarios := native{| import "planck/lib/vm/types.native";
         roots[4] = st;
         roots[5] = dt;
         roots[6] = ar;
-        collect(h, roots, 7);
-        if h.old_top != 17 + 53 { return 1; }
+        roots[7] = ty;
+        collect(h, roots, 8);
+        if h.old_top != 17 + 58 { return 1; }
         let c2 = (roots[0] >> 3) as u64;
         if h.w[c2 + 1] != g || h.w[c2 + 2] != g || h.w[c2 + 3] != 2 { return 2; }
         if h.w[c2 + 7] != g || h.w[c2 + 10] != g || h.w[c2 + 14] != g || h.w[c2 + 17] != g { return 3; }
@@ -320,6 +327,8 @@ scenarios := native{| import "planck/lib/vm/types.native";
         if h.w[d2 + 1] != g || h.w[d2 + 2] != x1 || h.w[d2 + 3] != x2 { return 12; }
         let a2 = (roots[6] >> 3) as u64;
         if h.w[a2 + 1] != g || h.w[a2 + 2] != x2 || h.w[a2 + 3] != x1 { return 13; }
+        let t2 = (roots[7] >> 3) as u64;
+        if h.w[t2 + 1] != g || h.w[t2 + 2] != x1 || h.w[t2 + 3] != x2 || h.w[t2 + 4] != x1 { return 14; }
         0
     }
 
