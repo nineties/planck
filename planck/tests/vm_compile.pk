@@ -275,6 +275,64 @@ check(run(asm::link([helpers, native{| import "planck/lib/vm/types.native";
         0
     } |}])), 0)
 
+section("local variables")
+check(run(asm::link([helpers, native{| import "planck/lib/vm/types.native";
+    extern fn new_heap() -> *Heap;
+    extern fn sym(h: *Heap, t: [u8]) -> u64;
+    extern fn fresh_type(h: *Heap) -> u64;
+    extern fn new_global(h: *Heap, tty: u64) -> u64;
+    extern fn etab_define(h: *Heap, t: u64, cty: u64, sym: u64) -> u64;
+    extern fn ins_abc(op: Op, a: u64, b: u64, c: u64) -> u64;
+    extern fn ins_ad(op: Op, a: u64, d: u64) -> u64;
+    extern fn ins_j(op: Op, sj: u64) -> u64;
+    extern fn build(h: *Heap, g: u64, cty: u64, src: [u8]) -> *u64;
+    extern fn word(out: *u64, i: u64) -> u64;
+    extern fn shape(h: *Heap, cty: u64, out: *u64, n: u64, nr: u64, nk: u64) -> i64;
+
+    fn main() -> i64 {
+        let h = new_heap();
+        let cty = fresh_type(h);
+        let g = new_global(h, fresh_type(h));
+        etab_define(h, g, cty, sym(h, "f"));
+
+        let o1 = build(h, g, cty, "If{Apply{f, Tuple{}}, Do{Def{y, 1}, y}, 2}");
+        if shape(h, cty, o1, 10, 2, 1) != 0 { return 1; }
+        if word(o1, 0) != ins_ad(Op::GetGlobal, 1, 0) { return 2; }
+        if word(o1, 1) != ins_abc(Op::Call, 1, 1, 0) { return 3; }
+        if word(o1, 2) != ins_abc(Op::Test, 1, 0, 0) { return 4; }
+        if word(o1, 3) != ins_j(Op::Jmp, 4) { return 5; }
+        if word(o1, 4) != ins_ad(Op::LoadI, 1, 1) { return 6; }
+        if word(o1, 5) != ins_abc(Op::Move, 0, 1, 0) { return 7; }
+        if word(o1, 6) != ins_abc(Op::Move, 1, 0, 0) { return 8; }
+        if word(o1, 7) != ins_abc(Op::Ret, 1, 0, 0) { return 9; }
+        if word(o1, 8) != ins_ad(Op::LoadI, 1, 2) { return 10; }
+
+        let o2 = build(h, g, cty, "While{Apply{f, Tuple{}}, Do{Def{n, 0}, Set{n, 1}}}");
+        if shape(h, cty, o2, 12, 1, 1) != 0 { return 11; }
+        if word(o2, 0) != ins_ad(Op::NewEnv, 0, 1) { return 12; }
+        if word(o2, 4) != ins_j(Op::Jmp, 5) { return 13; }
+        if word(o2, 5) != ins_ad(Op::LoadI, 0, 0) { return 14; }
+        if word(o2, 6) != ins_abc(Op::EnvSet, 0, 0, 0) { return 15; }
+        if word(o2, 7) != ins_ad(Op::LoadI, 0, 1) { return 16; }
+        if word(o2, 8) != ins_abc(Op::EnvSet, 0, 0, 0) { return 17; }
+        if word(o2, 9) != ins_j(Op::Jmp, (0 as u64) - 9) { return 18; }
+
+        let o3 = build(h, g, cty, "If{true, Do{Def{a, 1}, Set{a, 2}, a}, 0}");
+        if shape(h, cty, o3, 11, 2, 1) != 0 { return 19; }
+        if word(o3, 2) != ins_j(Op::Jmp, 6) { return 20; }
+        if word(o3, 4) != ins_abc(Op::Move, 0, 1, 0) { return 21; }
+        if word(o3, 6) != ins_abc(Op::Move, 0, 1, 0) { return 22; }
+        if word(o3, 7) != ins_abc(Op::Move, 1, 0, 0) { return 23; }
+
+        let o4 = build(h, g, cty, "If{true, Do{Declare{u}, Set{u, 3}, u}, 0}");
+        if shape(h, cty, o4, 11, 2, 1) != 0 { return 24; }
+        if word(o4, 3) != ins_abc(Op::LoadNone, 1, 1, 0) { return 25; }
+        if word(o4, 4) != ins_abc(Op::Move, 0, 1, 0) { return 26; }
+        if word(o4, 5) != ins_ad(Op::LoadI, 1, 3) { return 27; }
+        if word(o4, 7) != ins_abc(Op::Move, 1, 0, 0) { return 28; }
+        0
+    } |}])), 0)
+
 section("compile errors")
 check(run_error(asm::link([helpers, native{| import "planck/lib/vm/types.native";
     extern fn new_heap() -> *Heap;
@@ -321,6 +379,6 @@ check(run_error(asm::link([helpers, native{| import "planck/lib/vm/types.native"
         let cty = fresh_type(h);
         let g = new_global(h, fresh_type(h));
         etab_define(h, g, cty, sym(h, "f"));
-        build(h, g, cty, "If{true, Def{y, 1}, 2}");
+        build(h, g, cty, "Do{If{true, Def{y, 1}, 2}, y}");
         0
-    } |}])), (1, "compile error: a local variable is not supported yet\n"))
+    } |}])), (1, "compile error: undefined variable: y\n"))

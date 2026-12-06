@@ -40,6 +40,16 @@ module compile {
             ntmp: u64,
             nlabel: u64,
             block: u64,
+            vars: *u64,
+            nvars: u64,
+            capvars: u64,
+            scope_sym: *u64,
+            scope_vid: *u64,
+            nscope: u64,
+            capscope: u64,
+            nslots: u64,
+            tbase: u64,
+            has_call: u64,
             s_apply: u64,
             s_at: u64,
             s_do: u64,
@@ -84,6 +94,11 @@ module compile {
             c.kind = alloc(c.capcode * 8) as *u64;
             c.capk = 16;
             c.consts = alloc(c.capk * 8) as *u64;
+            c.capvars = 8;
+            c.vars = alloc(c.capvars * 4 * 8) as *u64;
+            c.capscope = 16;
+            c.scope_sym = alloc(c.capscope * 8) as *u64;
+            c.scope_vid = alloc(c.capscope * 8) as *u64;
             c.s_apply = cc_sym(h, "Apply");
             c.s_at = cc_sym(h, "At");
             c.s_do = cc_sym(h, "Do");
@@ -139,7 +154,54 @@ module compile {
             0
         }
 
-        fn cc_emit(c: *Cx, w: u64) -> i64 { cc_push(c, w, 0) }
+        fn cc_emit(c: *Cx, w: u64, mask: u64) -> i64 { cc_push(c, w, mask << 4) }
+
+        fn cc_grow(p: *u64, n: u64, cap: u64) -> *u64 {
+            let q = alloc(cap * 2 * 8) as *u64;
+            let mut i = 0 as u64;
+            while i < n {
+                q[i] = p[i];
+                i = i + 1;
+            }
+            free(p as *u8);
+            q
+        }
+
+        fn cc_lookup(c: *Cx, x: u64) -> u64 {
+            let mut i = c.nscope;
+            while i > 0 {
+                i = i - 1;
+                if c.scope_sym[i] == x { return c.scope_vid[i] + 1; }
+            }
+            0
+        }
+
+        fn cc_new_var(c: *Cx, x: u64) -> u64 {
+            if c.nvars == c.capvars {
+                c.vars = cc_grow(c.vars, c.nvars * 4, c.capvars * 4);
+                c.capvars = c.capvars * 2;
+            }
+            if c.nscope == c.capscope {
+                c.scope_sym = cc_grow(c.scope_sym, c.nscope, c.capscope);
+                c.scope_vid = cc_grow(c.scope_vid, c.nscope, c.capscope);
+                c.capscope = c.capscope * 2;
+            }
+            let vid = c.nvars;
+            c.nvars = vid + 1;
+            let mut j = 0 as u64;
+            while j < 4 {
+                c.vars[vid * 4 + j] = 0;
+                j = j + 1;
+            }
+            c.scope_sym[c.nscope] = x;
+            c.scope_vid[c.nscope] = vid;
+            c.nscope = c.nscope + 1;
+            vid
+        }
+
+        fn cc_getvar(c: *Cx, d: u64, vid: u64) -> i64 { cc_push(c, (cc_t(c, d) << 32) | vid, 3) }
+
+        fn cc_setvar(c: *Cx, d: u64, vid: u64) -> i64 { cc_push(c, (cc_t(c, d) << 32) | vid, 4) }
 
         fn cc_jump(c: *Cx, label: u64) -> i64 { cc_push(c, label, 1) }
 
@@ -183,10 +245,10 @@ module compile {
 
         fn cc_loadk(c: *Cx, d: u64, v: u64) -> i64 {
             let r = cc_t(c, d);
-            cc_emit(c, ins_ad(Op::LoadK, r, cc_k(c, v)))
+            cc_emit(c, ins_ad(Op::LoadK, r, cc_k(c, v)), 1)
         }
 
-        fn cc_loadnone(c: *Cx, d: u64) -> i64 { cc_emit(c, ins_abc(Op::LoadNone, cc_t(c, d), 1, 0)) }
+        fn cc_loadnone(c: *Cx, d: u64) -> i64 { cc_emit(c, ins_abc(Op::LoadNone, cc_t(c, d), 1, 0), 1) }
 
         fn cc_is_mexpr(c: *Cx, e: u64) -> u64 { is_kind(c.h, e, Kind::MExpr) }
 
@@ -211,7 +273,7 @@ module compile {
 
         fn cc_int(c: *Cx, e: u64, d: u64) -> i64 {
             let n = int_of(e);
-            if n >= 0 - 32768 && n < 32768 { return cc_emit(c, ins_ad(Op::LoadI, cc_t(c, d), n as u64)); }
+            if n >= 0 - 32768 && n < 32768 { return cc_emit(c, ins_ad(Op::LoadI, cc_t(c, d), n as u64), 1); }
             cc_loadk(c, d, e)
         }
 
@@ -224,9 +286,11 @@ module compile {
         fn cc_var(c: *Cx, x: u64, d: u64) -> i64 {
             if x == c.s_true || x == c.s_false { return cc_loadk(c, d, x); }
             if x == c.s_none { return cc_loadnone(c, d); }
+            let v = cc_lookup(c, x);
+            if v != 0 { return cc_getvar(c, d, v - 1); }
             let cell = cc_cell(c, x);
             let r = cc_t(c, d);
-            cc_emit(c, ins_ad(Op::GetGlobal, r, cc_k(c, cell)))
+            cc_emit(c, ins_ad(Op::GetGlobal, r, cc_k(c, cell)), 1)
         }
 
         fn cc_args(c: *Cx, args: u64, d: u64) -> u64 {
@@ -246,21 +310,23 @@ module compile {
             if mexpr_head(c.h, args) != c.s_tuple { die("compile error: malformed Apply"); }
             cc_cx(c, mexpr_arg(c.h, e, 0), d);
             let n = cc_args(c, args, d);
+            c.has_call = 1;
             if tail == 1 {
-                cc_emit(c, ins_abc(Op::TCall, 0, d, n));
+                cc_emit(c, ins_abc(Op::TCall, 0, d, n), 2);
                 return 1;
             }
-            cc_emit(c, ins_abc(Op::Call, d, d, n));
+            cc_emit(c, ins_abc(Op::Call, d, d, n), 3);
             0
         }
 
-        fn cc_block_begin(c: *Cx) -> i64 {
+        fn cc_block_begin(c: *Cx) -> u64 {
             c.block = c.block + 1;
-            0
+            c.nscope
         }
 
-        fn cc_block_end(c: *Cx) -> i64 {
+        fn cc_block_end(c: *Cx, saved: u64) -> i64 {
             c.block = c.block - 1;
+            c.nscope = saved;
             0
         }
 
@@ -297,7 +363,7 @@ module compile {
                 }
             }
             cc_cx(c, e0, d);
-            cc_emit(c, ins_abc(Op::Test, cc_t(c, d), 0, k));
+            cc_emit(c, ins_abc(Op::Test, cc_t(c, d), 0, k), 1);
             cc_jump(c, l)
         }
 
@@ -305,14 +371,14 @@ module compile {
             let lelse = cc_fresh(c);
             let lend = cc_fresh(c);
             cc_cond(c, mexpr_arg(c.h, e, 0), lelse, 0, d);
-            cc_block_begin(c);
+            let s1 = cc_block_begin(c);
             cc_cx(c, mexpr_arg(c.h, e, 1), d);
-            cc_block_end(c);
+            cc_block_end(c, s1);
             cc_jump(c, lend);
             cc_label(c, lelse);
-            cc_block_begin(c);
+            let s2 = cc_block_begin(c);
             cc_cx(c, mexpr_arg(c.h, e, 2), d);
-            cc_block_end(c);
+            cc_block_end(c, s2);
             cc_label(c, lend)
         }
 
@@ -321,9 +387,9 @@ module compile {
             let lend = cc_fresh(c);
             cc_label(c, lstart);
             cc_cond(c, mexpr_arg(c.h, e, 0), lend, 0, d);
-            cc_block_begin(c);
+            let s1 = cc_block_begin(c);
             cc_cx(c, mexpr_arg(c.h, e, 1), d);
-            cc_block_end(c);
+            cc_block_end(c, s1);
             cc_jump(c, lstart);
             cc_label(c, lend);
             cc_loadnone(c, d)
@@ -350,10 +416,10 @@ module compile {
             if cc_is_symbol(c, x) == 0 { die("compile error: malformed Def"); }
             if cc_is_literal(c, x) == 1 { die("compile error: malformed Def"); }
             cc_cx(c, v, d);
-            if c.block != 0 { die("compile error: a local variable is not supported yet"); }
+            if c.block != 0 { return cc_setvar(c, d, cc_new_var(c, x)); }
             let cell = scope_define(h, c.scope, c.global, c.cty, x);
             let r = cc_t(c, d);
-            cc_emit(c, ins_ad(Op::SetGlobal, r, cc_k(c, cell)))
+            cc_emit(c, ins_ad(Op::SetGlobal, r, cc_k(c, cell)), 1)
         }
 
         fn cc_declare(c: *Cx, e: u64, d: u64) -> i64 {
@@ -362,11 +428,14 @@ module compile {
             if cc_is_symbol(c, x) == 0 { die("compile error: malformed Declare"); }
             if cc_is_literal(c, x) == 1 { die("compile error: malformed Declare"); }
             cc_loadnone(c, d);
-            if c.block != 0 { die("compile error: a local variable is not supported yet"); }
+            if c.block != 0 {
+                if cc_lookup(c, x) != 0 { return 0; }
+                return cc_setvar(c, d, cc_new_var(c, x));
+            }
             if scope_find_here(h, c.scope, c.global, x) != 0 { return 0; }
             let cell = scope_define(h, c.scope, c.global, c.cty, x);
             let r = cc_t(c, d);
-            cc_emit(c, ins_ad(Op::SetGlobal, r, cc_k(c, cell)))
+            cc_emit(c, ins_ad(Op::SetGlobal, r, cc_k(c, cell)), 1)
         }
 
         fn cc_set(c: *Cx, e: u64, d: u64) -> i64 {
@@ -375,22 +444,27 @@ module compile {
             if cc_is_symbol(c, x) == 0 { die("compile error: malformed Set"); }
             if cc_is_literal(c, x) == 1 { die("compile error: malformed Set"); }
             cc_cx(c, mexpr_arg(h, e, 1), d);
+            let v = cc_lookup(c, x);
+            if v != 0 {
+                c.vars[(v - 1) * 4] = 1;
+                return cc_setvar(c, d, v - 1);
+            }
             let cell = cc_cell(c, x);
             let r = cc_t(c, d);
-            cc_emit(c, ins_ad(Op::SetGlobal, r, cc_k(c, cell)))
+            cc_emit(c, ins_ad(Op::SetGlobal, r, cc_k(c, cell)), 1)
         }
 
         fn cc_build(c: *Cx, hd: u64, n: u64, d: u64) -> i64 {
             if hd == c.s_tuple {
                 cc_t(c, d + 1);
-                return cc_emit(c, ins_abc(Op::Tuple, cc_t(c, d), d + 1, n));
+                return cc_emit(c, ins_abc(Op::Tuple, cc_t(c, d), d + 1, n), 3);
             }
             if hd == c.s_cons && n == 2 {
                 cc_t(c, d + 2);
-                return cc_emit(c, ins_abc(Op::Cons, cc_t(c, d), d + 1, d + 2));
+                return cc_emit(c, ins_abc(Op::Cons, cc_t(c, d), d + 1, d + 2), 7);
             }
             cc_loadk(c, d, hd);
-            cc_emit(c, ins_abc(Op::Build, d, d, n))
+            cc_emit(c, ins_abc(Op::Build, d, d, n), 3)
         }
 
         fn cc_construct(c: *Cx, e: u64, d: u64) -> i64 {
@@ -483,7 +557,8 @@ module compile {
             if hd == c.s_perform {
                 if n != 1 { die("compile error: malformed Perform"); }
                 cc_cx(c, mexpr_arg(h, e, 0), d);
-                return cc_emit(c, ins_abc(Op::Perform, cc_t(c, d), d, 0));
+                c.has_call = 1;
+                return cc_emit(c, ins_abc(Op::Perform, cc_t(c, d), d, 0), 3);
             }
             if hd == c.s_lambda { die("compile error: a function is not supported yet"); }
             if hd == c.s_fusion { die("compile error: a function is not supported yet"); }
@@ -503,19 +578,19 @@ module compile {
             let h = c.h;
             let e = cc_strip_at(c, e0);
             if cc_is_form(c, e, c.s_apply, 2) == 1 {
-                if cc_call(c, e, d, 1) == 0 { cc_emit(c, ins_abc(Op::Ret, cc_t(c, d), 0, 0)); }
+                if cc_call(c, e, d, 1) == 0 { cc_emit(c, ins_abc(Op::Ret, cc_t(c, d), 0, 0), 1); }
                 return 0;
             }
             if cc_is_form(c, e, c.s_if, 3) == 1 {
                 let lelse = cc_fresh(c);
                 cc_cond(c, mexpr_arg(h, e, 0), lelse, 0, d);
-                cc_block_begin(c);
+                let s1 = cc_block_begin(c);
                 cc_cxt(c, mexpr_arg(h, e, 1), d);
-                cc_block_end(c);
+                cc_block_end(c, s1);
                 cc_label(c, lelse);
-                cc_block_begin(c);
+                let s2 = cc_block_begin(c);
                 cc_cxt(c, mexpr_arg(h, e, 2), d);
-                cc_block_end(c);
+                cc_block_end(c, s2);
                 return 0;
             }
             if cc_is_mexpr(c, e) == 1 {
@@ -530,10 +605,89 @@ module compile {
                 }
             }
             cc_cx(c, e, d);
-            cc_emit(c, ins_abc(Op::Ret, cc_t(c, d), 0, 0))
+            cc_emit(c, ins_abc(Op::Ret, cc_t(c, d), 0, 0), 1)
+        }
+
+        fn cc_place(c: *Cx) -> i64 {
+            let mut next = 0 as u64;
+            let mut slots = 0 as u64;
+            let mut i = 0 as u64;
+            while i < c.nvars {
+                let env = c.vars[i * 4] & c.has_call;
+                c.vars[i * 4 + 1] = env;
+                if env == 0 {
+                    c.vars[i * 4 + 2] = next;
+                    next = next + 1;
+                } else {
+                    c.vars[i * 4 + 3] = slots;
+                    slots = slots + 1;
+                }
+                i = i + 1;
+            }
+            c.nslots = slots;
+            c.tbase = next;
+            if next + c.ntmp > 256 { die("compile error: the expression needs more than 256 registers"); }
+            0
+        }
+
+        fn cc_resolve(c: *Cx) -> i64 {
+            let nc = alloc((c.ncode + 1) * 8) as *u64;
+            let nkd = alloc((c.ncode + 1) * 8) as *u64;
+            let mut n = 0 as u64;
+            if c.nslots > 0 {
+                nc[0] = ins_ad(Op::NewEnv, 0, c.nslots);
+                nkd[0] = 0;
+                n = 1;
+            }
+            let tb = c.tbase;
+            let mut i = 0 as u64;
+            while i < c.ncode {
+                let k = c.kind[i];
+                let w = c.code[i];
+                let low = k & 15;
+                if low == 0 {
+                    let m = k >> 4;
+                    let mut w2 = w;
+                    if (m & 1) != 0 { w2 = w2 + (tb << 8); }
+                    if (m & 2) != 0 { w2 = w2 + (tb << 16); }
+                    if (m & 4) != 0 { w2 = w2 + (tb << 24); }
+                    nc[n] = w2;
+                    nkd[n] = 0;
+                    n = n + 1;
+                }
+                if low == 1 || low == 2 {
+                    nc[n] = w;
+                    nkd[n] = low;
+                    n = n + 1;
+                }
+                if low == 3 || low == 4 {
+                    let vid = w & 4294967295;
+                    let r = (w >> 32) + tb;
+                    if c.vars[vid * 4 + 1] == 1 {
+                        if low == 3 { nc[n] = ins_abc(Op::EnvGet, r, 0, c.vars[vid * 4 + 3]); }
+                        else { nc[n] = ins_abc(Op::EnvSet, r, 0, c.vars[vid * 4 + 3]); }
+                        nkd[n] = 0;
+                        n = n + 1;
+                    } else if c.vars[vid * 4 + 2] != r {
+                        if low == 3 { nc[n] = ins_abc(Op::Move, r, c.vars[vid * 4 + 2], 0); }
+                        else { nc[n] = ins_abc(Op::Move, c.vars[vid * 4 + 2], r, 0); }
+                        nkd[n] = 0;
+                        n = n + 1;
+                    }
+                }
+                i = i + 1;
+            }
+            free(c.code as *u8);
+            free(c.kind as *u8);
+            c.code = nc;
+            c.kind = nkd;
+            c.ncode = n;
+            0
         }
 
         fn cc_finish(c: *Cx, out: *u64) -> i64 {
+            cc_place(c);
+            cc_resolve(c);
             let lpos = alloc((c.nlabel + 1) * 8) as *u64;
             let mut n = 0 as u64;
             let mut i = 0 as u64;
@@ -571,7 +725,7 @@ module compile {
             }
             out[0] = ins as u64;
             out[1] = n;
-            out[2] = c.ntmp;
+            out[2] = c.tbase + c.ntmp;
             out[3] = consts as u64;
             out[4] = c.nk;
             0
@@ -584,6 +738,9 @@ module compile {
             free(c.code as *u8);
             free(c.kind as *u8);
             free(c.consts as *u8);
+            free(c.vars as *u8);
+            free(c.scope_sym as *u8);
+            free(c.scope_vid as *u8);
             free(c as *u8);
             0
         }
