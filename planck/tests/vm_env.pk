@@ -1,0 +1,247 @@
+# Copyright (C) 2026 nineties
+
+import test (*)
+import asm
+import asm::x86_64
+import asm::elf
+import native
+import native::heap
+import vm::obj
+import vm::gc
+import vm::env
+import os
+
+exe := "tmp-vm-env.bin"
+
+run(prog) := {
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([prog, obj::program, gc::program, env::program, heap::program])), "main"))
+    os::chmod(exe, 493)
+    unwrap(os::run(f"./{exe}", (), "", ""))[0]
+}
+
+section("global variables and environments")
+check(run(native{| import "planck/lib/vm/types.native";
+    extern fn alloc(n: u64) -> *u8;
+    extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
+    extern fn mk_int(n: i64) -> u64;
+    extern fn alloc_obj(h: *Heap, kind: Kind, size: u64) -> u64;
+    extern fn kind_of(h: *Heap, v: u64) -> Kind;
+    extern fn data_type(h: *Heap, d: u64) -> u64;
+    extern fn new_string(h: *Heap, n: u64) -> u64;
+    extern fn set_byte(h: *Heap, s: u64, i: u64, b: u64) -> i64;
+    extern fn intern_sym(h: *Heap, s: u64) -> u64;
+    extern fn gc_begin(h: *Heap) -> i64;
+    extern fn gc_root(h: *Heap, p: *u64, n: u64) -> i64;
+    extern fn gc_end(h: *Heap) -> i64;
+    extern fn cell_new(h: *Heap, cty: u64, name: u64) -> u64;
+    extern fn cell_is(h: *Heap, v: u64, cty: u64) -> u64;
+    extern fn cell_value(h: *Heap, c: u64) -> u64;
+    extern fn cell_name(h: *Heap, c: u64) -> u64;
+    extern fn cell_set(h: *Heap, c: u64, v: u64) -> i64;
+    extern fn etab_new(h: *Heap, tty: u64, cap: u64) -> u64;
+    extern fn etab_is(h: *Heap, v: u64, tty: u64) -> u64;
+    extern fn etab_cap(h: *Heap, t: u64) -> u64;
+    extern fn etab_live(h: *Heap, t: u64) -> u64;
+    extern fn etab_find(h: *Heap, t: u64, sym: u64) -> u64;
+    extern fn etab_define(h: *Heap, t: u64, cty: u64, sym: u64) -> u64;
+    extern fn etab_remove(h: *Heap, t: u64, sym: u64) -> u64;
+    extern fn envv_new(h: *Heap, ety: u64, table: u64) -> u64;
+    extern fn envv_is(h: *Heap, v: u64, ety: u64) -> u64;
+    extern fn envv_table(h: *Heap, e: u64) -> u64;
+    extern fn scope_of(h: *Heap, e: u64, global: u64) -> u64;
+    extern fn scope_find(h: *Heap, scope: u64, global: u64, sym: u64) -> u64;
+    extern fn scope_find_here(h: *Heap, scope: u64, global: u64, sym: u64) -> u64;
+    extern fn scope_define(h: *Heap, scope: u64, global: u64, cty: u64, sym: u64) -> u64;
+    extern fn scope_remove(h: *Heap, scope: u64, global: u64, sym: u64) -> u64;
+
+    fn sym2(h: *Heap, a: u64, b: u64) -> u64 {
+        let s = new_string(h, 2);
+        set_byte(h, s, 0, a);
+        set_byte(h, s, 1, b);
+        intern_sym(h, s)
+    }
+
+    fn sym_n(h: *Heap, i: u64) -> u64 { sym2(h, 97 + i / 26, 97 + i % 26) }
+
+    fn collect(h: *Heap, roots: *u64, n: u64) -> i64 {
+        gc_begin(h);
+        gc_root(h, roots, n);
+        gc_end(h)
+    }
+
+    fn scenario_cells() -> i64 {
+        let h = heap_new(65536, 16384, 1024, 256, 256);
+        let cty = alloc_obj(h, Kind::Type, 4);
+        let tty = alloc_obj(h, Kind::Type, 4);
+        let x = sym2(h, 120, 49);
+        let c = cell_new(h, cty, x);
+        if kind_of(h, c) != Kind::Data || data_type(h, c) != cty { return 1; }
+        if cell_is(h, c, cty) != 1 { return 2; }
+        if cell_is(h, c, tty) != 0 || cell_is(h, mk_int(3), cty) != 0 || cell_is(h, x, cty) != 0 { return 3; }
+        if cell_value(h, c) != 0 || cell_name(h, c) != x { return 4; }
+        cell_set(h, c, mk_int(5));
+        if cell_value(h, c) != mk_int(5) { return 5; }
+        0
+    }
+
+    fn scenario_table() -> i64 {
+        let h = heap_new(65536, 16384, 1024, 256, 256);
+        let cty = alloc_obj(h, Kind::Type, 4);
+        let tty = alloc_obj(h, Kind::Type, 4);
+        let x = sym2(h, 120, 49);
+        let y = sym2(h, 121, 49);
+        let g = etab_new(h, tty, 4);
+        if etab_is(h, g, tty) != 1 || etab_is(h, g, cty) != 0 || etab_is(h, mk_int(1), tty) != 0 { return 1; }
+        if etab_find(h, g, x) != 0 || etab_live(h, g) != 0 { return 2; }
+        let cx = etab_define(h, g, cty, x);
+        if etab_find(h, g, x) != cx || cell_name(h, cx) != x || cell_value(h, cx) != 0 { return 3; }
+        cell_set(h, cx, mk_int(7));
+        let cx2 = etab_define(h, g, cty, x);
+        if cx2 == cx || etab_find(h, g, x) != cx2 || cell_value(h, cx2) != 0 { return 4; }
+        if cell_value(h, cx) != mk_int(7) || etab_live(h, g) != 1 { return 5; }
+        let cy = etab_define(h, g, cty, y);
+        if etab_find(h, g, y) != cy || etab_live(h, g) != 2 { return 6; }
+        if etab_remove(h, g, x) != 1 || etab_find(h, g, x) != 0 || etab_live(h, g) != 1 { return 7; }
+        if etab_remove(h, g, x) != 0 { return 8; }
+        let cx3 = etab_define(h, g, cty, x);
+        if etab_find(h, g, x) != cx3 || etab_find(h, g, y) != cy || etab_live(h, g) != 2 { return 9; }
+        0
+    }
+
+    fn scenario_growth() -> i64 {
+        let h = heap_new(65536, 16384, 1024, 256, 256);
+        let cty = alloc_obj(h, Kind::Type, 4);
+        let tty = alloc_obj(h, Kind::Type, 4);
+        let t = etab_new(h, tty, 4);
+        let mut i = 0 as u64;
+        while i < 200 {
+            let c = etab_define(h, t, cty, sym_n(h, i));
+            cell_set(h, c, mk_int(i as i64));
+            i = i + 1;
+        }
+        if etab_live(h, t) != 200 || etab_cap(h, t) < 400 { return 1; }
+        i = 0;
+        while i < 200 {
+            let c = etab_find(h, t, sym_n(h, i));
+            if c == 0 || cell_value(h, c) != mk_int(i as i64) { return 2; }
+            i = i + 1;
+        }
+        i = 1;
+        while i < 200 {
+            if etab_remove(h, t, sym_n(h, i)) != 1 { return 3; }
+            i = i + 2;
+        }
+        i = 0;
+        while i < 200 {
+            let c = etab_find(h, t, sym_n(h, i));
+            if i % 2 == 1 && c != 0 { return 4; }
+            if i % 2 == 0 && (c == 0 || cell_value(h, c) != mk_int(i as i64)) { return 5; }
+            i = i + 1;
+        }
+        if etab_live(h, t) != 100 { return 6; }
+        let u = etab_new(h, tty, 4);
+        let s = sym_n(h, 0);
+        i = 0;
+        while i < 2000 {
+            etab_define(h, u, cty, s);
+            if etab_remove(h, u, s) != 1 { return 7; }
+            i = i + 1;
+        }
+        if etab_cap(h, u) > 16 || etab_live(h, u) != 0 || etab_find(h, u, s) != 0 { return 8; }
+        0
+    }
+
+    fn scenario_scope() -> i64 {
+        let h = heap_new(65536, 16384, 1024, 256, 256);
+        let cty = alloc_obj(h, Kind::Type, 4);
+        let tty = alloc_obj(h, Kind::Type, 4);
+        let ety = alloc_obj(h, Kind::Type, 4);
+        let x = sym2(h, 120, 49);
+        let y = sym2(h, 121, 49);
+        let g = etab_new(h, tty, 4);
+        let s = etab_new(h, tty, 4);
+        let gx = etab_define(h, g, cty, x);
+        let sy = etab_define(h, s, cty, y);
+        if scope_find(h, s, g, y) != sy || scope_find(h, s, g, x) != gx { return 1; }
+        if scope_find(h, 0, g, y) != 0 || scope_find(h, 0, g, x) != gx { return 2; }
+        if scope_find_here(h, s, g, x) != 0 || scope_find_here(h, 0, g, x) != gx { return 3; }
+        let sx = scope_define(h, s, g, cty, x);
+        if sx == gx || scope_find(h, s, g, x) != sx || scope_find_here(h, s, g, x) != sx { return 4; }
+        if etab_find(h, g, x) != gx || etab_find(h, s, x) != sx { return 5; }
+        let gy = scope_define(h, 0, g, cty, y);
+        if etab_find(h, g, y) != gy || etab_find(h, s, y) != sy { return 6; }
+        if scope_remove(h, s, g, x) != 1 || scope_find(h, s, g, x) != gx { return 7; }
+        if scope_remove(h, s, g, x) != 0 { return 8; }
+        if scope_remove(h, 0, g, x) != 1 || scope_find(h, s, g, x) != 0 { return 9; }
+        let e = envv_new(h, ety, g);
+        let e2 = envv_new(h, ety, s);
+        if envv_is(h, e, ety) != 1 || envv_is(h, e, cty) != 0 || envv_is(h, g, ety) != 0 { return 10; }
+        if envv_table(h, e) != g || scope_of(h, e, g) != 0 || scope_of(h, e2, g) != s { return 11; }
+        0
+    }
+
+    fn scenario_gc(major: u64) -> i64 {
+        let h = heap_new(65536, 16384, 1024, 256, 256);
+        let roots = alloc(64) as *u64;
+        roots[0] = alloc_obj(h, Kind::Type, 4);
+        roots[1] = alloc_obj(h, Kind::Type, 4);
+        roots[2] = etab_new(h, roots[1], 4);
+        let mut i = 0 as u64;
+        while i < 100 {
+            let c = etab_define(h, roots[2], roots[0], sym_n(h, i));
+            cell_set(h, c, mk_int(i as i64));
+            i = i + 1;
+        }
+        etab_remove(h, roots[2], sym_n(h, 3));
+        if major == 1 { h.old_want = 0; }
+        collect(h, roots, 3);
+        if h.minors + h.majors != 1 || h.majors != major { return 1; }
+        i = 0;
+        while i < 100 {
+            let c = etab_find(h, roots[2], sym_n(h, i));
+            if i == 3 {
+                if c != 0 { return 2; }
+            } else {
+                if c == 0 || cell_value(h, c) != mk_int(i as i64) { return 3; }
+                if cell_is(h, c, roots[0]) != 1 || cell_name(h, c) != sym_n(h, i) { return 4; }
+            }
+            i = i + 1;
+        }
+        let late = etab_define(h, roots[2], roots[0], sym_n(h, 150));
+        cell_set(h, late, mk_int(1500));
+        etab_define(h, roots[2], roots[0], sym_n(h, 3));
+        collect(h, roots, 3);
+        let c = etab_find(h, roots[2], sym_n(h, 150));
+        if c == 0 || cell_value(h, c) != mk_int(1500) { return 5; }
+        if etab_find(h, roots[2], sym_n(h, 3)) == 0 || etab_live(h, roots[2]) != 101 { return 6; }
+        i = 100;
+        while i < 140 {
+            etab_define(h, roots[2], roots[0], sym_n(h, i));
+            i = i + 1;
+        }
+        collect(h, roots, 3);
+        i = 0;
+        while i < 140 {
+            if etab_find(h, roots[2], sym_n(h, i)) == 0 { return 7; }
+            i = i + 1;
+        }
+        0
+    }
+
+    fn main() -> i64 {
+        let a = scenario_cells();
+        if a != 0 { return 10 + a; }
+        let b = scenario_table();
+        if b != 0 { return 20 + b; }
+        let c = scenario_growth();
+        if c != 0 { return 30 + c; }
+        let d = scenario_scope();
+        if d != 0 { return 40 + d; }
+        let e = scenario_gc(0);
+        if e != 0 { return 50 + e; }
+        let f = scenario_gc(1);
+        if f != 0 { return 60 + f; }
+        0
+    } |}), 0)
+
+finish()
