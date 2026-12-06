@@ -458,4 +458,33 @@ check(run(native{| import "planck/lib/vm/types.native";
         0
     } |}), 0)
 
+section("big integers")
+check(run(native{| import "planck/lib/vm/types.native";
+    extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
+    extern fn kind_of(h: *Heap, v: u64) -> Kind;
+    extern fn obj_size(h: *Heap, v: u64) -> u64;
+    extern fn big_new(h: *Heap, neg: u64, n: u64) -> u64;
+    extern fn big_neg(h: *Heap, b: u64) -> u64;
+    extern fn big_len(h: *Heap, b: u64) -> u64;
+    extern fn big_digit(h: *Heap, b: u64, i: u64) -> u64;
+    extern fn big_set_digit(h: *Heap, b: u64, i: u64, d: u64) -> i64;
+    fn main() -> i64 {
+        let h = heap_new(65536, 16384, 1024, 256, 256);
+        let b = big_new(h, 0, 3);
+        if kind_of(h, b) != Kind::Big || obj_size(h, b) != 4 { return 1; }
+        if big_neg(h, b) != 0 || big_len(h, b) != 3 { return 2; }
+        if big_digit(h, b, 0) != 0 || big_digit(h, b, 2) != 0 { return 3; }
+        big_set_digit(h, b, 2, 1);
+        if big_digit(h, b, 2) != 1 || big_digit(h, b, 1) != 0 || big_digit(h, b, 0) != 0 { return 4; }
+        big_set_digit(h, b, 0, 4294967295);
+        big_set_digit(h, b, 1, 2882400018);
+        if big_digit(h, b, 0) != 4294967295 || big_digit(h, b, 1) != 2882400018 || big_digit(h, b, 2) != 1 { return 5; }
+        big_set_digit(h, b, 0, 7);
+        if big_digit(h, b, 0) != 7 || big_digit(h, b, 1) != 2882400018 { return 6; }
+        let c = big_new(h, 1, 2);
+        if big_neg(h, c) != 1 || obj_size(h, c) != 3 || big_len(h, c) != 2 { return 7; }
+        if big_digit(h, b, 2) != 1 { return 8; }
+        0
+    } |}), 0)
+
 finish()

@@ -15,6 +15,10 @@ import native
 "   the image (7 to 15 are the types of the values that kind_of cannot tell: "
 "   the type of an integer, a string, a symbol, an M-expression, a "
 "   function, an array, a plain array, a float and a complex number). "
+"   A Big is an integer beyond 63 bits: the word 1 is the sign (1 for "
+"   negative), the word 2 the number of digits, and the words from 3 hold "
+"   the 32-bit digits, the least significant first, two to a word. big_new "
+"   makes one with zero digits, and the words are raw for the collector. "
 "   The heap is the old generation, the words 0 to h.ns, and the nursery, "
 "   the words h.ns to h.ne. alloc_obj(h, kind, size) makes an object with "
 "   zeros in the nursery, or in the old generation when size is h.big_size or "
@@ -427,6 +431,34 @@ module obj {
         }
 
         fn data_arity(h: *Heap, d: u64) -> u64 { obj_size(h, d) - 2 }
+
+        fn big_new(h: *Heap, neg: u64, n: u64) -> u64 {
+            let b = alloc_obj(h, Kind::Big, 2 + (n + 1) / 2);
+            h.w[(b >> 3) + 1] = neg;
+            h.w[(b >> 3) + 2] = n;
+            b
+        }
+
+        fn big_neg(h: *Heap, b: u64) -> u64 { h.w[(b >> 3) + 1] }
+
+        fn big_len(h: *Heap, b: u64) -> u64 { h.w[(b >> 3) + 2] }
+
+        fn big_digit(h: *Heap, b: u64, i: u64) -> u64 {
+            let w = h.w[(b >> 3) + 3 + i / 2];
+            if i % 2 == 0 { return w & 4294967295; }
+            w >> 32
+        }
+
+        fn big_set_digit(h: *Heap, b: u64, i: u64, d: u64) -> i64 {
+            let at = (b >> 3) + 3 + i / 2;
+            let w = h.w[at];
+            if i % 2 == 0 {
+                h.w[at] = ((w >> 32) << 32) | (d & 4294967295);
+            } else {
+                h.w[at] = (w & 4294967295) | ((d & 4294967295) << 32);
+            }
+            0
+        }
 
         fn data_arg(h: *Heap, d: u64, i: u64) -> u64 { h.w[(d >> 3) + 3 + i] }
 
