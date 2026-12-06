@@ -1,0 +1,243 @@
+# Copyright (C) 2026 nineties
+
+" verify::program is the value Prog{funcs, datas} of asm::ir for the check of "
+"   the instructions of a code of the VM, written in native. "
+"   verify_instrs(ins, n, nr, nk) takes the n instructions ins of a code of "
+"   nr registers and nk constants and returns 0 when each of them has an "
+"   opcode that the machine has (Ext is not), the registers that it reads or "
+"   writes below nr, the constant indexes below nk, a jump to an instruction "
+"   of the code, a condition followed by Jmp and one more instruction, a "
+"   match followed by Next or Jmp and one more instruction, and when the "
+"   last instruction is Jmp, TCall, Ret, Halt or Next. A code that is not "
+"   valid stops the program with a message that begins with invalid "
+"   bytecode, by die of obj::program. A program that uses it declares "
+"   verify_instrs with extern fn and joins it with asm::link to "
+"   verify::program and obj::program. "
+module verify {
+    export program := native{|
+        import "planck/lib/vm/types.native";
+        extern fn die(m: [u8]) -> i64;
+        extern fn ins_op(w: u64) -> u64;
+        extern fn ins_a(w: u64) -> u64;
+        extern fn ins_b(w: u64) -> u64;
+        extern fn ins_c(w: u64) -> u64;
+        extern fn ins_d(w: u64) -> u64;
+        extern fn ins_sj(w: u64) -> i64;
+
+        enum Shape { Bare, A, AB, ABC, AK, Count, Jump, CondA, CondAB, CondAK, MatchAB, MatchAK, MatchHead, Call, TCall, Tuple, Build, Handle, Unknown }
+
+        fn op_from(n: u64) -> Op {
+            match n {
+                0 => Op::Move,
+                1 => Op::LoadI,
+                2 => Op::LoadK,
+                3 => Op::LoadNone,
+                4 => Op::GetGlobal,
+                5 => Op::SetGlobal,
+                6 => Op::NewEnv,
+                7 => Op::EnvGet,
+                8 => Op::EnvSet,
+                9 => Op::Jmp,
+                10 => Op::Test,
+                11 => Op::Teq,
+                12 => Op::Tne,
+                13 => Op::Tlt,
+                14 => Op::Tge,
+                15 => Op::TeqK,
+                16 => Op::TneK,
+                17 => Op::TeqI,
+                18 => Op::TltI,
+                19 => Op::TgeI,
+                20 => Op::Call,
+                21 => Op::TCall,
+                22 => Op::Ret,
+                23 => Op::Next,
+                24 => Op::Halt,
+                25 => Op::Closure,
+                26 => Op::Fusion,
+                27 => Op::Tuple,
+                28 => Op::Cons,
+                29 => Op::Build,
+                30 => Op::Field,
+                31 => Op::MatchEq,
+                32 => Op::MatchHead,
+                33 => Op::MatchType,
+                34 => Op::Handle,
+                35 => Op::Perform,
+                37 => Op::Add,
+                38 => Op::Sub,
+                39 => Op::Mul,
+                40 => Op::Div,
+                41 => Op::Mod,
+                42 => Op::AddI,
+                43 => Op::Lt,
+                44 => Op::Ge,
+                45 => Op::Eq,
+                46 => Op::Ne,
+                47 => Op::Head,
+                48 => Op::Arity,
+                49 => Op::Arg,
+                50 => Op::ArgI,
+                51 => Op::Push,
+                52 => Op::TypeOf,
+                53 => Op::StrLen,
+                54 => Op::Ord,
+                55 => Op::AGet,
+                56 => Op::AGetI,
+                57 => Op::ASet,
+                58 => Op::ALen,
+                59 => Op::Hash,
+                60 => Op::PlainGet,
+                61 => Op::PlainSet,
+                _ => Op::Ext
+            }
+        }
+
+        fn shape_of(op: Op) -> Shape {
+            match op {
+                Op::Move => Shape::AB,
+                Op::LoadI => Shape::A,
+                Op::LoadK => Shape::AK,
+                Op::LoadNone => Shape::Count,
+                Op::GetGlobal => Shape::AK,
+                Op::SetGlobal => Shape::AK,
+                Op::NewEnv => Shape::Bare,
+                Op::EnvGet => Shape::A,
+                Op::EnvSet => Shape::A,
+                Op::Jmp => Shape::Jump,
+                Op::Test => Shape::CondA,
+                Op::Teq => Shape::CondAB,
+                Op::Tne => Shape::CondAB,
+                Op::Tlt => Shape::CondAB,
+                Op::Tge => Shape::CondAB,
+                Op::TeqK => Shape::CondAK,
+                Op::TneK => Shape::CondAK,
+                Op::TeqI => Shape::CondA,
+                Op::TltI => Shape::CondA,
+                Op::TgeI => Shape::CondA,
+                Op::Call => Shape::Call,
+                Op::TCall => Shape::TCall,
+                Op::Ret => Shape::A,
+                Op::Next => Shape::Bare,
+                Op::Halt => Shape::A,
+                Op::Closure => Shape::AK,
+                Op::Fusion => Shape::ABC,
+                Op::Tuple => Shape::Tuple,
+                Op::Cons => Shape::ABC,
+                Op::Build => Shape::Build,
+                Op::Field => Shape::AB,
+                Op::MatchEq => Shape::MatchAK,
+                Op::MatchHead => Shape::MatchHead,
+                Op::MatchType => Shape::MatchAB,
+                Op::Handle => Shape::Handle,
+                Op::Perform => Shape::AB,
+                Op::Ext => Shape::Unknown,
+                Op::Add => Shape::ABC,
+                Op::Sub => Shape::ABC,
+                Op::Mul => Shape::ABC,
+                Op::Div => Shape::ABC,
+                Op::Mod => Shape::ABC,
+                Op::AddI => Shape::AB,
+                Op::Lt => Shape::ABC,
+                Op::Ge => Shape::ABC,
+                Op::Eq => Shape::ABC,
+                Op::Ne => Shape::ABC,
+                Op::Head => Shape::AB,
+                Op::Arity => Shape::AB,
+                Op::Arg => Shape::ABC,
+                Op::ArgI => Shape::AB,
+                Op::Push => Shape::ABC,
+                Op::TypeOf => Shape::AB,
+                Op::StrLen => Shape::AB,
+                Op::Ord => Shape::ABC,
+                Op::AGet => Shape::ABC,
+                Op::AGetI => Shape::AB,
+                Op::ASet => Shape::ABC,
+                Op::ALen => Shape::AB,
+                Op::Hash => Shape::AB,
+                Op::PlainGet => Shape::ABC,
+                Op::PlainSet => Shape::ABC
+            }
+        }
+
+        fn reg_ok(x: u64, nr: u64) -> i64 {
+            if x >= nr { die("invalid bytecode: a register is out of the window"); }
+            0
+        }
+
+        fn regs_ok(x: u64, c: u64, nr: u64) -> i64 {
+            if c > 0 && x + c > nr { die("invalid bytecode: a register is out of the window"); }
+            0
+        }
+
+        fn k_ok(d: u64, nk: u64) -> i64 {
+            if d >= nk { die("invalid bytecode: a constant index is out of range"); }
+            0
+        }
+
+        fn flag_ok(c: u64) -> i64 {
+            if c > 1 { die("invalid bytecode: the field k of a condition is not 0 or 1"); }
+            0
+        }
+
+        fn cond_ok(ins: *u32, pc: u64, n: u64) -> i64 {
+            if pc + 2 >= n { die("invalid bytecode: a condition is not followed by JMP"); }
+            if ins_op(ins[pc + 1] as u64) != (Op::Jmp as u64) { die("invalid bytecode: a condition is not followed by JMP"); }
+            0
+        }
+
+        fn match_ok(ins: *u32, pc: u64, n: u64) -> i64 {
+            if pc + 2 >= n { die("invalid bytecode: a match is not followed by NEXT or JMP"); }
+            let o = ins_op(ins[pc + 1] as u64);
+            if o != (Op::Next as u64) && o != (Op::Jmp as u64) { die("invalid bytecode: a match is not followed by NEXT or JMP"); }
+            0
+        }
+
+        fn verify_one(ins: *u32, pc: u64, n: u64, nr: u64, nk: u64) -> i64 {
+            let w = ins[pc] as u64;
+            let a = ins_a(w);
+            let b = ins_b(w);
+            let c = ins_c(w);
+            let d = ins_d(w);
+            match shape_of(op_from(ins_op(w))) {
+                Shape::Bare => { return 0; }
+                Shape::A => { reg_ok(a, nr); }
+                Shape::AB => { reg_ok(a, nr); reg_ok(b, nr); }
+                Shape::ABC => { reg_ok(a, nr); reg_ok(b, nr); reg_ok(c, nr); }
+                Shape::AK => { reg_ok(a, nr); k_ok(d, nk); }
+                Shape::Count => { regs_ok(a, b, nr); }
+                Shape::Jump => {
+                    let t = (pc as i64) + 1 + ins_sj(w);
+                    if t < 0 || t >= (n as i64) { die("invalid bytecode: a jump goes out of the code"); }
+                }
+                Shape::CondA => { reg_ok(a, nr); flag_ok(c); cond_ok(ins, pc, n); }
+                Shape::CondAB => { reg_ok(a, nr); reg_ok(b, nr); flag_ok(c); cond_ok(ins, pc, n); }
+                Shape::CondAK => { reg_ok(a, nr); k_ok(b, nk); flag_ok(c); cond_ok(ins, pc, n); }
+                Shape::MatchAB => { reg_ok(a, nr); reg_ok(b, nr); match_ok(ins, pc, n); }
+                Shape::MatchAK => { reg_ok(a, nr); k_ok(d, nk); match_ok(ins, pc, n); }
+                Shape::MatchHead => { reg_ok(a, nr); k_ok(b, nk); match_ok(ins, pc, n); }
+                Shape::Call => { reg_ok(a, nr); reg_ok(b + c, nr); }
+                Shape::TCall => { reg_ok(b + c, nr); }
+                Shape::Tuple => { reg_ok(a, nr); regs_ok(b, c, nr); }
+                Shape::Build => { reg_ok(a, nr); reg_ok(b + c, nr); }
+                Shape::Handle => { reg_ok(a, nr); reg_ok(b + 1, nr); }
+                Shape::Unknown => { die("invalid bytecode: unknown instruction"); }
+            }
+            0
+        }
+
+        fn verify_instrs(ins: *u32, n: u64, nr: u64, nk: u64) -> i64 {
+            if n < 1 { die("invalid bytecode: a code has no instruction"); }
+            let mut pc = 0 as u64;
+            while pc < n {
+                verify_one(ins, pc, n, nr, nk);
+                pc = pc + 1;
+            }
+            let last = op_from(ins_op(ins[n - 1] as u64));
+            if last != Op::Jmp && last != Op::TCall && last != Op::Ret && last != Op::Halt && last != Op::Next {
+                die("invalid bytecode: the code does not end with RET, TCALL, JMP, HALT or NEXT");
+            }
+            0
+        }
+    |}
+}

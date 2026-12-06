@@ -1,0 +1,239 @@
+# Copyright (C) 2026 nineties
+
+import test (*)
+import asm
+import asm::x86_64
+import asm::elf
+import native
+import native::heap
+import vm::obj
+import vm::verify
+import os
+
+exe := "tmp-vm-verify.bin"
+
+run(prog) := {
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([prog, verify::program, obj::program, heap::program])), "main"))
+    os::chmod(exe, 493)
+    unwrap(os::run(f"./{exe}", (), "", ""))[0]
+}
+
+section("verify_instrs: each case runs in a child process")
+check(run(native{| import "planck/lib/vm/types.native";
+    extern fn alloc(n: u64) -> *u8;
+    extern fn ins_abc(op: Op, a: u64, b: u64, c: u64) -> u64;
+    extern fn ins_ad(op: Op, a: u64, d: u64) -> u64;
+    extern fn ins_j(op: Op, sj: u64) -> u64;
+    extern fn verify_instrs(ins: *u32, n: u64, nr: u64, nk: u64) -> i64;
+
+    fn ret_at(ins: *u32, i: u64) -> i64 {
+        ins[i] = ins_abc(Op::Ret, 0, 0, 0) as u32;
+        0
+    }
+
+    fn valid() -> i64 {
+        let ins = alloc(44) as *u32;
+        ins[0] = ins_ad(Op::LoadI, 0, 1) as u32;
+        ins[1] = ins_abc(Op::Add, 1, 0, 0) as u32;
+        ins[2] = ins_abc(Op::Teq, 0, 1, 1) as u32;
+        ins[3] = ins_j(Op::Jmp, 1) as u32;
+        ins[4] = ins_abc(Op::LoadNone, 2, 2, 0) as u32;
+        ins[5] = ins_abc(Op::TeqK, 0, 1, 0) as u32;
+        ins[6] = ins_j(Op::Jmp, 0) as u32;
+        ins[7] = ins_abc(Op::MatchHead, 0, 1, 0) as u32;
+        ins[8] = ins_abc(Op::Next, 0, 0, 0) as u32;
+        ins[9] = ins_abc(Op::Call, 0, 1, 2) as u32;
+        ins[10] = ins_abc(Op::Ret, 0, 0, 0) as u32;
+        verify_instrs(ins, 11, 4, 2)
+    }
+
+    fn ext() -> i64 {
+        let ins = alloc(4) as *u32;
+        ins[0] = ins_j(Op::Ext, 0) as u32;
+        verify_instrs(ins, 1, 4, 2)
+    }
+
+    fn beyond_the_opcodes() -> i64 {
+        let ins = alloc(4) as *u32;
+        ins[0] = 62;
+        verify_instrs(ins, 1, 4, 2)
+    }
+
+    fn register() -> i64 {
+        let ins = alloc(8) as *u32;
+        ins[0] = ins_abc(Op::Move, 0, 4, 0) as u32;
+        ret_at(ins, 1);
+        verify_instrs(ins, 2, 4, 2)
+    }
+
+    fn register_range() -> i64 {
+        let ins = alloc(8) as *u32;
+        ins[0] = ins_abc(Op::LoadNone, 3, 2, 0) as u32;
+        ret_at(ins, 1);
+        verify_instrs(ins, 2, 4, 2)
+    }
+
+    fn call_window() -> i64 {
+        let ins = alloc(8) as *u32;
+        ins[0] = ins_abc(Op::Call, 0, 3, 1) as u32;
+        ret_at(ins, 1);
+        verify_instrs(ins, 2, 4, 2)
+    }
+
+    fn handle_window() -> i64 {
+        let ins = alloc(8) as *u32;
+        ins[0] = ins_abc(Op::Handle, 0, 3, 0) as u32;
+        ret_at(ins, 1);
+        verify_instrs(ins, 2, 4, 2)
+    }
+
+    fn tcall_window() -> i64 {
+        let ins = alloc(4) as *u32;
+        ins[0] = ins_abc(Op::TCall, 0, 3, 1) as u32;
+        verify_instrs(ins, 1, 4, 2)
+    }
+
+    fn constant() -> i64 {
+        let ins = alloc(8) as *u32;
+        ins[0] = ins_ad(Op::LoadK, 0, 2) as u32;
+        ret_at(ins, 1);
+        verify_instrs(ins, 2, 4, 2)
+    }
+
+    fn jump_forward() -> i64 {
+        let ins = alloc(8) as *u32;
+        ins[0] = ins_j(Op::Jmp, 1) as u32;
+        ret_at(ins, 1);
+        verify_instrs(ins, 2, 4, 2)
+    }
+
+    fn jump_back() -> i64 {
+        let ins = alloc(8) as *u32;
+        ins[0] = ins_abc(Op::Move, 0, 1, 0) as u32;
+        ins[1] = ins_j(Op::Jmp, 0 - 3) as u32;
+        verify_instrs(ins, 2, 4, 2)
+    }
+
+    fn condition_without_jmp() -> i64 {
+        let ins = alloc(12) as *u32;
+        ins[0] = ins_abc(Op::Teq, 0, 1, 0) as u32;
+        ret_at(ins, 1);
+        ret_at(ins, 2);
+        verify_instrs(ins, 3, 4, 2)
+    }
+
+    fn condition_at_the_end() -> i64 {
+        let ins = alloc(8) as *u32;
+        ins[0] = ins_abc(Op::Teq, 0, 1, 0) as u32;
+        ins[1] = ins_j(Op::Jmp, 0) as u32;
+        verify_instrs(ins, 2, 4, 2)
+    }
+
+    fn condition_flag() -> i64 {
+        let ins = alloc(12) as *u32;
+        ins[0] = ins_abc(Op::Teq, 0, 1, 2) as u32;
+        ins[1] = ins_j(Op::Jmp, 0) as u32;
+        ret_at(ins, 2);
+        verify_instrs(ins, 3, 4, 2)
+    }
+
+    fn match_without_next() -> i64 {
+        let ins = alloc(12) as *u32;
+        ins[0] = ins_abc(Op::MatchType, 0, 1, 0) as u32;
+        ret_at(ins, 1);
+        ret_at(ins, 2);
+        verify_instrs(ins, 3, 4, 2)
+    }
+
+    fn last_instruction() -> i64 {
+        let ins = alloc(4) as *u32;
+        ins[0] = ins_ad(Op::LoadI, 0, 1) as u32;
+        verify_instrs(ins, 1, 4, 2)
+    }
+
+    fn no_instruction() -> i64 {
+        let ins = alloc(4) as *u32;
+        verify_instrs(ins, 0, 4, 2)
+    }
+
+    fn run_case(i: u64) -> i64 {
+        match i {
+            0 => valid(),
+            1 => ext(),
+            2 => beyond_the_opcodes(),
+            3 => register(),
+            4 => register_range(),
+            5 => call_window(),
+            6 => handle_window(),
+            7 => tcall_window(),
+            8 => constant(),
+            9 => jump_forward(),
+            10 => jump_back(),
+            11 => condition_without_jmp(),
+            12 => condition_at_the_end(),
+            13 => condition_flag(),
+            14 => match_without_next(),
+            15 => last_instruction(),
+            _ => no_instruction()
+        }
+    }
+
+    fn same(buf: *u8, len: u64, msg: [u8]) -> i64 {
+        if len != msg.len { return 0; }
+        let mut i = 0 as u64;
+        while i < len {
+            if buf[i] != msg.ptr[i] { return 0; }
+            i = i + 1;
+        }
+        1
+    }
+
+    fn expect(i: u64, msg: [u8]) -> i64 {
+        let fds = alloc(8) as *u32;
+        syscall(22, fds as u64);
+        let rfd = fds[0] as u64;
+        let wfd = fds[1] as u64;
+        let pid = syscall(57, 0);
+        if pid == 0 {
+            syscall(33, wfd, 2);
+            run_case(i);
+            syscall(231, 0);
+        }
+        syscall(3, wfd);
+        let buf = alloc(512);
+        let mut total = 0 as u64;
+        let mut more = 1 as u64;
+        while more == 1 {
+            let r = syscall(0, rfd, (buf as u64) + total, 511 - total);
+            if r > 0 { total = total + (r as u64); } else { more = 0; }
+        }
+        let st = alloc(8) as *u32;
+        syscall(61, pid, st as u64, 0, 0);
+        let code = ((st[0] as u64) >> 8) & 255;
+        let want = if msg.len == 0 { 0 as u64 } else { 1 as u64 };
+        if code != want { return 0; }
+        same(buf, total, msg)
+    }
+
+    fn main() -> i64 {
+        if expect(0, "") != 1 { return 1; }
+        if expect(1, "invalid bytecode: unknown instruction\n") != 1 { return 2; }
+        if expect(2, "invalid bytecode: unknown instruction\n") != 1 { return 3; }
+        if expect(3, "invalid bytecode: a register is out of the window\n") != 1 { return 4; }
+        if expect(4, "invalid bytecode: a register is out of the window\n") != 1 { return 5; }
+        if expect(5, "invalid bytecode: a register is out of the window\n") != 1 { return 6; }
+        if expect(6, "invalid bytecode: a register is out of the window\n") != 1 { return 7; }
+        if expect(7, "invalid bytecode: a register is out of the window\n") != 1 { return 8; }
+        if expect(8, "invalid bytecode: a constant index is out of range\n") != 1 { return 9; }
+        if expect(9, "invalid bytecode: a jump goes out of the code\n") != 1 { return 10; }
+        if expect(10, "invalid bytecode: a jump goes out of the code\n") != 1 { return 11; }
+        if expect(11, "invalid bytecode: a condition is not followed by JMP\n") != 1 { return 12; }
+        if expect(12, "invalid bytecode: a condition is not followed by JMP\n") != 1 { return 13; }
+        if expect(13, "invalid bytecode: the field k of a condition is not 0 or 1\n") != 1 { return 14; }
+        if expect(14, "invalid bytecode: a match is not followed by NEXT or JMP\n") != 1 { return 15; }
+        if expect(15, "invalid bytecode: the code does not end with RET, TCALL, JMP, HALT or NEXT\n") != 1 { return 16; }
+        if expect(16, "invalid bytecode: a code has no instruction\n") != 1 { return 17; }
+        0
+    } |}), 0)
+
+finish()
