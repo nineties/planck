@@ -190,6 +190,47 @@ check(run(native{| import "planck/lib/vm/types.native";
         0
     } |}), (0, ""))
 
+section("conversion with strings")
+check(run(native{| import "planck/lib/vm/types.native";
+    extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
+    extern fn mk_int(n: i64) -> u64;
+    extern fn mk(h: *Heap, t: [u8]) -> u64;
+    extern fn bg(h: *Heap, neg: u64, n: u64, d0: u64, d1: u64, d2: u64) -> u64;
+    extern fn same(h: *Heap, v: u64, w: u64) -> u64;
+    extern fn p_str_to_int(h: *Heap, s: u64) -> u64;
+    extern fn p_int_to_str(h: *Heap, a: u64, base: u64) -> u64;
+    fn main() -> i64 {
+        let h = heap_new(65536, 16384, 1024, 256, 256);
+        let low = 0 - 4611686018427387904;
+        let b62 = bg(h, 0, 2, 0, 1073741824, 0);
+        let b62x = bg(h, 0, 2, 5, 1073741824, 0);
+        let b64 = bg(h, 0, 3, 0, 0, 1);
+        let n64 = bg(h, 1, 3, 0, 0, 1);
+        if p_int_to_str(h, mk_int(255), mk_int(16)) != mk(h, "ff") { return 1; }
+        if p_int_to_str(h, mk_int(0 - 255), mk_int(16)) != mk(h, "-ff") { return 2; }
+        if p_int_to_str(h, mk_int(0), mk_int(10)) != mk(h, "0") || p_int_to_str(h, mk_int(0), mk_int(2)) != mk(h, "0") { return 3; }
+        if p_int_to_str(h, mk_int(35), mk_int(36)) != mk(h, "z") || p_int_to_str(h, mk_int(5), mk_int(2)) != mk(h, "101") { return 4; }
+        if p_int_to_str(h, mk_int(123456789), mk_int(10)) != mk(h, "123456789") || p_int_to_str(h, mk_int(0 - 1), mk_int(10)) != mk(h, "-1") { return 5; }
+        if p_int_to_str(h, mk_int(low), mk_int(10)) != mk(h, "-4611686018427387904") { return 6; }
+        if p_int_to_str(h, b64, mk_int(10)) != mk(h, "18446744073709551616") { return 7; }
+        if p_int_to_str(h, n64, mk_int(10)) != mk(h, "-18446744073709551616") { return 8; }
+        if p_int_to_str(h, n64, mk_int(16)) != mk(h, "-10000000000000000") { return 9; }
+        if p_int_to_str(h, b62x, mk_int(36)) != mk(h, "z1ci99jj7479") { return 10; }
+        if p_int_to_str(h, b64, mk_int(2)) != mk(h, "10000000000000000000000000000000000000000000000000000000000000000") { return 11; }
+        if p_int_to_str(h, b64, mk_int(7)) != mk(h, "45012021522523134134602") { return 12; }
+        if p_str_to_int(h, mk(h, "42")) != mk_int(42) || p_str_to_int(h, mk(h, "-42")) != mk_int(0 - 42) || p_str_to_int(h, mk(h, "+7")) != mk_int(7) { return 13; }
+        if p_str_to_int(h, mk(h, "0x1f")) != mk_int(31) || p_str_to_int(h, mk(h, "0X1F")) != mk_int(31) { return 14; }
+        if p_str_to_int(h, mk(h, "0b101")) != mk_int(5) || p_str_to_int(h, mk(h, "0o17")) != mk_int(15) { return 15; }
+        if p_str_to_int(h, mk(h, "-0xff")) != mk_int(0 - 255) || p_str_to_int(h, mk(h, "00012")) != mk_int(12) || p_str_to_int(h, mk(h, "-0")) != mk_int(0) { return 16; }
+        if same(h, p_str_to_int(h, mk(h, "4611686018427387904")), b62) == 0 { return 17; }
+        if p_str_to_int(h, mk(h, "-4611686018427387904")) != mk_int(low) { return 18; }
+        if same(h, p_str_to_int(h, mk(h, "18446744073709551616")), b64) == 0 || same(h, p_str_to_int(h, mk(h, "-18446744073709551616")), n64) == 0 { return 19; }
+        if same(h, p_str_to_int(h, mk(h, "0xffffffffffffffff")), bg(h, 0, 2, 4294967295, 4294967295, 0)) == 0 { return 20; }
+        if same(h, p_str_to_int(h, mk(h, "-0x10000000000000000")), n64) == 0 || same(h, p_str_to_int(h, mk(h, "0b10000000000000000000000000000000000000000000000000000000000000000")), b64) == 0 { return 21; }
+        if same(h, p_str_to_int(h, p_int_to_str(h, b62x, mk_int(10))), b62x) == 0 { return 22; }
+        0
+    } |}), (0, ""))
+
 section("errors")
 check(run(native{| import "planck/lib/vm/types.native";
     extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
@@ -205,6 +246,9 @@ check(run(native{| import "planck/lib/vm/types.native";
     extern fn p_int_div(h: *Heap, a: u64, b: u64) -> u64;
     extern fn p_int_quo(h: *Heap, a: u64, b: u64) -> u64;
     extern fn p_int_mod(h: *Heap, a: u64, b: u64) -> u64;
+    extern fn p_str_to_int(h: *Heap, s: u64) -> u64;
+    extern fn p_int_to_str(h: *Heap, a: u64, base: u64) -> u64;
+    extern fn bg(h: *Heap, neg: u64, n: u64, d0: u64, d1: u64, d2: u64) -> u64;
     fn main() -> i64 {
         let h = heap_new(65536, 16384, 1024, 256, 256);
         let s = mk(h, "x");
@@ -227,7 +271,18 @@ check(run(native{| import "planck/lib/vm/types.native";
         p_int_div(h, mk_int(7), mk_int(0));
         p_int_quo(h, mk_int(0 - 7), mk_int(0));
         p_int_mod(h, mk_int(7), mk_int(0));
+        p_str_to_int(h, mk_int(5));
+        p_str_to_int(h, mk(h, ""));
+        p_str_to_int(h, mk(h, "-"));
+        p_str_to_int(h, mk(h, "0x"));
+        p_str_to_int(h, mk(h, "12a"));
+        p_str_to_int(h, mk(h, "0b102"));
+        p_int_to_str(h, s, mk_int(10));
+        p_int_to_str(h, mk_int(1), s);
+        p_int_to_str(h, mk_int(1), mk_int(1));
+        p_int_to_str(h, mk_int(1), mk_int(37));
+        p_int_to_str(h, mk_int(1), mk_int(0 - 5));
         0
-    } |}), (0, "int_add: integer is expected: D\nint_add: integer is expected: D\nint_sub: integer is expected: D\nint_sub: integer is expected: D\nint_lt: integer is expected: D\nint_le: integer is expected: D\nint_gt: integer is expected: D\nint_ge: integer is expected: D\nint_mul: integer is expected: D\nint_mul: integer is expected: D\nint_div: integer is expected: D\nint_div: integer is expected: D\nint_quo: integer is expected: D\nint_quo: integer is expected: D\nint_mod: integer is expected: D\nint_mod: integer is expected: D\ndivision by zero: I\ndivision by zero: I\ndivision by zero: I\n"))
+    } |}), (0, "int_add: integer is expected: D\nint_add: integer is expected: D\nint_sub: integer is expected: D\nint_sub: integer is expected: D\nint_lt: integer is expected: D\nint_le: integer is expected: D\nint_gt: integer is expected: D\nint_ge: integer is expected: D\nint_mul: integer is expected: D\nint_mul: integer is expected: D\nint_div: integer is expected: D\nint_div: integer is expected: D\nint_quo: integer is expected: D\nint_quo: integer is expected: D\nint_mod: integer is expected: D\nint_mod: integer is expected: D\ndivision by zero: I\ndivision by zero: I\ndivision by zero: I\nstr_to_int: String is expected: I\nstr_to_int: invalid integer: D\nstr_to_int: invalid integer: D\nstr_to_int: invalid integer: D\nstr_to_int: invalid integer: D\nstr_to_int: invalid integer: D\nint_to_str: integer is expected: D\nint_to_str: integer is expected: D\nint_to_str: base out of range: I\nint_to_str: base out of range: I\nint_to_str: base out of range: I\n"))
 
 finish()

@@ -5,9 +5,11 @@ import native
 " num::program is the value Prog{funcs, datas} of asm::ir for the "
 "   integer builtins of planck0, written in native: p_int_add, p_int_sub, "
 "   p_int_mul, p_int_div, p_int_quo, p_int_mod, p_int_lt, p_int_le, "
-"   p_int_gt and p_int_ge. Each takes the heap and the values of the "
-"   arguments of int_add, int_sub, int_mul, int_div, int_quo, int_mod, "
-"   int_lt, int_le, int_gt and int_ge of planck0, and returns the same "
+"   p_int_gt, p_int_ge, p_str_to_int and p_int_to_str. Each takes the "
+"   heap and the values of the arguments of int_add, int_sub, int_mul, "
+"   int_div, int_quo, int_mod, int_lt, int_le, int_gt, int_ge, str_to_int "
+"   and int_to_str of "
+"   planck0, and returns the same "
 "   value: an integer of 2n + 1 "
 "   when it is in the range of mk_int, otherwise a Big of obj, and the "
 "   symbol true or false for a comparison. The arithmetic of a Big is done "
@@ -41,6 +43,13 @@ module num {
         extern fn big_mul(a: *u32, b: *u32) -> *u32;
         extern fn big_div(a: *u32, b: *u32) -> *u32;
         extern fn big_rem(a: *u32, b: *u32) -> *u32;
+        extern fn big_from_decimal(s: *u8, n: u64) -> *u32;
+        extern fn big_to_decimal(a: *u32) -> *u8;
+        extern fn alloc(n: u64) -> *u8;
+        extern fn free(p: *u8) -> i64;
+        extern fn str_len(h: *Heap, s: u64) -> u64;
+        extern fn str_byte(h: *Heap, s: u64, i: u64) -> u64;
+        extern fn fin_string(h: *Heap, s: u64) -> u64;
         extern fn fail_value(h: *Heap, msg: [u8], v: u64) -> i64;
 
         fn nm_sym(h: *Heap, m: [u8]) -> u64 {
@@ -253,6 +262,181 @@ module num {
                 return nm_from_i64(h, x - y * nm_floor_div(x, y));
             }
             nm_big_divide(h, a, b, 2)
+        }
+
+        fn nm_digit(c: u64) -> u64 {
+            if c >= 48 && c <= 57 { return c - 48; }
+            if c >= 97 && c <= 102 { return c - 87; }
+            if c >= 65 && c <= 70 { return c - 55; }
+            255
+        }
+
+        fn nm_parse_chunked(h: *Heap, s: u64, from: u64, n: u64, base: u64) -> *u32 {
+            let mut r = big_from_i64(0);
+            let mut chunk = 0 as u64;
+            let mut mul = 1 as u64;
+            let mut j = from;
+            while j < n {
+                chunk = chunk * base + nm_digit(str_byte(h, s, j));
+                mul = mul * base;
+                j = j + 1;
+                if mul > 1000000000000000 || j == n {
+                    let m = big_from_i64(mul as i64);
+                    let c = big_from_i64(chunk as i64);
+                    let t = big_mul(r, m);
+                    let u = big_add(t, c);
+                    big_free(r);
+                    big_free(m);
+                    big_free(c);
+                    big_free(t);
+                    r = u;
+                    chunk = 0;
+                    mul = 1;
+                }
+            }
+            r
+        }
+
+        fn p_str_to_int(h: *Heap, s: u64) -> u64 {
+            if is_kind(h, s, Kind::String) == 0 { return fail_value(h, "str_to_int: String is expected: ", s) as u64; }
+            let n = str_len(h, s);
+            let mut i = 0 as u64;
+            let mut neg = 0 as u64;
+            if n > 0 {
+                let c0 = str_byte(h, s, 0);
+                if c0 == 45 { neg = 1; i = 1; }
+                if c0 == 43 { i = 1; }
+            }
+            let mut base = 10 as u64;
+            if i < n && str_byte(h, s, i) == 48 {
+                let mut c = 0 as u64;
+                if i + 1 < n { c = str_byte(h, s, i + 1); }
+                if c == 120 || c == 88 { base = 16; }
+                if c == 111 || c == 79 { base = 8; }
+                if c == 98 || c == 66 { base = 2; }
+                if base != 10 { i = i + 2; }
+            }
+            if i >= n { return fail_value(h, "str_to_int: invalid integer: ", s) as u64; }
+            let mut j = i;
+            while j < n {
+                if nm_digit(str_byte(h, s, j)) >= base { return fail_value(h, "str_to_int: invalid integer: ", s) as u64; }
+                j = j + 1;
+            }
+            if base == 10 {
+                let buf = alloc(n - i + 2);
+                let mut len = 0 as u64;
+                if neg == 1 { buf[0] = 45; len = 1; }
+                j = i;
+                while j < n {
+                    buf[len] = str_byte(h, s, j) as u8;
+                    len = len + 1;
+                    j = j + 1;
+                }
+                let r = big_from_decimal(buf, len);
+                free(buf);
+                return nm_from_big(h, r);
+            }
+            let r = nm_parse_chunked(h, s, i, n, base);
+            if neg == 1 && r[1] != 0 { r[0] = 1; }
+            nm_from_big(h, r)
+        }
+
+        fn nm_digit_char(d: u64) -> u8 {
+            if d < 10 { return (48 + d) as u8; }
+            (87 + d) as u8
+        }
+
+        fn nm_string_of(h: *Heap, buf: *u8, from: u64, to: u64) -> u64 {
+            let s = new_string(h, to - from);
+            let mut i = from;
+            while i < to {
+                set_byte(h, s, i - from, buf[i] as u64);
+                i = i + 1;
+            }
+            fin_string(h, s)
+        }
+
+        fn nm_base_string(h: *Heap, x: *u32, base: u64) -> u64 {
+            let n = x[1] as u64;
+            let size = n * 32 + 4;
+            let buf = alloc(size);
+            let mut pos = size;
+            let bb = big_from_i64(base as i64);
+            let neg = x[0];
+            x[0] = 0;
+            let mut cur = x;
+            let mut owned = 0 as u64;
+            if cur[1] == 0 {
+                pos = pos - 1;
+                buf[pos] = 48;
+            }
+            while cur[1] != 0 {
+                let q = big_div(cur, bb);
+                let r = big_rem(cur, bb);
+                let mut d = 0 as u64;
+                if r[1] != 0 { d = r[3] as u64; }
+                pos = pos - 1;
+                buf[pos] = nm_digit_char(d);
+                big_free(r);
+                if owned == 1 { big_free(cur); }
+                cur = q;
+                owned = 1;
+            }
+            if owned == 1 { big_free(cur); }
+            if neg == 1 {
+                pos = pos - 1;
+                buf[pos] = 45;
+            }
+            big_free(bb);
+            let out = nm_string_of(h, buf, pos, size);
+            free(buf);
+            out
+        }
+
+        fn p_int_to_str(h: *Heap, a: u64, base: u64) -> u64 {
+            if nm_is_num(h, a) == 0 { return fail_value(h, "int_to_str: integer is expected: ", a) as u64; }
+            if nm_is_num(h, base) == 0 { return fail_value(h, "int_to_str: integer is expected: ", base) as u64; }
+            let mut k = 0 - 1;
+            if (base & 1) == 1 { k = int_of(base); }
+            if (base & 1) == 0 && obj_big_neg(h, base) == 0 { k = 2147483647; }
+            if k < 2 || k > 36 { return fail_value(h, "int_to_str: base out of range: ", base) as u64; }
+            if (a & 1) == 1 {
+                let x = int_of(a);
+                let mut neg = 0 as u64;
+                let mut m = x as u64;
+                if x < 0 { neg = 1; m = (0 - x) as u64; }
+                let buf = alloc(72);
+                let mut pos = 72 as u64;
+                if m == 0 {
+                    pos = pos - 1;
+                    buf[pos] = 48;
+                }
+                while m > 0 {
+                    pos = pos - 1;
+                    buf[pos] = nm_digit_char(m % (k as u64));
+                    m = m / (k as u64);
+                }
+                if neg == 1 {
+                    pos = pos - 1;
+                    buf[pos] = 45;
+                }
+                let out = nm_string_of(h, buf, pos, 72);
+                free(buf);
+                return out;
+            }
+            let x = nm_to_big(h, a);
+            if k == 10 {
+                let t = big_to_decimal(x);
+                let mut len = 0 as u64;
+                while t[len] != 0 { len = len + 1; }
+                let out = nm_string_of(h, t, 0, len);
+                free(t);
+                big_free(x);
+                return out;
+            }
+            let out = nm_base_string(h, x, k as u64);
+            big_free(x);
+            out
         }
 
         fn p_int_lt(h: *Heap, a: u64, b: u64) -> u64 {
