@@ -4,9 +4,11 @@ import native
 
 " num::program is the value Prog{funcs, datas} of asm::ir for the "
 "   integer builtins of planck0, written in native: p_int_add, p_int_sub, "
-"   p_int_lt, p_int_le, p_int_gt and p_int_ge. Each takes the heap and the "
-"   values of the arguments of int_add, int_sub, int_lt, int_le, int_gt and "
-"   int_ge of planck0, and returns the same value: an integer of 2n + 1 "
+"   p_int_mul, p_int_div, p_int_quo, p_int_mod, p_int_lt, p_int_le, "
+"   p_int_gt and p_int_ge. Each takes the heap and the values of the "
+"   arguments of int_add, int_sub, int_mul, int_div, int_quo, int_mod, "
+"   int_lt, int_le, int_gt and int_ge of planck0, and returns the same "
+"   value: an integer of 2n + 1 "
 "   when it is in the range of mk_int, otherwise a Big of obj, and the "
 "   symbol true or false for a comparison. The arithmetic of a Big is done "
 "   by bignum::program; the digits are copied between the Big of the heap "
@@ -36,6 +38,9 @@ module num {
         extern fn big_from_i64(v: i64) -> *u32;
         extern fn big_add(a: *u32, b: *u32) -> *u32;
         extern fn big_sub(a: *u32, b: *u32) -> *u32;
+        extern fn big_mul(a: *u32, b: *u32) -> *u32;
+        extern fn big_div(a: *u32, b: *u32) -> *u32;
+        extern fn big_rem(a: *u32, b: *u32) -> *u32;
         extern fn fail_value(h: *Heap, msg: [u8], v: u64) -> i64;
 
         fn nm_sym(h: *Heap, m: [u8]) -> u64 {
@@ -168,6 +173,86 @@ module num {
             big_free(x);
             big_free(y);
             nm_from_big(h, r)
+        }
+
+        fn p_int_mul(h: *Heap, a: u64, b: u64) -> u64 {
+            if nm_is_num(h, a) == 0 { return fail_value(h, "int_mul: integer is expected: ", a) as u64; }
+            if nm_is_num(h, b) == 0 { return fail_value(h, "int_mul: integer is expected: ", b) as u64; }
+            if (a & 1) == 1 && (b & 1) == 1 {
+                let x = int_of(a);
+                let y = int_of(b);
+                if x == 0 || y == 0 { return mk_int(0); }
+                let p = x * y;
+                if p / x == y { return nm_from_i64(h, p); }
+            }
+            let x = nm_to_big(h, a);
+            let y = nm_to_big(h, b);
+            let r = big_mul(x, y);
+            big_free(x);
+            big_free(y);
+            nm_from_big(h, r)
+        }
+
+        fn nm_floor_div(x: i64, y: i64) -> i64 {
+            let q = x / y;
+            if x - q * y != 0 {
+                if x < 0 && y >= 0 { return q - 1; }
+                if x >= 0 && y < 0 { return q - 1; }
+            }
+            q
+        }
+
+        fn nm_big_divide(h: *Heap, a: u64, b: u64, mode: u64) -> u64 {
+            let x = nm_to_big(h, a);
+            let y = nm_to_big(h, b);
+            let mut out = if mode == 2 { big_rem(x, y) } else { big_div(x, y) };
+            if mode == 1 {
+                let r = big_rem(x, y);
+                if r[1] != 0 && x[0] != y[0] {
+                    let one = big_from_i64(1);
+                    let lower = big_sub(out, one);
+                    big_free(out);
+                    big_free(one);
+                    out = lower;
+                }
+                big_free(r);
+            }
+            if mode == 2 && out[1] != 0 && out[0] != y[0] {
+                let shifted = big_add(out, y);
+                big_free(out);
+                out = shifted;
+            }
+            big_free(x);
+            big_free(y);
+            nm_from_big(h, out)
+        }
+
+        fn p_int_div(h: *Heap, a: u64, b: u64) -> u64 {
+            if nm_is_num(h, a) == 0 { return fail_value(h, "int_div: integer is expected: ", a) as u64; }
+            if nm_is_num(h, b) == 0 { return fail_value(h, "int_div: integer is expected: ", b) as u64; }
+            if b == mk_int(0) { return fail_value(h, "division by zero: ", a) as u64; }
+            if (a & 1) == 1 && (b & 1) == 1 { return nm_from_i64(h, int_of(a) / int_of(b)); }
+            nm_big_divide(h, a, b, 0)
+        }
+
+        fn p_int_quo(h: *Heap, a: u64, b: u64) -> u64 {
+            if nm_is_num(h, a) == 0 { return fail_value(h, "int_quo: integer is expected: ", a) as u64; }
+            if nm_is_num(h, b) == 0 { return fail_value(h, "int_quo: integer is expected: ", b) as u64; }
+            if b == mk_int(0) { return fail_value(h, "division by zero: ", a) as u64; }
+            if (a & 1) == 1 && (b & 1) == 1 { return nm_from_i64(h, nm_floor_div(int_of(a), int_of(b))); }
+            nm_big_divide(h, a, b, 1)
+        }
+
+        fn p_int_mod(h: *Heap, a: u64, b: u64) -> u64 {
+            if nm_is_num(h, a) == 0 { return fail_value(h, "int_mod: integer is expected: ", a) as u64; }
+            if nm_is_num(h, b) == 0 { return fail_value(h, "int_mod: integer is expected: ", b) as u64; }
+            if b == mk_int(0) { return fail_value(h, "division by zero: ", a) as u64; }
+            if (a & 1) == 1 && (b & 1) == 1 {
+                let x = int_of(a);
+                let y = int_of(b);
+                return nm_from_i64(h, x - y * nm_floor_div(x, y));
+            }
+            nm_big_divide(h, a, b, 2)
         }
 
         fn p_int_lt(h: *Heap, a: u64, b: u64) -> u64 {
