@@ -8,6 +8,7 @@ import native
 import native::heap
 import vm::obj
 import vm::prim_str
+import vm::builtin
 import os
 
 exe := "tmp-vm-prim-str.bin"
@@ -70,7 +71,7 @@ helpers := native{| import "planck/lib/vm/types.native";
     } |}
 
 run(prog) := {
-    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([prog, helpers, obj::program, prim_str::program, heap::program])), "main"))
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([prog, helpers, obj::program, builtin::program, prim_str::program, heap::program])), "main"))
     os::chmod(exe, 493)
     r := unwrap(os::run(f"./{exe}", (), "", ""))
     (r[0], r[2])
@@ -228,5 +229,90 @@ check(run(native{| import "planck/lib/vm/types.native";
         p_mexpr_args(h, a);
         0
     } |}), (0, "str_len: String is expected: I\nstr_cat: String is expected: E\nstr_cat: String is expected: E\nstr_cmp: String is expected: I\nstr_ord: index out of range: I\nstr_ord: index out of range: I\nstr_ord: integer is expected: D\nstr_ord: String is expected: I\nstr_chr: not implemented for a multibyte character: I\nstr_chr: out of range: I\nstr_sub: index out of range: F\nstr_sub: index out of range: F\nstr_find: index out of range: I\nsym_intern: string contains NULL: D\nsym_name: Symbol is expected: D\nmexpr_head: Mexpr is expected: D\nmexpr_arity: Mexpr is expected: D\nmexpr_arg: index out of range: I\nmexpr_new: Symbol is expected: D\nmexpr_new: Mexpr is expected: I\nmexpr_new: M-expr with head Tuple is expected\nstr_join: Array or Tuple is expected: I\nstr_join: String is expected: I\nmexpr_args: Mexpr is expected: D\n"))
+
+section("new types")
+check(run(native{| import "planck/lib/vm/types.native";
+    extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
+    extern fn mk_int(n: i64) -> u64;
+    extern fn sy(h: *Heap, t: [u8]) -> u64;
+    extern fn alloc_obj(h: *Heap, kind: Kind, size: u64) -> u64;
+    extern fn obj_put(h: *Heap, o: u64, j: u64, v: u64) -> i64;
+    extern fn is_kind(h: *Heap, v: u64, k: Kind) -> u64;
+    extern fn p_mexpr_head(h: *Heap, m: u64) -> u64;
+    extern fn p_mexpr_arity(h: *Heap, m: u64) -> u64;
+    extern fn p_mexpr_arg(h: *Heap, m: u64, i: u64) -> u64;
+    extern fn p_type(h: *Heap, v: u64) -> u64;
+    extern fn p_type_name(h: *Heap, t: u64) -> u64;
+    extern fn p_type_new(h: *Heap, name: u64) -> u64;
+    extern fn p_wrap(h: *Heap, self: u64, v: u64) -> u64;
+    extern fn p_unwrap(h: *Heap, self: u64, x: u64) -> u64;
+    fn main() -> i64 {
+        let h = heap_new(65536, 16384, 1024, 256, 256);
+        let t0 = alloc_obj(h, Kind::Type, 4);
+        obj_put(h, t0, 2, mk_int(0));
+        obj_put(h, t0, 3, mk_int(0));
+        obj_put(h, t0, 4, t0);
+        h.w[7] = t0;
+        let name = sy(h, "Foo");
+        let r = p_type_new(h, name);
+        if is_kind(h, r, Kind::MExpr) != 1 || p_mexpr_head(h, r) != sy(h, "Tuple") || p_mexpr_arity(h, r) != mk_int(3) { return 1; }
+        let t = p_mexpr_arg(h, r, mk_int(0));
+        let w = p_mexpr_arg(h, r, mk_int(1));
+        let u = p_mexpr_arg(h, r, mk_int(2));
+        if is_kind(h, t, Kind::Type) != 1 || p_type_name(h, t) != name || p_type(h, t) != t0 { return 2; }
+        let fields = h.w[(t >> 3) + 3];
+        if is_kind(h, fields, Kind::MExpr) != 1 || p_mexpr_head(h, fields) != sy(h, "Tuple") || p_mexpr_arity(h, fields) != mk_int(0) { return 3; }
+        if is_kind(h, w, Kind::Builtin) != 1 || is_kind(h, u, Kind::Builtin) != 1 { return 4; }
+        if h.w[(w >> 3) + 2] != mk_int(0) || h.w[(u >> 3) + 2] != mk_int(1) { return 5; }
+        if h.w[(w >> 3) + 3] != mk_int(1) || h.w[(u >> 3) + 3] != mk_int(1) { return 6; }
+        let d = p_wrap(h, w, mk_int(42));
+        if is_kind(h, d, Kind::Data) != 1 || p_type(h, d) != t { return 7; }
+        if p_unwrap(h, u, d) != mk_int(42) { return 8; }
+        let r2 = p_type_new(h, name);
+        let t2 = p_mexpr_arg(h, r2, mk_int(0));
+        let w2 = p_mexpr_arg(h, r2, mk_int(1));
+        let u2 = p_mexpr_arg(h, r2, mk_int(2));
+        if t2 == t || p_type_name(h, t2) != name { return 9; }
+        let d2 = p_wrap(h, w2, d);
+        if p_type(h, d2) != t2 || p_unwrap(h, u2, d2) != d { return 10; }
+        if p_unwrap(h, u, p_unwrap(h, u2, d2)) != mk_int(42) { return 11; }
+        0
+    } |}), (0, ""))
+
+section("errors of new types")
+check(run(native{| import "planck/lib/vm/types.native";
+    extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
+    extern fn mk_int(n: i64) -> u64;
+    extern fn mk(h: *Heap, t: [u8]) -> u64;
+    extern fn sy(h: *Heap, t: [u8]) -> u64;
+    extern fn alloc_obj(h: *Heap, kind: Kind, size: u64) -> u64;
+    extern fn obj_put(h: *Heap, o: u64, j: u64, v: u64) -> i64;
+    extern fn p_mexpr_arg(h: *Heap, m: u64, i: u64) -> u64;
+    extern fn p_type_name(h: *Heap, t: u64) -> u64;
+    extern fn p_type_new(h: *Heap, name: u64) -> u64;
+    extern fn p_wrap(h: *Heap, self: u64, v: u64) -> u64;
+    extern fn p_unwrap(h: *Heap, self: u64, x: u64) -> u64;
+    fn main() -> i64 {
+        let h = heap_new(65536, 16384, 1024, 256, 256);
+        let t0 = alloc_obj(h, Kind::Type, 4);
+        obj_put(h, t0, 2, mk_int(0));
+        obj_put(h, t0, 3, mk_int(0));
+        obj_put(h, t0, 4, t0);
+        h.w[7] = t0;
+        let name = sy(h, "Foo");
+        let r = p_type_new(h, name);
+        let w = p_mexpr_arg(h, r, mk_int(1));
+        let u = p_mexpr_arg(h, r, mk_int(2));
+        let r2 = p_type_new(h, name);
+        let w2 = p_mexpr_arg(h, r2, mk_int(1));
+        p_type_name(h, mk_int(1));
+        p_type_name(h, name);
+        p_type_new(h, mk_int(1));
+        p_type_new(h, mk(h, "Foo"));
+        p_unwrap(h, u, mk_int(1));
+        p_unwrap(h, u, name);
+        p_unwrap(h, u, p_wrap(h, w2, mk_int(1)));
+        0
+    } |}), (0, "type_name: Type is expected: I\ntype_name: Type is expected: E\ntype_new: Symbol is expected: I\ntype_new: Symbol is expected: D\nunwrap: not a value of the type: I\nunwrap: not a value of the type: E\nunwrap: not a value of the type: P\n"))
 
 finish()

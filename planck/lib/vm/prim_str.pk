@@ -6,19 +6,22 @@ import native
 "   builtins of planck0 on strings, symbols and M-expressions, written in "
 "   native: p_str_len, p_str_ord, p_str_chr, p_str_sub, p_str_cat, "
 "   p_str_join, p_str_find, p_str_cmp, p_sym_intern, p_sym_name, "
-"   p_mexpr_head, p_mexpr_arity, p_mexpr_arg, p_mexpr_new, p_mexpr_args "
-"   and p_type. Each takes the heap and the values of the arguments of "
+"   p_mexpr_head, p_mexpr_arity, p_mexpr_arg, p_mexpr_new, p_mexpr_args, "
+"   p_type, p_type_name, p_type_new, p_wrap and p_unwrap. Each takes the "
+"   heap and the values of the arguments of "
 "   str_len, str_ord, str_chr, str_sub, str_cat, str_join, str_find, "
 "   str_cmp, sym_intern, sym_name, mexpr_head, mexpr_arity, mexpr_arg, "
-"   mexpr_new, mexpr_args and type of planck0, and returns the same value. "
+"   mexpr_new, mexpr_args, type, type_name, type_new, wrap and unwrap of "
+"   planck0, and returns the same value. p_wrap and p_unwrap take the "
+"   Builtin that is called before them. "
 "   A wrong argument calls fail_value(h, message, value) or "
 "   fail_text(message), which a program that uses prim_str::program "
 "   defines, declared with extern fn; they print the message of planck0 "
 "   and stop, and the function returns what they return. A string that is "
 "   made is given by fin_string, so that equal strings are the same "
 "   reference. A program that uses the functions declares them with extern "
-"   fn and joins it with asm::link to prim_str::program, obj::program and "
-"   heap::program. "
+"   fn and joins it with asm::link to prim_str::program, obj::program, "
+"   builtin::program and heap::program. "
 module prim_str {
     export program := native{|
         import "planck/lib/vm/types.native";
@@ -41,6 +44,15 @@ module prim_str {
         extern fn mexpr_arity(h: *Heap, m: u64) -> u64;
         extern fn mexpr_arg(h: *Heap, m: u64, i: u64) -> u64;
         extern fn type_of(h: *Heap, v: u64) -> u64;
+        extern fn type_name_of(h: *Heap, t: u64) -> u64;
+        extern fn new_type(h: *Heap, name: u64, fields: u64) -> u64;
+        extern fn new_builtin(h: *Heap, id: u64, arity: u64, ref: u64) -> u64;
+        extern fn builtin_ref(h: *Heap, b: u64) -> u64;
+        extern fn new_data(h: *Heap, ty: u64, n: u64) -> u64;
+        extern fn data_type(h: *Heap, d: u64) -> u64;
+        extern fn data_arg(h: *Heap, d: u64, i: u64) -> u64;
+        extern fn wrap_id() -> u64;
+        extern fn unwrap_id() -> u64;
         extern fn fail_value(h: *Heap, msg: [u8], v: u64) -> i64;
         extern fn fail_text(msg: [u8]) -> i64;
 
@@ -278,5 +290,31 @@ module prim_str {
         }
 
         fn p_type(h: *Heap, v: u64) -> u64 { type_of(h, v) }
+
+        fn p_type_name(h: *Heap, t: u64) -> u64 {
+            if is_kind(h, t, Kind::Type) == 0 { return fail_value(h, "type_name: Type is expected: ", t) as u64; }
+            type_name_of(h, t)
+        }
+
+        fn p_type_new(h: *Heap, name: u64) -> u64 {
+            if is_kind(h, name, Kind::Symbol) == 0 { return fail_value(h, "type_new: Symbol is expected: ", name) as u64; }
+            let fields = fin_mexpr(h, new_mexpr(h, ps_sym(h, "Tuple"), 0));
+            let t = new_type(h, name, fields);
+            let w = new_builtin(h, wrap_id(), 1, t);
+            let u = new_builtin(h, unwrap_id(), 1, t);
+            ps_tuple3(h, t, w, u)
+        }
+
+        fn p_wrap(h: *Heap, self: u64, v: u64) -> u64 {
+            let d = new_data(h, builtin_ref(h, self), 1);
+            obj_put(h, d, 3, v);
+            d
+        }
+
+        fn p_unwrap(h: *Heap, self: u64, x: u64) -> u64 {
+            if is_kind(h, x, Kind::Data) == 0 { return fail_value(h, "unwrap: not a value of the type: ", x) as u64; }
+            if data_type(h, x) != builtin_ref(h, self) { return fail_value(h, "unwrap: not a value of the type: ", x) as u64; }
+            data_arg(h, x, 0)
+        }
     |}
 }
