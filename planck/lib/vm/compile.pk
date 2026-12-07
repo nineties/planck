@@ -674,7 +674,12 @@ module compile {
                 if n != 2 { die("compile error: malformed Lambda"); }
                 return cc_lambda(c, e, d);
             }
-            if hd == c.s_fusion { die("compile error: a function is not supported yet"); }
+            if hd == c.s_fusion {
+                if n != 2 { die("compile error: malformed Fusion"); }
+                cc_cx(c, mexpr_arg(h, e, 0), d);
+                cc_cx(c, mexpr_arg(h, e, 1), d + 1);
+                return cc_emit(c, ins_abc(Op::Fusion, cc_t(c, d), d, d + 1), 7);
+            }
             if hd == c.s_handle { die("compile error: a function is not supported yet"); }
             if hd == c.s_rest { die("compile error: a pattern is not supported yet"); }
             cc_construct(c, e, d)
