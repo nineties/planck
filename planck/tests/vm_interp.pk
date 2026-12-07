@@ -53,6 +53,7 @@ helpers := native{| import "planck/lib/vm/types.native";
     extern fn code_set_params(h: *Heap, c: u64, v: u64) -> i64;
     extern fn code_set_locs(h: *Heap, c: u64, v: u64) -> i64;
     extern fn code_set_file(h: *Heap, c: u64, v: u64) -> i64;
+    extern fn code_consts(h: *Heap, c: u64) -> u64;
     extern fn verify_instrs(h: *Heap, ins: *u32, n: u64, nr: u64, nk: u64, consts: u64, code_type: u64) -> i64;
     extern fn ins_abc(op: Op, a: u64, b: u64, c: u64) -> u64;
     extern fn ins_ad(op: Op, a: u64, d: u64) -> u64;
@@ -78,7 +79,7 @@ helpers := native{| import "planck/lib/vm/types.native";
 
     fn fresh_type(h: *Heap) -> u64 { alloc_obj(h, Kind::Type, 4) }
 
-    fn code_of(h: *Heap, cty: u64, nregs: u64, arity: u64, p: *u32, n: u64, ks: *u64, nk: u64) -> u64 {
+    fn unchecked_code(h: *Heap, cty: u64, nregs: u64, arity: u64, p: *u32, n: u64, ks: *u64, nk: u64) -> u64 {
         let c = new_code(h, cty);
         code_set_nregs(h, c, mk_int(nregs as i64));
         code_set_arity(h, c, mk_int(arity as i64));
@@ -103,7 +104,12 @@ helpers := native{| import "planck/lib/vm/types.native";
         code_set_params(h, c, mk_int(0 - 1));
         code_set_locs(h, c, mk_int(0));
         code_set_file(h, c, mk_int(0 - 1));
-        verify_instrs(h, p, n, nregs, nk, k, cty);
+        c
+    }
+
+    fn code_of(h: *Heap, cty: u64, nregs: u64, arity: u64, p: *u32, n: u64, ks: *u64, nk: u64) -> u64 {
+        let c = unchecked_code(h, cty, nregs, arity, p, n, ks, nk);
+        verify_instrs(h, p, n, nregs, nk, code_consts(h, c), cty);
         c
     }
 
@@ -489,6 +495,156 @@ runs_collections := native{| import "planck/lib/vm/types.native";
         0
     } |}
 
+runs_gc_in_calls := native{| import "planck/lib/vm/types.native";
+    extern fn alloc(n: u64) -> *u8;
+    extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
+    extern fn alloc_obj(h: *Heap, kind: Kind, size: u64) -> u64;
+    extern fn fresh_type(h: *Heap) -> u64;
+    extern fn mk_int(n: i64) -> u64;
+    extern fn ins_abc(op: Op, a: u64, b: u64, c: u64) -> u64;
+    extern fn ins_ad(op: Op, a: u64, d: u64) -> u64;
+    extern fn ins_j(op: Op, sj: u64) -> u64;
+    extern fn back(pc: u64, to: u64) -> u64;
+    extern fn code_of(h: *Heap, cty: u64, nregs: u64, arity: u64, p: *u32, n: u64, ks: *u64, nk: u64) -> u64;
+    extern fn top(h: *Heap, cty: u64, nregs: u64, p: *u32, n: u64, ks: *u64, nk: u64) -> u64;
+    extern fn vm_run(h: *Heap, f: u64, rcap: u64, fcap: u64) -> u64;
+
+    fn small_heap() -> *Heap {
+        let h = heap_new(65536, 4096, 16384, 4096, 4096);
+        h.w[7] = alloc_obj(h, Kind::Type, 4);
+        h
+    }
+
+    fn call_program(h: *Heap) -> u64 {
+        let cty = fresh_type(h);
+        let a = alloc(4 * 13) as *u32;
+        a[0] = ins_ad(Op::NewEnv, 0, 1) as u32;
+        a[1] = ins_abc(Op::EnvSet, 0, 0, 0) as u32;
+        a[2] = ins_ad(Op::LoadI, 1, 0) as u32;
+        a[3] = ins_ad(Op::LoadK, 3, 0) as u32;
+        a[4] = ins_abc(Op::Tge, 1, 3, 1) as u32;
+        a[5] = ins_j(Op::Jmp, 3) as u32;
+        a[6] = ins_abc(Op::Cons, 4, 1, 1) as u32;
+        a[7] = ins_abc(Op::AddI, 1, 1, 1) as u32;
+        a[8] = ins_j(Op::Jmp, back(8, 4)) as u32;
+        a[9] = ins_abc(Op::EnvGet, 1, 0, 0) as u32;
+        a[10] = ins_abc(Op::EnvGet, 2, 1, 0) as u32;
+        a[11] = ins_abc(Op::Add, 0, 1, 2) as u32;
+        a[12] = ins_abc(Op::Next, 0, 0, 0) as u32;
+        let ka = alloc(8) as *u64;
+        ka[0] = mk_int(3000);
+        let b = alloc(4 * 2) as *u32;
+        b[0] = ins_abc(Op::AddI, 1, 0, 1) as u32;
+        b[1] = ins_abc(Op::Ret, 1, 0, 0) as u32;
+        let ks = alloc(16) as *u64;
+        ks[0] = code_of(h, cty, 5, 1, a, 13, ka, 1);
+        ks[1] = code_of(h, cty, 2, 1, b, 2, ka, 0);
+        let p = alloc(4 * 9) as *u32;
+        p[0] = ins_ad(Op::NewEnv, 0, 1) as u32;
+        p[1] = ins_ad(Op::LoadI, 0, 40) as u32;
+        p[2] = ins_abc(Op::EnvSet, 0, 0, 0) as u32;
+        p[3] = ins_ad(Op::Closure, 1, 0) as u32;
+        p[4] = ins_ad(Op::Closure, 2, 1) as u32;
+        p[5] = ins_abc(Op::Fusion, 1, 1, 2) as u32;
+        p[6] = ins_ad(Op::LoadI, 2, 1) as u32;
+        p[7] = ins_abc(Op::Call, 1, 1, 1) as u32;
+        p[8] = ins_abc(Op::Ret, 1, 0, 0) as u32;
+        top(h, cty, 3, p, 9, ks, 2)
+    }
+
+    fn runs_gc_in_calls() -> i64 {
+        let h = small_heap();
+        if vm_run(h, call_program(h), 64, 8) != mk_int(42) { return 1; }
+        if h.minors == 0 { return 2; }
+        let g = small_heap();
+        g.old_want = 0;
+        if vm_run(g, call_program(g), 64, 8) != mk_int(42) { return 3; }
+        if g.majors == 0 || g.minors == 0 { return 4; }
+        0
+    } |}
+
+runs_builtins := native{| import "planck/lib/vm/types.native";
+    extern fn alloc(n: u64) -> *u8;
+    extern fn new_heap() -> *Heap;
+    extern fn fresh_type(h: *Heap) -> u64;
+    extern fn mk_int(n: i64) -> u64;
+    extern fn is_kind(h: *Heap, v: u64, k: Kind) -> u64;
+    extern fn new_builtin(h: *Heap, id: u64, arity: u64, ref: u64) -> u64;
+    extern fn data_type(h: *Heap, d: u64) -> u64;
+    extern fn data_arg(h: *Heap, d: u64, i: u64) -> u64;
+    extern fn wrap_id() -> u64;
+    extern fn unwrap_id() -> u64;
+    extern fn ins_abc(op: Op, a: u64, b: u64, c: u64) -> u64;
+    extern fn ins_ad(op: Op, a: u64, d: u64) -> u64;
+    extern fn top(h: *Heap, cty: u64, nregs: u64, p: *u32, n: u64, ks: *u64, nk: u64) -> u64;
+    extern fn vm_run(h: *Heap, f: u64, rcap: u64, fcap: u64) -> u64;
+
+    fn runs_builtins() -> i64 {
+        let h = new_heap();
+        let cty = fresh_type(h);
+        let ty = fresh_type(h);
+        let ks = alloc(16) as *u64;
+        ks[0] = new_builtin(h, wrap_id(), 1, ty);
+        ks[1] = new_builtin(h, unwrap_id(), 1, ty);
+        let p = alloc(4 * 4) as *u32;
+        p[0] = ins_ad(Op::LoadK, 0, 0) as u32;
+        p[1] = ins_ad(Op::LoadI, 1, 7) as u32;
+        p[2] = ins_abc(Op::Call, 0, 0, 1) as u32;
+        p[3] = ins_abc(Op::Ret, 0, 0, 0) as u32;
+        let d = vm_run(h, top(h, cty, 2, p, 4, ks, 2), 64, 8);
+        if is_kind(h, d, Kind::Data) == 0 || data_type(h, d) != ty || data_arg(h, d, 0) != mk_int(7) { return 1; }
+        let q = alloc(4 * 6) as *u32;
+        q[0] = ins_ad(Op::LoadK, 0, 0) as u32;
+        q[1] = ins_ad(Op::LoadI, 1, 42) as u32;
+        q[2] = ins_abc(Op::Call, 0, 0, 1) as u32;
+        q[3] = ins_ad(Op::LoadK, 1, 1) as u32;
+        q[4] = ins_abc(Op::Move, 2, 0, 0) as u32;
+        q[5] = ins_abc(Op::TCall, 0, 1, 1) as u32;
+        if vm_run(h, top(h, cty, 3, q, 6, ks, 2), 64, 8) != mk_int(42) { return 2; }
+        0
+    } |}
+
+runs_rest_next := native{| import "planck/lib/vm/types.native";
+    extern fn alloc(n: u64) -> *u8;
+    extern fn new_heap() -> *Heap;
+    extern fn fresh_type(h: *Heap) -> u64;
+    extern fn mk_int(n: i64) -> u64;
+    extern fn ins_abc(op: Op, a: u64, b: u64, c: u64) -> u64;
+    extern fn ins_ad(op: Op, a: u64, d: u64) -> u64;
+    extern fn code_of(h: *Heap, cty: u64, nregs: u64, arity: u64, p: *u32, n: u64, ks: *u64, nk: u64) -> u64;
+    extern fn top(h: *Heap, cty: u64, nregs: u64, p: *u32, n: u64, ks: *u64, nk: u64) -> u64;
+    extern fn vm_run(h: *Heap, f: u64, rcap: u64, fcap: u64) -> u64;
+
+    fn runs_rest_next() -> i64 {
+        let h = new_heap();
+        let cty = fresh_type(h);
+        let a = alloc(4 * 4) as *u32;
+        a[0] = ins_ad(Op::MatchEq, 0, 0) as u32;
+        a[1] = ins_abc(Op::Next, 0, 0, 0) as u32;
+        a[2] = ins_ad(Op::LoadI, 1, 100) as u32;
+        a[3] = ins_abc(Op::Ret, 1, 0, 0) as u32;
+        let ka = alloc(8) as *u64;
+        ka[0] = mk_int(0);
+        let b = alloc(4 * 3) as *u32;
+        b[0] = ins_abc(Op::Add, 3, 0, 1) as u32;
+        b[1] = ins_abc(Op::Add, 3, 3, 2) as u32;
+        b[2] = ins_abc(Op::Ret, 3, 0, 0) as u32;
+        let ks = alloc(16) as *u64;
+        ks[0] = code_of(h, cty, 2, 258, a, 4, ka, 1);
+        ks[1] = code_of(h, cty, 4, 3, b, 3, ka, 0);
+        let p = alloc(4 * 8) as *u32;
+        p[0] = ins_ad(Op::Closure, 0, 0) as u32;
+        p[1] = ins_ad(Op::Closure, 1, 1) as u32;
+        p[2] = ins_abc(Op::Fusion, 0, 0, 1) as u32;
+        p[3] = ins_ad(Op::LoadI, 1, 5) as u32;
+        p[4] = ins_ad(Op::LoadI, 2, 6) as u32;
+        p[5] = ins_ad(Op::LoadI, 3, 7) as u32;
+        p[6] = ins_abc(Op::Call, 0, 0, 3) as u32;
+        p[7] = ins_abc(Op::Ret, 0, 0, 0) as u32;
+        if vm_run(h, top(h, cty, 4, p, 8, ks, 2), 64, 8) != mk_int(18) { return 1; }
+        0
+    } |}
+
 runs_errors := native{| import "planck/lib/vm/types.native";
     extern fn alloc(n: u64) -> *u8;
     extern fn new_heap() -> *Heap;
@@ -538,6 +694,67 @@ overflows := native{| import "planck/lib/vm/types.native";
         0
     } |}
 
+stops := native{| import "planck/lib/vm/types.native";
+    extern fn alloc(n: u64) -> *u8;
+    extern fn new_heap() -> *Heap;
+    extern fn fresh_type(h: *Heap) -> u64;
+    extern fn sym(h: *Heap, t: [u8]) -> u64;
+    extern fn ins_abc(op: Op, a: u64, b: u64, c: u64) -> u64;
+    extern fn ins_ad(op: Op, a: u64, d: u64) -> u64;
+    extern fn unchecked_code(h: *Heap, cty: u64, nregs: u64, arity: u64, p: *u32, n: u64, ks: *u64, nk: u64) -> u64;
+    extern fn code_of(h: *Heap, cty: u64, nregs: u64, arity: u64, p: *u32, n: u64, ks: *u64, nk: u64) -> u64;
+    extern fn lambda_of(h: *Heap, code: u64, env: u64) -> u64;
+    extern fn top(h: *Heap, cty: u64, nregs: u64, p: *u32, n: u64, ks: *u64, nk: u64) -> u64;
+    extern fn vm_run(h: *Heap, f: u64, rcap: u64, fcap: u64) -> u64;
+
+    fn run_two(w: u64, nregs: u64) -> i64 {
+        let h = new_heap();
+        let p = alloc(4 * 2) as *u32;
+        p[0] = w as u32;
+        p[1] = ins_abc(Op::Ret, 0, 0, 0) as u32;
+        vm_run(h, top(h, fresh_type(h), nregs, p, 2, alloc(8) as *u64, 0), 64, 8);
+        0
+    }
+
+    fn stops_unsupported() -> i64 { run_two(ins_abc(Op::AGet, 0, 0, 0), 1) }
+
+    fn stops_no_alternative() -> i64 {
+        let h = new_heap();
+        let cty = fresh_type(h);
+        let b = alloc(4) as *u32;
+        b[0] = ins_abc(Op::Ret, 0, 0, 0) as u32;
+        let ks = alloc(8) as *u64;
+        ks[0] = code_of(h, cty, 1, 1, b, 1, ks, 0);
+        let p = alloc(4 * 3) as *u32;
+        p[0] = ins_ad(Op::Closure, 0, 0) as u32;
+        p[1] = ins_abc(Op::Call, 0, 0, 0) as u32;
+        p[2] = ins_abc(Op::Ret, 0, 0, 0) as u32;
+        vm_run(h, top(h, cty, 1, p, 3, ks, 1), 64, 8);
+        0
+    }
+
+    fn stops_invalid_opcode() -> i64 {
+        let h = new_heap();
+        let p = alloc(4 * 2) as *u32;
+        p[0] = 200;
+        p[1] = ins_abc(Op::Ret, 0, 0, 0) as u32;
+        let c = unchecked_code(h, fresh_type(h), 1, 0, p, 2, alloc(8) as *u64, 0);
+        vm_run(h, lambda_of(h, c, sym(h, "none")), 64, 8);
+        0
+    }
+
+    fn stops_not_an_environment() -> i64 { run_two(ins_abc(Op::EnvGet, 0, 0, 0), 1) }
+
+    fn stops_head_not_a_symbol() -> i64 {
+        let h = new_heap();
+        let p = alloc(4 * 3) as *u32;
+        p[0] = ins_ad(Op::LoadI, 0, 1) as u32;
+        p[1] = ins_abc(Op::Build, 0, 0, 0) as u32;
+        p[2] = ins_abc(Op::Ret, 0, 0, 0) as u32;
+        vm_run(h, top(h, fresh_type(h), 1, p, 3, alloc(8) as *u64, 0), 64, 8);
+        0
+    } |}
+
 sections := native{| import "planck/lib/vm/types.native";
     extern fn alloc(n: u64) -> *u8;
     extern fn runs_arithmetic() -> i64;
@@ -547,8 +764,16 @@ sections := native{| import "planck/lib/vm/types.native";
     extern fn runs_constructions() -> i64;
     extern fn runs_collections() -> i64;
     extern fn runs_errors() -> i64;
+    extern fn runs_gc_in_calls() -> i64;
+    extern fn runs_builtins() -> i64;
+    extern fn runs_rest_next() -> i64;
     extern fn overflows_frames() -> i64;
     extern fn overflows_registers() -> i64;
+    extern fn stops_unsupported() -> i64;
+    extern fn stops_no_alternative() -> i64;
+    extern fn stops_invalid_opcode() -> i64;
+    extern fn stops_not_an_environment() -> i64;
+    extern fn stops_head_not_a_symbol() -> i64;
     fn report(code: i64) -> i64 {
         let b = alloc(3);
         let c = code as u64;
@@ -562,7 +787,12 @@ sections := native{| import "planck/lib/vm/types.native";
     fn run_case(i: u64) -> i64 {
         match i {
             0 => overflows_frames(),
-            _ => overflows_registers()
+            1 => overflows_registers(),
+            2 => stops_unsupported(),
+            3 => stops_no_alternative(),
+            4 => stops_invalid_opcode(),
+            5 => stops_not_an_environment(),
+            _ => stops_head_not_a_symbol()
         }
     }
     fn exit_code(i: u64) -> i64 {
@@ -583,14 +813,20 @@ sections := native{| import "planck/lib/vm/types.native";
         report(runs_constructions());
         report(runs_collections());
         report(runs_errors());
-        report(exit_code(0));
-        report(exit_code(1));
+        report(runs_gc_in_calls());
+        report(runs_builtins());
+        report(runs_rest_next());
+        let mut i = 0 as u64;
+        while i < 7 {
+            report(exit_code(i));
+            i = i + 1;
+        }
         0
     }
 |}
 
 results := {
-    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([sections, runs_arithmetic, runs_calls, runs_closures, runs_alternatives, runs_constructions, runs_collections, runs_errors, overflows, helpers, interp::program, verify::program, env::program, prim_str::program, builtin::program, num::program, gc::program, obj::program, bignum::program, heap::program, reporter])), "main"))
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([sections, runs_arithmetic, runs_calls, runs_closures, runs_alternatives, runs_constructions, runs_collections, runs_errors, runs_gc_in_calls, runs_builtins, runs_rest_next, overflows, stops, helpers, interp::program, verify::program, env::program, prim_str::program, builtin::program, num::program, gc::program, obj::program, bignum::program, heap::program, reporter])), "main"))
     os::chmod(exe, 493)
     unwrap(os::run(f"./{exe}", (), "", ""))
 }
@@ -623,8 +859,26 @@ check(errors.nth(2), "int_add: integer is expected: ")
 check(errors.nth(3), "int_add: integer is expected: ")
 check(errors.nth(4), "Fusion: function is expected: ")
 
+section("collections during a call")
+check(string::parse_int(codes.nth(7)), 0)
+
+section("calls of the builtins that wrap and unwrap")
+check(string::parse_int(codes.nth(8)), 0)
+
+section("NEXT from a function with the rest of the arguments")
+check(string::parse_int(codes.nth(9)), 0)
+
 section("stack overflow")
-check((string::parse_int(codes.nth(7)), errors.nth(5)), (1, "stack overflow"))
-check((string::parse_int(codes.nth(8)), errors.nth(6)), (1, "stack overflow"))
+check((string::parse_int(codes.nth(10)), errors.nth(5)), (1, "stack overflow"))
+check((string::parse_int(codes.nth(11)), errors.nth(6)), (1, "stack overflow"))
+
+section("what is not supported yet")
+check((string::parse_int(codes.nth(12)), errors.nth(7)), (1, "AGET is not supported yet"))
+check((string::parse_int(codes.nth(13)), errors.nth(8)), (1, "a call that no alternative takes is not supported yet"))
+
+section("invalid opcode and invalid bytecode")
+check((string::parse_int(codes.nth(14)), errors.nth(9)), (1, "invalid opcode"))
+check((string::parse_int(codes.nth(15)), errors.nth(10)), (1, "invalid bytecode: ENVGET or ENVSET: not an environment"))
+check((string::parse_int(codes.nth(16)), errors.nth(11)), (1, "invalid bytecode: BUILD: the head is not a symbol"))
 
 finish()

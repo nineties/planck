@@ -7,13 +7,8 @@ import native
 "   vm_run(h, f, rcap, fcap) calls the function f with no argument and "
 "   returns its value, with a register stack of rcap words and a frame "
 "   stack of fcap frames that it makes for the call and gives back at the "
-"   end. A Lambda is the identity, the code and the environment of its "
-"   place (none if it has none); a Fusion is the identity and its "
-"   alternatives; an environment is the parent and the slots. A call, a "
-"   return, a tail call and NEXT work on the frames as in the machine of "
-"   the old PlanckVM, and the loop collects the heap between two "
-"   instructions when the heap wants it, with the registers, the frames and "
-"   its symbols as the roots. A filled stack stops the program with stack "
+"   end. The loop collects the heap between two instructions when the "
+"   heap wants it. A filled stack stops the program with stack "
 "   overflow. A runtime error calls fail_value(h, message, value) with the "
 "   message of planck0, and the value that it returns is the value of the "
 "   instruction. HANDLE, PERFORM, a call of a continuation, a call that no "
@@ -22,7 +17,7 @@ import native
 "   AGETI, ASET, ALEN, HASH, PLAINGET and PLAINSET stop the program with a "
 "   message that says that it is not supported yet. A program that uses "
 "   it declares vm_run with extern fn and joins it with asm::link to "
-"   interp::program, verify::program, env::program, prim_str::program, "
+"   interp::program, env::program, prim_str::program, "
 "   builtin::program, num::program, gc::program, obj::program, "
 "   bignum::program and heap::program, and defines fail_value and "
 "   fail_text. "
@@ -69,7 +64,6 @@ module interp {
         extern fn ret_make(reg: u64, mode: u64, kind: u64) -> u64;
         extern fn ret_reg(r: u64) -> u64;
         extern fn ret_mode(r: u64) -> u64;
-        extern fn ret_kind(r: u64) -> u64;
         extern fn op_from(n: u64) -> Op;
         extern fn cell_value(h: *Heap, c: u64) -> u64;
         extern fn cell_name(h: *Heap, c: u64) -> u64;
