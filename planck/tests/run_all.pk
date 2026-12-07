@@ -9,8 +9,6 @@ all_skipped := array_new(2)
 all_skipped[0] = "run_all.pk"
 all_skipped[1] = "define_load.pk"
 all_names := unwrap(os::list_dir(all_dir))
-load("planck/tests/support/stage.pk", env_global())
-all_stage := stage::prepare(all_planck0)
 all_total := 0
 all_passed := 0
 
@@ -42,7 +40,7 @@ all_program(name) := {
 
 all_run(name) := {
     all_total = all_total + 1
-    r := unwrap(os::run(all_planck0, all_program(name), "", all_stage))
+    r := unwrap(os::run(all_planck0, all_program(name), "", ""))
     if (r[0] == 0) {
         all_passed = all_passed + 1
         print(f"PASS {name}")
@@ -58,6 +56,5 @@ while (i < array_len(all_names)) {
     if (all_is_test(all_names[i])) all_run(all_names[i])
     i = i + 1
 }
-stage::remove(all_stage)
 print(f"Tests passed {all_passed}/{all_total}")
 if (all_passed != all_total) os::exit(1)
