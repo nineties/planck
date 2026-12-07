@@ -25,12 +25,11 @@ module stage {
         c := find(init, "Apply{eval, Tuple{e, env}},")
         d := find(init, "Def{r, none},")
         if (c < a or d < a or c < d or b < c) panic("stage: planck/init.pk has changed shape")
-        header := "Def{stage_dir, \".\"}\n"
         opener := if (building) "Def{stage_rec, Apply{stage_begin, Tuple{path}}},\n" else ""
         recorder := if (building) "If{stage_rec, Apply{stage_record, Tuple{path, e}}, none},\n" else ""
         loader := if (building) "" else use
         string::join_array((
-            string::substring(init, 0, a), header, common,
+            string::substring(init, 0, a), common,
             string::substring(init, a, d), opener, string::substring(init, d, c), recorder,
             string::substring(init, c, b), loader,
             string::substring(init, b, string::length(init))))
@@ -47,10 +46,9 @@ module stage {
     }
 
     export prepare(planck0) := {
-        dir := ".planck-stage"
-        run("/bin/rm", ("-rf", dir))
         top := unwrap(os::list_dir("."))
         inner := unwrap(os::list_dir("planck"))
+        dir := run("/bin/mktemp", ("-d", ".planck-stage-XXXXXX"))[1].trim()
         run("/bin/mkdir", ("-p", f"{dir}/planck", f"{dir}/cache"))
         link_all(top, "..", dir, "planck", ".git")
         link_all(inner, "../../planck", f"{dir}/planck", "init.pk", "init.pk")
