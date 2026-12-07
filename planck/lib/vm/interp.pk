@@ -1,0 +1,624 @@
+# Copyright (C) 2026 nineties
+
+import native
+
+" interp::program is the value Prog{funcs, datas} of asm::ir for the loop "
+"   that runs the instructions of the VM, written in native. "
+"   vm_run(h, f, rcap, fcap) calls the function f with no argument and "
+"   returns its value, with a register stack of rcap words and a frame "
+"   stack of fcap frames that it makes for the call and gives back at the "
+"   end. A Lambda is the identity, the code and the environment of its "
+"   place (none if it has none); a Fusion is the identity and its "
+"   alternatives; an environment is the parent and the slots. A call, a "
+"   return, a tail call and NEXT work on the frames as in the machine of "
+"   the old PlanckVM, and the loop collects the heap between two "
+"   instructions when the heap wants it, with the registers, the frames and "
+"   its symbols as the roots. A filled stack stops the program with stack "
+"   overflow. A runtime error calls fail_value(h, message, value) with the "
+"   message of planck0, and the value that it returns is the value of the "
+"   instruction. HANDLE, PERFORM, a call of a continuation, a call that no "
+"   alternative takes, a builtin other than the ones that wrap and unwrap "
+"   the values of a type, the equality of plain arrays and PUSH, AGET, "
+"   AGETI, ASET, ALEN, HASH, PLAINGET and PLAINSET stop the program with a "
+"   message that says that it is not supported yet. A program that uses "
+"   it declares vm_run with extern fn and joins it with asm::link to "
+"   interp::program, verify::program, env::program, prim_str::program, "
+"   builtin::program, num::program, gc::program, obj::program, "
+"   bignum::program and heap::program, and defines fail_value and "
+"   fail_text. "
+module interp {
+    export program := native{|
+        import "planck/lib/vm/types.native";
+        extern fn alloc(n: u64) -> *u8;
+        extern fn free(p: *u8) -> i64;
+        extern fn die(m: [u8]) -> i64;
+        extern fn mk_int(n: i64) -> u64;
+        extern fn int_of(v: u64) -> i64;
+        extern fn kind_of(h: *Heap, v: u64) -> Kind;
+        extern fn is_kind(h: *Heap, v: u64, k: Kind) -> u64;
+        extern fn obj_size(h: *Heap, v: u64) -> u64;
+        extern fn obj_get(h: *Heap, o: u64, j: u64) -> u64;
+        extern fn obj_put(h: *Heap, o: u64, j: u64, v: u64) -> i64;
+        extern fn alloc_obj(h: *Heap, kind: Kind, size: u64) -> u64;
+        extern fn new_string(h: *Heap, n: u64) -> u64;
+        extern fn set_byte(h: *Heap, s: u64, i: u64, b: u64) -> i64;
+        extern fn intern_sym(h: *Heap, s: u64) -> u64;
+        extern fn str_eq(h: *Heap, x: u64, y: u64) -> u64;
+        extern fn big_same(h: *Heap, a: u64, b: u64) -> u64;
+        extern fn new_mexpr(h: *Heap, head: u64, n: u64) -> u64;
+        extern fn set_arg(h: *Heap, m: u64, i: u64, v: u64) -> i64;
+        extern fn fin_mexpr(h: *Heap, m: u64) -> u64;
+        extern fn mexpr_head(h: *Heap, m: u64) -> u64;
+        extern fn mexpr_arity(h: *Heap, m: u64) -> u64;
+        extern fn mexpr_arg(h: *Heap, m: u64, i: u64) -> u64;
+        extern fn type_of(h: *Heap, v: u64) -> u64;
+        extern fn data_type(h: *Heap, d: u64) -> u64;
+        extern fn code_nregs(h: *Heap, c: u64) -> u64;
+        extern fn code_arity(h: *Heap, c: u64) -> u64;
+        extern fn code_instrs(h: *Heap, c: u64) -> u64;
+        extern fn code_consts(h: *Heap, c: u64) -> u64;
+        extern fn ins_op(w: u64) -> u64;
+        extern fn ins_a(w: u64) -> u64;
+        extern fn ins_b(w: u64) -> u64;
+        extern fn ins_c(w: u64) -> u64;
+        extern fn ins_d(w: u64) -> u64;
+        extern fn ins_sc(w: u64) -> i64;
+        extern fn ins_sb(w: u64) -> i64;
+        extern fn ins_sd(w: u64) -> i64;
+        extern fn ins_sj(w: u64) -> i64;
+        extern fn ret_make(reg: u64, mode: u64, kind: u64) -> u64;
+        extern fn ret_reg(r: u64) -> u64;
+        extern fn ret_mode(r: u64) -> u64;
+        extern fn ret_kind(r: u64) -> u64;
+        extern fn op_from(n: u64) -> Op;
+        extern fn cell_value(h: *Heap, c: u64) -> u64;
+        extern fn cell_name(h: *Heap, c: u64) -> u64;
+        extern fn cell_set(h: *Heap, c: u64, v: u64) -> i64;
+        extern fn gc_begin(h: *Heap) -> i64;
+        extern fn gc_root(h: *Heap, p: *u64, n: u64) -> i64;
+        extern fn gc_root_records(h: *Heap, p: *u64, count: u64, stride: u64, width: u64) -> i64;
+        extern fn gc_end(h: *Heap) -> i64;
+        extern fn wrap_id() -> u64;
+        extern fn unwrap_id() -> u64;
+        extern fn p_wrap(h: *Heap, self: u64, v: u64) -> u64;
+        extern fn p_unwrap(h: *Heap, self: u64, x: u64) -> u64;
+        extern fn p_int_add(h: *Heap, a: u64, b: u64) -> u64;
+        extern fn p_int_sub(h: *Heap, a: u64, b: u64) -> u64;
+        extern fn p_int_mul(h: *Heap, a: u64, b: u64) -> u64;
+        extern fn p_int_div(h: *Heap, a: u64, b: u64) -> u64;
+        extern fn p_int_mod(h: *Heap, a: u64, b: u64) -> u64;
+        extern fn p_int_lt(h: *Heap, a: u64, b: u64) -> u64;
+        extern fn p_int_ge(h: *Heap, a: u64, b: u64) -> u64;
+        extern fn p_mexpr_head(h: *Heap, m: u64) -> u64;
+        extern fn p_mexpr_arity(h: *Heap, m: u64) -> u64;
+        extern fn p_mexpr_arg(h: *Heap, m: u64, i: u64) -> u64;
+        extern fn p_str_len(h: *Heap, s: u64) -> u64;
+        extern fn p_str_ord(h: *Heap, s: u64, i: u64) -> u64;
+        extern fn fail_value(h: *Heap, msg: [u8], v: u64) -> i64;
+
+        struct Vm {
+            h: *Heap,
+            regs: *u64,
+            rcap: u64,
+            high: u64,
+            fs: *Frame,
+            fcap: u64,
+            fp: u64,
+            syms: *u64,
+            val: u64,
+            done: u64
+        }
+
+        fn ip_sym(h: *Heap, m: [u8]) -> u64 {
+            let s = new_string(h, m.len);
+            let p = m.ptr;
+            let mut i = 0 as u64;
+            while i < m.len {
+                set_byte(h, s, i, p[i] as u64);
+                i = i + 1;
+            }
+            intern_sym(h, s)
+        }
+
+        fn ip_none(vm: *Vm) -> u64 { vm.syms[0] }
+
+        fn ip_bool(vm: *Vm, t: u64) -> u64 {
+            if t == 1 { return vm.syms[1]; }
+            vm.syms[2]
+        }
+
+        fn ip_truth(vm: *Vm, v: u64) -> u64 {
+            if v == vm.syms[2] { return 0; }
+            1
+        }
+
+        fn ip_code(h: *Heap, f: u64) -> u64 { obj_get(h, f, 2) }
+
+        fn ip_ins(h: *Heap, code: u64) -> *u32 { ((h.w as u64) + code_instrs(h, code) + 16) as *u32 }
+
+        fn ip_k(h: *Heap, code: u64, d: u64) -> u64 { obj_get(h, code_consts(h, code), 2 + d) }
+
+        fn ip_nregs(h: *Heap, code: u64) -> u64 { int_of(code_nregs(h, code)) as u64 }
+
+        fn ip_arity(h: *Heap, code: u64) -> u64 { (int_of(code_arity(h, code)) as u64) & 255 }
+
+        fn ip_rest(h: *Heap, code: u64) -> u64 { ((int_of(code_arity(h, code)) as u64) >> 8) & 1 }
+
+        fn ip_reg(vm: *Vm, q: u64, r: u64) -> u64 { vm.regs[vm.fs[q].base + r] }
+
+        fn ip_set(vm: *Vm, q: u64, r: u64, v: u64) -> i64 {
+            vm.regs[vm.fs[q].base + r] = v;
+            0
+        }
+
+        fn ip_const(vm: *Vm, q: u64, d: u64) -> u64 { ip_k(vm.h, ip_code(vm.h, vm.fs[q].fun), d) }
+
+        fn ip_unsupported(m: [u8]) -> i64 {
+            die(m);
+            0
+        }
+
+        fn ip_is_func(h: *Heap, f: u64) -> u64 {
+            if (f & 1) == 1 { return 0; }
+            match kind_of(h, f) {
+                Kind::Lambda => 1,
+                Kind::Fusion => 1,
+                Kind::Builtin => 1,
+                Kind::Cont => 1,
+                _ => 0
+            }
+        }
+
+        fn ip_alt_count(h: *Heap, f: u64) -> u64 {
+            if kind_of(h, f) == Kind::Fusion { return obj_size(h, f) - 1; }
+            1
+        }
+
+        fn ip_alt_at(h: *Heap, f: u64, i: u64) -> u64 {
+            if kind_of(h, f) == Kind::Fusion { return obj_get(h, f, 2 + i); }
+            f
+        }
+
+        fn ip_alt_takes(h: *Heap, f: u64, c: u64) -> u64 {
+            let k = kind_of(h, f);
+            if k == Kind::Lambda {
+                let code = ip_code(h, f);
+                let n = ip_arity(h, code);
+                if ip_rest(h, code) == 1 {
+                    if c + 1 >= n { return 1; }
+                    return 0;
+                }
+                if n == c { return 1; }
+                return 0;
+            }
+            if k == Kind::Builtin {
+                if (int_of(obj_get(h, f, 3)) as u64) == c { return 1; }
+                return 0;
+            }
+            if k == Kind::Cont && c == 1 { return 1; }
+            0
+        }
+
+        fn ip_equal_slots(h: *Heap, a: u64, b: u64, from: u64) -> u64 {
+            let n = obj_size(h, a);
+            if n != obj_size(h, b) { return 0; }
+            let mut j = from;
+            while j <= n {
+                if ip_equal(h, obj_get(h, a, j), obj_get(h, b, j)) == 0 { return 0; }
+                j = j + 1;
+            }
+            1
+        }
+
+        fn ip_equal(h: *Heap, a: u64, b: u64) -> u64 {
+            if a == b { return 1; }
+            if (a & 1) == 1 || (b & 1) == 1 { return 0; }
+            let k = kind_of(h, a);
+            if k != kind_of(h, b) { return 0; }
+            if k == Kind::Big { return big_same(h, a, b); }
+            if k == Kind::String { return str_eq(h, a, b); }
+            if k == Kind::MExpr { return ip_equal_slots(h, a, b, 1); }
+            if k == Kind::Array { return ip_equal_slots(h, a, b, 2); }
+            if k == Kind::Data {
+                if data_type(h, a) != data_type(h, b) { return 0; }
+                return ip_equal_slots(h, a, b, 3);
+            }
+            if k == Kind::Plain { ip_unsupported("the equality of plain arrays is not supported yet"); }
+            0
+        }
+
+        fn ip_collect(vm: *Vm) -> i64 {
+            let h = vm.h;
+            gc_begin(h);
+            gc_root(h, vm.regs, vm.high);
+            gc_root_records(h, (vm.fs as u64) as *u64, vm.fp, 7, 3);
+            gc_root(h, vm.syms, 5);
+            gc_end(h);
+            0
+        }
+
+        fn ip_window(vm: *Vm, nb: u64, n: u64) -> i64 {
+            if nb + n > vm.rcap { die("stack overflow"); }
+            while vm.high < nb + n {
+                vm.regs[vm.high] = ip_none(vm);
+                vm.high = vm.high + 1;
+            }
+            0
+        }
+
+        fn ip_deliver(vm: *Vm, q: u64, rt: u64, v: u64) -> i64 {
+            let mode = ret_mode(rt);
+            if mode == 0 { return ip_set(vm, q, ret_reg(rt), v); }
+            if mode == 3 { return 0; }
+            if ip_truth(vm, v) != mode - 1 { vm.fs[q].pc = vm.fs[q].pc + 1; }
+            0
+        }
+
+        fn ip_return(vm: *Vm, v: u64) -> i64 {
+            let q = vm.fp - 1;
+            let rt = vm.fs[q].ret;
+            vm.fp = q;
+            if q == 0 {
+                vm.val = v;
+                vm.done = 1;
+                return 0;
+            }
+            ip_deliver(vm, q - 1, rt, v)
+        }
+
+        fn ip_builtin(vm: *Vm, f: u64, nb: u64) -> u64 {
+            let h = vm.h;
+            let id = int_of(obj_get(h, f, 2)) as u64;
+            if id == wrap_id() { return p_wrap(h, f, vm.regs[nb]); }
+            if id == unwrap_id() { return p_unwrap(h, f, vm.regs[nb]); }
+            ip_unsupported("a builtin is not supported yet") as u64
+        }
+
+        fn ip_rest_tuple(vm: *Vm, nb: u64, m: u64, c: u64) -> i64 {
+            let h = vm.h;
+            let t = new_mexpr(h, vm.syms[3], c - m);
+            let mut i = 0 as u64;
+            while i < c - m {
+                set_arg(h, t, i, vm.regs[nb + m + i]);
+                i = i + 1;
+            }
+            vm.regs[nb + m] = fin_mexpr(h, t);
+            0
+        }
+
+        fn ip_enter(vm: *Vm, q: u64, f: u64, c: u64, nb: u64, rt: u64, start: u64) -> u64 {
+            let h = vm.h;
+            if ip_is_func(h, f) == 0 {
+                vm.val = fail_value(h, "not a function: ", f) as u64;
+                return 1;
+            }
+            let n = ip_alt_count(h, f);
+            let mut i = start;
+            let mut sel = n;
+            while sel == n && i < n {
+                if ip_alt_takes(h, ip_alt_at(h, f, i), c) == 1 { sel = i; } else { i = i + 1; }
+            }
+            if sel == n { return 2; }
+            let alt = ip_alt_at(h, f, sel);
+            let ak = kind_of(h, alt);
+            if ak == Kind::Builtin {
+                vm.val = ip_builtin(vm, alt, nb);
+                return 1;
+            }
+            if ak == Kind::Cont { ip_unsupported("a call of a continuation is not supported yet"); }
+            let code = ip_code(h, alt);
+            ip_window(vm, nb, ip_nregs(h, code));
+            if q >= vm.fcap { die("stack overflow"); }
+            if ip_rest(h, code) == 1 { ip_rest_tuple(vm, nb, ip_arity(h, code) - 1, c); }
+            vm.fs[q].fun = alt;
+            vm.fs[q].env = obj_get(h, alt, 3);
+            if kind_of(h, f) == Kind::Fusion { vm.fs[q].alts = f; } else { vm.fs[q].alts = ip_none(vm); }
+            vm.fs[q].next = sel + 1;
+            vm.fs[q].base = nb;
+            vm.fs[q].pc = 0;
+            vm.fs[q].ret = rt;
+            vm.fp = q + 1;
+            0
+        }
+
+        fn ip_argc(vm: *Vm, q: u64) -> u64 {
+            let h = vm.h;
+            let code = ip_code(h, vm.fs[q].fun);
+            let n = ip_arity(h, code);
+            if ip_rest(h, code) == 0 { return n; }
+            let nb = vm.fs[q].base;
+            let t = vm.regs[nb + n - 1];
+            let k = mexpr_arity(h, t);
+            ip_window(vm, nb, n - 1 + k);
+            let mut i = 0 as u64;
+            while i < k {
+                vm.regs[nb + n - 1 + i] = mexpr_arg(h, t, i);
+                i = i + 1;
+            }
+            n - 1 + k
+        }
+
+        fn ip_no_match() -> i64 { ip_unsupported("a call that no alternative takes is not supported yet") }
+
+        fn ip_call(vm: *Vm, q: u64, w: u64) -> i64 {
+            let a = ins_a(w);
+            let b = ins_b(w);
+            let nb = vm.fs[q].base + b + 1;
+            let st = ip_enter(vm, q + 1, ip_reg(vm, q, b), ins_c(w), nb, ret_make(a, 0, 0), 0);
+            if st == 1 { return ip_set(vm, q, a, vm.val); }
+            if st == 2 { return ip_no_match(); }
+            0
+        }
+
+        fn ip_tcall(vm: *Vm, q: u64, w: u64) -> i64 {
+            let b = ins_b(w);
+            let c = ins_c(w);
+            let base = vm.fs[q].base;
+            let f = vm.regs[base + b];
+            let mut i = 0 as u64;
+            while i <= c {
+                vm.regs[base - 1 + i] = vm.regs[base + b + i];
+                i = i + 1;
+            }
+            let rt = vm.fs[q].ret;
+            let st = ip_enter(vm, q, f, c, base, ret_make(ret_reg(rt), ret_mode(rt), 0), 0);
+            if st == 1 { return ip_return(vm, vm.val); }
+            if st == 2 { return ip_no_match(); }
+            0
+        }
+
+        fn ip_next(vm: *Vm, q: u64) -> i64 {
+            let alts = vm.fs[q].alts;
+            if alts == ip_none(vm) { return ip_no_match(); }
+            let c = ip_argc(vm, q);
+            let st = ip_enter(vm, q, alts, c, vm.fs[q].base, vm.fs[q].ret, vm.fs[q].next);
+            if st == 1 { return ip_return(vm, vm.val); }
+            if st == 2 { return ip_no_match(); }
+            0
+        }
+
+        fn ip_closure(vm: *Vm, q: u64, w: u64) -> i64 {
+            let h = vm.h;
+            let l = alloc_obj(h, Kind::Lambda, 3);
+            obj_put(h, l, 2, ip_const(vm, q, ins_d(w)));
+            obj_put(h, l, 3, vm.fs[q].env);
+            ip_set(vm, q, ins_a(w), l)
+        }
+
+        fn ip_fusion(vm: *Vm, q: u64, w: u64) -> i64 {
+            let h = vm.h;
+            let a = ins_a(w);
+            let x = ip_reg(vm, q, ins_b(w));
+            let y = ip_reg(vm, q, ins_c(w));
+            if x == ip_none(vm) { return ip_set(vm, q, a, y); }
+            if ip_is_func(h, x) == 0 { return ip_set(vm, q, a, fail_value(h, "Fusion: function is expected: ", x) as u64); }
+            if ip_is_func(h, y) == 0 { return ip_set(vm, q, a, fail_value(h, "Fusion: function is expected: ", y) as u64); }
+            let nx = ip_alt_count(h, x);
+            let ny = ip_alt_count(h, y);
+            let f = alloc_obj(h, Kind::Fusion, 1 + nx + ny);
+            let mut i = 0 as u64;
+            while i < nx {
+                obj_put(h, f, 2 + i, ip_alt_at(h, x, i));
+                i = i + 1;
+            }
+            i = 0;
+            while i < ny {
+                obj_put(h, f, 2 + nx + i, ip_alt_at(h, y, i));
+                i = i + 1;
+            }
+            ip_set(vm, q, a, f)
+        }
+
+        fn ip_newenv(vm: *Vm, q: u64, w: u64) -> i64 {
+            let h = vm.h;
+            let n = ins_d(w);
+            let e = alloc_obj(h, Kind::Env, 1 + n);
+            obj_put(h, e, 1, vm.fs[q].env);
+            let mut i = 0 as u64;
+            while i < n {
+                obj_put(h, e, 2 + i, ip_none(vm));
+                i = i + 1;
+            }
+            vm.fs[q].env = e;
+            0
+        }
+
+        fn ip_env_at(vm: *Vm, q: u64, w: u64) -> u64 {
+            let h = vm.h;
+            let mut e = vm.fs[q].env;
+            let mut i = 0 as u64;
+            while i < ins_b(w) {
+                if is_kind(h, e, Kind::Env) == 0 { die("invalid bytecode: ENVGET or ENVSET: the parent is not an environment"); }
+                e = obj_get(h, e, 1);
+                i = i + 1;
+            }
+            if is_kind(h, e, Kind::Env) == 0 { die("invalid bytecode: ENVGET or ENVSET: not an environment"); }
+            if ins_c(w) + 1 >= obj_size(h, e) { die("invalid bytecode: ENVGET or ENVSET: the slot is out of range"); }
+            e
+        }
+
+        fn ip_getglobal(vm: *Vm, q: u64, w: u64) -> i64 {
+            let h = vm.h;
+            let cell = ip_const(vm, q, ins_d(w));
+            let mut v = cell_value(h, cell);
+            if v == 0 { v = fail_value(h, "variable used before definition: ", cell_name(h, cell)) as u64; }
+            ip_set(vm, q, ins_a(w), v)
+        }
+
+        fn ip_tuple(vm: *Vm, q: u64, head: u64, from: u64, n: u64) -> u64 {
+            let h = vm.h;
+            let m = new_mexpr(h, head, n);
+            let mut i = 0 as u64;
+            while i < n {
+                set_arg(h, m, i, ip_reg(vm, q, from + i));
+                i = i + 1;
+            }
+            fin_mexpr(h, m)
+        }
+
+        fn ip_build(vm: *Vm, q: u64, w: u64) -> i64 {
+            let b = ins_b(w);
+            let head = ip_reg(vm, q, b);
+            if is_kind(vm.h, head, Kind::Symbol) == 0 { die("invalid bytecode: BUILD: the head is not a symbol"); }
+            ip_set(vm, q, ins_a(w), ip_tuple(vm, q, head, b + 1, ins_c(w)))
+        }
+
+        fn ip_cons(vm: *Vm, q: u64, w: u64) -> i64 {
+            let h = vm.h;
+            let m = new_mexpr(h, vm.syms[4], 2);
+            set_arg(h, m, 0, ip_reg(vm, q, ins_b(w)));
+            set_arg(h, m, 1, ip_reg(vm, q, ins_c(w)));
+            ip_set(vm, q, ins_a(w), fin_mexpr(h, m))
+        }
+
+        fn ip_field(vm: *Vm, q: u64, w: u64) -> i64 {
+            let h = vm.h;
+            let m = ip_reg(vm, q, ins_b(w));
+            if is_kind(h, m, Kind::MExpr) == 0 { die("invalid bytecode: FIELD: not an M-expression"); }
+            if ins_c(w) >= mexpr_arity(h, m) { die("invalid bytecode: FIELD: the index is out of range"); }
+            ip_set(vm, q, ins_a(w), mexpr_arg(h, m, ins_c(w)))
+        }
+
+        fn ip_skip(vm: *Vm, q: u64, t: u64) -> i64 {
+            if t == 1 { vm.fs[q].pc = vm.fs[q].pc + 1; }
+            0
+        }
+
+        fn ip_cond(vm: *Vm, q: u64, w: u64, t: u64) -> i64 {
+            if t != ins_c(w) { vm.fs[q].pc = vm.fs[q].pc + 1; }
+            0
+        }
+
+        fn ip_match_head(vm: *Vm, q: u64, w: u64) -> u64 {
+            let h = vm.h;
+            let m = ip_reg(vm, q, ins_a(w));
+            if is_kind(h, m, Kind::MExpr) == 0 { return 0; }
+            if mexpr_head(h, m) != ip_const(vm, q, ins_b(w)) { return 0; }
+            if mexpr_arity(h, m) != ins_c(w) { return 0; }
+            1
+        }
+
+        fn ip_step(vm: *Vm) -> i64 {
+            let h = vm.h;
+            let q = vm.fp - 1;
+            let ins = ip_ins(h, ip_code(h, vm.fs[q].fun));
+            let pc = vm.fs[q].pc;
+            let w = ins[pc] as u64;
+            vm.fs[q].pc = pc + 1;
+            let a = ins_a(w);
+            let b = ins_b(w);
+            let c = ins_c(w);
+            match op_from(ins_op(w)) {
+                Op::Move => { ip_set(vm, q, a, ip_reg(vm, q, b)); }
+                Op::LoadI => { ip_set(vm, q, a, mk_int(ins_sd(w))); }
+                Op::LoadK => { ip_set(vm, q, a, ip_const(vm, q, ins_d(w))); }
+                Op::LoadNone => {
+                    let mut i = 0 as u64;
+                    while i < b {
+                        ip_set(vm, q, a + i, ip_none(vm));
+                        i = i + 1;
+                    }
+                }
+                Op::GetGlobal => { ip_getglobal(vm, q, w); }
+                Op::SetGlobal => { cell_set(h, ip_const(vm, q, ins_d(w)), ip_reg(vm, q, a)); }
+                Op::NewEnv => { ip_newenv(vm, q, w); }
+                Op::EnvGet => { ip_set(vm, q, a, obj_get(h, ip_env_at(vm, q, w), 2 + c)); }
+                Op::EnvSet => { obj_put(h, ip_env_at(vm, q, w), 2 + c, ip_reg(vm, q, a)); }
+                Op::Jmp => { vm.fs[q].pc = ((pc as i64) + 1 + ins_sj(w)) as u64; }
+                Op::Test => { ip_cond(vm, q, w, ip_truth(vm, ip_reg(vm, q, a))); }
+                Op::Teq => { ip_cond(vm, q, w, ip_equal(h, ip_reg(vm, q, a), ip_reg(vm, q, b))); }
+                Op::Tne => { ip_cond(vm, q, w, 1 - ip_equal(h, ip_reg(vm, q, a), ip_reg(vm, q, b))); }
+                Op::Tlt => { ip_cond(vm, q, w, ip_truth(vm, p_int_lt(h, ip_reg(vm, q, a), ip_reg(vm, q, b)))); }
+                Op::Tge => { ip_cond(vm, q, w, ip_truth(vm, p_int_ge(h, ip_reg(vm, q, a), ip_reg(vm, q, b)))); }
+                Op::TeqK => { ip_cond(vm, q, w, ip_equal(h, ip_reg(vm, q, a), ip_const(vm, q, b))); }
+                Op::TneK => { ip_cond(vm, q, w, 1 - ip_equal(h, ip_reg(vm, q, a), ip_const(vm, q, b))); }
+                Op::TeqI => { ip_cond(vm, q, w, ip_equal(h, ip_reg(vm, q, a), mk_int(ins_sb(w)))); }
+                Op::TltI => { ip_cond(vm, q, w, ip_truth(vm, p_int_lt(h, ip_reg(vm, q, a), mk_int(ins_sb(w))))); }
+                Op::TgeI => { ip_cond(vm, q, w, ip_truth(vm, p_int_ge(h, ip_reg(vm, q, a), mk_int(ins_sb(w))))); }
+                Op::Call => { ip_call(vm, q, w); }
+                Op::TCall => { ip_tcall(vm, q, w); }
+                Op::Ret => { ip_return(vm, ip_reg(vm, q, a)); }
+                Op::Next => { ip_next(vm, q); }
+                Op::Halt => {
+                    vm.val = ip_reg(vm, q, a);
+                    vm.done = 1;
+                }
+                Op::Closure => { ip_closure(vm, q, w); }
+                Op::Fusion => { ip_fusion(vm, q, w); }
+                Op::Tuple => { ip_set(vm, q, a, ip_tuple(vm, q, vm.syms[3], b, c)); }
+                Op::Cons => { ip_cons(vm, q, w); }
+                Op::Build => { ip_build(vm, q, w); }
+                Op::Field => { ip_field(vm, q, w); }
+                Op::MatchEq => { ip_skip(vm, q, ip_equal(h, ip_reg(vm, q, a), ip_const(vm, q, ins_d(w)))); }
+                Op::MatchHead => { ip_skip(vm, q, ip_match_head(vm, q, w)); }
+                Op::MatchType => {
+                    let t = type_of(h, ip_reg(vm, q, a));
+                    if t == ip_reg(vm, q, b) { ip_skip(vm, q, 1); }
+                }
+                Op::Handle => { ip_unsupported("HANDLE is not supported yet"); }
+                Op::Perform => { ip_unsupported("PERFORM is not supported yet"); }
+                Op::Ext => { die("invalid opcode"); }
+                Op::Add => { ip_set(vm, q, a, p_int_add(h, ip_reg(vm, q, b), ip_reg(vm, q, c))); }
+                Op::Sub => { ip_set(vm, q, a, p_int_sub(h, ip_reg(vm, q, b), ip_reg(vm, q, c))); }
+                Op::Mul => { ip_set(vm, q, a, p_int_mul(h, ip_reg(vm, q, b), ip_reg(vm, q, c))); }
+                Op::Div => { ip_set(vm, q, a, p_int_div(h, ip_reg(vm, q, b), ip_reg(vm, q, c))); }
+                Op::Mod => { ip_set(vm, q, a, p_int_mod(h, ip_reg(vm, q, b), ip_reg(vm, q, c))); }
+                Op::AddI => { ip_set(vm, q, a, p_int_add(h, ip_reg(vm, q, b), mk_int(ins_sc(w)))); }
+                Op::Lt => { ip_set(vm, q, a, p_int_lt(h, ip_reg(vm, q, b), ip_reg(vm, q, c))); }
+                Op::Ge => { ip_set(vm, q, a, p_int_ge(h, ip_reg(vm, q, b), ip_reg(vm, q, c))); }
+                Op::Eq => { ip_set(vm, q, a, ip_bool(vm, ip_equal(h, ip_reg(vm, q, b), ip_reg(vm, q, c)))); }
+                Op::Ne => { ip_set(vm, q, a, ip_bool(vm, 1 - ip_equal(h, ip_reg(vm, q, b), ip_reg(vm, q, c)))); }
+                Op::Head => { ip_set(vm, q, a, p_mexpr_head(h, ip_reg(vm, q, b))); }
+                Op::Arity => { ip_set(vm, q, a, p_mexpr_arity(h, ip_reg(vm, q, b))); }
+                Op::Arg => { ip_set(vm, q, a, p_mexpr_arg(h, ip_reg(vm, q, b), ip_reg(vm, q, c))); }
+                Op::ArgI => { ip_set(vm, q, a, p_mexpr_arg(h, ip_reg(vm, q, b), mk_int(c as i64))); }
+                Op::Push => { ip_unsupported("PUSH is not supported yet"); }
+                Op::TypeOf => { ip_set(vm, q, a, type_of(h, ip_reg(vm, q, b))); }
+                Op::StrLen => { ip_set(vm, q, a, p_str_len(h, ip_reg(vm, q, b))); }
+                Op::Ord => { ip_set(vm, q, a, p_str_ord(h, ip_reg(vm, q, b), ip_reg(vm, q, c))); }
+                Op::AGet => { ip_unsupported("AGET is not supported yet"); }
+                Op::AGetI => { ip_unsupported("AGETI is not supported yet"); }
+                Op::ASet => { ip_unsupported("ASET is not supported yet"); }
+                Op::ALen => { ip_unsupported("ALEN is not supported yet"); }
+                Op::Hash => { ip_unsupported("HASH is not supported yet"); }
+                Op::PlainGet => { ip_unsupported("PLAINGET is not supported yet"); }
+                Op::PlainSet => { ip_unsupported("PLAINSET is not supported yet"); }
+            }
+            0
+        }
+
+        fn vm_run(h: *Heap, f: u64, rcap: u64, fcap: u64) -> u64 {
+            let vm = alloc(size_of(Vm)) as *Vm;
+            vm.h = h;
+            vm.regs = alloc(rcap * 8) as *u64;
+            vm.rcap = rcap;
+            vm.high = 0;
+            vm.fs = alloc(fcap * size_of(Frame)) as *Frame;
+            vm.fcap = fcap;
+            vm.fp = 0;
+            vm.syms = alloc(5 * 8) as *u64;
+            vm.syms[0] = ip_sym(h, "none");
+            vm.syms[1] = ip_sym(h, "true");
+            vm.syms[2] = ip_sym(h, "false");
+            vm.syms[3] = ip_sym(h, "Tuple");
+            vm.syms[4] = ip_sym(h, "Cons");
+            vm.val = 0;
+            vm.done = 0;
+            ip_window(vm, 0, 1);
+            vm.regs[0] = f;
+            let st = ip_enter(vm, 0, f, 0, 1, ret_make(0, 0, 0), 0);
+            if st == 1 { vm.done = 1; }
+            if st == 2 { ip_no_match(); }
+            while vm.done == 0 {
+                if h.want == 1 { ip_collect(vm); }
+                ip_step(vm);
+            }
+            let v = vm.val;
+            free(vm.regs as *u8);
+            free(vm.fs as *u8);
+            free(vm.syms as *u8);
+            free(vm as *u8);
+            v
+        }
+    |}
+}
