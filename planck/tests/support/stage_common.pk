@@ -1,0 +1,61 @@
+Def{stage_key, none}
+Def{stage_begin, none}
+Def{stage_record, none}
+Def{stage_records, none}
+Apply{Lambda{Tuple{}, Do{
+    Def{os_read_file, os_read_file},
+    Def{hash, hash},
+    Def{str_join, str_join},
+    Def{is_base, Lambda{Tuple{p},
+        If{Apply{equal, Tuple{p, "planck/peg.pk"}}, true,
+        If{Apply{equal, Tuple{p, "planck/syntax.pk"}}, true,
+        If{Apply{equal, Tuple{p, "planck/runtime.pk"}}, true,
+            Apply{equal, Tuple{p, "planck/lib/import.pk"}}}}}}},
+    Def{read, Lambda{Tuple{p}, Apply{unwrap, Tuple{Apply{os_read_file, Tuple{p}}}}}},
+    Def{base, none},
+    Def{seen_paths, Apply{array_new, Tuple{256}}},
+    Def{seen_n, 0},
+    Def{rf, Apply{array_new, Tuple{20000}}},
+    Def{rt, Apply{array_new, Tuple{20000}}},
+    Def{n, 0},
+    Def{key, Lambda{Tuple{path, src}, Do{
+        If{Apply{equal, Tuple{base, none}},
+            Set{base,
+                Apply{text, Tuple{Apply{hash, Tuple{Apply{str_join, Tuple{Tuple{
+                    Apply{read, Tuple{"../planck/init.pk"}},
+                    Apply{read, Tuple{"planck/peg.pk"}},
+                    Apply{read, Tuple{"planck/syntax.pk"}},
+                    Apply{read, Tuple{"planck/runtime.pk"}},
+                    Apply{read, Tuple{"planck/lib/import.pk"}}}}}}}}}},
+            none},
+        If{Apply{is_base, Tuple{path}},
+            Apply{str_join, Tuple{Tuple{base, ":", path, ":",
+                Apply{text, Tuple{Apply{hash, Tuple{src}}}}}}},
+            Apply{str_join, Tuple{Tuple{base, ":", path, ":",
+                Apply{text, Tuple{Apply{hash, Tuple{src}}}}, ":",
+                Apply{eval, Tuple{Quote{Apply{text, Tuple{Apply{parser_grammar_hash, Tuple{syntax_parser}}}}}, Apply{env_global, Tuple{}}}}}}}}}}},
+    Def{begin, Lambda{Tuple{path}, Do{
+        Def{i, 0},
+        Def{seen, false},
+        While{Apply{int_lt, Tuple{i, seen_n}}, Do{
+            If{Apply{equal, Tuple{Apply{array_get, Tuple{seen_paths, i}}, path}},
+                Set{seen, true}, none},
+            Set{i, Apply{int_add, Tuple{i, 1}}}}},
+        If{seen, false, Do{
+            Apply{array_set, Tuple{seen_paths, seen_n, path}},
+            Set{seen_n, Apply{int_add, Tuple{seen_n, 1}}},
+            Apply{array_set, Tuple{rf, n, path}},
+            Apply{array_set, Tuple{rt, n,
+                Apply{mexpr_new, Tuple{Quote{Key},
+                    Tuple{Apply{key, Tuple{path, Apply{read, Tuple{path}}}}}}}}},
+            Set{n, Apply{int_add, Tuple{n, 1}}},
+            true}}}}},
+    Def{record, Lambda{Tuple{path, e}, Do{
+        Apply{array_set, Tuple{rf, n, path}},
+        Apply{array_set, Tuple{rt, n, e}},
+        Set{n, Apply{int_add, Tuple{n, 1}}}}}},
+    Set{stage_key, key},
+    Set{stage_begin, begin},
+    Set{stage_record, record},
+    Set{stage_records, Lambda{Tuple{}, Tuple{n, rf, rt}}},
+    none}}, Tuple{}}

@@ -2,8 +2,10 @@
 
 import string
 import os
+load("planck/tests/support/stage.pk", env_global())
 
 examples_main(planck0, dir, shard, shards) := {
+    staged := stage::prepare(planck0)
     failed := 0
     names := unwrap(os::list_dir(dir))
     in_shard(name) := {
@@ -21,7 +23,7 @@ examples_main(planck0, dir, shard, shards) := {
         name := names[i]
         if (name.ends_with(".pk") and in_shard(name)) {
             base := f"{dir}/{string::substring(name, 0, string::length(name) - 3)}"
-            r := unwrap(os::run(planck0, Tuple{f"{base}.pk"}, "", ""))
+            r := unwrap(os::run(planck0, Tuple{f"{base}.pk"}, "", staged))
             if (r[0] != 0) {
                 print(f"{base}.pk: stopped with status {r[0]}")
                 print(r[2])
@@ -36,6 +38,7 @@ examples_main(planck0, dir, shard, shards) := {
         }
         i = i + 1
     }
+    stage::remove(staged)
     if (failed > 0) os::exit(1)
 }
 
