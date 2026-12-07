@@ -1100,7 +1100,8 @@ end
                     }
                     gen(Block{rest, v}, env, want)
                 }
-              | Block{StoreF{a, f, x} :: rest, v} -> {
+              | Block{StoreF{a, f, x} :: rest, v} -> if (table_of(a, env) != none) fail(f"{name}: the static {arg(table_of(a, env), 0)} is not mutable")
+                else {
                     mem := gen(FieldMem{a, f}, env, none)
                     value := gen(x, env, arg(mem, 1))
                     emit(Store{string::int_to_string(arg(info_of(types, name, arg(mem, 1)), 1)), arg(mem, 0), value})

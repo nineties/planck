@@ -36,7 +36,15 @@ check(run(native{| static T: [u32; 4] = [1, 2, 3, 4294967295];
 check(run(native{| static T: [u8; 3] = [1, 2, 3]; fn main() -> i64 { let s = T; s[2] as i64 + T.ptr[0] as i64 } |}), 4)
 check(run(native{| static T: [u8; 0] = []; fn main() -> i64 { T.len as i64 } |}), 0)
 check(run(native{| static T: [u8; 2] = [1, 2]; fn main() -> i64 { let T = 7; T } |}), 7)
-check(run(native{| static T: [u8; 2] = [1, 2]; fn main() -> i64 { let i = 2 as u64; T[i] as i64 } |}), 101)
+
+section("runtime errors")
+fails(prog) := {
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([prog, heap::program])), "main"))
+    os::chmod(exe, 493)
+    r := unwrap(os::run(f"./{exe}", (), "", ""))
+    (r[0], r[2])
+}
+check(fails(native{| static T: [u8; 2] = [1, 2]; fn main() -> i64 { let i = 2 as u64; T[i] as i64 } |}), (101, "main: the index 2 is out of range of the length 2\n"))
 
 section("errors")
 check(failure_of(() -> parser_parse(syntax_parser, 'native, "static T: [u8; 3] = [1, 2];")), "static T: the array has 2 elements, not 3")
@@ -48,5 +56,8 @@ check(failure_of(() -> parser_parse(syntax_parser, 'native, "static T: [u8; 1] =
 check(failure_of(() -> parser_parse(syntax_parser, 'native, "static T: [u8; 1] = [1]; fn f() -> i64 { T = T; 0 }")), "f: the static T is not mutable")
 check(failure_of(() -> parser_parse(syntax_parser, 'native, "static T: [u8; 1] = [1]; fn f() -> i64 { T[0] = 2; 0 }")), "f: an element of a slice is not written")
 check(failure_of(() -> parser_parse(syntax_parser, 'native, "static T: [u8; 1] = [1]; fn f() -> i64 { T[0] + 1 }")), "f: i64 is needed but the type is u8, use as")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "static T: [u8; 1] = [1]; fn f() -> i64 { T + 1 }")), "f: i64 is needed but the type is [u8], use as")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "static T: [u8; 1] = [1]; fn f() -> i64 { T.len = 3; 0 }")), "f: the static T is not mutable")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "static mut X: [u8] = 1; fn f() -> i64 { X[0] as i64 }")), "X: unknown type [u8]")
 
 finish()
