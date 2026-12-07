@@ -78,7 +78,7 @@ helpers := native{| import "planck/lib/vm/types.native";
     fn new_global(h: *Heap, tty: u64) -> u64 { etab_new(h, tty, 64) }
 
     fn unpack(h: *Heap, kty: u64, code: u64) -> *u64 {
-        let out = alloc(56) as *u64;
+        let out = alloc(64) as *u64;
         let ins = code_instrs(h, code);
         let ks = code_consts(h, code);
         out[0] = (h.w as u64) + ins + 16;
@@ -88,7 +88,13 @@ helpers := native{| import "planck/lib/vm/types.native";
         out[4] = obj_size(h, ks) - 1;
         out[5] = ks;
         out[6] = kty;
+        out[7] = code;
         out
+    }
+
+    fn kid(h: *Heap, out: *u64, i: u64) -> *u64 {
+        let p = out[3] as *u64;
+        unpack(h, out[6], p[i])
     }
 
     fn build(h: *Heap, g: u64, cty: u64, src: [u8]) -> *u64 {
@@ -439,6 +445,97 @@ compiles_env_slots := native{| import "planck/lib/vm/types.native";
         0
     } |}
 
+compiles_functions := native{| import "planck/lib/vm/types.native";
+    extern fn new_heap() -> *Heap;
+    extern fn mk_int(n: i64) -> u64;
+    extern fn sym(h: *Heap, t: [u8]) -> u64;
+    extern fn parse(h: *Heap, src: [u8]) -> u64;
+    extern fn fresh_type(h: *Heap) -> u64;
+    extern fn new_global(h: *Heap, tty: u64) -> u64;
+    extern fn etab_define(h: *Heap, t: u64, cty: u64, sym: u64) -> u64;
+    extern fn etab_find(h: *Heap, t: u64, sym: u64) -> u64;
+    extern fn code_arity(h: *Heap, c: u64) -> u64;
+    extern fn code_params(h: *Heap, c: u64) -> u64;
+    extern fn ins_abc(op: Op, a: u64, b: u64, c: u64) -> u64;
+    extern fn ins_ad(op: Op, a: u64, d: u64) -> u64;
+    extern fn build(h: *Heap, g: u64, cty: u64, src: [u8]) -> *u64;
+    extern fn kid(h: *Heap, out: *u64, i: u64) -> *u64;
+    extern fn word(out: *u64, i: u64) -> u64;
+    extern fn konst(out: *u64, i: u64) -> u64;
+    extern fn shape(h: *Heap, cty: u64, out: *u64, n: u64, nr: u64, nk: u64) -> i64;
+
+    fn compiles_functions() -> i64 {
+        let h = new_heap();
+        let cty = fresh_type(h);
+        let g = new_global(h, fresh_type(h));
+        let f = etab_define(h, g, cty, sym(h, "f"));
+
+        let o1 = build(h, g, cty, "Lambda{Tuple{x}, x}");
+        if shape(h, cty, o1, 2, 1, 1) != 0 { return 1; }
+        if word(o1, 0) != ins_ad(Op::Closure, 0, 0) { return 2; }
+        if word(o1, 1) != ins_abc(Op::Ret, 0, 0, 0) { return 3; }
+        let c1 = kid(h, o1, 0);
+        if shape(h, cty, c1, 2, 2, 1) != 0 { return 4; }
+        if word(c1, 0) != ins_abc(Op::Move, 1, 0, 0) { return 5; }
+        if word(c1, 1) != ins_abc(Op::Ret, 1, 0, 0) { return 6; }
+        if konst(c1, 0) != parse(h, "Tuple{x}") { return 7; }
+        if code_arity(h, konst(o1, 0)) != mk_int(1) { return 8; }
+        if code_params(h, konst(o1, 0)) != mk_int(0) { return 9; }
+        if code_params(h, o1[7]) != mk_int(0 - 1) { return 10; }
+
+        let o2 = build(h, g, cty, "Lambda{Tuple{x}, Lambda{Tuple{}, x}}");
+        let c2 = kid(h, o2, 0);
+        if shape(h, cty, c2, 4, 2, 2) != 0 { return 11; }
+        if word(c2, 0) != ins_ad(Op::NewEnv, 0, 1) { return 12; }
+        if word(c2, 1) != ins_abc(Op::EnvSet, 0, 0, 0) { return 13; }
+        if word(c2, 2) != ins_ad(Op::Closure, 1, 1) { return 14; }
+        let c3 = kid(h, c2, 1);
+        if shape(h, cty, c3, 2, 1, 1) != 0 { return 15; }
+        if word(c3, 0) != ins_abc(Op::EnvGet, 0, 0, 0) { return 16; }
+        if code_arity(h, konst(c2, 1)) != mk_int(0) { return 17; }
+
+        let o3 = build(h, g, cty, "Lambda{Tuple{x}, Lambda{Tuple{y}, Do{Lambda{Tuple{}, y}, x}}}");
+        let c4 = kid(h, kid(h, o3, 0), 1);
+        if shape(h, cty, c4, 5, 2, 2) != 0 { return 18; }
+        if word(c4, 1) != ins_abc(Op::EnvSet, 0, 0, 0) { return 19; }
+        if word(c4, 3) != ins_abc(Op::EnvGet, 1, 1, 0) { return 20; }
+        if word(kid(h, c4, 1), 0) != ins_abc(Op::EnvGet, 0, 0, 0) { return 21; }
+
+        let o4 = build(h, g, cty, "Lambda{Tuple{}, Do{Def{a, 1}, Lambda{Tuple{}, Set{a, 2}}}}");
+        let c5 = kid(h, o4, 0);
+        if shape(h, cty, c5, 5, 1, 2) != 0 { return 22; }
+        if word(c5, 0) != ins_ad(Op::NewEnv, 0, 1) { return 23; }
+        if word(c5, 1) != ins_ad(Op::LoadI, 0, 1) { return 24; }
+        if word(c5, 2) != ins_abc(Op::EnvSet, 0, 0, 0) { return 25; }
+        let c6 = kid(h, c5, 1);
+        if shape(h, cty, c6, 3, 1, 1) != 0 { return 26; }
+        if word(c6, 1) != ins_abc(Op::EnvSet, 0, 0, 0) { return 27; }
+
+        let o5 = build(h, g, cty, "Lambda{Tuple{}, Do{Def{b, 1}, b}}");
+        let c7 = kid(h, o5, 0);
+        if shape(h, cty, c7, 4, 2, 1) != 0 { return 28; }
+        if word(c7, 0) != ins_ad(Op::LoadI, 1, 1) { return 29; }
+        if word(c7, 1) != ins_abc(Op::Move, 0, 1, 0) { return 30; }
+        if etab_find(h, g, sym(h, "b")) != 0 { return 31; }
+
+        let o6 = build(h, g, cty, "Lambda{Tuple{x}, Apply{f, Tuple{x}}}");
+        let c8 = kid(h, o6, 0);
+        if shape(h, cty, c8, 3, 3, 2) != 0 { return 32; }
+        if word(c8, 0) != ins_ad(Op::GetGlobal, 1, 1) { return 33; }
+        if word(c8, 1) != ins_abc(Op::Move, 2, 0, 0) { return 34; }
+        if word(c8, 2) != ins_abc(Op::TCall, 0, 1, 1) { return 35; }
+        if konst(c8, 1) != f { return 36; }
+
+        let o7 = build(h, g, cty, "Lambda{Tuple{x}, Do{Apply{f, Tuple{}}, Set{x, 1}, x}}");
+        let c9 = kid(h, o7, 0);
+        if shape(h, cty, c9, 8, 2, 2) != 0 { return 37; }
+        if word(c9, 1) != ins_abc(Op::EnvSet, 0, 0, 0) { return 38; }
+        if word(c9, 3) != ins_abc(Op::Call, 1, 1, 0) { return 39; }
+        if word(c9, 5) != ins_abc(Op::EnvSet, 1, 0, 0) { return 40; }
+        if word(c9, 6) != ins_abc(Op::EnvGet, 1, 0, 0) { return 41; }
+        0
+    } |}
+
 rejects_undefined := native{| import "planck/lib/vm/types.native";
     extern fn new_heap() -> *Heap;
     extern fn sym(h: *Heap, t: [u8]) -> u64;
@@ -468,7 +565,7 @@ rejects_functions := native{| import "planck/lib/vm/types.native";
         let cty = fresh_type(h);
         let g = new_global(h, fresh_type(h));
         etab_define(h, g, cty, sym(h, "f"));
-        build(h, g, cty, "Lambda{Tuple{x}, x}");
+        build(h, g, cty, "Lambda{Tuple{x, x}, x}");
         0
     } |}
 rejects_scoped_def := native{| import "planck/lib/vm/types.native";
@@ -510,6 +607,7 @@ sections := native{| import "planck/lib/vm/types.native";
     extern fn compiles_constructions() -> i64;
     extern fn compiles_locals() -> i64;
     extern fn compiles_env_slots() -> i64;
+    extern fn compiles_functions() -> i64;
     extern fn rejects_undefined() -> i64;
     extern fn rejects_functions() -> i64;
     extern fn rejects_scoped_def() -> i64;
@@ -548,6 +646,7 @@ sections := native{| import "planck/lib/vm/types.native";
         report(compiles_constructions());
         report(compiles_locals());
         report(compiles_env_slots());
+        report(compiles_functions());
         report(exit_code(0));
         report(exit_code(1));
         report(exit_code(2));
@@ -557,7 +656,7 @@ sections := native{| import "planck/lib/vm/types.native";
 |}
 
 results := {
-    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([sections, compiles_constants, compiles_conditions, compiles_constructions, compiles_locals, compiles_env_slots, rejects_undefined, rejects_functions, rejects_scoped_def, rejects_many_registers, helpers, compile::program, verify::program, env::program, reader::program, num::program, obj::program, bignum::program, heap::program, reporter])), "main"))
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([sections, compiles_constants, compiles_conditions, compiles_constructions, compiles_locals, compiles_env_slots, compiles_functions, rejects_undefined, rejects_functions, rejects_scoped_def, rejects_many_registers, helpers, compile::program, verify::program, env::program, reader::program, num::program, obj::program, bignum::program, heap::program, reporter])), "main"))
     os::chmod(exe, 493)
     unwrap(os::run(f"./{exe}", (), "", ""))
 }
@@ -580,10 +679,13 @@ check(string::parse_int(codes.nth(3)), 0)
 section("environment slots and growth")
 check(string::parse_int(codes.nth(4)), 0)
 
+section("functions and captured variables")
+check(string::parse_int(codes.nth(5)), 0)
+
 section("compile errors")
-check(rejected(5, 0), (1, "compile error: undefined variable: nosuch\n"))
-check(rejected(6, 1), (1, "compile error: a function is not supported yet\n"))
-check(rejected(7, 2), (1, "compile error: undefined variable: y\n"))
-check(rejected(8, 3), (1, "compile error: the expression needs more than 256 registers\n"))
+check(rejected(6, 0), (1, "compile error: undefined variable: nosuch\n"))
+check(rejected(7, 1), (1, "compile error: not implemented: duplicate parameter name: x\n"))
+check(rejected(8, 2), (1, "compile error: undefined variable: y\n"))
+check(rejected(9, 3), (1, "compile error: the expression needs more than 256 registers\n"))
 
 finish()
