@@ -70,6 +70,10 @@ module compile {
             nslots: u64,
             tbase: u64,
             has_call: u64,
+            npro: u64,
+            npat: u64,
+            rest: u64,
+            pd: u64,
             s_apply: u64,
             s_at: u64,
             s_do: u64,
@@ -90,7 +94,9 @@ module compile {
             s_lambda: u64,
             s_fusion: u64,
             s_handle: u64,
-            s_rest: u64
+            s_rest: u64,
+            s_under: u64,
+            s_typeof: u64
         }
 
         fn cc_sym(h: *Heap, t: [u8]) -> u64 {
@@ -150,7 +156,9 @@ module compile {
             c.s_lambda = cc_sym(h, "Lambda");
             c.s_fusion = cc_sym(h, "Fusion");
             c.s_handle = cc_sym(h, "Handle");
-            c.s_rest = cc_sym(h, "_Rest");
+            c.s_rest = cc_sym(h, "Rest");
+            c.s_under = cc_sym(h, "_");
+            c.s_typeof = cc_sym(h, "TypeOf");
             c
         }
 
@@ -181,6 +189,8 @@ module compile {
             ch.s_fusion = c.s_fusion;
             ch.s_handle = c.s_handle;
             ch.s_rest = c.s_rest;
+            ch.s_under = c.s_under;
+            ch.s_typeof = c.s_typeof;
             ch
         }
 
@@ -679,7 +689,7 @@ module compile {
                 c.has_call = 1;
                 return cc_emit(c, ins_abc(Op::Handle, cc_t(c, d), d, 0), 3);
             }
-            if hd == c.s_rest { die("compile error: a pattern is not supported yet"); }
+            if hd == c.s_rest { return fail_value(h, "compile error: x... is allowed only as the last parameter of a function without a guard, or as the last argument of a pattern: ", e); }
             cc_construct(c, e, d)
         }
 
@@ -696,15 +706,72 @@ module compile {
             k
         }
 
-        fn cc_param(ch: *Cx, x: u64, i: u64) -> i64 {
-            if cc_is_symbol(ch, x) == 0 || cc_is_literal(ch, x) == 1 { die("compile error: a pattern is not supported yet"); }
+        fn cc_bind(ch: *Cx, p: u64, r: u64) -> i64 {
+            if p == ch.s_under { return 0; }
+            if cc_is_symbol(ch, p) == 0 { return cc_pat(ch, p, r); }
+            if cc_is_literal(ch, p) == 1 { die("compile error: a pattern is not supported yet"); }
             let mut j = 0 as u64;
             while j < ch.nscope {
-                if ch.scope_sym[j] == x { return fail_value(ch.h, "compile error: not implemented: duplicate parameter name: ", x); }
+                if ch.scope_sym[j] == p { return fail_value(ch.h, "compile error: not implemented: duplicate parameter name: ", p); }
                 j = j + 1;
             }
-            let vid = cc_new_var(ch, x);
-            ch.vars[vid * 6 + 5] = i + 1;
+            let vid = cc_new_var(ch, p);
+            ch.vars[vid * 6 + 5] = r + 1;
+            0
+        }
+
+        fn cc_next(ch: *Cx) -> i64 { cc_emit(ch, ins_abc(Op::Next, 0, 0, 0), 0) }
+
+        fn cc_match_k(ch: *Cx, r: u64, v: u64) -> i64 {
+            cc_emit(ch, ins_ad(Op::MatchEq, r, cc_k(ch, v)), 0);
+            cc_next(ch)
+        }
+
+        fn cc_hoist(ch: *Cx, t: u64) -> u64 {
+            let c = ch.parent;
+            cc_cx(c, t, ch.pd);
+            let vid = cc_new_var(c, 0);
+            cc_setvar(c, ch.pd, vid);
+            (1 << 24) | vid
+        }
+
+        fn cc_pat_arg(ch: *Cx, q: u64, r: u64, j: u64) -> i64 {
+            if q == ch.s_under { return 0; }
+            let s = ch.arity + ch.npat;
+            ch.npat = ch.npat + 1;
+            cc_emit(ch, ins_abc(Op::Field, s, r, j), 0);
+            cc_bind(ch, q, s)
+        }
+
+        fn cc_pat(ch: *Cx, p: u64, r: u64) -> i64 {
+            let h = ch.h;
+            if (p & 1) == 1 || is_kind(h, p, Kind::Big) == 1 || is_kind(h, p, Kind::String) == 1 { return cc_match_k(ch, r, p); }
+            if cc_is_mexpr(ch, p) == 0 { return fail_value(h, "compile error: invalid pattern: ", p); }
+            let hd = mexpr_head(h, p);
+            let n = mexpr_arity(h, p);
+            if hd == ch.s_quote && n > 0 { return cc_match_k(ch, r, mexpr_arg(h, p, 0)); }
+            if hd == ch.s_typeof {
+                if n != 2 { return fail_value(h, "compile error: malformed TypeOf pattern: ", p); }
+                let rf = cc_hoist(ch, mexpr_arg(h, p, 1));
+                cc_touch(ch, rf);
+                cc_getvar(ch, 0, rf);
+                cc_emit(ch, ins_abc(Op::MatchType, r, 0, 0), 2);
+                cc_next(ch);
+                return cc_bind(ch, mexpr_arg(h, p, 0), r);
+            }
+            if hd == ch.s_rest { return fail_value(h, "compile error: a rest pattern x... must be the last argument: ", p); }
+            if n >= 256 { die("compile error: a pattern has more than 255 arguments"); }
+            let k = cc_k(ch, hd);
+            if k >= 256 { die("compile error: too many constants"); }
+            cc_emit(ch, ins_abc(Op::MatchHead, r, k, n), 0);
+            cc_next(ch);
+            let mut j = 0 as u64;
+            while j < n {
+                let q = mexpr_arg(h, p, j);
+                if j + 1 == n && cc_is_form(ch, q, ch.s_rest, 1) == 1 { die("compile error: a pattern is not supported yet"); }
+                cc_pat_arg(ch, q, r, j);
+                j = j + 1;
+            }
             0
         }
 
@@ -714,12 +781,20 @@ module compile {
             if cc_is_mexpr(c, ps) == 0 || mexpr_head(h, ps) != c.s_tuple { return cc_malformed(c, e); }
             let n = mexpr_arity(h, ps);
             let ch = cc_child(c, n, 0);
+            ch.pd = d;
             ch.params = mk_int(cc_k(ch, ps) as i64);
             let mut i = 0 as u64;
             while i < n {
-                cc_param(ch, mexpr_arg(h, ps, i), i);
+                let p = mexpr_arg(h, ps, i);
+                if i + 1 == n && cc_is_form(ch, p, ch.s_rest, 1) == 1 {
+                    ch.rest = 1;
+                    cc_bind(ch, mexpr_arg(h, p, 0), i);
+                } else {
+                    cc_bind(ch, p, i);
+                }
                 i = i + 1;
             }
+            ch.npro = ch.ncode;
             cc_cxt(ch, mexpr_arg(h, e, 1), 0);
             let r = cc_t(c, d);
             cc_emit(c, ins_ad(Op::Closure, r, cc_kid(c, ch)), 1)
@@ -767,7 +842,7 @@ module compile {
         }
 
         fn cc_place(c: *Cx) -> i64 {
-            let mut next = c.arity;
+            let mut next = c.arity + c.npat;
             let mut slots = 0 as u64;
             let mut i = 0 as u64;
             while i < c.nvars {
@@ -796,14 +871,12 @@ module compile {
             0
         }
 
-        fn cc_resolve(c: *Cx) -> i64 {
-            let nc = alloc((c.ncode + c.nvars + 1) * 8) as *u64;
-            let nkd = alloc((c.ncode + c.nvars + 1) * 8) as *u64;
-            let mut n = 0 as u64;
+        fn cc_newenv(c: *Cx, nc: *u64, nkd: *u64, n0: u64) -> u64 {
+            let mut n = n0;
             if c.nslots > 0 {
-                nc[0] = ins_ad(Op::NewEnv, 0, c.nslots);
-                nkd[0] = 0;
-                n = 1;
+                nc[n] = ins_ad(Op::NewEnv, 0, c.nslots);
+                nkd[n] = 0;
+                n = n + 1;
                 let mut v = 0 as u64;
                 while v < c.nvars {
                     if c.vars[v * 6 + 1] == 1 && c.vars[v * 6 + 5] != 0 {
@@ -814,9 +887,17 @@ module compile {
                     v = v + 1;
                 }
             }
+            n
+        }
+
+        fn cc_resolve(c: *Cx) -> i64 {
+            let nc = alloc((c.ncode + c.nvars + 1) * 8) as *u64;
+            let nkd = alloc((c.ncode + c.nvars + 1) * 8) as *u64;
+            let mut n = 0 as u64;
             let tb = c.tbase;
             let mut i = 0 as u64;
             while i < c.ncode {
+                if i == c.npro { n = cc_newenv(c, nc, nkd, n); }
                 let k = c.kind[i];
                 let w = c.code[i];
                 let low = k & 15;
@@ -843,7 +924,8 @@ module compile {
                     let vid = rf & 16777215;
                     let r = (w >> 32) + tb;
                     if vs[vid * 6 + 1] == 1 {
-                        let hops = cc_hops(c, up);
+                        let mut hops = cc_hops(c, up);
+                        if i < c.npro && c.nslots > 0 { hops = hops - 1; }
                         if low == 3 { nc[n] = ins_abc(Op::EnvGet, r, hops, vs[vid * 6 + 3]); }
                         else { nc[n] = ins_abc(Op::EnvSet, r, hops, vs[vid * 6 + 3]); }
                         nkd[n] = 0;
@@ -911,7 +993,7 @@ module compile {
             }
             let code = new_code(h, c.kty);
             code_set_nregs(h, code, mk_int((c.tbase + c.ntmp) as i64));
-            code_set_arity(h, code, mk_int(c.arity as i64));
+            code_set_arity(h, code, mk_int((c.arity + (c.rest << 8)) as i64));
             code_set_instrs(h, code, s);
             code_set_consts(h, code, consts);
             code_set_params(h, code, c.params);

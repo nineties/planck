@@ -566,6 +566,88 @@ compiles_functions := native{| import "planck/lib/vm/types.native";
         0
     } |}
 
+compiles_patterns := native{| import "planck/lib/vm/types.native";
+    extern fn new_heap() -> *Heap;
+    extern fn mk_int(n: i64) -> u64;
+    extern fn sym(h: *Heap, t: [u8]) -> u64;
+    extern fn fresh_type(h: *Heap) -> u64;
+    extern fn new_global(h: *Heap, tty: u64) -> u64;
+    extern fn etab_define(h: *Heap, t: u64, cty: u64, sym: u64) -> u64;
+    extern fn code_arity(h: *Heap, c: u64) -> u64;
+    extern fn ins_abc(op: Op, a: u64, b: u64, c: u64) -> u64;
+    extern fn ins_ad(op: Op, a: u64, d: u64) -> u64;
+    extern fn build(h: *Heap, g: u64, cty: u64, src: [u8]) -> *u64;
+    extern fn kid(h: *Heap, out: *u64, i: u64) -> *u64;
+    extern fn word(out: *u64, i: u64) -> u64;
+    extern fn konst(out: *u64, i: u64) -> u64;
+    extern fn shape(h: *Heap, cty: u64, out: *u64, n: u64, nr: u64, nk: u64) -> i64;
+
+    fn compiles_patterns() -> i64 {
+        let h = new_heap();
+        let cty = fresh_type(h);
+        let g = new_global(h, fresh_type(h));
+        let t = etab_define(h, g, cty, sym(h, "T"));
+        let next = ins_abc(Op::Next, 0, 0, 0);
+
+        let c1 = kid(h, build(h, g, cty, "Lambda{Tuple{_, x}, x}"), 0);
+        if shape(h, cty, c1, 2, 3, 1) != 0 { return 1; }
+        if word(c1, 0) != ins_abc(Op::Move, 2, 1, 0) { return 2; }
+        if shape(h, cty, kid(h, build(h, g, cty, "Lambda{Tuple{_, _}, 1}"), 0), 2, 3, 1) != 0 { return 3; }
+
+        let c2 = kid(h, build(h, g, cty, "Lambda{Tuple{1, \"s\", Quote{a}}, 0}"), 0);
+        if shape(h, cty, c2, 8, 4, 4) != 0 { return 4; }
+        if word(c2, 0) != ins_ad(Op::MatchEq, 0, 1) { return 5; }
+        if word(c2, 1) != next { return 6; }
+        if word(c2, 2) != ins_ad(Op::MatchEq, 1, 2) { return 7; }
+        if word(c2, 4) != ins_ad(Op::MatchEq, 2, 3) { return 8; }
+        if word(c2, 6) != ins_ad(Op::LoadI, 3, 0) { return 9; }
+        if konst(c2, 1) != mk_int(1) { return 10; }
+        if konst(c2, 3) != sym(h, "a") { return 11; }
+
+        let c3 = kid(h, build(h, g, cty, "Lambda{Tuple{Foo{x, _, Bar{y}}}, Tuple{x, y}}"), 0);
+        if shape(h, cty, c3, 11, 7, 3) != 0 { return 12; }
+        if word(c3, 0) != ins_abc(Op::MatchHead, 0, 1, 3) { return 13; }
+        if word(c3, 1) != next { return 14; }
+        if word(c3, 2) != ins_abc(Op::Field, 1, 0, 0) { return 15; }
+        if word(c3, 3) != ins_abc(Op::Field, 2, 0, 2) { return 16; }
+        if word(c3, 4) != ins_abc(Op::MatchHead, 2, 2, 1) { return 17; }
+        if word(c3, 5) != next { return 18; }
+        if word(c3, 6) != ins_abc(Op::Field, 3, 2, 0) { return 19; }
+        if word(c3, 7) != ins_abc(Op::Move, 5, 1, 0) { return 20; }
+        if word(c3, 8) != ins_abc(Op::Move, 6, 3, 0) { return 21; }
+        if word(c3, 9) != ins_abc(Op::Tuple, 4, 5, 2) { return 22; }
+        if konst(c3, 1) != sym(h, "Foo") { return 23; }
+        if konst(c3, 2) != sym(h, "Bar") { return 24; }
+
+        let o4 = build(h, g, cty, "Lambda{Tuple{a, Rest{xs}}, xs}");
+        let c4 = kid(h, o4, 0);
+        if shape(h, cty, c4, 2, 3, 1) != 0 { return 25; }
+        if word(c4, 0) != ins_abc(Op::Move, 2, 1, 0) { return 26; }
+        if code_arity(h, konst(o4, 0)) != mk_int(258) { return 27; }
+
+        let o5 = build(h, g, cty, "Lambda{Tuple{TypeOf{x, T}}, x}");
+        if shape(h, cty, o5, 5, 1, 2) != 0 { return 28; }
+        if word(o5, 0) != ins_ad(Op::NewEnv, 0, 1) { return 29; }
+        if word(o5, 1) != ins_ad(Op::GetGlobal, 0, 0) { return 30; }
+        if word(o5, 2) != ins_abc(Op::EnvSet, 0, 0, 0) { return 31; }
+        if word(o5, 3) != ins_ad(Op::Closure, 0, 1) { return 32; }
+        if konst(o5, 0) != t { return 33; }
+        let c5 = kid(h, o5, 1);
+        if shape(h, cty, c5, 5, 2, 1) != 0 { return 34; }
+        if word(c5, 0) != ins_abc(Op::EnvGet, 1, 0, 0) { return 35; }
+        if word(c5, 1) != ins_abc(Op::MatchType, 0, 1, 0) { return 36; }
+        if word(c5, 2) != next { return 37; }
+        if word(c5, 3) != ins_abc(Op::Move, 1, 0, 0) { return 38; }
+
+        let c6 = kid(h, build(h, g, cty, "Lambda{Tuple{TypeOf{x, T}}, Lambda{Tuple{}, x}}"), 1);
+        if shape(h, cty, c6, 7, 2, 2) != 0 { return 39; }
+        if word(c6, 0) != ins_abc(Op::EnvGet, 1, 0, 0) { return 40; }
+        if word(c6, 1) != ins_abc(Op::MatchType, 0, 1, 0) { return 41; }
+        if word(c6, 3) != ins_ad(Op::NewEnv, 0, 1) { return 42; }
+        if word(c6, 4) != ins_abc(Op::EnvSet, 0, 0, 0) { return 43; }
+        0
+    } |}
+
 rejects_undefined := native{| import "planck/lib/vm/types.native";
     extern fn new_heap() -> *Heap;
     extern fn sym(h: *Heap, t: [u8]) -> u64;
@@ -615,6 +697,20 @@ rejects_scoped_def := native{| import "planck/lib/vm/types.native";
         0
     } |}
 
+rejects_patterns := native{| import "planck/lib/vm/types.native";
+    extern fn new_heap() -> *Heap;
+    extern fn fresh_type(h: *Heap) -> u64;
+    extern fn new_global(h: *Heap, tty: u64) -> u64;
+    extern fn build(h: *Heap, g: u64, cty: u64, src: [u8]) -> *u64;
+
+    fn rejects_patterns() -> i64 {
+        let h = new_heap();
+        let cty = fresh_type(h);
+        let g = new_global(h, fresh_type(h));
+        build(h, g, cty, "Lambda{Tuple{Foo{x, Bar{x}}}, x}");
+        0
+    } |}
+
 rejects_many_registers := native{| import "planck/lib/vm/types.native";
     extern fn new_heap() -> *Heap;
     extern fn fresh_type(h: *Heap) -> u64;
@@ -642,6 +738,8 @@ sections := native{| import "planck/lib/vm/types.native";
     extern fn rejects_functions() -> i64;
     extern fn rejects_scoped_def() -> i64;
     extern fn rejects_many_registers() -> i64;
+    extern fn compiles_patterns() -> i64;
+    extern fn rejects_patterns() -> i64;
     fn report(code: i64) -> i64 {
         let b = alloc(3);
         let c = code as u64;
@@ -657,7 +755,8 @@ sections := native{| import "planck/lib/vm/types.native";
             0 => rejects_undefined(),
             1 => rejects_functions(),
             2 => rejects_scoped_def(),
-            _ => rejects_many_registers()
+            3 => rejects_many_registers(),
+            _ => rejects_patterns()
         }
     }
     fn exit_code(i: u64) -> i64 {
@@ -681,12 +780,14 @@ sections := native{| import "planck/lib/vm/types.native";
         report(exit_code(1));
         report(exit_code(2));
         report(exit_code(3));
+        report(compiles_patterns());
+        report(exit_code(4));
         0
     }
 |}
 
 results := {
-    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([sections, compiles_constants, compiles_conditions, compiles_constructions, compiles_locals, compiles_env_slots, compiles_functions, rejects_undefined, rejects_functions, rejects_scoped_def, rejects_many_registers, helpers, compile::program, verify::program, env::program, reader::program, num::program, obj::program, bignum::program, heap::program, reporter])), "main"))
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([sections, compiles_constants, compiles_conditions, compiles_constructions, compiles_locals, compiles_env_slots, compiles_functions, rejects_undefined, rejects_functions, rejects_scoped_def, rejects_many_registers, compiles_patterns, rejects_patterns, helpers, compile::program, verify::program, env::program, reader::program, num::program, obj::program, bignum::program, heap::program, reporter])), "main"))
     os::chmod(exe, 493)
     unwrap(os::run(f"./{exe}", (), "", ""))
 }
@@ -717,5 +818,9 @@ check(rejected(6, 0), (1, "undefined variable: nosuch\n"))
 check(rejected(7, 1), (1, "compile error: not implemented: duplicate parameter name: x\n"))
 check(rejected(8, 2), (1, "undefined variable: y\n"))
 check(rejected(9, 3), (1, "compile error: the expression needs more than 256 registers\n"))
+
+section("patterns")
+check(string::parse_int(codes.nth(10)), 0)
+check(rejected(11, 4), (1, "compile error: not implemented: duplicate parameter name: x\n"))
 
 finish()
