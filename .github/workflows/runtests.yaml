@@ -1,8 +1,6 @@
 name: runtests
 on:
   pull_request:
-  push:
-    branches: [main]
   workflow_dispatch:
   workflow_call:
 jobs:
@@ -34,31 +32,36 @@ jobs:
         id: matrix
         if: steps.changes.outputs.code == 'true'
         run: |
-          errors_shards=6
-          examples_shards=4
-          gc_shards=9
-          heavy="vm_gc.pk native.pk native_bignum.pk"
+          sharded="vm_gc.pk:9 vm_obj.pk:5 vm_prim_str.pk:5 run_errors.pk:8 run_examples.pk:5 native.pk:3"
+          skipped="run_all.pk define_load.pk"
+          units_per_job=3
           {
-            for s in $(seq 0 $((gc_shards - 1))); do
-              echo "{\"title\":\"vm_gc $((s + 1))/$gc_shards\",\"kind\":\"gc\",\"name\":\"\",\"shard\":$s,\"shards\":$gc_shards}"
-            done
-            for name in native.pk native_bignum.pk; do
-              echo "{\"title\":\"$name\",\"kind\":\"file\",\"name\":\"$name\",\"shard\":0,\"shards\":1}"
-            done
-            for s in $(seq 0 $((errors_shards - 1))); do
-              echo "{\"title\":\"run_errors $((s + 1))/$errors_shards\",\"kind\":\"errors\",\"name\":\"\",\"shard\":$s,\"shards\":$errors_shards}"
-            done
-            for s in $(seq 0 $((examples_shards - 1))); do
-              echo "{\"title\":\"run_examples $((s + 1))/$examples_shards\",\"kind\":\"examples\",\"name\":\"\",\"shard\":$s,\"shards\":$examples_shards}"
+            for entry in $sharded; do
+              name=${entry%%:*}
+              shards=${entry##*:}
+              for s in $(seq 0 $((shards - 1))); do
+                echo "$name $s $shards"
+              done
             done
             for path in $(ls planck/tests/*.pk | LC_ALL=C sort); do
               name=$(basename "$path")
-              case " run_all.pk define_load.pk run_errors.pk run_examples.pk $heavy " in
+              case " $skipped ${sharded//:/ } " in
                 *" $name "*) continue ;;
               esac
-              echo "{\"title\":\"$name\",\"kind\":\"file\",\"name\":\"$name\",\"shard\":0,\"shards\":1}"
+              echo "$name"
             done
-          } | jq -sc '{include: .}' > matrix.json
+          } > units.txt
+          total=$(wc -l < units.txt)
+          jobs=$(( (total + units_per_job - 1) / units_per_job ))
+          awk -v jobs="$jobs" '{ print (NR - 1) % jobs "\t" $0 }' units.txt \
+            | jq -Rsc --argjson jobs "$jobs" '
+                split("\n") | map(select(length > 0) | split("\t") | {job: (.[0] | tonumber), unit: .[1]})
+                | group_by(.job)
+                | map({
+                    title: (map(.unit | split(" ") | if length == 3 then "\(.[0]) \((.[1] | tonumber) + 1)/\(.[2])" else .[0] end) | join(", ")),
+                    units: (map(.unit) | join(";"))
+                  })
+                | {include: .}' > matrix.json
           echo "matrix=$(cat matrix.json)" >> "$GITHUB_OUTPUT"
   test:
     needs: plan
@@ -79,29 +82,38 @@ jobs:
           GH_TOKEN: ${{ github.token }}
       - name: Run tests
         env:
-          KIND: ${{ matrix.kind }}
-          NAME: ${{ matrix.name }}
-          SHARD: ${{ matrix.shard }}
-          SHARDS: ${{ matrix.shards }}
+          UNITS: ${{ matrix.units }}
         run: |
-          case "$KIND" in
-            file)
-              if [ "$NAME" = builtins.pk ]; then
-                ./planck0 "planck/tests/$NAME" one "two words" < /dev/null
-              else
-                ./planck0 "planck/tests/$NAME" < /dev/null
-              fi
-              ;;
-            gc)
-              ./planck0 planck/tests/vm_gc.pk "$SHARD" "$SHARDS" < /dev/null
-              ;;
-            errors)
-              ./planck0 planck/tests/run_errors.pk ./planck0 "$SHARD" "$SHARDS" < /dev/null
-              ;;
-            examples)
-              ./planck0 planck/tests/run_examples.pk ./planck0 "$SHARD" "$SHARDS" < /dev/null
-              ;;
-          esac
+          run_unit() {
+            name=$1
+            shift
+            case "$name" in
+              builtins.pk) set -- one "two words" ;;
+              run_errors.pk|run_examples.pk) set -- ./planck0 "$@" ;;
+            esac
+            ./planck0 "planck/tests/$name" "$@" < /dev/null
+          }
+          IFS=';' read -ra units <<< "$UNITS"
+          for i in "${!units[@]}"; do
+            (
+              start=$(date +%s)
+              if run_unit ${units[$i]} > "unit-$i.log" 2>&1; then status=0; else status=$?; fi
+              echo "$status $(( $(date +%s) - start ))" > "unit-$i.status"
+            ) &
+          done
+          wait
+          failed=0
+          for i in "${!units[@]}"; do
+            read -r status secs < "unit-$i.status"
+            echo "::group::${units[$i]}: exit $status, ${secs}s"
+            cat "unit-$i.log"
+            echo "::endgroup::"
+            if [ "$status" != 0 ]; then
+              echo "::error::${units[$i]} failed with exit $status"
+              failed=1
+            fi
+          done
+          exit "$failed"
   runtests:
     needs: [plan, test]
     if: always()

@@ -10,8 +10,14 @@ import vm::obj
 import vm::prim_str
 import vm::builtin
 import os
+import string
 
 exe := "tmp-vm-prim-str.bin"
+prim_str_args := os::argv()
+prim_str_sharded := array_len(prim_str_args) > 2
+prim_str_shard := if (prim_str_sharded) string::parse_int(prim_str_args[1]) else 0
+prim_str_shards := if (prim_str_sharded) string::parse_int(prim_str_args[2]) else 1
+prim_str_selected(n) := n % prim_str_shards == prim_str_shard
 
 helpers := native{| import "planck/lib/vm/types.native";
     extern fn alloc(n: u64) -> *u8;
@@ -78,7 +84,7 @@ run(prog) := {
 }
 
 section("strings")
-check(run(native{| import "planck/lib/vm/types.native";
+if (prim_str_selected(0)) check(run(native{| import "planck/lib/vm/types.native";
     extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
     extern fn mk_int(n: i64) -> u64;
     extern fn str_byte(h: *Heap, s: u64, i: u64) -> u64;
@@ -125,7 +131,7 @@ check(run(native{| import "planck/lib/vm/types.native";
     } |}), (0, ""))
 
 section("symbols, M-expressions and types")
-check(run(native{| import "planck/lib/vm/types.native";
+if (prim_str_selected(1)) check(run(native{| import "planck/lib/vm/types.native";
     extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
     extern fn mk_int(n: i64) -> u64;
     extern fn mk(h: *Heap, t: [u8]) -> u64;
@@ -170,7 +176,7 @@ check(run(native{| import "planck/lib/vm/types.native";
     } |}), (0, ""))
 
 section("errors")
-check(run(native{| import "planck/lib/vm/types.native";
+if (prim_str_selected(2)) check(run(native{| import "planck/lib/vm/types.native";
     extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
     extern fn mk_int(n: i64) -> u64;
     extern fn new_string(h: *Heap, n: u64) -> u64;
@@ -231,7 +237,7 @@ check(run(native{| import "planck/lib/vm/types.native";
     } |}), (0, "str_len: String is expected: I\nstr_cat: String is expected: E\nstr_cat: String is expected: E\nstr_cmp: String is expected: I\nstr_ord: index out of range: I\nstr_ord: index out of range: I\nstr_ord: integer is expected: D\nstr_ord: String is expected: I\nstr_chr: not implemented for a multibyte character: I\nstr_chr: out of range: I\nstr_sub: index out of range: F\nstr_sub: index out of range: F\nstr_find: index out of range: I\nsym_intern: string contains NULL: D\nsym_name: Symbol is expected: D\nmexpr_head: Mexpr is expected: D\nmexpr_arity: Mexpr is expected: D\nmexpr_arg: index out of range: I\nmexpr_new: Symbol is expected: D\nmexpr_new: Mexpr is expected: I\nmexpr_new: M-expr with head Tuple is expected\nstr_join: Array or Tuple is expected: I\nstr_join: String is expected: I\nmexpr_args: Mexpr is expected: D\n"))
 
 section("new types")
-check(run(native{| import "planck/lib/vm/types.native";
+if (prim_str_selected(3)) check(run(native{| import "planck/lib/vm/types.native";
     extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
     extern fn mk_int(n: i64) -> u64;
     extern fn sy(h: *Heap, t: [u8]) -> u64;
@@ -280,7 +286,7 @@ check(run(native{| import "planck/lib/vm/types.native";
     } |}), (0, ""))
 
 section("errors of new types")
-check(run(native{| import "planck/lib/vm/types.native";
+if (prim_str_selected(4)) check(run(native{| import "planck/lib/vm/types.native";
     extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
     extern fn mk_int(n: i64) -> u64;
     extern fn mk(h: *Heap, t: [u8]) -> u64;

@@ -8,8 +8,14 @@ import native
 import native::heap
 import vm::obj
 import os
+import string
 
 exe := "tmp-vm-obj.bin"
+obj_args := os::argv()
+obj_sharded := array_len(obj_args) > 2
+obj_shard := if (obj_sharded) string::parse_int(obj_args[1]) else 0
+obj_shards := if (obj_sharded) string::parse_int(obj_args[2]) else 1
+obj_selected(n) := n % obj_shards == obj_shard
 
 run(prog) := {
     os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([prog, obj::program, heap::program])), "main"))
@@ -18,7 +24,7 @@ run(prog) := {
 }
 
 section("integers and headers")
-check(run(native{| import "planck/lib/vm/types.native";
+if (obj_selected(0)) check(run(native{| import "planck/lib/vm/types.native";
     extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
     extern fn mk_int(n: i64) -> u64;
     extern fn int_of(v: u64) -> i64;
@@ -51,7 +57,7 @@ check(run(native{| import "planck/lib/vm/types.native";
     } |}), 0)
 
 section("old generation and the remembered set")
-check(run(native{| import "planck/lib/vm/types.native";
+if (obj_selected(1)) check(run(native{| import "planck/lib/vm/types.native";
     extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
     extern fn mk_int(n: i64) -> u64;
     extern fn alloc_obj(h: *Heap, kind: Kind, size: u64) -> u64;
@@ -81,7 +87,7 @@ check(run(native{| import "planck/lib/vm/types.native";
     } |}), 0)
 
 section("strings")
-check(run(native{| import "planck/lib/vm/types.native";
+if (obj_selected(2)) check(run(native{| import "planck/lib/vm/types.native";
     extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
     extern fn new_string(h: *Heap, n: u64) -> u64;
     extern fn set_byte(h: *Heap, s: u64, i: u64, b: u64) -> i64;
@@ -123,7 +129,7 @@ check(run(native{| import "planck/lib/vm/types.native";
     } |}), 0)
 
 section("interning")
-check(run(native{| import "planck/lib/vm/types.native";
+if (obj_selected(3)) check(run(native{| import "planck/lib/vm/types.native";
     extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
     extern fn mk_int(n: i64) -> u64;
     extern fn alloc_obj(h: *Heap, kind: Kind, size: u64) -> u64;
@@ -196,7 +202,7 @@ check(run(native{| import "planck/lib/vm/types.native";
     } |}), 0)
 
 section("types")
-check(run(native{| import "planck/lib/vm/types.native";
+if (obj_selected(4)) check(run(native{| import "planck/lib/vm/types.native";
     extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
     extern fn mk_int(n: i64) -> u64;
     extern fn alloc_obj(h: *Heap, kind: Kind, size: u64) -> u64;
@@ -235,7 +241,7 @@ check(run(native{| import "planck/lib/vm/types.native";
     } |}), 0)
 
 section("bytecode shape")
-check(run(native{| import "planck/lib/vm/types.native";
+if (obj_selected(5)) check(run(native{| import "planck/lib/vm/types.native";
     extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
     extern fn alloc(n: u64) -> *u8;
     extern fn mk_int(n: i64) -> u64;
@@ -416,7 +422,7 @@ check(run(native{| import "planck/lib/vm/types.native";
     } |}), 0)
 
 section("type, builtin and data")
-check(run(native{| import "planck/lib/vm/types.native";
+if (obj_selected(6)) check(run(native{| import "planck/lib/vm/types.native";
     extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
     extern fn mk_int(n: i64) -> u64;
     extern fn int_of(v: u64) -> i64;
@@ -459,7 +465,7 @@ check(run(native{| import "planck/lib/vm/types.native";
     } |}), 0)
 
 section("big integers")
-check(run(native{| import "planck/lib/vm/types.native";
+if (obj_selected(7)) check(run(native{| import "planck/lib/vm/types.native";
     extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
     extern fn kind_of(h: *Heap, v: u64) -> Kind;
     extern fn obj_size(h: *Heap, v: u64) -> u64;
@@ -490,7 +496,7 @@ check(run(native{| import "planck/lib/vm/types.native";
         if arg_key(h, b) != k { return 9; }
         0
     } |}), 0)
-check(run(native{| import "planck/lib/vm/types.native";
+if (obj_selected(8)) check(run(native{| import "planck/lib/vm/types.native";
     extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
     extern fn obj_big_new(h: *Heap, neg: u64, n: u64) -> u64;
     extern fn obj_big_digit(h: *Heap, b: u64, i: u64) -> u64;
@@ -500,7 +506,7 @@ check(run(native{| import "planck/lib/vm/types.native";
         obj_big_digit(h, b, 3);
         0
     } |}), 1)
-check(run(native{| import "planck/lib/vm/types.native";
+if (obj_selected(9)) check(run(native{| import "planck/lib/vm/types.native";
     extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
     extern fn obj_big_new(h: *Heap, neg: u64, n: u64) -> u64;
     extern fn obj_big_set_digit(h: *Heap, b: u64, i: u64, d: u64) -> i64;
