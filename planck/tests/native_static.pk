@@ -1,0 +1,52 @@
+# Copyright (C) 2026 nineties
+
+import test (*)
+import asm
+import asm::x86_64
+import asm::elf
+import native
+import native::heap
+import os
+
+exe := "tmp-native-static.bin"
+
+run(prog) := {
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([prog, heap::program])), "main"))
+    os::chmod(exe, 493)
+    unwrap(os::run(f"./{exe}", (), "", ""))[0]
+}
+
+failure_of(thunk) := handle { thunk(); "no error" } with (Error{_, msg}, k) -> msg
+
+section("static table")
+check(run(native{| static T: [u8; 3] = [10, 20, 30]; fn main() -> i64 { T[1] as i64 + T.len as i64 } |}), 23)
+check(run(native{| static T: [i16; 3] = [5, -300, 7]; fn main() -> i64 { T[1] as i64 + 400 } |}), 100)
+check(run(native{| static T: [i64; 2] = [-9223372036854775808, 9223372036854775807]; fn main() -> i64 { T[0] + T[1] + 6 } |}), 5)
+check(run(native{| static T: [u32; 4] = [1, 2, 3, 4294967295];
+    fn sum(s: [u32]) -> i64 {
+        let mut a = 0;
+        let mut k = 0 as u64;
+        while k < s.len {
+            a = a + s[k] as i64;
+            k = k + 1;
+        }
+        a
+    }
+    fn main() -> i64 { sum(T) - 4294967295 } |}), 6)
+check(run(native{| static T: [u8; 3] = [1, 2, 3]; fn main() -> i64 { let s = T; s[2] as i64 + T.ptr[0] as i64 } |}), 4)
+check(run(native{| static T: [u8; 0] = []; fn main() -> i64 { T.len as i64 } |}), 0)
+check(run(native{| static T: [u8; 2] = [1, 2]; fn main() -> i64 { let T = 7; T } |}), 7)
+check(run(native{| static T: [u8; 2] = [1, 2]; fn main() -> i64 { let i = 2 as u64; T[i] as i64 } |}), 101)
+
+section("errors")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "static T: [u8; 3] = [1, 2];")), "static T: the array has 2 elements, not 3")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "static T: [u8; 1] = [256];")), "static T: 256 is out of range of u8")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "static T: [f64; 1] = [1];")), "static T: the elements must be integers, not f64")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "static T: [u8; 1] = [1 + 2];")), "static T: an element of an array literal is an integer")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "static T: [u8; 1] = 1;")), "static T: the value must be an array literal")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "static T: [u8; 1] = [1]; static mut T: u8 = 2;")), "static T is defined twice")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "static T: [u8; 1] = [1]; fn f() -> i64 { T = T; 0 }")), "f: the static T is not mutable")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "static T: [u8; 1] = [1]; fn f() -> i64 { T[0] = 2; 0 }")), "f: an element of a slice is not written")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "static T: [u8; 1] = [1]; fn f() -> i64 { T[0] + 1 }")), "f: i64 is needed but the type is u8, use as")
+
+finish()

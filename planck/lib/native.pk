@@ -64,6 +64,8 @@ import string
 "   i is not less than s.len. An element of a slice is not written. "
 "   *f64 and *f32 point to floats of 8 and 4 bytes: p[i] reads the float i and p[i] = e; writes it. "
 "   An array [1, 2, 3] is a slice of integer literals, a [i64] or the [t] that its place needs. "
+"   static name: [t; n] = [1, 2, 3];  declares a table of n integers of the type t that is "
+"   not written; every function of the same text reads name as a [t] of them. "
 "   A string \"abc\" is a [u8] of its bytes; the escapes are \\n \\t \\r \\0 \\\\ and \\\". "
 module native {
     fail(msg) := error::at(Loc{"native", 0, 0}, msg)
@@ -408,6 +410,13 @@ end
                 if (sig == none) fail(f"{name}: function {g} is not defined") else sig
             }
             global_of(g) := globals.find(o -> arg(o, 0) == g)
+            table_of(e, env) := match e {
+                VarE{n} -> if (env.find(o -> arg(o, 0) == n) != none) none else {
+                    g := global_of(n)
+                    if (g != none and is_slice(arg(g, 1))) g else none
+                }
+              | _ -> none
+            }
             is_enum(t) := t != none and enums.find(e -> arg(e, 0) == t) != none
             struct_of(t) := if (t == none) none
                 else if (is_slice(t)) (t, [("ptr", string::concat("*", slice_elem(t)), 0), ("len", "u64", 8)], 16, 8)
@@ -628,7 +637,8 @@ end
                     }
                     d
                 }
-              | VarE{n} -> if (env.find(o -> arg(o, 0) == n) == none and global_of(n) != none)
+              | VarE{n} -> if (table_of(e, env) != none) fail(f"{name}: the struct {n} is only passed as an argument or read with .field")
+                else if (env.find(o -> arg(o, 0) == n) == none and global_of(n) != none)
                     gen(IndexE{AddrE{n}, IntE{0}}, env, want)
                 else {
                     found := lookup(env, n)
@@ -707,6 +717,15 @@ end
                         d := new_reg(arg(fld, 2), "t")
                         emit(Mov{d, Reg{arg(fld, 1)}})
                         d
+                    } else if (table_of(a, env) != none) {
+                        t := arg(table_of(a, env), 1)
+                        fs := arg(struct_of(t), 1)
+                        k := list::range(0, fs.length()).find(i -> arg(fs.nth(i), 0) == f)
+                        if (k == none) fail(f"{name}: the struct {t} has no field {f}")
+                        parts := gen(StructArgs{a, t}, env, none)
+                        d := new_reg(arg(fs.nth(k), 1), "t")
+                        emit(Mov{d, parts.nth(k)})
+                        d
                     } else {
                         mem := gen(FieldMem{a, f}, env, none)
                         d := new_reg(arg(mem, 1), "t")
@@ -753,7 +772,13 @@ end
                     have := settle(type_of(a, env), st)
                     if (have != st) fail(f"{name}: {st} is needed but the type is {have}")
                     match a {
-                        VarE{n} -> {
+                        VarE{n} -> if (table_of(a, env) != none) {
+                            start := new_reg(string::concat("*", slice_elem(st)), "t")
+                            emit(Addr{start, string::concat("static.", n)})
+                            count := new_reg("u64", "t")
+                            emit(Mov{count, Imm{arg(table_of(a, env), 2)}})
+                            [start, count]
+                        } else {
                             held := env.find(o -> arg(o, 0) == n)
                             if (held == none or struct_of(arg(held, 2)) == none) fail(f"{name}: {n} is not a struct value")
                             if (big_struct(st)) [Reg{arg(held, 1)}] else arg(held, 1).map(x -> Reg{arg(x, 1)})
@@ -1043,7 +1068,8 @@ end
                     move(lt, r, gen(x, env, lt))
                     gen(Block{rest, v}, (n, arg(r, 0), lt, true) :: env, want)
                 }
-              | Block{AssignS{n, x} :: rest, v} -> if (env.find(o -> arg(o, 0) == n) == none and global_of(n) != none)
+              | Block{AssignS{n, x} :: rest, v} -> if (table_of(VarE{n}, env) != none) fail(f"{name}: the static {n} is not mutable")
+                else if (env.find(o -> arg(o, 0) == n) == none and global_of(n) != none)
                     gen(Block{StoreS{AddrE{n}, IntE{0}, x} :: rest, v}, env, want)
                 else {
                     found := lookup(env, n)
@@ -1205,13 +1231,41 @@ end
             StaticDef{_, _, _} -> true
           | _ -> false
         })
+        tables := items.filter(f -> match f {
+            TableDef{_, _, _, _} -> true
+          | _ -> false
+        }).map(s -> match s {
+            TableDef{n, t, k, value} -> {
+                i := int_types.find(o -> arg(o, 0) == t)
+                if (i == none) fail(f"static {n}: the elements must be integers, not {t}")
+                xs := match value {
+                    ArrE{ys} -> ys
+                  | _ -> fail(f"static {n}: the value must be an array literal")
+                }
+                if (xs.length() != k) fail(f"static {n}: the array has {xs.length()} elements, not {k}")
+                size := arg(i, 1) / 8
+                low := if (arg(i, 2)) 0 - pow2(arg(i, 1) - 1) else 0
+                high := if (arg(i, 2)) pow2(arg(i, 1) - 1) - 1 else pow2(arg(i, 1)) - 1
+                bytes := xs.concat_map(x -> {
+                    v := match x {
+                        IntE{c} -> c
+                      | NegE{IntE{c}} -> 0 - c
+                      | _ -> fail(f"static {n}: an element of an array literal is an integer")
+                    }
+                    if (v < low or v > high) fail(f"static {n}: {v} is out of range of {t}")
+                    m := if (v < 0) v + pow2(size * 8) else v
+                    list::range(0, size).map(b -> m / pow2(8 * b) % 256)
+                })
+                ((n, string::concat("[", string::concat(t, "]")), k), Data{string::concat("static.", n), bytes})
+            }
+        })
         globals := statics.map(s -> match s {
             StaticDef{n, t, _} -> {
                 if (is_float(t) or is_pointer(t)) fail(f"static {n}: the type must be an integer, not {t}")
                 check_type(n, t, structs, types)
                 (n, t)
             }
-        })
+        }).append(tables.map(e -> arg(e, 0)))
         globals.each(g -> if (globals.filter(o -> arg(o, 0) == arg(g, 0)).length() > 1)
             fail(f"static {arg(g, 0)} is defined twice"))
         static_datas := statics.map(s -> match s {
@@ -1223,7 +1277,7 @@ end
                 m := if (v < 0) v + pow2(64) else v
                 Data{string::concat("static.", n), list::range(0, 8).map(k -> m / pow2(8 * k) % 256)}
             }
-        })
+        }).append(tables.map(e -> arg(e, 1)))
         sigs := items.filter(f -> match f {
             FnDef{_, _, _, _} -> true
           | ExternDef{_, _, _} -> true
@@ -1452,6 +1506,7 @@ end
             native_extern ::= 'extern 'fn n:native_name "(" ps:native_params? ")" "->" t:native_type ";" { ExternDef{n, if (arity(ps) == 0) [] else arg(ps, 0), t} }
             native_static ::= 'static 'mut n:native_name ":" t:native_type "=" v:integer ";" { StaticDef{n, t, v} }
                             | 'static 'mut n:native_name ":" t:native_type "=" "-" v:integer ";" { StaticDef{n, t, 0 - v} }
+                            | 'static n:native_name ":" "[" t:native_type ";" k:integer "]" "=" v:native_expr ";" { TableDef{n, t, k, v} }
             native_fields ::= f:native_param "," r:native_fields { f :: r }
                             | f:native_param "," { [f] }
                             | f:native_param { [f] }
