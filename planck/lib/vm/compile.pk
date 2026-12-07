@@ -9,6 +9,16 @@ module compile {
         extern fn free(p: *u8) -> i64;
         extern fn die(m: [u8]) -> i64;
         extern fn int_of(v: u64) -> i64;
+        extern fn mk_int(n: i64) -> u64;
+        extern fn alloc_obj(h: *Heap, kind: Kind, size: u64) -> u64;
+        extern fn obj_put(h: *Heap, o: u64, j: u64, v: u64) -> i64;
+        extern fn new_code(h: *Heap, ty: u64) -> u64;
+        extern fn code_set_nregs(h: *Heap, c: u64, v: u64) -> i64;
+        extern fn code_set_arity(h: *Heap, c: u64, v: u64) -> i64;
+        extern fn code_set_instrs(h: *Heap, c: u64, v: u64) -> i64;
+        extern fn code_set_consts(h: *Heap, c: u64, v: u64) -> i64;
+        extern fn code_set_params(h: *Heap, c: u64, v: u64) -> i64;
+        extern fn code_set_file(h: *Heap, c: u64, v: u64) -> i64;
         extern fn is_kind(h: *Heap, v: u64, k: Kind) -> u64;
         extern fn obj_get(h: *Heap, o: u64, j: u64) -> u64;
         extern fn str_len(h: *Heap, s: u64) -> u64;
@@ -30,6 +40,7 @@ module compile {
             scope: u64,
             global: u64,
             cty: u64,
+            kty: u64,
             code: *u64,
             kind: *u64,
             ncode: u64,
@@ -83,12 +94,13 @@ module compile {
             intern_sym(h, s)
         }
 
-        fn cc_new(h: *Heap, scope: u64, global: u64, cty: u64) -> *Cx {
+        fn cc_new(h: *Heap, scope: u64, global: u64, cty: u64, kty: u64) -> *Cx {
             let c = alloc(size_of(Cx)) as *Cx;
             c.h = h;
             c.scope = scope;
             c.global = global;
             c.cty = cty;
+            c.kty = kty;
             c.capcode = 64;
             c.code = alloc(c.capcode * 8) as *u64;
             c.kind = alloc(c.capcode * 8) as *u64;
@@ -685,7 +697,7 @@ module compile {
             0
         }
 
-        fn cc_finish(c: *Cx, out: *u64) -> i64 {
+        fn cc_finish(c: *Cx) -> u64 {
             cc_place(c);
             cc_resolve(c);
             let lpos = alloc((c.nlabel + 1) * 8) as *u64;
@@ -699,7 +711,9 @@ module compile {
                 }
                 i = i + 1;
             }
-            let ins = alloc(n * 4 + 4) as *u32;
+            let h = c.h;
+            let s = new_string(h, n * 4);
+            let ins = ((h.w as u64) + s + 16) as *u32;
             let mut j = 0 as u64;
             i = 0;
             while i < c.ncode {
@@ -717,24 +731,26 @@ module compile {
                 i = i + 1;
             }
             free(lpos as *u8);
-            let consts = alloc(c.nk * 8 + 8) as *u64;
+            let consts = alloc_obj(h, Kind::Array, 1 + c.nk);
             i = 0;
             while i < c.nk {
-                consts[i] = c.consts[i];
+                obj_put(h, consts, 2 + i, c.consts[i]);
                 i = i + 1;
             }
-            out[0] = ins as u64;
-            out[1] = n;
-            out[2] = c.tbase + c.ntmp;
-            out[3] = consts as u64;
-            out[4] = c.nk;
-            0
+            let code = new_code(h, c.kty);
+            code_set_nregs(h, code, mk_int((c.tbase + c.ntmp) as i64));
+            code_set_arity(h, code, mk_int(0));
+            code_set_instrs(h, code, s);
+            code_set_consts(h, code, consts);
+            code_set_params(h, code, mk_int(0 - 1));
+            code_set_file(h, code, mk_int(0 - 1));
+            code
         }
 
-        fn compile_expr(h: *Heap, scope: u64, global: u64, cty: u64, e: u64, out: *u64) -> i64 {
-            let c = cc_new(h, scope, global, cty);
+        fn compile_expr(h: *Heap, scope: u64, global: u64, cty: u64, kty: u64, e: u64) -> u64 {
+            let c = cc_new(h, scope, global, cty, kty);
             cc_cxt(c, e, 0);
-            cc_finish(c, out);
+            let code = cc_finish(c);
             free(c.code as *u8);
             free(c.kind as *u8);
             free(c.consts as *u8);
@@ -742,7 +758,7 @@ module compile {
             free(c.scope_sym as *u8);
             free(c.scope_vid as *u8);
             free(c as *u8);
-            0
+            code
         }
     |}
 }

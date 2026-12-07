@@ -46,7 +46,14 @@ helpers := native{| import "planck/lib/vm/types.native";
     extern fn etab_new(h: *Heap, tty: u64, cap: u64) -> u64;
     extern fn etab_define(h: *Heap, t: u64, cty: u64, sym: u64) -> u64;
     extern fn etab_find(h: *Heap, t: u64, sym: u64) -> u64;
-    extern fn compile_expr(h: *Heap, scope: u64, global: u64, cty: u64, e: u64, out: *u64) -> i64;
+    extern fn int_of(v: u64) -> i64;
+    extern fn obj_get(h: *Heap, o: u64, j: u64) -> u64;
+    extern fn obj_size(h: *Heap, v: u64) -> u64;
+    extern fn str_len(h: *Heap, s: u64) -> u64;
+    extern fn code_nregs(h: *Heap, c: u64) -> u64;
+    extern fn code_instrs(h: *Heap, c: u64) -> u64;
+    extern fn code_consts(h: *Heap, c: u64) -> u64;
+    extern fn compile_expr(h: *Heap, scope: u64, global: u64, cty: u64, kty: u64, e: u64) -> u64;
     extern fn verify_instrs(h: *Heap, ins: *u32, n: u64, nr: u64, nk: u64, consts: u64, code_type: u64) -> i64;
 
     fn new_heap() -> *Heap { heap_new(1048576, 262144, 16384, 4096, 4096) }
@@ -70,10 +77,23 @@ helpers := native{| import "planck/lib/vm/types.native";
 
     fn new_global(h: *Heap, tty: u64) -> u64 { etab_new(h, tty, 64) }
 
-    fn build(h: *Heap, g: u64, cty: u64, src: [u8]) -> *u64 {
-        let out = alloc(40) as *u64;
-        compile_expr(h, 0, g, cty, parse(h, src), out);
+    fn unpack(h: *Heap, kty: u64, code: u64) -> *u64 {
+        let out = alloc(56) as *u64;
+        let ins = code_instrs(h, code);
+        let ks = code_consts(h, code);
+        out[0] = (h.w as u64) + ins + 16;
+        out[1] = str_len(h, ins) / 4;
+        out[2] = int_of(code_nregs(h, code)) as u64;
+        out[3] = (h.w as u64) + ks + 16;
+        out[4] = obj_size(h, ks) - 1;
+        out[5] = ks;
+        out[6] = kty;
         out
+    }
+
+    fn build(h: *Heap, g: u64, cty: u64, src: [u8]) -> *u64 {
+        let kty = fresh_type(h);
+        unpack(h, kty, compile_expr(h, 0, g, cty, kty, parse(h, src)))
     }
 
     fn word(out: *u64, i: u64) -> u64 {
@@ -90,7 +110,7 @@ helpers := native{| import "planck/lib/vm/types.native";
         if out[1] != n { return 1; }
         if out[2] != nr { return 2; }
         if out[4] != nk { return 3; }
-        if verify_instrs(h, out[0] as *u32, out[1], out[2], out[4], 0, cty) != 0 { return 4; }
+        if verify_instrs(h, out[0] as *u32, out[1], out[2], out[4], out[5], out[6]) != 0 { return 4; }
         0
     }
     fn build_nested(h: *Heap, g: u64, cty: u64, depth: u64) -> *u64 {
@@ -114,10 +134,9 @@ helpers := native{| import "planck/lib/vm/types.native";
             n = n + 1;
             i = i + 1;
         }
-        let out = alloc(40) as *u64;
         let at = alloc(8) as *u64;
-        compile_expr(h, 0, g, cty, parse_one(h, buf, n, at), out);
-        out
+        let kty = fresh_type(h);
+        unpack(h, kty, compile_expr(h, 0, g, cty, kty, parse_one(h, buf, n, at)))
     }
 |}
 
