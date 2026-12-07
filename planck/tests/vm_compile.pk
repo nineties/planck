@@ -5,7 +5,9 @@ import asm
 import asm::x86_64
 import asm::elf
 import native
+import native::bignum
 import native::heap
+import vm::num
 import vm::obj
 import vm::reader
 import vm::env
@@ -15,14 +17,30 @@ import os
 
 exe := "tmp-vm-compile.bin"
 
+reporter := native{| import "planck/lib/vm/types.native";
+    extern fn str_len(h: *Heap, s: u64) -> u64;
+    extern fn str_byte(h: *Heap, s: u64, i: u64) -> u64;
+    extern fn alloc(n: u64) -> *u8;
+    fn fail_value(h: *Heap, msg: [u8], v: u64) -> i64 {
+        let n = str_len(h, v);
+        let b = alloc(n + 1);
+        let mut i = 0 as u64;
+        while i < n { b[i] = str_byte(h, v, i) as u8; i = i + 1; }
+        b[n] = 10;
+        syscall(1, 2, msg.ptr as u64, msg.len);
+        syscall(1, 2, b as u64, n + 1);
+        12345
+    }
+|}
+
 run(prog) := {
-    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([prog, compile::program, verify::program, env::program, reader::program, obj::program, heap::program])), "main"))
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([prog, compile::program, verify::program, env::program, reader::program, num::program, obj::program, bignum::program, heap::program, reporter])), "main"))
     os::chmod(exe, 493)
     unwrap(os::run(f"./{exe}", (), "", ""))[0]
 }
 
 run_error(prog) := {
-    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([prog, compile::program, verify::program, env::program, reader::program, obj::program, heap::program])), "main"))
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([prog, compile::program, verify::program, env::program, reader::program, num::program, obj::program, bignum::program, heap::program, reporter])), "main"))
     os::chmod(exe, 493)
     r := unwrap(os::run(f"./{exe}", (), "", ""))
     (r[0], r[2])
