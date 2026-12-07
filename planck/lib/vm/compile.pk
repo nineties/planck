@@ -239,7 +239,11 @@ module compile {
                 let mut i = p.nscope;
                 while i > 0 {
                     i = i - 1;
-                    if p.scope_sym[i] == x { return ((up << 24) | p.scope_vid[i]) + 1; }
+                    if p.scope_sym[i] == x {
+                        if up >= 256 { die("compile error: functions are nested more than 255 deep"); }
+                        if p.scope_vid[i] >= 16777216 { die("compile error: a function has more than 16777216 variables"); }
+                        return ((up << 24) | p.scope_vid[i]) + 1;
+                    }
                 }
                 if up < c.level { p = p.parent; }
                 up = up + 1;

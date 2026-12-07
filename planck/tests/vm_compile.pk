@@ -23,14 +23,66 @@ reporter := native{| import "planck/lib/vm/types.native";
     extern fn str_byte(h: *Heap, s: u64, i: u64) -> u64;
     extern fn is_kind(h: *Heap, v: u64, k: Kind) -> u64;
     extern fn obj_get(h: *Heap, o: u64, j: u64) -> u64;
+    extern fn mexpr_head(h: *Heap, m: u64) -> u64;
+    extern fn mexpr_arity(h: *Heap, m: u64) -> u64;
+    extern fn mexpr_arg(h: *Heap, m: u64, i: u64) -> u64;
+    extern fn int_of(v: u64) -> i64;
     extern fn alloc(n: u64) -> *u8;
-    fn fail_value(h: *Heap, msg: [u8], v0: u64) -> i64 {
-        let mut v = v0;
-        if is_kind(h, v0, Kind::Symbol) == 1 { v = obj_get(h, v0, 1); }
-        let n = str_len(h, v);
-        let b = alloc(n + 1);
+    fn put_text(b: *u8, n: u64, t: [u8]) -> u64 {
         let mut i = 0 as u64;
-        while i < n { b[i] = str_byte(h, v, i) as u8; i = i + 1; }
+        while i < t.len { b[n + i] = t[i]; i = i + 1; }
+        n + t.len
+    }
+    fn put_str(h: *Heap, b: *u8, n: u64, s: u64) -> u64 {
+        let m = str_len(h, s);
+        let mut i = 0 as u64;
+        while i < m { b[n + i] = str_byte(h, s, i) as u8; i = i + 1; }
+        n + m
+    }
+    fn put_int(b: *u8, n0: u64, x: i64) -> u64 {
+        let mut n = n0;
+        let mut u = x as u64;
+        if x < 0 {
+            b[n] = 45;
+            n = n + 1;
+            u = (0 - x) as u64;
+        }
+        let t = alloc(24);
+        t[0] = (48 + u % 10) as u8;
+        u = u / 10;
+        let mut k = 1 as u64;
+        while u > 0 {
+            t[k] = (48 + u % 10) as u8;
+            u = u / 10;
+            k = k + 1;
+        }
+        while k > 0 {
+            k = k - 1;
+            b[n] = t[k];
+            n = n + 1;
+        }
+        n
+    }
+    fn put_value(h: *Heap, b: *u8, n: u64, v: u64) -> u64 {
+        if (v & 1) == 1 { return put_int(b, n, int_of(v)); }
+        if is_kind(h, v, Kind::Symbol) == 1 { return put_str(h, b, n, obj_get(h, v, 1)); }
+        if is_kind(h, v, Kind::MExpr) == 1 {
+            let mut k = put_value(h, b, n, mexpr_head(h, v));
+            k = put_text(b, k, "{");
+            let a = mexpr_arity(h, v);
+            let mut i = 0 as u64;
+            while i < a {
+                if i > 0 { k = put_text(b, k, ", "); }
+                k = put_value(h, b, k, mexpr_arg(h, v, i));
+                i = i + 1;
+            }
+            return put_text(b, k, "}");
+        }
+        put_str(h, b, n, v)
+    }
+    fn fail_value(h: *Heap, msg: [u8], v: u64) -> i64 {
+        let b = alloc(4096);
+        let n = put_value(h, b, 0, v);
         b[n] = 10;
         syscall(1, 2, msg.ptr as u64, msg.len);
         syscall(1, 2, b as u64, n + 1);
@@ -563,6 +615,16 @@ compiles_functions := native{| import "planck/lib/vm/types.native";
         if word(c11, 0) != ins_ad(Op::NewEnv, 0, 1) { return 56; }
         if word(c11, 4) != ins_abc(Op::Handle, 1, 1, 0) { return 57; }
         if word(kid(h, c11, 1), 0) != ins_abc(Op::EnvGet, 0, 0, 0) { return 58; }
+
+        let c12 = kid(h, kid(h, kid(h, build(h, g, cty, "Lambda{Tuple{x}, Lambda{Tuple{}, Lambda{Tuple{}, x}}}"), 0), 1), 1);
+        if shape(h, cty, c12, 2, 1, 1) != 0 { return 59; }
+        if word(c12, 0) != ins_abc(Op::EnvGet, 0, 0, 0) { return 60; }
+
+        let c13 = kid(h, build(h, g, cty, "Handle{Perform{1}, f}"), 0);
+        if shape(h, cty, c13, 3, 1, 0) != 0 { return 61; }
+        if word(c13, 0) != ins_ad(Op::LoadI, 0, 1) { return 62; }
+        if word(c13, 1) != ins_abc(Op::Perform, 0, 0, 0) { return 63; }
+        if word(c13, 2) != ins_abc(Op::Ret, 0, 0, 0) { return 64; }
         0
     } |}
 
@@ -711,6 +773,48 @@ rejects_patterns := native{| import "planck/lib/vm/types.native";
         0
     } |}
 
+rejects_malformed := native{| import "planck/lib/vm/types.native";
+    extern fn new_heap() -> *Heap;
+    extern fn fresh_type(h: *Heap) -> u64;
+    extern fn new_global(h: *Heap, tty: u64) -> u64;
+    extern fn build(h: *Heap, g: u64, cty: u64, src: [u8]) -> *u64;
+
+    fn rejects_malformed() -> i64 {
+        let h = new_heap();
+        let cty = fresh_type(h);
+        let g = new_global(h, fresh_type(h));
+        build(h, g, cty, "Def{1, 2}");
+        0
+    } |}
+
+rejects_unquote := native{| import "planck/lib/vm/types.native";
+    extern fn new_heap() -> *Heap;
+    extern fn fresh_type(h: *Heap) -> u64;
+    extern fn new_global(h: *Heap, tty: u64) -> u64;
+    extern fn build(h: *Heap, g: u64, cty: u64, src: [u8]) -> *u64;
+
+    fn rejects_unquote() -> i64 {
+        let h = new_heap();
+        let cty = fresh_type(h);
+        let g = new_global(h, fresh_type(h));
+        build(h, g, cty, "UnQuote{x}");
+        0
+    } |}
+
+rejects_lambda_args := native{| import "planck/lib/vm/types.native";
+    extern fn new_heap() -> *Heap;
+    extern fn fresh_type(h: *Heap) -> u64;
+    extern fn new_global(h: *Heap, tty: u64) -> u64;
+    extern fn build(h: *Heap, g: u64, cty: u64, src: [u8]) -> *u64;
+
+    fn rejects_lambda_args() -> i64 {
+        let h = new_heap();
+        let cty = fresh_type(h);
+        let g = new_global(h, fresh_type(h));
+        build(h, g, cty, "Lambda{x, 1}");
+        0
+    } |}
+
 rejects_many_registers := native{| import "planck/lib/vm/types.native";
     extern fn new_heap() -> *Heap;
     extern fn fresh_type(h: *Heap) -> u64;
@@ -740,6 +844,9 @@ sections := native{| import "planck/lib/vm/types.native";
     extern fn rejects_many_registers() -> i64;
     extern fn compiles_patterns() -> i64;
     extern fn rejects_patterns() -> i64;
+    extern fn rejects_malformed() -> i64;
+    extern fn rejects_unquote() -> i64;
+    extern fn rejects_lambda_args() -> i64;
     fn report(code: i64) -> i64 {
         let b = alloc(3);
         let c = code as u64;
@@ -756,7 +863,10 @@ sections := native{| import "planck/lib/vm/types.native";
             1 => rejects_functions(),
             2 => rejects_scoped_def(),
             3 => rejects_many_registers(),
-            _ => rejects_patterns()
+            4 => rejects_patterns(),
+            5 => rejects_malformed(),
+            6 => rejects_unquote(),
+            _ => rejects_lambda_args()
         }
     }
     fn exit_code(i: u64) -> i64 {
@@ -782,12 +892,15 @@ sections := native{| import "planck/lib/vm/types.native";
         report(exit_code(3));
         report(compiles_patterns());
         report(exit_code(4));
+        report(exit_code(5));
+        report(exit_code(6));
+        report(exit_code(7));
         0
     }
 |}
 
 results := {
-    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([sections, compiles_constants, compiles_conditions, compiles_constructions, compiles_locals, compiles_env_slots, compiles_functions, rejects_undefined, rejects_functions, rejects_scoped_def, rejects_many_registers, compiles_patterns, rejects_patterns, helpers, compile::program, verify::program, env::program, reader::program, num::program, obj::program, bignum::program, heap::program, reporter])), "main"))
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([sections, compiles_constants, compiles_conditions, compiles_constructions, compiles_locals, compiles_env_slots, compiles_functions, rejects_undefined, rejects_functions, rejects_scoped_def, rejects_many_registers, compiles_patterns, rejects_patterns, rejects_malformed, rejects_unquote, rejects_lambda_args, helpers, compile::program, verify::program, env::program, reader::program, num::program, obj::program, bignum::program, heap::program, reporter])), "main"))
     os::chmod(exe, 493)
     unwrap(os::run(f"./{exe}", (), "", ""))
 }
@@ -822,5 +935,10 @@ check(rejected(9, 3), (1, "compile error: the expression needs more than 256 reg
 section("patterns")
 check(string::parse_int(codes.nth(10)), 0)
 check(rejected(11, 4), (1, "compile error: not implemented: duplicate parameter name: x\n"))
+
+section("malformed expressions")
+check(rejected(12, 5), (1, "compile error: malformed expression: Def{1, 2}\n"))
+check(rejected(13, 6), (1, "compile error: UnQuote outside of QuasiQuote: UnQuote{x}\n"))
+check(rejected(14, 7), (1, "compile error: malformed expression: Lambda{x, 1}\n"))
 
 finish()
