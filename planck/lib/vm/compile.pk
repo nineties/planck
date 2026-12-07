@@ -680,7 +680,15 @@ module compile {
                 cc_cx(c, mexpr_arg(h, e, 1), d + 1);
                 return cc_emit(c, ins_abc(Op::Fusion, cc_t(c, d), d, d + 1), 7);
             }
-            if hd == c.s_handle { die("compile error: a function is not supported yet"); }
+            if hd == c.s_handle {
+                if n != 2 { die("compile error: malformed Handle"); }
+                let ch = cc_child(c, 0, 1);
+                cc_cxt(ch, mexpr_arg(h, e, 0), 0);
+                cc_emit(c, ins_ad(Op::Closure, cc_t(c, d), cc_kid(c, ch)), 1);
+                cc_cx(c, mexpr_arg(h, e, 1), d + 1);
+                c.has_call = 1;
+                return cc_emit(c, ins_abc(Op::Handle, cc_t(c, d), d, 0), 3);
+            }
             if hd == c.s_rest { die("compile error: a pattern is not supported yet"); }
             cc_construct(c, e, d)
         }
