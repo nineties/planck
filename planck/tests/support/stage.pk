@@ -45,20 +45,25 @@ module stage {
         }
     }
 
+    export remove(dir) := run("/bin/rm", ("-rf", dir))
+
     export prepare(planck0) := {
         top := unwrap(os::list_dir("."))
         inner := unwrap(os::list_dir("planck"))
+        building := init_text(true)
+        using := init_text(false)
         dir := run("/bin/mktemp", ("-d", ".planck-stage-XXXXXX"))[1].trim()
         run("/bin/mkdir", ("-p", f"{dir}/planck", f"{dir}/cache"))
         link_all(top, "..", dir, "planck", ".git")
         link_all(inner, "../../planck", f"{dir}/planck", "init.pk", "init.pk")
-        os::write_file(f"{dir}/planck/init.pk", init_text(true))
+        os::write_file(f"{dir}/planck/init.pk", building)
         r := unwrap(os::run(planck0, Tuple{"planck/tests/support/stage_build.pk"}, "", dir))
-        if (r[0] != 0) panic(f"stage: the cache build failed: {r[1]}{r[2]}")
+        if (r[0] != 0) {
+            remove(dir)
+            panic(f"stage: the cache build failed: {r[1]}{r[2]}")
+        }
         print(r[1])
-        os::write_file(f"{dir}/planck/init.pk", init_text(false))
+        os::write_file(f"{dir}/planck/init.pk", using)
         dir
     }
-
-    export remove(dir) := run("/bin/rm", ("-rf", dir))
 }
