@@ -8,6 +8,7 @@ module compile {
         extern fn alloc(n: u64) -> *u8;
         extern fn free(p: *u8) -> i64;
         extern fn die(m: [u8]) -> i64;
+        extern fn fail_value(h: *Heap, msg: [u8], v: u64) -> i64;
         extern fn int_of(v: u64) -> i64;
         extern fn mk_int(n: i64) -> u64;
         extern fn alloc_obj(h: *Heap, kind: Kind, size: u64) -> u64;
@@ -20,8 +21,6 @@ module compile {
         extern fn code_set_params(h: *Heap, c: u64, v: u64) -> i64;
         extern fn code_set_file(h: *Heap, c: u64, v: u64) -> i64;
         extern fn is_kind(h: *Heap, v: u64, k: Kind) -> u64;
-        extern fn obj_get(h: *Heap, o: u64, j: u64) -> u64;
-        extern fn str_len(h: *Heap, s: u64) -> u64;
         extern fn new_string(h: *Heap, n: u64) -> u64;
         extern fn set_byte(h: *Heap, s: u64, i: u64, b: u64) -> i64;
         extern fn intern_sym(h: *Heap, s: u64) -> u64;
@@ -185,13 +184,7 @@ module compile {
             ch
         }
 
-        fn cc_die_name(h: *Heap, m: [u8], sym: u64) -> i64 {
-            let name = obj_get(h, sym, 1);
-            let b = h.w as *u8;
-            syscall(1, 2, m.ptr as u64, m.len);
-            syscall(1, 2, (b as u64) + name + 16, str_len(h, name));
-            die("")
-        }
+        fn cc_malformed(c: *Cx, e: u64) -> i64 { fail_value(c.h, "compile error: malformed expression: ", e) }
 
         fn cc_push(c: *Cx, w: u64, k: u64) -> i64 {
             if c.ncode == c.capcode {
@@ -384,7 +377,7 @@ module compile {
 
         fn cc_cell(c: *Cx, x: u64) -> u64 {
             let cell = scope_find(c.h, c.scope, c.global, x);
-            if cell == 0 { cc_die_name(c.h, "compile error: undefined variable: ", x); }
+            if cell == 0 { return fail_value(c.h, "undefined variable: ", x) as u64; }
             cell
         }
 
@@ -414,8 +407,8 @@ module compile {
 
         fn cc_call(c: *Cx, e: u64, d: u64, tail: u64) -> u64 {
             let args = mexpr_arg(c.h, e, 1);
-            if cc_is_mexpr(c, args) == 0 { die("compile error: malformed Apply"); }
-            if mexpr_head(c.h, args) != c.s_tuple { die("compile error: malformed Apply"); }
+            if cc_is_mexpr(c, args) == 0 { return cc_malformed(c, e) as u64; }
+            if mexpr_head(c.h, args) != c.s_tuple { return cc_malformed(c, e) as u64; }
             cc_cx(c, mexpr_arg(c.h, e, 0), d);
             let n = cc_args(c, args, d);
             c.has_call = 1;
@@ -521,8 +514,7 @@ module compile {
             if cc_is_symbol(c, x) == 1 && cc_is_literal(c, x) == 1 && cc_is_form(c, v, c.s_quote, 1) == 1 {
                 if mexpr_arg(h, v, 0) == x { return cc_cx(c, v, d); }
             }
-            if cc_is_symbol(c, x) == 0 { die("compile error: malformed Def"); }
-            if cc_is_literal(c, x) == 1 { die("compile error: malformed Def"); }
+            if cc_is_symbol(c, x) == 0 || cc_is_literal(c, x) == 1 { return cc_malformed(c, e); }
             cc_cx(c, v, d);
             if c.top == 0 || c.block != 0 { return cc_setvar(c, d, cc_new_var(c, x)); }
             let cell = scope_define(h, c.scope, c.global, c.cty, x);
@@ -533,8 +525,7 @@ module compile {
         fn cc_declare(c: *Cx, e: u64, d: u64) -> i64 {
             let h = c.h;
             let x = mexpr_arg(h, e, 0);
-            if cc_is_symbol(c, x) == 0 { die("compile error: malformed Declare"); }
-            if cc_is_literal(c, x) == 1 { die("compile error: malformed Declare"); }
+            if cc_is_symbol(c, x) == 0 || cc_is_literal(c, x) == 1 { return cc_malformed(c, e); }
             cc_loadnone(c, d);
             if c.top == 0 || c.block != 0 {
                 let v = cc_lookup(c, x);
@@ -550,8 +541,7 @@ module compile {
         fn cc_set(c: *Cx, e: u64, d: u64) -> i64 {
             let h = c.h;
             let x = mexpr_arg(h, e, 0);
-            if cc_is_symbol(c, x) == 0 { die("compile error: malformed Set"); }
-            if cc_is_literal(c, x) == 1 { die("compile error: malformed Set"); }
+            if cc_is_symbol(c, x) == 0 || cc_is_literal(c, x) == 1 { return cc_malformed(c, e); }
             cc_cx(c, mexpr_arg(h, e, 1), d);
             let v = cc_lookup(c, x);
             if v != 0 {
@@ -630,58 +620,58 @@ module compile {
                 return cc_cx(c, x, d);
             }
             if hd == c.s_apply {
-                if n != 2 { die("compile error: malformed Apply"); }
+                if n != 2 { return cc_malformed(c, e); }
                 cc_call(c, e, d, 0);
                 return 0;
             }
             if hd == c.s_def {
-                if n != 2 { die("compile error: malformed Def"); }
+                if n != 2 { return cc_malformed(c, e); }
                 return cc_def(c, e, d);
             }
             if hd == c.s_declare {
-                if n != 1 { die("compile error: malformed Declare"); }
+                if n != 1 { return cc_malformed(c, e); }
                 return cc_declare(c, e, d);
             }
             if hd == c.s_set {
-                if n != 2 { die("compile error: malformed Set"); }
+                if n != 2 { return cc_malformed(c, e); }
                 return cc_set(c, e, d);
             }
             if hd == c.s_do { return cc_do(c, e, d); }
             if hd == c.s_if {
-                if n != 3 { die("compile error: malformed If"); }
+                if n != 3 { return cc_malformed(c, e); }
                 return cc_if(c, e, d);
             }
             if hd == c.s_while {
-                if n != 2 { die("compile error: malformed While"); }
+                if n != 2 { return cc_malformed(c, e); }
                 return cc_while(c, e, d);
             }
             if hd == c.s_quote {
-                if n != 1 { die("compile error: malformed Quote"); }
+                if n != 1 { return cc_malformed(c, e); }
                 return cc_loadk(c, d, mexpr_arg(h, e, 0));
             }
             if hd == c.s_quasi {
-                if n != 1 { die("compile error: malformed QuasiQuote"); }
+                if n != 1 { return cc_malformed(c, e); }
                 return cc_qq(c, mexpr_arg(h, e, 0), 0, d);
             }
-            if hd == c.s_unquote { die("compile error: UnQuote outside of QuasiQuote"); }
+            if hd == c.s_unquote { return fail_value(h, "compile error: UnQuote outside of QuasiQuote: ", e); }
             if hd == c.s_perform {
-                if n != 1 { die("compile error: malformed Perform"); }
+                if n != 1 { return cc_malformed(c, e); }
                 cc_cx(c, mexpr_arg(h, e, 0), d);
                 c.has_call = 1;
                 return cc_emit(c, ins_abc(Op::Perform, cc_t(c, d), d, 0), 3);
             }
             if hd == c.s_lambda {
-                if n != 2 { die("compile error: malformed Lambda"); }
+                if n != 2 { return cc_malformed(c, e); }
                 return cc_lambda(c, e, d);
             }
             if hd == c.s_fusion {
-                if n != 2 { die("compile error: malformed Fusion"); }
+                if n != 2 { return cc_malformed(c, e); }
                 cc_cx(c, mexpr_arg(h, e, 0), d);
                 cc_cx(c, mexpr_arg(h, e, 1), d + 1);
                 return cc_emit(c, ins_abc(Op::Fusion, cc_t(c, d), d, d + 1), 7);
             }
             if hd == c.s_handle {
-                if n != 2 { die("compile error: malformed Handle"); }
+                if n != 2 { return cc_malformed(c, e); }
                 let ch = cc_child(c, 0, 1);
                 cc_cxt(ch, mexpr_arg(h, e, 0), 0);
                 cc_emit(c, ins_ad(Op::Closure, cc_t(c, d), cc_kid(c, ch)), 1);
@@ -710,7 +700,7 @@ module compile {
             if cc_is_symbol(ch, x) == 0 || cc_is_literal(ch, x) == 1 { die("compile error: a pattern is not supported yet"); }
             let mut j = 0 as u64;
             while j < ch.nscope {
-                if ch.scope_sym[j] == x { cc_die_name(ch.h, "compile error: not implemented: duplicate parameter name: ", x); }
+                if ch.scope_sym[j] == x { return fail_value(ch.h, "compile error: not implemented: duplicate parameter name: ", x); }
                 j = j + 1;
             }
             let vid = cc_new_var(ch, x);
@@ -721,8 +711,7 @@ module compile {
         fn cc_lambda(c: *Cx, e: u64, d: u64) -> i64 {
             let h = c.h;
             let ps = mexpr_arg(h, e, 0);
-            if cc_is_mexpr(c, ps) == 0 { die("compile error: malformed Lambda"); }
-            if mexpr_head(h, ps) != c.s_tuple { die("compile error: malformed Lambda"); }
+            if cc_is_mexpr(c, ps) == 0 || mexpr_head(h, ps) != c.s_tuple { return cc_malformed(c, e); }
             let n = mexpr_arity(h, ps);
             let ch = cc_child(c, n, 0);
             ch.params = mk_int(cc_k(ch, ps) as i64);

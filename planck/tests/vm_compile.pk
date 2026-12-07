@@ -21,8 +21,12 @@ exe := "tmp-vm-compile.bin"
 reporter := native{| import "planck/lib/vm/types.native";
     extern fn str_len(h: *Heap, s: u64) -> u64;
     extern fn str_byte(h: *Heap, s: u64, i: u64) -> u64;
+    extern fn is_kind(h: *Heap, v: u64, k: Kind) -> u64;
+    extern fn obj_get(h: *Heap, o: u64, j: u64) -> u64;
     extern fn alloc(n: u64) -> *u8;
-    fn fail_value(h: *Heap, msg: [u8], v: u64) -> i64 {
+    fn fail_value(h: *Heap, msg: [u8], v0: u64) -> i64 {
+        let mut v = v0;
+        if is_kind(h, v0, Kind::Symbol) == 1 { v = obj_get(h, v0, 1); }
         let n = str_len(h, v);
         let b = alloc(n + 1);
         let mut i = 0 as u64;
@@ -30,6 +34,7 @@ reporter := native{| import "planck/lib/vm/types.native";
         b[n] = 10;
         syscall(1, 2, msg.ptr as u64, msg.len);
         syscall(1, 2, b as u64, n + 1);
+        syscall(231, 1);
         12345
     }
 |}
@@ -708,9 +713,9 @@ section("functions and captured variables")
 check(string::parse_int(codes.nth(5)), 0)
 
 section("compile errors")
-check(rejected(6, 0), (1, "compile error: undefined variable: nosuch\n"))
+check(rejected(6, 0), (1, "undefined variable: nosuch\n"))
 check(rejected(7, 1), (1, "compile error: not implemented: duplicate parameter name: x\n"))
-check(rejected(8, 2), (1, "compile error: undefined variable: y\n"))
+check(rejected(8, 2), (1, "undefined variable: y\n"))
 check(rejected(9, 3), (1, "compile error: the expression needs more than 256 registers\n"))
 
 finish()
