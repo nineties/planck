@@ -12,9 +12,13 @@ import native
 "   Eof{}; on a failure it returns SyntaxError{message} with the messages "
 "   of planck0. Like planck0, an integer literal is decimal, octal with a "
 "   leading 0, or 0x, 0o and 0b, and a minus sign that is followed by a "
-"   digit is a part of the literal. A program that uses it declares parse_one "
-"   with extern fn and joins it with asm::link to reader::program, "
-"   obj::program and heap::program. "
+"   digit is a part of the literal. A literal out of the range of mk_int is "
+"   read like planck0: the digits that follow are taken, the text from "
+"   the first digit is given to p_str_to_int of num::program, and the "
+"   result is negated with p_int_sub after a minus sign. A program that "
+"   uses it declares parse_one with extern fn, joins it with asm::link to "
+"   reader::program, num::program, obj::program, bignum::program and "
+"   heap::program, and defines fail_value as num::program asks. "
 module reader {
     export program := native{|
         import "planck/lib/vm/types.native";
@@ -31,6 +35,8 @@ module reader {
         extern fn set_arg(h: *Heap, m: u64, i: u64, v: u64) -> i64;
         extern fn fin_mexpr(h: *Heap, m: u64) -> u64;
         extern fn mexpr_head(h: *Heap, m: u64) -> u64;
+        extern fn p_str_to_int(h: *Heap, s: u64) -> u64;
+        extern fn p_int_sub(h: *Heap, a: u64, b: u64) -> u64;
 
         struct Parser {
             h: *Heap,
@@ -131,19 +137,32 @@ module reader {
             0
         }
 
+        fn parse_text(p: *Parser, from: u64, to: u64) -> u64 {
+            let s = new_string(p.h, to - from);
+            let mut k = 0 as u64;
+            while from + k < to {
+                set_byte(p.h, s, k, p.s[from + k] as u64);
+                k = k + 1;
+            }
+            s
+        }
+
         fn parse_symbol(p: *Parser, at: u64) -> Parsed {
             let mut i = at + 1;
             while parse_is_follow(parse_peek(p, i)) == 1 {
                 i = i + 1;
             }
-            let n = i - at;
-            let s = new_string(p.h, n);
-            let mut k = 0 as u64;
-            while k < n {
-                set_byte(p.h, s, k, p.s[at + k] as u64);
-                k = k + 1;
+            Parsed{v: intern_sym(p.h, parse_text(p, at, i)), at: i}
+        }
+
+        fn parse_big(p: *Parser, at: u64, from: u64, negative: u64) -> Parsed {
+            let mut i = from;
+            while parse_digit(parse_peek(p, i)) >= 0 {
+                i = i + 1;
             }
-            Parsed{v: intern_sym(p.h, s), at: i}
+            let v = p_str_to_int(p.h, fin_string(p.h, parse_text(p, at, i)));
+            if negative == 1 { return Parsed{v: p_int_sub(p.h, mk_int(0), v), at: i}; }
+            Parsed{v: v, at: i}
         }
 
         fn parse_int(p: *Parser, at: u64, negative: u64) -> Parsed {
@@ -164,7 +183,7 @@ module reader {
             while dd >= 0 {
                 let d = dd as u64;
                 if d >= base { return Parsed{v: parse_error(p, "malformed integer literal"), at: i + 1}; }
-                if value > (limit - d) / base { die("integer overflow"); }
+                if value > (limit - d) / base { return parse_big(p, at, i, negative); }
                 value = value * base + d;
                 i = i + 1;
                 dd = parse_digit(parse_peek(p, i));

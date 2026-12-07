@@ -5,25 +5,30 @@ import asm
 import asm::x86_64
 import asm::elf
 import native
+import native::bignum
 import native::heap
+import vm::num
 import vm::obj
 import vm::reader
 import os
 
 exe := "tmp-vm-reader.bin"
 
-run(prog) := {
-    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([prog, reader::program, obj::program, heap::program])), "main"))
-    os::chmod(exe, 493)
-    unwrap(os::run(f"./{exe}", (), "", ""))[0]
-}
-
-run_error(prog) := {
-    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([prog, reader::program, obj::program, heap::program])), "main"))
-    os::chmod(exe, 493)
-    r := unwrap(os::run(f"./{exe}", (), "", ""))
-    (r[0], r[2])
-}
+reporter := native{| import "planck/lib/vm/types.native";
+    extern fn str_len(h: *Heap, s: u64) -> u64;
+    extern fn str_byte(h: *Heap, s: u64, i: u64) -> u64;
+    extern fn alloc(n: u64) -> *u8;
+    fn fail_value(h: *Heap, msg: [u8], v: u64) -> i64 {
+        let n = str_len(h, v);
+        let b = alloc(n + 1);
+        let mut i = 0 as u64;
+        while i < n { b[i] = str_byte(h, v, i) as u8; i = i + 1; }
+        b[n] = 10;
+        syscall(1, 2, msg.ptr as u64, msg.len);
+        syscall(1, 2, b as u64, n + 1);
+        12345
+    }
+|}
 
 helpers := native{| import "planck/lib/vm/types.native";
     extern fn alloc(n: u64) -> *u8;
@@ -84,12 +89,11 @@ helpers := native{| import "planck/lib/vm/types.native";
     }
 |}
 
-section("integers")
-check(run(asm::link([helpers, native{| import "planck/lib/vm/types.native";
+reads_integers := native{| import "planck/lib/vm/types.native";
     extern fn new_heap() -> *Heap;
     extern fn mk_int(n: i64) -> u64;
     extern fn same(h: *Heap, src: [u8], want: u64, end: u64) -> i64;
-    fn main() -> i64 {
+    fn reads_integers() -> i64 {
         let h = new_heap();
         if same(h, "42", mk_int(42), 2) != 0 { return 1; }
         if same(h, "  7  ", mk_int(7), 5) != 0 { return 2; }
@@ -104,10 +108,73 @@ check(run(asm::link([helpers, native{| import "planck/lib/vm/types.native";
         if same(h, "-4611686018427387904", mk_int(0 - 4611686018427387904), 20) != 0 { return 11; }
         if same(h, "12 34", mk_int(12), 3) != 0 { return 12; }
         0
-    } |}])), 0)
+    } |}
 
-section("strings and symbols")
-check(run(asm::link([helpers, native{| import "planck/lib/vm/types.native";
+reads_big_integers := native{| import "planck/lib/vm/types.native";
+    extern fn new_heap() -> *Heap;
+    extern fn mk_int(n: i64) -> u64;
+    extern fn cell() -> *u64;
+    extern fn sym(h: *Heap, t: [u8]) -> u64;
+    extern fn parse_at(h: *Heap, src: [u8], at: *u64) -> u64;
+    extern fn is_kind(h: *Heap, v: u64, k: Kind) -> u64;
+    extern fn mexpr_head(h: *Heap, v: u64) -> u64;
+    extern fn mexpr_arg(h: *Heap, v: u64, i: u64) -> u64;
+    extern fn obj_big_new(h: *Heap, neg: u64, n: u64) -> u64;
+    extern fn obj_big_set_digit(h: *Heap, b: u64, i: u64, d: u64) -> i64;
+    extern fn big_same(h: *Heap, a: u64, b: u64) -> u64;
+    fn bg(h: *Heap, neg: u64, n: u64, d0: u64, d1: u64, d2: u64) -> u64 {
+        let b = obj_big_new(h, neg, n);
+        obj_big_set_digit(h, b, 0, d0);
+        obj_big_set_digit(h, b, 1, d1);
+        if n > 2 { obj_big_set_digit(h, b, 2, d2); }
+        b
+    }
+    fn is_big(h: *Heap, v: u64, want: u64) -> i64 {
+        if (v & 1) == 1 { return 0; }
+        if is_kind(h, v, Kind::Big) == 0 { return 0; }
+        big_same(h, v, want) as i64
+    }
+    fn big_at(h: *Heap, src: [u8], want: u64, end: u64) -> i64 {
+        let at = cell();
+        let v = parse_at(h, src, at);
+        if is_big(h, v, want) == 0 { return 1; }
+        if at[0] != end { return 2; }
+        0
+    }
+    fn reads_big_integers() -> i64 {
+        let h = new_heap();
+        let b62 = bg(h, 0, 2, 0, 1073741824, 0);
+        let b64 = bg(h, 0, 3, 0, 0, 1);
+        let n64 = bg(h, 1, 3, 0, 0, 1);
+        if big_at(h, "4611686018427387904", b62, 19) != 0 { return 1; }
+        if big_at(h, "-4611686018427387905", bg(h, 1, 2, 1, 1073741824, 0), 20) != 0 { return 2; }
+        if big_at(h, "18446744073709551616 ", b64, 21) != 0 { return 3; }
+        if big_at(h, "-18446744073709551616", n64, 21) != 0 { return 4; }
+        if big_at(h, "0x10000000000000000", b64, 19) != 0 { return 5; }
+        if big_at(h, "-0x10000000000000000", n64, 20) != 0 { return 6; }
+        if big_at(h, "0o2000000000000000000000", b64, 24) != 0 { return 7; }
+        if big_at(h, "0b10000000000000000000000000000000000000000000000000000000000000000", b64, 67) != 0 { return 8; }
+        if big_at(h, "0xffffffffffffffff", bg(h, 0, 2, 4294967295, 4294967295, 0), 18) != 0 { return 9; }
+        if big_at(h, "18446744073709551616z", b64, 20) != 0 { return 10; }
+        let at = cell();
+        let m = parse_at(h, "F{18446744073709551616, -18446744073709551616, 1}", at);
+        if mexpr_head(h, m) != sym(h, "F") || at[0] != 49 { return 11; }
+        if is_big(h, mexpr_arg(h, m, 0), b64) == 0 || is_big(h, mexpr_arg(h, m, 1), n64) == 0 || mexpr_arg(h, m, 2) != mk_int(1) { return 12; }
+        0
+    } |}
+
+reads_big_digits_out_of_base := native{| import "planck/lib/vm/types.native";
+    extern fn new_heap() -> *Heap;
+    extern fn cell() -> *u64;
+    extern fn parse_at(h: *Heap, src: [u8], at: *u64) -> u64;
+    fn reads_big_digits_out_of_base() -> i64 {
+        let h = new_heap();
+        parse_at(h, "99999999999999999999a", cell());
+        parse_at(h, "-99999999999999999999f", cell());
+        0
+    } |}
+
+reads_strings := native{| import "planck/lib/vm/types.native";
     extern fn new_heap() -> *Heap;
     extern fn sym(h: *Heap, t: [u8]) -> u64;
     extern fn fstr(h: *Heap, t: [u8]) -> u64;
@@ -115,7 +182,7 @@ check(run(asm::link([helpers, native{| import "planck/lib/vm/types.native";
     extern fn set_byte(h: *Heap, s: u64, i: u64, b: u64) -> i64;
     extern fn fin_string(h: *Heap, s: u64) -> u64;
     extern fn same(h: *Heap, src: [u8], want: u64, end: u64) -> i64;
-    fn main() -> i64 {
+    fn reads_strings() -> i64 {
         let h = new_heap();
         if same(h, "abc", sym(h, "abc"), 3) != 0 { return 1; }
         if same(h, "_x9 ", sym(h, "_x9"), 4) != 0 { return 2; }
@@ -131,10 +198,9 @@ check(run(asm::link([helpers, native{| import "planck/lib/vm/types.native";
         set_byte(h, e, 4, 39);
         if same(h, "\"\\a\\b\\v\\f\\'\"", fin_string(h, e), 12) != 0 { return 7; }
         0
-    } |}])), 0)
+    } |}
 
-section("M-expressions")
-check(run(asm::link([helpers, native{| import "planck/lib/vm/types.native";
+reads_mexprs := native{| import "planck/lib/vm/types.native";
     extern fn new_heap() -> *Heap;
     extern fn mk_int(n: i64) -> u64;
     extern fn sym(h: *Heap, t: [u8]) -> u64;
@@ -146,7 +212,7 @@ check(run(asm::link([helpers, native{| import "planck/lib/vm/types.native";
     extern fn same(h: *Heap, src: [u8], want: u64, end: u64) -> i64;
     extern fn cell() -> *u64;
     extern fn parse_at(h: *Heap, src: [u8], at: *u64) -> u64;
-    fn main() -> i64 {
+    fn reads_mexprs() -> i64 {
         let h = new_heap();
         if same(h, "Nil{}", m0(h, "Nil"), 5) != 0 { return 1; }
         if same(h, "Nil{ }", m0(h, "Nil"), 6) != 0 { return 2; }
@@ -164,13 +230,12 @@ check(run(asm::link([helpers, native{| import "planck/lib/vm/types.native";
         let c = parse_at(h, "A{1} B{2}", at);
         if c != m0(h, "Eof") || at[0] != 9 { return 11; }
         0
-    } |}])), 0)
+    } |}
 
-section("syntax errors")
-check(run(asm::link([helpers, native{| import "planck/lib/vm/types.native";
+reads_syntax_errors := native{| import "planck/lib/vm/types.native";
     extern fn new_heap() -> *Heap;
     extern fn syntax_error(h: *Heap, src: [u8], message: [u8], end: u64) -> i64;
-    fn main() -> i64 {
+    fn reads_syntax_errors() -> i64 {
         let h = new_heap();
         if syntax_error(h, "08", "malformed integer literal", 2) != 0 { return 1; }
         if syntax_error(h, "0b12", "malformed integer literal", 4) != 0 { return 2; }
@@ -185,10 +250,9 @@ check(run(asm::link([helpers, native{| import "planck/lib/vm/types.native";
         if syntax_error(h, "\"a\\", "invalid escaped character", 3) != 0 { return 11; }
         if syntax_error(h, "-x", "unexpected character", 1) != 0 { return 12; }
         0
-    } |}])), 0)
+    } |}
 
-section("limits")
-check(run(asm::link([helpers, native{| import "planck/lib/vm/types.native";
+reads_limits := native{| import "planck/lib/vm/types.native";
     extern fn alloc(n: u64) -> *u8;
     extern fn new_heap() -> *Heap;
     extern fn cell() -> *u64;
@@ -228,7 +292,7 @@ check(run(asm::link([helpers, native{| import "planck/lib/vm/types.native";
         buf[3 + n * 2] = 125;
         buf
     }
-    fn main() -> i64 {
+    fn reads_limits() -> i64 {
         let h = new_heap();
         let at = cell();
         let ok = parse_one(h, nested(4096), 4096 * 3 + 1, at);
@@ -245,14 +309,13 @@ check(run(asm::link([helpers, native{| import "planck/lib/vm/types.native";
         if mexpr_head(h, many) != sym(h, "SyntaxError") { return 5; }
         if mexpr_arg(h, many, 0) != fstr(h, "too many arguments") { return 6; }
         0
-    } |}])), 0)
+    } |}
 
-section("multibyte characters")
-check(run_error(native{| import "planck/lib/vm/types.native";
+reads_multibyte := native{| import "planck/lib/vm/types.native";
     extern fn alloc(n: u64) -> *u8;
     extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
     extern fn parse_one(h: *Heap, s: *u8, n: u64, at: *u64) -> u64;
-    fn main() -> i64 {
+    fn reads_multibyte() -> i64 {
         let h = heap_new(1048576, 262144, 16384, 4096, 4096);
         let at = alloc(8) as *u64;
         at[0] = 0;
@@ -263,10 +326,9 @@ check(run_error(native{| import "planck/lib/vm/types.native";
         buf[3] = 34;
         parse_one(h, buf, 4, at);
         0
-    } |}), (1, "string literal: not implemented for a string with multibyte characters\n"))
+    } |}
 
-section("string length")
-check(run(asm::link([helpers, native{| import "planck/lib/vm/types.native";
+reads_long_strings := native{| import "planck/lib/vm/types.native";
     extern fn alloc(n: u64) -> *u8;
     extern fn new_heap() -> *Heap;
     extern fn cell() -> *u64;
@@ -287,7 +349,7 @@ check(run(asm::link([helpers, native{| import "planck/lib/vm/types.native";
         buf[n + 1] = 34;
         buf
     }
-    fn main() -> i64 {
+    fn reads_long_strings() -> i64 {
         let h = new_heap();
         let at = cell();
         let fits = parse_one(h, quoted(65534), 65536, at);
@@ -298,6 +360,79 @@ check(run(asm::link([helpers, native{| import "planck/lib/vm/types.native";
         if mexpr_arg(h, bad, 0) != fstr(h, "string literal is too long") { return 3; }
         if at[0] != 65536 { return 4; }
         0
-    } |}])), 0)
+    } |}
+
+sections := native{| import "planck/lib/vm/types.native";
+    extern fn alloc(n: u64) -> *u8;
+    extern fn reads_integers() -> i64;
+    extern fn reads_big_integers() -> i64;
+    extern fn reads_big_digits_out_of_base() -> i64;
+    extern fn reads_strings() -> i64;
+    extern fn reads_mexprs() -> i64;
+    extern fn reads_syntax_errors() -> i64;
+    extern fn reads_limits() -> i64;
+    extern fn reads_multibyte() -> i64;
+    extern fn reads_long_strings() -> i64;
+    fn report(code: i64) -> i64 {
+        let b = alloc(3);
+        let c = code as u64;
+        let mut n = 0 as u64;
+        if c >= 10 { b[0] = (48 + c / 10) as u8; n = 1; }
+        b[n] = (48 + c % 10) as u8;
+        b[n + 1] = 10;
+        syscall(1, 1, b as u64, n + 2);
+        0
+    }
+    fn main() -> i64 {
+        report(reads_integers());
+        report(reads_big_integers());
+        report(reads_big_digits_out_of_base());
+        report(reads_strings());
+        report(reads_mexprs());
+        report(reads_syntax_errors());
+        report(reads_limits());
+        report(reads_long_strings());
+        reads_multibyte();
+        0
+    }
+|}
+
+results := {
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([sections, reads_integers, reads_big_integers, reads_big_digits_out_of_base, reads_strings, reads_mexprs, reads_syntax_errors, reads_limits, reads_multibyte, reads_long_strings, helpers, reporter, reader::program, num::program, obj::program, bignum::program, heap::program])), "main"))
+    os::chmod(exe, 493)
+    unwrap(os::run(f"./{exe}", (), "", ""))
+}
+codes := results[1].split("\n")
+errors := results[2].split("\n")
+
+section("integers")
+check(codes.nth(0), "0")
+
+section("big integers")
+check(codes.nth(1), "0")
+
+section("big integers with digits out of the base")
+check(codes.nth(2), "0")
+check(errors.nth(0), "str_to_int: invalid integer: 99999999999999999999a")
+check(errors.nth(1), "str_to_int: invalid integer: 99999999999999999999f")
+
+section("strings and symbols")
+check(codes.nth(3), "0")
+
+section("M-expressions")
+check(codes.nth(4), "0")
+
+section("syntax errors")
+check(codes.nth(5), "0")
+
+section("limits")
+check(codes.nth(6), "0")
+
+section("string length")
+check(codes.nth(7), "0")
+
+section("multibyte characters")
+check(results[0], 1)
+check(errors.nth(2), "string literal: not implemented for a string with multibyte characters")
 
 finish()
