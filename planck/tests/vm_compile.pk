@@ -78,6 +78,7 @@ reporter := native{| import "planck/lib/vm/types.native";
             }
             return put_text(b, k, "}");
         }
+        if is_kind(h, v, Kind::Type) == 1 { return put_text(b, n, "<type>"); }
         put_str(h, b, n, v)
     }
     fn fail_value(h: *Heap, msg: [u8], v: u64) -> i64 {
@@ -636,6 +637,7 @@ compiles_patterns := native{| import "planck/lib/vm/types.native";
     extern fn new_global(h: *Heap, tty: u64) -> u64;
     extern fn etab_define(h: *Heap, t: u64, cty: u64, sym: u64) -> u64;
     extern fn code_arity(h: *Heap, c: u64) -> u64;
+    extern fn is_kind(h: *Heap, v: u64, k: Kind) -> u64;
     extern fn ins_abc(op: Op, a: u64, b: u64, c: u64) -> u64;
     extern fn ins_ad(op: Op, a: u64, d: u64) -> u64;
     extern fn build(h: *Heap, g: u64, cty: u64, src: [u8]) -> *u64;
@@ -707,6 +709,25 @@ compiles_patterns := native{| import "planck/lib/vm/types.native";
         if word(c6, 1) != ins_abc(Op::MatchType, 0, 1, 0) { return 41; }
         if word(c6, 3) != ins_ad(Op::NewEnv, 0, 1) { return 42; }
         if word(c6, 4) != ins_abc(Op::EnvSet, 0, 0, 0) { return 43; }
+
+        let c7 = kid(h, build(h, g, cty, "Lambda{Tuple{100000000000000000000}, 0}"), 0);
+        if shape(h, cty, c7, 4, 2, 2) != 0 { return 44; }
+        if word(c7, 0) != ins_ad(Op::MatchEq, 0, 1) { return 45; }
+        if is_kind(h, konst(c7, 1), Kind::Big) != 1 { return 46; }
+
+        let c8 = kid(h, build(h, g, cty, "Lambda{Tuple{Foo{x}}, Lambda{Tuple{}, x}}"), 0);
+        if shape(h, cty, c8, 7, 3, 3) != 0 { return 47; }
+        if word(c8, 2) != ins_abc(Op::Field, 1, 0, 0) { return 48; }
+        if word(c8, 3) != ins_ad(Op::NewEnv, 0, 1) { return 49; }
+        if word(c8, 4) != ins_abc(Op::EnvSet, 1, 0, 0) { return 50; }
+
+        let o9 = build(h, g, cty, "Lambda{Tuple{a, Rest{Tuple{b}}}, b}");
+        let c9 = kid(h, o9, 0);
+        if shape(h, cty, c9, 5, 4, 2) != 0 { return 51; }
+        if word(c9, 0) != ins_abc(Op::MatchHead, 1, 1, 1) { return 52; }
+        if word(c9, 2) != ins_abc(Op::Field, 2, 1, 0) { return 53; }
+        if word(c9, 3) != ins_abc(Op::Move, 3, 2, 0) { return 54; }
+        if code_arity(h, konst(o9, 0)) != mk_int(258) { return 55; }
         0
     } |}
 
@@ -815,6 +836,85 @@ rejects_lambda_args := native{| import "planck/lib/vm/types.native";
         0
     } |}
 
+rejects_typeof := native{| import "planck/lib/vm/types.native";
+    extern fn new_heap() -> *Heap;
+    extern fn fresh_type(h: *Heap) -> u64;
+    extern fn new_global(h: *Heap, tty: u64) -> u64;
+    extern fn build(h: *Heap, g: u64, cty: u64, src: [u8]) -> *u64;
+
+    fn rejects_typeof() -> i64 {
+        let h = new_heap();
+        let cty = fresh_type(h);
+        let g = new_global(h, fresh_type(h));
+        build(h, g, cty, "Lambda{Tuple{TypeOf{x}}, x}");
+        0
+    } |}
+
+rejects_rest_first := native{| import "planck/lib/vm/types.native";
+    extern fn new_heap() -> *Heap;
+    extern fn fresh_type(h: *Heap) -> u64;
+    extern fn new_global(h: *Heap, tty: u64) -> u64;
+    extern fn build(h: *Heap, g: u64, cty: u64, src: [u8]) -> *u64;
+
+    fn rejects_rest_first() -> i64 {
+        let h = new_heap();
+        let cty = fresh_type(h);
+        let g = new_global(h, fresh_type(h));
+        build(h, g, cty, "Lambda{Tuple{Rest{x}, y}, y}");
+        0
+    } |}
+
+rejects_rest_two := native{| import "planck/lib/vm/types.native";
+    extern fn new_heap() -> *Heap;
+    extern fn fresh_type(h: *Heap) -> u64;
+    extern fn new_global(h: *Heap, tty: u64) -> u64;
+    extern fn build(h: *Heap, g: u64, cty: u64, src: [u8]) -> *u64;
+
+    fn rejects_rest_two() -> i64 {
+        let h = new_heap();
+        let cty = fresh_type(h);
+        let g = new_global(h, fresh_type(h));
+        build(h, g, cty, "Lambda{Tuple{a, Rest{x, y}}, a}");
+        0
+    } |}
+
+rejects_invalid_pattern := native{| import "planck/lib/vm/types.native";
+    extern fn new_heap() -> *Heap;
+    extern fn mk_int(n: i64) -> u64;
+    extern fn sym(h: *Heap, t: [u8]) -> u64;
+    extern fn fresh_type(h: *Heap) -> u64;
+    extern fn new_global(h: *Heap, tty: u64) -> u64;
+    extern fn new_mexpr(h: *Heap, head: u64, n: u64) -> u64;
+    extern fn set_arg(h: *Heap, m: u64, i: u64, v: u64) -> i64;
+    extern fn compile_expr(h: *Heap, scope: u64, global: u64, cty: u64, kty: u64, e: u64) -> u64;
+
+    fn rejects_invalid_pattern() -> i64 {
+        let h = new_heap();
+        let cty = fresh_type(h);
+        let g = new_global(h, fresh_type(h));
+        let ps = new_mexpr(h, sym(h, "Tuple"), 1);
+        set_arg(h, ps, 0, fresh_type(h));
+        let e = new_mexpr(h, sym(h, "Lambda"), 2);
+        set_arg(h, e, 0, ps);
+        set_arg(h, e, 1, mk_int(1));
+        compile_expr(h, 0, g, cty, fresh_type(h), e);
+        0
+    } |}
+
+rejects_rest_expr := native{| import "planck/lib/vm/types.native";
+    extern fn new_heap() -> *Heap;
+    extern fn fresh_type(h: *Heap) -> u64;
+    extern fn new_global(h: *Heap, tty: u64) -> u64;
+    extern fn build(h: *Heap, g: u64, cty: u64, src: [u8]) -> *u64;
+
+    fn rejects_rest_expr() -> i64 {
+        let h = new_heap();
+        let cty = fresh_type(h);
+        let g = new_global(h, fresh_type(h));
+        build(h, g, cty, "Rest{x}");
+        0
+    } |}
+
 rejects_many_registers := native{| import "planck/lib/vm/types.native";
     extern fn new_heap() -> *Heap;
     extern fn fresh_type(h: *Heap) -> u64;
@@ -847,6 +947,11 @@ sections := native{| import "planck/lib/vm/types.native";
     extern fn rejects_malformed() -> i64;
     extern fn rejects_unquote() -> i64;
     extern fn rejects_lambda_args() -> i64;
+    extern fn rejects_typeof() -> i64;
+    extern fn rejects_rest_first() -> i64;
+    extern fn rejects_rest_two() -> i64;
+    extern fn rejects_invalid_pattern() -> i64;
+    extern fn rejects_rest_expr() -> i64;
     fn report(code: i64) -> i64 {
         let b = alloc(3);
         let c = code as u64;
@@ -866,7 +971,12 @@ sections := native{| import "planck/lib/vm/types.native";
             4 => rejects_patterns(),
             5 => rejects_malformed(),
             6 => rejects_unquote(),
-            _ => rejects_lambda_args()
+            7 => rejects_lambda_args(),
+            8 => rejects_typeof(),
+            9 => rejects_rest_first(),
+            10 => rejects_rest_two(),
+            11 => rejects_invalid_pattern(),
+            _ => rejects_rest_expr()
         }
     }
     fn exit_code(i: u64) -> i64 {
@@ -895,12 +1005,17 @@ sections := native{| import "planck/lib/vm/types.native";
         report(exit_code(5));
         report(exit_code(6));
         report(exit_code(7));
+        report(exit_code(8));
+        report(exit_code(9));
+        report(exit_code(10));
+        report(exit_code(11));
+        report(exit_code(12));
         0
     }
 |}
 
 results := {
-    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([sections, compiles_constants, compiles_conditions, compiles_constructions, compiles_locals, compiles_env_slots, compiles_functions, rejects_undefined, rejects_functions, rejects_scoped_def, rejects_many_registers, compiles_patterns, rejects_patterns, rejects_malformed, rejects_unquote, rejects_lambda_args, helpers, compile::program, verify::program, env::program, reader::program, num::program, obj::program, bignum::program, heap::program, reporter])), "main"))
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([sections, compiles_constants, compiles_conditions, compiles_constructions, compiles_locals, compiles_env_slots, compiles_functions, rejects_undefined, rejects_functions, rejects_scoped_def, rejects_many_registers, compiles_patterns, rejects_patterns, rejects_malformed, rejects_unquote, rejects_lambda_args, rejects_typeof, rejects_rest_first, rejects_rest_two, rejects_invalid_pattern, rejects_rest_expr, helpers, compile::program, verify::program, env::program, reader::program, num::program, obj::program, bignum::program, heap::program, reporter])), "main"))
     os::chmod(exe, 493)
     unwrap(os::run(f"./{exe}", (), "", ""))
 }
@@ -935,10 +1050,15 @@ check(rejected(9, 3), (1, "compile error: the expression needs more than 256 reg
 section("patterns")
 check(string::parse_int(codes.nth(10)), 0)
 check(rejected(11, 4), (1, "compile error: not implemented: duplicate parameter name: x\n"))
+check(rejected(15, 8), (1, "compile error: malformed TypeOf pattern: TypeOf{x}\n"))
+check(rejected(16, 9), (1, "compile error: a rest pattern x... must be the last argument: Rest{x}\n"))
+check(rejected(17, 10), (1, "compile error: a rest pattern x... must be the last argument: Rest{x, y}\n"))
+check(rejected(18, 11), (1, "compile error: invalid pattern: <type>\n"))
 
 section("malformed expressions")
 check(rejected(12, 5), (1, "compile error: malformed expression: Def{1, 2}\n"))
 check(rejected(13, 6), (1, "compile error: UnQuote outside of QuasiQuote: UnQuote{x}\n"))
 check(rejected(14, 7), (1, "compile error: malformed expression: Lambda{x, 1}\n"))
+check(rejected(19, 12), (1, "compile error: x... is allowed only as the last parameter of a function without a guard, or as the last argument of a pattern: Rest{x}\n"))
 
 finish()
