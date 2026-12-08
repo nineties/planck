@@ -160,6 +160,11 @@ helpers := native{| import "planck/lib/vm/types.native";
         unpack(h, kty, compile_expr(h, 0, g, cty, kty, parse(h, src)))
     }
 
+    fn build_in(h: *Heap, s: u64, g: u64, cty: u64, src: [u8]) -> *u64 {
+        let kty = fresh_type(h);
+        unpack(h, kty, compile_expr(h, s, g, cty, kty, parse(h, src)))
+    }
+
     fn word(out: *u64, i: u64) -> u64 {
         let p = out[0] as *u32;
         p[i] as u64
@@ -217,6 +222,7 @@ compiles_constants := native{| import "planck/lib/vm/types.native";
     extern fn ins_ad(op: Op, a: u64, d: u64) -> u64;
     extern fn ins_j(op: Op, sj: u64) -> u64;
     extern fn build(h: *Heap, g: u64, cty: u64, src: [u8]) -> *u64;
+    extern fn build_in(h: *Heap, s: u64, g: u64, cty: u64, src: [u8]) -> *u64;
     extern fn word(out: *u64, i: u64) -> u64;
     extern fn konst(out: *u64, i: u64) -> u64;
     extern fn shape(h: *Heap, cty: u64, out: *u64, n: u64, nr: u64, nk: u64) -> i64;
@@ -288,6 +294,29 @@ compiles_constants := native{| import "planck/lib/vm/types.native";
         if word(o8, 0) != ins_abc(Op::LoadNone, 0, 1, 0) { return 43; }
         if etab_find(h, g, sym(h, "z")) != 0 { return 44; }
         if etab_find(h, g, sym(h, "f")) != f { return 45; }
+
+        etab_define(h, g, cty, sym(h, "z"));
+        let o9 = build(h, g, cty, "Do{Undef{z}}");
+        if shape(h, cty, o9, 2, 1, 0) != 0 { return 46; }
+        if word(o9, 0) != ins_abc(Op::LoadNone, 0, 1, 0) { return 47; }
+        if etab_find(h, g, sym(h, "z")) != 0 { return 48; }
+
+        let s = new_global(h, fresh_type(h));
+        let o10 = build_in(h, s, g, cty, "Defun{f, 2}");
+        if shape(h, cty, o10, 7, 2, 1) != 0 { return 49; }
+        let fs = etab_find(h, s, sym(h, "f"));
+        if fs == 0 || fs == f { return 50; }
+        if konst(o10, 0) != fs { return 51; }
+        if word(o10, 0) != ins_abc(Op::LoadNone, 0, 1, 0) { return 52; }
+        if word(o10, 1) != ins_ad(Op::SetGlobal, 0, 0) { return 53; }
+        if word(o10, 2) != ins_ad(Op::LoadI, 0, 2) { return 54; }
+        if word(o10, 3) != ins_ad(Op::GetGlobal, 1, 0) { return 55; }
+        if word(o10, 4) != ins_abc(Op::Fusion, 0, 0, 1) { return 56; }
+        if word(o10, 5) != ins_ad(Op::SetGlobal, 0, 0) { return 57; }
+        let o11 = build_in(h, s, g, cty, "Undef{f}");
+        if shape(h, cty, o11, 2, 1, 0) != 0 { return 58; }
+        if etab_find(h, s, sym(h, "f")) != 0 { return 59; }
+        if etab_find(h, g, sym(h, "f")) != f { return 60; }
         0
     } |}
 
@@ -650,6 +679,24 @@ compiles_functions := native{| import "planck/lib/vm/types.native";
         if word(c13, 0) != ins_ad(Op::LoadI, 0, 1) { return 62; }
         if word(c13, 1) != ins_abc(Op::Perform, 0, 0, 0) { return 63; }
         if word(c13, 2) != ins_abc(Op::Ret, 0, 0, 0) { return 64; }
+
+        let c14 = kid(h, build(h, g, cty, "Lambda{Tuple{k}, Lambda{Tuple{}, Defun{k, 2}}}"), 0);
+        if shape(h, cty, c14, 2, 2, 2) != 0 { return 65; }
+        if word(c14, 0) != ins_ad(Op::Closure, 1, 1) { return 66; }
+        let c15 = kid(h, c14, 1);
+        if shape(h, cty, c15, 7, 3, 1) != 0 { return 67; }
+        if word(c15, 0) != ins_abc(Op::LoadNone, 1, 1, 0) { return 68; }
+        if word(c15, 1) != ins_abc(Op::Move, 0, 1, 0) { return 69; }
+        if word(c15, 2) != ins_ad(Op::LoadI, 1, 2) { return 70; }
+        if word(c15, 3) != ins_abc(Op::Move, 2, 0, 0) { return 71; }
+        if word(c15, 4) != ins_abc(Op::Fusion, 1, 1, 2) { return 72; }
+        if word(c15, 5) != ins_abc(Op::Move, 0, 1, 0) { return 73; }
+
+        let c16 = kid(h, build(h, g, cty, "Lambda{Tuple{}, Defun{f, 2}}"), 0);
+        if shape(h, cty, c16, 7, 3, 1) != 0 { return 74; }
+        if word(c16, 0) != ins_abc(Op::LoadNone, 1, 1, 0) { return 75; }
+        if word(c16, 3) != ins_abc(Op::Move, 2, 0, 0) { return 76; }
+        if etab_find(h, g, sym(h, "f")) != f { return 77; }
         0
     } |}
 
@@ -1030,6 +1077,82 @@ rejects_pattern_constants := native{| import "planck/lib/vm/types.native";
         0
     } |}
 
+rejects_defun_name := native{| import "planck/lib/vm/types.native";
+    extern fn new_heap() -> *Heap;
+    extern fn fresh_type(h: *Heap) -> u64;
+    extern fn new_global(h: *Heap, tty: u64) -> u64;
+    extern fn build(h: *Heap, g: u64, cty: u64, src: [u8]) -> *u64;
+
+    fn rejects_defun_name() -> i64 {
+        let h = new_heap();
+        let cty = fresh_type(h);
+        let g = new_global(h, fresh_type(h));
+        build(h, g, cty, "Defun{1, f}");
+        0
+    } |}
+
+rejects_defun_arity := native{| import "planck/lib/vm/types.native";
+    extern fn new_heap() -> *Heap;
+    extern fn fresh_type(h: *Heap) -> u64;
+    extern fn new_global(h: *Heap, tty: u64) -> u64;
+    extern fn build(h: *Heap, g: u64, cty: u64, src: [u8]) -> *u64;
+
+    fn rejects_defun_arity() -> i64 {
+        let h = new_heap();
+        let cty = fresh_type(h);
+        let g = new_global(h, fresh_type(h));
+        build(h, g, cty, "Defun{x}");
+        0
+    } |}
+
+rejects_undef_arity := native{| import "planck/lib/vm/types.native";
+    extern fn new_heap() -> *Heap;
+    extern fn fresh_type(h: *Heap) -> u64;
+    extern fn new_global(h: *Heap, tty: u64) -> u64;
+    extern fn build(h: *Heap, g: u64, cty: u64, src: [u8]) -> *u64;
+
+    fn rejects_undef_arity() -> i64 {
+        let h = new_heap();
+        let cty = fresh_type(h);
+        let g = new_global(h, fresh_type(h));
+        build(h, g, cty, "Undef{x, y}");
+        0
+    } |}
+
+rejects_lambda_undef := native{| import "planck/lib/vm/types.native";
+    extern fn new_heap() -> *Heap;
+    extern fn sym(h: *Heap, t: [u8]) -> u64;
+    extern fn fresh_type(h: *Heap) -> u64;
+    extern fn new_global(h: *Heap, tty: u64) -> u64;
+    extern fn etab_define(h: *Heap, t: u64, cty: u64, sym: u64) -> u64;
+    extern fn build(h: *Heap, g: u64, cty: u64, src: [u8]) -> *u64;
+
+    fn rejects_lambda_undef() -> i64 {
+        let h = new_heap();
+        let cty = fresh_type(h);
+        let g = new_global(h, fresh_type(h));
+        etab_define(h, g, cty, sym(h, "f"));
+        build(h, g, cty, "Lambda{Tuple{}, Undef{f}}");
+        0
+    } |}
+
+rejects_scope_undef := native{| import "planck/lib/vm/types.native";
+    extern fn new_heap() -> *Heap;
+    extern fn sym(h: *Heap, t: [u8]) -> u64;
+    extern fn fresh_type(h: *Heap) -> u64;
+    extern fn new_global(h: *Heap, tty: u64) -> u64;
+    extern fn etab_define(h: *Heap, t: u64, cty: u64, sym: u64) -> u64;
+    extern fn build_in(h: *Heap, s: u64, g: u64, cty: u64, src: [u8]) -> *u64;
+
+    fn rejects_scope_undef() -> i64 {
+        let h = new_heap();
+        let cty = fresh_type(h);
+        let g = new_global(h, fresh_type(h));
+        etab_define(h, g, cty, sym(h, "f"));
+        build_in(h, new_global(h, fresh_type(h)), g, cty, "Undef{f}");
+        0
+    } |}
+
 rejects_many_registers := native{| import "planck/lib/vm/types.native";
     extern fn new_heap() -> *Heap;
     extern fn fresh_type(h: *Heap) -> u64;
@@ -1071,6 +1194,11 @@ sections := native{| import "planck/lib/vm/types.native";
     extern fn rejects_rest_two() -> i64;
     extern fn rejects_invalid_pattern() -> i64;
     extern fn rejects_rest_expr() -> i64;
+    extern fn rejects_defun_name() -> i64;
+    extern fn rejects_defun_arity() -> i64;
+    extern fn rejects_undef_arity() -> i64;
+    extern fn rejects_lambda_undef() -> i64;
+    extern fn rejects_scope_undef() -> i64;
     fn report(code: i64) -> i64 {
         let b = alloc(3);
         let c = code as u64;
@@ -1099,7 +1227,12 @@ sections := native{| import "planck/lib/vm/types.native";
             13 => rejects_undefined_undef(),
             14 => rejects_scoped_undef(),
             15 => rejects_wide_pattern(),
-            _ => rejects_pattern_constants()
+            16 => rejects_pattern_constants(),
+            17 => rejects_defun_name(),
+            18 => rejects_defun_arity(),
+            19 => rejects_undef_arity(),
+            20 => rejects_lambda_undef(),
+            _ => rejects_scope_undef()
         }
     }
     fn exit_code(i: u64) -> i64 {
@@ -1137,12 +1270,17 @@ sections := native{| import "planck/lib/vm/types.native";
         report(exit_code(14));
         report(exit_code(15));
         report(exit_code(16));
+        report(exit_code(17));
+        report(exit_code(18));
+        report(exit_code(19));
+        report(exit_code(20));
+        report(exit_code(21));
         0
     }
 |}
 
 results := {
-    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([sections, compiles_constants, compiles_conditions, compiles_constructions, compiles_locals, compiles_env_slots, compiles_functions, rejects_undefined, rejects_functions, rejects_scoped_def, rejects_many_registers, compiles_patterns, rejects_patterns, rejects_malformed, rejects_unquote, rejects_lambda_args, rejects_typeof, rejects_rest_first, rejects_rest_two, rejects_invalid_pattern, rejects_rest_expr, rejects_undefined_undef, rejects_scoped_undef, rejects_wide_pattern, rejects_pattern_constants, helpers, compile::program, verify::program, env::program, reader::program, num::program, obj::program, bignum::program, heap::program, reporter])), "main"))
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([sections, compiles_constants, compiles_conditions, compiles_constructions, compiles_locals, compiles_env_slots, compiles_functions, rejects_undefined, rejects_functions, rejects_scoped_def, rejects_many_registers, compiles_patterns, rejects_patterns, rejects_malformed, rejects_unquote, rejects_lambda_args, rejects_typeof, rejects_rest_first, rejects_rest_two, rejects_invalid_pattern, rejects_rest_expr, rejects_undefined_undef, rejects_scoped_undef, rejects_wide_pattern, rejects_pattern_constants, rejects_defun_name, rejects_defun_arity, rejects_undef_arity, rejects_lambda_undef, rejects_scope_undef, helpers, compile::program, verify::program, env::program, reader::program, num::program, obj::program, bignum::program, heap::program, reporter])), "main"))
     os::chmod(exe, 493)
     unwrap(os::run(f"./{exe}", (), "", ""))
 }
@@ -1175,6 +1313,8 @@ check(rejected(8, 2), (1, "undefined variable: y\n"))
 check(rejected(9, 3), (1, "compile error: the expression needs more than 256 registers\n"))
 check(rejected(20, 13), (1, "compile error: undefined variable: w\n"))
 check(rejected(21, 14), (1, "compile error: Undef is allowed only at the top level: Undef{f}\n"))
+check(rejected(27, 20), (1, "compile error: Undef is allowed only at the top level: Undef{f}\n"))
+check(rejected(28, 21), (1, "compile error: undefined variable: f\n"))
 
 section("patterns")
 check(string::parse_int(codes.nth(10)), 0)
@@ -1190,6 +1330,9 @@ section("malformed expressions")
 check(rejected(12, 5), (1, "compile error: malformed expression: Def{1, 2}\n"))
 check(rejected(13, 6), (1, "compile error: UnQuote outside of QuasiQuote: UnQuote{x}\n"))
 check(rejected(14, 7), (1, "compile error: malformed expression: Lambda{x, 1}\n"))
+check(rejected(24, 17), (1, "compile error: malformed expression: Defun{1, f}\n"))
+check(rejected(25, 18), (1, "compile error: malformed expression: Defun{x}\n"))
+check(rejected(26, 19), (1, "compile error: malformed expression: Undef{x, y}\n"))
 check(rejected(19, 12), (1, "compile error: x... is allowed only as the last parameter of a function without a guard, or as the last argument of a pattern: Rest{x}\n"))
 
 finish()
