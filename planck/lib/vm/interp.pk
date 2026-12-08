@@ -10,18 +10,21 @@ import native
 "   end. The loop collects the heap between two instructions when the "
 "   heap wants it. A filled stack stops the program with stack "
 "   overflow. A runtime error of the loop or of a builtin calls "
-"   fail_value(h, message, value) with the message of planck0. fail_value "
+"   fail_value(h, message, value) with the message. fail_value "
 "   puts in h.pending the Error{loc, message}, whose message "
 "   is the String of the line that planck0 writes, and returns a value "
 "   that the instruction takes. After the instruction the loop picks up "
 "   the Error, writes its message and a newline to the standard error "
-"   and stops the program with the status 1. HANDLE, PERFORM, a call of a continuation, a call that no "
-"   alternative takes, a builtin other than the ones that wrap and unwrap "
+"   and stops the program with the status 1. A call that no alternative "
+"   takes writes matching failed: f <-> (a, b) and a newline to the "
+"   standard error, with the function and the arguments given by "
+"   show_value, and stops the program with the status 1. HANDLE, PERFORM, "
+"   a call of a continuation, a builtin other than the ones that wrap and unwrap "
 "   the values of a type, the equality of plain arrays and PUSH, AGET, "
 "   AGETI, ASET, ALEN, HASH, PLAINGET and PLAINSET stop the program with a "
 "   message that says that it is not supported yet. A program that uses "
 "   it declares vm_run with extern fn and joins it with asm::link to "
-"   interp::program, env::program, prim_str::program, "
+"   interp::program, printer::program, env::program, prim_str::program, "
 "   builtin::program, num::program, gc::program, obj::program, "
 "   bignum::program and heap::program, and defines fail_value and "
 "   fail_text. "
@@ -94,6 +97,7 @@ module interp {
         extern fn p_str_len(h: *Heap, s: u64) -> u64;
         extern fn p_str_ord(h: *Heap, s: u64, i: u64) -> u64;
         extern fn fail_value(h: *Heap, msg: [u8], v: u64) -> i64;
+        extern fn show_value(h: *Heap, v: u64) -> u64;
 
         struct Vm {
             h: *Heap,
@@ -157,11 +161,19 @@ module interp {
             0
         }
 
+        fn ip_text(m: [u8]) -> i64 {
+            syscall(1, 2, m.ptr as u64, m.len);
+            0
+        }
+
+        fn ip_write(h: *Heap, s: u64) -> i64 {
+            syscall(1, 2, (h.w as u64) + s + 16, str_len(h, s));
+            0
+        }
+
         fn ip_raise(h: *Heap) -> i64 {
-            let m = mexpr_arg(h, h.pending, 1);
-            syscall(1, 2, (h.w as u64) + m + 16, str_len(h, m));
-            let nl = "\n";
-            syscall(1, 2, nl.ptr as u64, nl.len);
+            ip_write(h, mexpr_arg(h, h.pending, 1));
+            ip_text("\n");
             syscall(231, 1);
             0
         }
@@ -346,7 +358,21 @@ module interp {
             n - 1 + k
         }
 
-        fn ip_no_match() -> i64 { ip_unsupported("a call that no alternative takes is not supported yet") }
+        fn ip_no_match(vm: *Vm, f: u64, from: u64, n: u64) -> i64 {
+            let h = vm.h;
+            ip_text("matching failed: ");
+            ip_write(h, show_value(h, f));
+            ip_text(" <-> (");
+            let mut i = 0 as u64;
+            while i < n {
+                if i > 0 { ip_text(", "); }
+                ip_write(h, show_value(h, vm.regs[from + i]));
+                i = i + 1;
+            }
+            ip_text(")\n");
+            syscall(231, 1);
+            0
+        }
 
         fn ip_call(vm: *Vm, q: u64, w: u64) -> i64 {
             let a = ins_a(w);
@@ -354,7 +380,7 @@ module interp {
             let nb = vm.fs[q].base + b + 1;
             let st = ip_enter(vm, q + 1, ip_reg(vm, q, b), ins_c(w), nb, ret_make(a, 0, 0), 0);
             if st == 1 { return ip_set(vm, q, a, vm.val); }
-            if st == 2 { return ip_no_match(); }
+            if st == 2 { return ip_no_match(vm, ip_reg(vm, q, b), nb, ins_c(w)); }
             0
         }
 
@@ -371,17 +397,17 @@ module interp {
             let rt = vm.fs[q].ret;
             let st = ip_enter(vm, q, f, c, base, ret_make(ret_reg(rt), ret_mode(rt), 0), 0);
             if st == 1 { return ip_return(vm, vm.val); }
-            if st == 2 { return ip_no_match(); }
+            if st == 2 { return ip_no_match(vm, f, base, c); }
             0
         }
 
         fn ip_next(vm: *Vm, q: u64) -> i64 {
             let alts = vm.fs[q].alts;
-            if alts == ip_none(vm) { return ip_no_match(); }
             let c = ip_argc(vm, q);
+            if alts == ip_none(vm) { return ip_no_match(vm, vm.fs[q].fun, vm.fs[q].base, c); }
             let st = ip_enter(vm, q, alts, c, vm.fs[q].base, vm.fs[q].ret, vm.fs[q].next);
             if st == 1 { return ip_return(vm, vm.val); }
-            if st == 2 { return ip_no_match(); }
+            if st == 2 { return ip_no_match(vm, alts, vm.fs[q].base, c); }
             0
         }
 
@@ -616,7 +642,7 @@ module interp {
             vm.regs[0] = f;
             let st = ip_enter(vm, 0, f, 0, 1, ret_make(0, 0, 0), 0);
             if st == 1 { vm.done = 1; }
-            if st == 2 { ip_no_match(); }
+            if st == 2 { ip_no_match(vm, f, 1, 0); }
             while vm.done == 0 && h.pending == 0 {
                 if h.want == 1 { ip_collect(vm); }
                 ip_step(vm);
