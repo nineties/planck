@@ -5,18 +5,14 @@ import asm
 import asm::x86_64
 import asm::elf
 import native
+import native::bignum
 import native::heap
+import vm::num
 import vm::obj
 import vm::print
 import os
-import string
 
 exe := "tmp-vm-print.bin"
-print_args := os::argv()
-print_sharded := array_len(print_args) > 2
-print_shard := if (print_sharded) string::parse_int(print_args[1]) else 0
-print_shards := if (print_sharded) string::parse_int(print_args[2]) else 1
-print_selected(n) := n % print_shards == print_shard
 
 helpers := native{| import "planck/lib/vm/types.native";
     extern fn new_string(h: *Heap, n: u64) -> u64;
@@ -26,8 +22,13 @@ helpers := native{| import "planck/lib/vm/types.native";
     extern fn new_mexpr(h: *Heap, head: u64, n: u64) -> u64;
     extern fn set_arg(h: *Heap, m: u64, i: u64, v: u64) -> i64;
     extern fn fin_mexpr(h: *Heap, m: u64) -> u64;
-    extern fn obj_big_neg(h: *Heap, b: u64) -> u64;
-    extern fn mk_int(n: i64) -> u64;
+    extern fn obj_big_new(h: *Heap, neg: u64, n: u64) -> u64;
+    extern fn obj_big_set_digit(h: *Heap, b: u64, i: u64, d: u64) -> i64;
+
+    fn fail_value(h: *Heap, msg: [u8], v: u64) -> i64 {
+        syscall(1, 2, msg.ptr as u64, msg.len);
+        12345
+    }
 
     fn mk(h: *Heap, t: [u8]) -> u64 {
         let p = t.ptr as *u8;
@@ -58,27 +59,22 @@ helpers := native{| import "planck/lib/vm/types.native";
         fin_mexpr(h, m)
     }
 
-    fn p_int_to_str(h: *Heap, a: u64, base: u64) -> u64 {
-        if base != mk_int(10) { return mk(h, "base"); }
-        if obj_big_neg(h, a) == 1 { return mk(h, "-18446744073709551616"); }
-        mk(h, "18446744073709551616")
+    fn bg(h: *Heap, neg: u64, d0: u64, d1: u64, d2: u64) -> u64 {
+        let b = obj_big_new(h, neg, 3);
+        obj_big_set_digit(h, b, 0, d0);
+        obj_big_set_digit(h, b, 1, d1);
+        obj_big_set_digit(h, b, 2, d2);
+        b
     } |}
 
-run(prog) := {
-    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([prog, helpers, obj::program, printer::program, heap::program])), "main"))
-    os::chmod(exe, 493)
-    r := unwrap(os::run(f"./{exe}", (), "", ""))
-    (r[0], r[2])
-}
-
-section("integers, strings, symbols and M-expressions")
-if (print_selected(0)) check(run(native{| import "planck/lib/vm/types.native";
+prints_scalars := native{| import "planck/lib/vm/types.native";
     extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
     extern fn mk_int(n: i64) -> u64;
     extern fn mk(h: *Heap, t: [u8]) -> u64;
     extern fn sy(h: *Heap, t: [u8]) -> u64;
     extern fn mx1(h: *Heap, head: u64, a: u64) -> u64;
     extern fn mx2(h: *Heap, head: u64, a: u64, b: u64) -> u64;
+    extern fn bg(h: *Heap, neg: u64, d0: u64, d1: u64, d2: u64) -> u64;
     extern fn new_string(h: *Heap, n: u64) -> u64;
     extern fn set_byte(h: *Heap, s: u64, i: u64, b: u64) -> i64;
     extern fn fin_string(h: *Heap, s: u64) -> u64;
@@ -87,19 +83,25 @@ if (print_selected(0)) check(run(native{| import "planck/lib/vm/types.native";
     extern fn obj_big_new(h: *Heap, neg: u64, n: u64) -> u64;
     extern fn obj_big_set_digit(h: *Heap, b: u64, i: u64, d: u64) -> i64;
     extern fn show_value(h: *Heap, v: u64) -> u64;
-    fn main() -> i64 {
+    fn prints_scalars() -> i64 {
         let h = heap_new(65536, 16384, 1024, 256, 256);
         if show_value(h, mk_int(0)) != mk(h, "0") { return 1; }
         if show_value(h, mk_int(42)) != mk(h, "42") { return 2; }
         if show_value(h, mk_int(0 - 7)) != mk(h, "-7") { return 3; }
         if show_value(h, mk_int(4611686018427387903)) != mk(h, "4611686018427387903") { return 4; }
         if show_value(h, mk_int(0 - 4611686018427387904)) != mk(h, "-4611686018427387904") { return 5; }
-        let b = obj_big_new(h, 0, 3);
-        obj_big_set_digit(h, b, 2, 1);
+        let b = bg(h, 0, 0, 0, 1);
         if show_value(h, b) != mk(h, "18446744073709551616") { return 6; }
-        let nb = obj_big_new(h, 1, 3);
-        obj_big_set_digit(h, nb, 2, 1);
-        if show_value(h, nb) != mk(h, "-18446744073709551616") { return 7; }
+        if show_value(h, bg(h, 1, 0, 0, 1)) != mk(h, "-18446744073709551616") { return 7; }
+        if show_value(h, bg(h, 1, 1, 2, 3)) != mk(h, "-55340232229718589441") { return 17; }
+        if show_value(h, bg(h, 0, 0, 0, 2147483648)) != mk(h, "39614081257132168796771975168") { return 18; }
+        let wide = obj_big_new(h, 1, 5);
+        let mut d = 0 as u64;
+        while d < 5 {
+            obj_big_set_digit(h, wide, d, 4294967295);
+            d = d + 1;
+        }
+        if show_value(h, wide) != mk(h, "-1461501637330902918203684832716283019655932542975") { return 19; }
         if show_value(h, mk(h, "abc")) != mk(h, "`abc`") { return 8; }
         if show_value(h, mk(h, "")) != mk(h, "``") { return 9; }
         let raw = new_string(h, 13);
@@ -140,16 +142,16 @@ if (print_selected(0)) check(run(native{| import "planck/lib/vm/types.native";
         if show_value(h, mx1(h, sy(h, "Err"), io)) != mk(h, "Err{IoError{read, `a.pk`}}") { return 15; }
         if show_value(h, mx2(h, tuple, mk_int(0 - 1), mx2(h, tuple, mk(h, ""), b))) != mk(h, "Tuple{-1, Tuple{``, 18446744073709551616}}") { return 16; }
         0
-    } |}), (0, ""))
+    } |}
 
-section("functions, types and the other objects")
-if (print_selected(1)) check(run(native{| import "planck/lib/vm/types.native";
+prints_objects := native{| import "planck/lib/vm/types.native";
     extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
     extern fn mk_int(n: i64) -> u64;
     extern fn mk(h: *Heap, t: [u8]) -> u64;
     extern fn sy(h: *Heap, t: [u8]) -> u64;
     extern fn mx1(h: *Heap, head: u64, a: u64) -> u64;
     extern fn mx2(h: *Heap, head: u64, a: u64, b: u64) -> u64;
+    extern fn bg(h: *Heap, neg: u64, d0: u64, d1: u64, d2: u64) -> u64;
     extern fn new_mexpr(h: *Heap, head: u64, n: u64) -> u64;
     extern fn fin_mexpr(h: *Heap, m: u64) -> u64;
     extern fn alloc_obj(h: *Heap, kind: Kind, size: u64) -> u64;
@@ -162,18 +164,19 @@ if (print_selected(1)) check(run(native{| import "planck/lib/vm/types.native";
     extern fn new_data(h: *Heap, ty: u64, n: u64) -> u64;
     extern fn new_cont(h: *Heap, reg: u64, frames: u64, regs: u64) -> u64;
     extern fn show_value(h: *Heap, v: u64) -> u64;
-    fn lam(h: *Heap, ps: u64) -> u64 {
+    fn lam_with(h: *Heap, ps: u64, params: i64) -> u64 {
         let consts = alloc_obj(h, Kind::Array, 3);
         obj_put(h, consts, 2, mk_int(5));
         obj_put(h, consts, 3, ps);
         let code = new_code(h, 0);
         code_set_consts(h, code, consts);
-        code_set_params(h, code, mk_int(1));
+        code_set_params(h, code, mk_int(params));
         let l = alloc_obj(h, Kind::Lambda, 3);
         obj_put(h, l, 2, code);
         l
     }
-    fn main() -> i64 {
+    fn lam(h: *Heap, ps: u64) -> u64 { lam_with(h, ps, 1) }
+    fn prints_objects() -> i64 {
         let h = heap_new(65536, 16384, 1024, 256, 256);
         let tuple = sy(h, "Tuple");
         let under = sy(h, "_");
@@ -184,6 +187,12 @@ if (print_selected(1)) check(run(native{| import "planck/lib/vm/types.native";
         if show_value(h, g) != mk(h, "<lambda:(x, Quote{3})>") { return 2; }
         let z = lam(h, fin_mexpr(h, new_mexpr(h, tuple, 0)));
         if show_value(h, z) != mk(h, "<lambda:()>") { return 3; }
+        let r = lam(h, mx2(h, tuple, sy(h, "x"), mx1(h, sy(h, "Rest"), sy(h, "ys"))));
+        if show_value(h, r) != mk(h, "<lambda:(x, Rest{ys})>") { return 14; }
+        let top = lam_with(h, mx1(h, tuple, sy(h, "x")), 0 - 1);
+        if show_value(h, top) != mk(h, "<lambda:()>") { return 15; }
+        let nums = lam(h, mx2(h, tuple, bg(h, 0, 0, 0, 1), bg(h, 1, 1, 2, 3)));
+        if show_value(h, nums) != mk(h, "<lambda:(18446744073709551616, -55340232229718589441)>") { return 16; }
         let t = new_type(h, sy(h, "Point"), fin_mexpr(h, new_mexpr(h, tuple, 0)));
         if show_value(h, t) != mk(h, "Point") { return 4; }
         let w = new_builtin(h, 0, 1, t);
@@ -203,6 +212,42 @@ if (print_selected(1)) check(run(native{| import "planck/lib/vm/types.native";
         if show_value(h, alloc_obj(h, Kind::Plain, 2)) != mk(h, "<?>") { return 10; }
         if show_value(h, alloc_obj(h, Kind::Float, 1)) != mk(h, "<?>") { return 11; }
         if show_value(h, alloc_obj(h, Kind::Env, 2)) != mk(h, "<?>") { return 12; }
+        if show_value(h, alloc_obj(h, Kind::Complex, 2)) != mk(h, "<?>") { return 17; }
+        if show_value(h, alloc_obj(h, Kind::Spare, 1)) != mk(h, "<?>") { return 18; }
         if show_value(h, mx1(h, tuple, f)) != mk(h, "Tuple{<lambda:(TypeOf{_, nomatch})>}") { return 13; }
         0
-    } |}), (0, ""))
+    } |}
+
+sections := native{| import "planck/lib/vm/types.native";
+    extern fn alloc(n: u64) -> *u8;
+    extern fn prints_scalars() -> i64;
+    extern fn prints_objects() -> i64;
+    fn report(code: i64) -> i64 {
+        let b = alloc(3);
+        let c = code as u64;
+        let mut n = 0 as u64;
+        if c >= 10 { b[0] = (48 + c / 10) as u8; n = 1; }
+        b[n] = (48 + c % 10) as u8;
+        b[n + 1] = 10;
+        syscall(1, 1, b as u64, n + 2);
+        0
+    }
+    fn main() -> i64 {
+        report(prints_scalars());
+        report(prints_objects());
+        0
+    }
+|}
+
+results := {
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([sections, prints_scalars, prints_objects, helpers, printer::program, num::program, obj::program, bignum::program, heap::program])), "main"))
+    os::chmod(exe, 493)
+    unwrap(os::run(f"./{exe}", (), "", ""))
+}
+codes := results[1].split("\n")
+
+section("integers, strings, symbols and M-expressions")
+check((codes.nth(0), results[2]), ("0", ""))
+
+section("functions, types and the other objects")
+check((codes.nth(1), results[2]), ("0", ""))
