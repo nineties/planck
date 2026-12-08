@@ -970,6 +970,66 @@ rejects_scoped_undef := native{| import "planck/lib/vm/types.native";
         0
     } |}
 
+rejects_wide_pattern := native{| import "planck/lib/vm/types.native";
+    extern fn new_heap() -> *Heap;
+    extern fn sym(h: *Heap, t: [u8]) -> u64;
+    extern fn fresh_type(h: *Heap) -> u64;
+    extern fn new_global(h: *Heap, tty: u64) -> u64;
+    extern fn new_mexpr(h: *Heap, head: u64, n: u64) -> u64;
+    extern fn set_arg(h: *Heap, m: u64, i: u64, v: u64) -> i64;
+    extern fn compile_expr(h: *Heap, scope: u64, global: u64, cty: u64, kty: u64, e: u64) -> u64;
+
+    fn rejects_wide_pattern() -> i64 {
+        let h = new_heap();
+        let cty = fresh_type(h);
+        let g = new_global(h, fresh_type(h));
+        let p = new_mexpr(h, sym(h, "F"), 256);
+        let mut i = 0 as u64;
+        while i < 256 {
+            set_arg(h, p, i, sym(h, "_"));
+            i = i + 1;
+        }
+        let ps = new_mexpr(h, sym(h, "Tuple"), 1);
+        set_arg(h, ps, 0, p);
+        let e = new_mexpr(h, sym(h, "Lambda"), 2);
+        set_arg(h, e, 0, ps);
+        set_arg(h, e, 1, sym(h, "_"));
+        compile_expr(h, 0, g, cty, fresh_type(h), e);
+        0
+    } |}
+
+rejects_pattern_constants := native{| import "planck/lib/vm/types.native";
+    extern fn new_heap() -> *Heap;
+    extern fn mk_int(n: i64) -> u64;
+    extern fn sym(h: *Heap, t: [u8]) -> u64;
+    extern fn fresh_type(h: *Heap) -> u64;
+    extern fn new_global(h: *Heap, tty: u64) -> u64;
+    extern fn new_mexpr(h: *Heap, head: u64, n: u64) -> u64;
+    extern fn set_arg(h: *Heap, m: u64, i: u64, v: u64) -> i64;
+    extern fn compile_expr(h: *Heap, scope: u64, global: u64, cty: u64, kty: u64, e: u64) -> u64;
+
+    fn rejects_pattern_constants() -> i64 {
+        let h = new_heap();
+        let cty = fresh_type(h);
+        let g = new_global(h, fresh_type(h));
+        let p = new_mexpr(h, sym(h, "F"), 255);
+        let mut i = 0 as u64;
+        while i < 254 {
+            set_arg(h, p, i, mk_int((100000 + i) as i64));
+            i = i + 1;
+        }
+        let q = new_mexpr(h, sym(h, "G"), 1);
+        set_arg(h, q, 0, sym(h, "y"));
+        set_arg(h, p, 254, q);
+        let ps = new_mexpr(h, sym(h, "Tuple"), 1);
+        set_arg(h, ps, 0, p);
+        let e = new_mexpr(h, sym(h, "Lambda"), 2);
+        set_arg(h, e, 0, ps);
+        set_arg(h, e, 1, sym(h, "y"));
+        compile_expr(h, 0, g, cty, fresh_type(h), e);
+        0
+    } |}
+
 rejects_many_registers := native{| import "planck/lib/vm/types.native";
     extern fn new_heap() -> *Heap;
     extern fn fresh_type(h: *Heap) -> u64;
@@ -999,6 +1059,8 @@ sections := native{| import "planck/lib/vm/types.native";
     extern fn rejects_many_registers() -> i64;
     extern fn rejects_undefined_undef() -> i64;
     extern fn rejects_scoped_undef() -> i64;
+    extern fn rejects_wide_pattern() -> i64;
+    extern fn rejects_pattern_constants() -> i64;
     extern fn compiles_patterns() -> i64;
     extern fn rejects_patterns() -> i64;
     extern fn rejects_malformed() -> i64;
@@ -1035,7 +1097,9 @@ sections := native{| import "planck/lib/vm/types.native";
             11 => rejects_invalid_pattern(),
             12 => rejects_rest_expr(),
             13 => rejects_undefined_undef(),
-            _ => rejects_scoped_undef()
+            14 => rejects_scoped_undef(),
+            15 => rejects_wide_pattern(),
+            _ => rejects_pattern_constants()
         }
     }
     fn exit_code(i: u64) -> i64 {
@@ -1071,12 +1135,14 @@ sections := native{| import "planck/lib/vm/types.native";
         report(exit_code(12));
         report(exit_code(13));
         report(exit_code(14));
+        report(exit_code(15));
+        report(exit_code(16));
         0
     }
 |}
 
 results := {
-    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([sections, compiles_constants, compiles_conditions, compiles_constructions, compiles_locals, compiles_env_slots, compiles_functions, rejects_undefined, rejects_functions, rejects_scoped_def, rejects_many_registers, compiles_patterns, rejects_patterns, rejects_malformed, rejects_unquote, rejects_lambda_args, rejects_typeof, rejects_rest_first, rejects_rest_two, rejects_invalid_pattern, rejects_rest_expr, rejects_undefined_undef, rejects_scoped_undef, helpers, compile::program, verify::program, env::program, reader::program, num::program, obj::program, bignum::program, heap::program, reporter])), "main"))
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([sections, compiles_constants, compiles_conditions, compiles_constructions, compiles_locals, compiles_env_slots, compiles_functions, rejects_undefined, rejects_functions, rejects_scoped_def, rejects_many_registers, compiles_patterns, rejects_patterns, rejects_malformed, rejects_unquote, rejects_lambda_args, rejects_typeof, rejects_rest_first, rejects_rest_two, rejects_invalid_pattern, rejects_rest_expr, rejects_undefined_undef, rejects_scoped_undef, rejects_wide_pattern, rejects_pattern_constants, helpers, compile::program, verify::program, env::program, reader::program, num::program, obj::program, bignum::program, heap::program, reporter])), "main"))
     os::chmod(exe, 493)
     unwrap(os::run(f"./{exe}", (), "", ""))
 }
@@ -1117,6 +1183,8 @@ check(rejected(15, 8), (1, "compile error: malformed TypeOf pattern: TypeOf{x}\n
 check(rejected(16, 9), (1, "compile error: a rest pattern x... must be the last argument: Rest{x}\n"))
 check(rejected(17, 10), (1, "compile error: a rest pattern x... must be the last argument: Rest{x, y}\n"))
 check(rejected(18, 11), (1, "compile error: invalid pattern: <type>\n"))
+check(rejected(22, 15), (1, f"compile error: a pattern has more than 255 arguments: F{{{"_, ".string_repeat(255)}_}}\n"))
+check(rejected(23, 16), (1, "compile error: too many constants: G{y}\n"))
 
 section("malformed expressions")
 check(rejected(12, 5), (1, "compile error: malformed expression: Def{1, 2}\n"))
