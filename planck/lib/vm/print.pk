@@ -1,0 +1,189 @@
+# Copyright (C) 2026 nineties
+
+import native
+
+" printer::program is the value Prog{funcs, datas} of asm::ir for the "
+"   printing of the values of the heap of the VM in the form of fprint of "
+"   planck0, written in native. show_value(h, v) gives the String of v: an "
+"   integer or a Big in decimal, a String in double quotes with the escapes "
+"   of planck0, a Symbol by its name, an M-expression as head{a, b}, a "
+"   Lambda as <lambda:(p, q)> with the patterns of the parameters that are "
+"   in the constants of its Code, a Fusion as its functions joined by |, a "
+"   Builtin as <prim:r> with r the value that it refers to, a Cont as "
+"   <cont>, an Array as <array>, a Type by its name and a Data as #<name> "
+"   with the name of its type. A Plain, a Float, a Complex, an Env and a "
+"   Spare give <?>. The String is given by fin_string. The digits of a Big "
+"   are given by p_int_to_str. A program that uses show_value declares it "
+"   with extern fn and joins it with asm::link to printer::program, "
+"   obj::program, num::program and heap::program. "
+module printer {
+    export program := native{|
+        import "planck/lib/vm/types.native";
+        extern fn mk_int(n: i64) -> u64;
+        extern fn int_of(v: u64) -> i64;
+        extern fn kind_of(h: *Heap, v: u64) -> Kind;
+        extern fn obj_size(h: *Heap, v: u64) -> u64;
+        extern fn obj_get(h: *Heap, o: u64, j: u64) -> u64;
+        extern fn str_len(h: *Heap, s: u64) -> u64;
+        extern fn str_byte(h: *Heap, s: u64, i: u64) -> u64;
+        extern fn new_string(h: *Heap, n: u64) -> u64;
+        extern fn set_byte(h: *Heap, s: u64, i: u64, b: u64) -> i64;
+        extern fn fin_string(h: *Heap, s: u64) -> u64;
+        extern fn mexpr_head(h: *Heap, m: u64) -> u64;
+        extern fn mexpr_arity(h: *Heap, m: u64) -> u64;
+        extern fn mexpr_arg(h: *Heap, m: u64, i: u64) -> u64;
+        extern fn type_name_of(h: *Heap, t: u64) -> u64;
+        extern fn data_type(h: *Heap, d: u64) -> u64;
+        extern fn builtin_ref(h: *Heap, b: u64) -> u64;
+        extern fn code_consts(h: *Heap, c: u64) -> u64;
+        extern fn code_params(h: *Heap, c: u64) -> u64;
+        extern fn p_int_to_str(h: *Heap, a: u64, base: u64) -> u64;
+
+        fn pr_byte(h: *Heap, out: u64, at: u64, b: u64) -> u64 {
+            if out != 0 { set_byte(h, out, at, b); }
+            at + 1
+        }
+
+        fn pr_text(h: *Heap, out: u64, at: u64, t: [u8]) -> u64 {
+            let p = t.ptr;
+            let mut i = 0 as u64;
+            while i < t.len {
+                pr_byte(h, out, at + i, p[i] as u64);
+                i = i + 1;
+            }
+            at + t.len
+        }
+
+        fn pr_bytes(h: *Heap, out: u64, at: u64, s: u64) -> u64 {
+            let n = str_len(h, s);
+            let mut i = 0 as u64;
+            while i < n {
+                pr_byte(h, out, at + i, str_byte(h, s, i));
+                i = i + 1;
+            }
+            at + n
+        }
+
+        fn pr_escape(c: u64) -> u64 {
+            match c {
+                0 => 48,
+                7 => 97,
+                8 => 98,
+                9 => 116,
+                10 => 110,
+                11 => 118,
+                12 => 102,
+                13 => 114,
+                34 => 34,
+                92 => 92,
+                _ => 0
+            }
+        }
+
+        fn pr_quoted(h: *Heap, out: u64, at: u64, s: u64) -> u64 {
+            let n = str_len(h, s);
+            let mut pos = pr_byte(h, out, at, 34);
+            let mut i = 0 as u64;
+            while i < n {
+                let c = str_byte(h, s, i);
+                let e = pr_escape(c);
+                if e == 0 {
+                    pos = pr_byte(h, out, pos, c);
+                } else {
+                    pos = pr_byte(h, out, pos, 92);
+                    pos = pr_byte(h, out, pos, e);
+                }
+                i = i + 1;
+            }
+            pr_byte(h, out, pos, 34)
+        }
+
+        fn pr_int(h: *Heap, out: u64, at: u64, x: i64) -> u64 {
+            let mut pos = at;
+            let mut m = x as u64;
+            if x < 0 {
+                pos = pr_byte(h, out, pos, 45);
+                m = (0 - x) as u64;
+            }
+            let mut digits = 1 as u64;
+            let mut t = m / 10;
+            while t > 0 {
+                digits = digits + 1;
+                t = t / 10;
+            }
+            let mut i = digits;
+            while i > 0 {
+                i = i - 1;
+                pr_byte(h, out, pos + i, 48 + m % 10);
+                m = m / 10;
+            }
+            pos + digits
+        }
+
+        fn pr_value(h: *Heap, out: u64, at: u64, v: u64) -> u64 {
+            if (v & 1) == 1 { return pr_int(h, out, at, int_of(v)); }
+            let k = kind_of(h, v);
+            if k == Kind::Big { return pr_bytes(h, out, at, p_int_to_str(h, v, mk_int(10))); }
+            if k == Kind::String { return pr_quoted(h, out, at, v); }
+            if k == Kind::Symbol { return pr_bytes(h, out, at, obj_get(h, v, 1)); }
+            if k == Kind::MExpr {
+                let n = mexpr_arity(h, v);
+                let mut pos = pr_value(h, out, at, mexpr_head(h, v));
+                pos = pr_byte(h, out, pos, 123);
+                let mut i = 0 as u64;
+                while i < n {
+                    if i > 0 { pos = pr_text(h, out, pos, ", "); }
+                    pos = pr_value(h, out, pos, mexpr_arg(h, v, i));
+                    i = i + 1;
+                }
+                return pr_byte(h, out, pos, 125);
+            }
+            if k == Kind::Lambda {
+                let code = obj_get(h, v, 2);
+                let pi = int_of(code_params(h, code));
+                let mut pos = pr_text(h, out, at, "<lambda:(");
+                if pi >= 0 {
+                    let ps = obj_get(h, code_consts(h, code), 2 + (pi as u64));
+                    let n = mexpr_arity(h, ps);
+                    let mut i = 0 as u64;
+                    while i < n {
+                        if i > 0 { pos = pr_text(h, out, pos, ", "); }
+                        pos = pr_value(h, out, pos, mexpr_arg(h, ps, i));
+                        i = i + 1;
+                    }
+                }
+                return pr_text(h, out, pos, ")>");
+            }
+            if k == Kind::Fusion {
+                let n = obj_size(h, v) - 1;
+                let mut pos = at;
+                let mut i = 0 as u64;
+                while i < n {
+                    if i > 0 { pos = pr_byte(h, out, pos, 124); }
+                    pos = pr_value(h, out, pos, obj_get(h, v, 2 + i));
+                    i = i + 1;
+                }
+                return pos;
+            }
+            if k == Kind::Builtin {
+                let pos = pr_text(h, out, at, "<prim:");
+                return pr_byte(h, out, pr_value(h, out, pos, builtin_ref(h, v)), 62);
+            }
+            if k == Kind::Cont { return pr_text(h, out, at, "<cont>"); }
+            if k == Kind::Array { return pr_text(h, out, at, "<array>"); }
+            if k == Kind::Type { return pr_value(h, out, at, type_name_of(h, v)); }
+            if k == Kind::Data {
+                let pos = pr_text(h, out, at, "#<");
+                return pr_byte(h, out, pr_value(h, out, pos, type_name_of(h, data_type(h, v))), 62);
+            }
+            pr_text(h, out, at, "<?>")
+        }
+
+        fn show_value(h: *Heap, v: u64) -> u64 {
+            let n = pr_value(h, 0, 0, v);
+            let s = new_string(h, n);
+            pr_value(h, s, 0, v);
+            fin_string(h, s)
+        }
+    |}
+}
