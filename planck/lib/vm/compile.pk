@@ -33,6 +33,7 @@ module compile {
         extern fn scope_find(h: *Heap, scope: u64, global: u64, sym: u64) -> u64;
         extern fn scope_find_here(h: *Heap, scope: u64, global: u64, sym: u64) -> u64;
         extern fn scope_define(h: *Heap, scope: u64, global: u64, cty: u64, sym: u64) -> u64;
+        extern fn scope_remove(h: *Heap, scope: u64, global: u64, sym: u64) -> u64;
 
         struct Cx {
             h: *Heap,
@@ -80,7 +81,8 @@ module compile {
             s_if: u64,
             s_while: u64,
             s_def: u64,
-            s_declare: u64,
+            s_defun: u64,
+            s_undef: u64,
             s_set: u64,
             s_quote: u64,
             s_quasi: u64,
@@ -142,7 +144,8 @@ module compile {
             c.s_if = cc_sym(h, "If");
             c.s_while = cc_sym(h, "While");
             c.s_def = cc_sym(h, "Def");
-            c.s_declare = cc_sym(h, "Declare");
+            c.s_defun = cc_sym(h, "Defun");
+            c.s_undef = cc_sym(h, "Undef");
             c.s_set = cc_sym(h, "Set");
             c.s_quote = cc_sym(h, "Quote");
             c.s_quasi = cc_sym(h, "QuasiQuote");
@@ -174,7 +177,8 @@ module compile {
             ch.s_if = c.s_if;
             ch.s_while = c.s_while;
             ch.s_def = c.s_def;
-            ch.s_declare = c.s_declare;
+            ch.s_defun = c.s_defun;
+            ch.s_undef = c.s_undef;
             ch.s_set = c.s_set;
             ch.s_quote = c.s_quote;
             ch.s_quasi = c.s_quasi;
@@ -530,26 +534,47 @@ module compile {
             }
             if cc_is_symbol(c, x) == 0 || cc_is_literal(c, x) == 1 { return cc_malformed(c, e); }
             cc_cx(c, v, d);
+            cc_define(c, x, d)
+        }
+
+        fn cc_define(c: *Cx, x: u64, d: u64) -> i64 {
             if c.top == 0 || c.block != 0 { return cc_setvar(c, d, cc_new_var(c, x)); }
-            let cell = scope_define(h, c.scope, c.global, c.cty, x);
+            let cell = scope_define(c.h, c.scope, c.global, c.cty, x);
             let r = cc_t(c, d);
             cc_emit(c, ins_ad(Op::SetGlobal, r, cc_k(c, cell)), 1)
         }
 
-        fn cc_declare(c: *Cx, e: u64, d: u64) -> i64 {
+        fn cc_defined_here(c: *Cx, x: u64) -> u64 {
+            if c.top == 0 || c.block != 0 {
+                let v = cc_lookup(c, x);
+                if v != 0 && ((v - 1) >> 24) == 0 { return 1; }
+                return 0;
+            }
+            if scope_find_here(c.h, c.scope, c.global, x) != 0 { return 1; }
+            0
+        }
+
+        fn cc_defun(c: *Cx, e: u64, d: u64) -> i64 {
             let h = c.h;
             let x = mexpr_arg(h, e, 0);
             if cc_is_symbol(c, x) == 0 || cc_is_literal(c, x) == 1 { return cc_malformed(c, e); }
-            cc_loadnone(c, d);
-            if c.top == 0 || c.block != 0 {
-                let v = cc_lookup(c, x);
-                if v != 0 && ((v - 1) >> 24) == 0 { return 0; }
-                return cc_setvar(c, d, cc_new_var(c, x));
+            if cc_defined_here(c, x) == 0 {
+                cc_loadnone(c, d);
+                cc_define(c, x, d);
             }
-            if scope_find_here(h, c.scope, c.global, x) != 0 { return 0; }
-            let cell = scope_define(h, c.scope, c.global, c.cty, x);
-            let r = cc_t(c, d);
-            cc_emit(c, ins_ad(Op::SetGlobal, r, cc_k(c, cell)), 1)
+            cc_cx(c, mexpr_arg(h, e, 1), d);
+            cc_cx(c, x, d + 1);
+            cc_emit(c, ins_abc(Op::Fusion, cc_t(c, d), d, d + 1), 7);
+            cc_assign(c, x, d)
+        }
+
+        fn cc_undef(c: *Cx, e: u64, d: u64) -> i64 {
+            let h = c.h;
+            let x = mexpr_arg(h, e, 0);
+            if cc_is_symbol(c, x) == 0 { return cc_malformed(c, e); }
+            if c.top == 0 || c.block != 0 { return fail_value(h, "compile error: Undef is allowed only at the top level: ", e); }
+            if scope_remove(h, c.scope, c.global, x) == 0 { return fail_value(h, "compile error: undefined variable: ", x); }
+            cc_loadnone(c, d)
         }
 
         fn cc_set(c: *Cx, e: u64, d: u64) -> i64 {
@@ -557,6 +582,10 @@ module compile {
             let x = mexpr_arg(h, e, 0);
             if cc_is_symbol(c, x) == 0 || cc_is_literal(c, x) == 1 { return cc_malformed(c, e); }
             cc_cx(c, mexpr_arg(h, e, 1), d);
+            cc_assign(c, x, d)
+        }
+
+        fn cc_assign(c: *Cx, x: u64, d: u64) -> i64 {
             let v = cc_lookup(c, x);
             if v != 0 {
                 cc_touch(c, v - 1);
@@ -642,9 +671,13 @@ module compile {
                 if n != 2 { return cc_malformed(c, e); }
                 return cc_def(c, e, d);
             }
-            if hd == c.s_declare {
+            if hd == c.s_defun {
+                if n != 2 { return cc_malformed(c, e); }
+                return cc_defun(c, e, d);
+            }
+            if hd == c.s_undef {
                 if n != 1 { return cc_malformed(c, e); }
-                return cc_declare(c, e, d);
+                return cc_undef(c, e, d);
             }
             if hd == c.s_set {
                 if n != 2 { return cc_malformed(c, e); }

@@ -245,15 +245,25 @@ compiles_constants := native{| import "planck/lib/vm/types.native";
         if word(o2, 3) != ins_abc(Op::Ret, 0, 0, 0) { return 12; }
         if konst(o2, 0) != x { return 13; }
 
-        let o3 = build(h, g, cty, "Declare{z}");
-        if shape(h, cty, o3, 3, 1, 1) != 0 { return 14; }
+        let o3 = build(h, g, cty, "Defun{z, f}");
+        if shape(h, cty, o3, 7, 2, 2) != 0 { return 14; }
         if word(o3, 0) != ins_abc(Op::LoadNone, 0, 1, 0) { return 15; }
         if word(o3, 1) != ins_ad(Op::SetGlobal, 0, 0) { return 16; }
         let z = etab_find(h, g, sym(h, "z"));
         if konst(o3, 0) != z { return 17; }
-        let o4 = build(h, g, cty, "Declare{z}");
-        if shape(h, cty, o4, 2, 1, 0) != 0 { return 18; }
+        if word(o3, 2) != ins_ad(Op::GetGlobal, 0, 1) { return 32; }
+        if konst(o3, 1) != f { return 33; }
+        if word(o3, 3) != ins_ad(Op::GetGlobal, 1, 0) { return 34; }
+        if word(o3, 4) != ins_abc(Op::Fusion, 0, 0, 1) { return 35; }
+        if word(o3, 5) != ins_ad(Op::SetGlobal, 0, 0) { return 36; }
+        let o4 = build(h, g, cty, "Defun{z, f}");
+        if shape(h, cty, o4, 5, 2, 2) != 0 { return 18; }
         if etab_find(h, g, sym(h, "z")) != z { return 19; }
+        if word(o4, 0) != ins_ad(Op::GetGlobal, 0, 0) { return 37; }
+        if word(o4, 1) != ins_ad(Op::GetGlobal, 1, 1) { return 38; }
+        if word(o4, 2) != ins_abc(Op::Fusion, 0, 0, 1) { return 39; }
+        if word(o4, 3) != ins_ad(Op::SetGlobal, 0, 1) { return 40; }
+        if konst(o4, 1) != z { return 41; }
 
         let o5 = build(h, g, cty, "Set{z, 3}");
         if shape(h, cty, o5, 3, 1, 1) != 0 { return 20; }
@@ -272,6 +282,12 @@ compiles_constants := native{| import "planck/lib/vm/types.native";
         let o7 = build(h, g, cty, "At{Loc{a, 1, 2}, Apply{f, Tuple{}}}");
         if shape(h, cty, o7, 2, 1, 1) != 0 { return 30; }
         if word(o7, 1) != ins_abc(Op::TCall, 0, 0, 0) { return 31; }
+
+        let o8 = build(h, g, cty, "Undef{z}");
+        if shape(h, cty, o8, 2, 1, 0) != 0 { return 42; }
+        if word(o8, 0) != ins_abc(Op::LoadNone, 0, 1, 0) { return 43; }
+        if etab_find(h, g, sym(h, "z")) != 0 { return 44; }
+        if etab_find(h, g, sym(h, "f")) != f { return 45; }
         0
     } |}
 
@@ -435,12 +451,20 @@ compiles_locals := native{| import "planck/lib/vm/types.native";
         if word(o3, 6) != ins_abc(Op::Move, 0, 1, 0) { return 22; }
         if word(o3, 7) != ins_abc(Op::Move, 1, 0, 0) { return 23; }
 
-        let o4 = build(h, g, cty, "If{true, Do{Declare{u}, Set{u, 3}, u}, 0}");
-        if shape(h, cty, o4, 11, 2, 1) != 0 { return 24; }
+        let o4 = build(h, g, cty, "If{true, Do{Defun{u, 3}, u}, 0}");
+        if shape(h, cty, o4, 13, 3, 1) != 0 { return 24; }
         if word(o4, 3) != ins_abc(Op::LoadNone, 1, 1, 0) { return 25; }
         if word(o4, 4) != ins_abc(Op::Move, 0, 1, 0) { return 26; }
         if word(o4, 5) != ins_ad(Op::LoadI, 1, 3) { return 27; }
-        if word(o4, 7) != ins_abc(Op::Move, 1, 0, 0) { return 28; }
+        if word(o4, 6) != ins_abc(Op::Move, 2, 0, 0) { return 29; }
+        if word(o4, 7) != ins_abc(Op::Fusion, 1, 1, 2) { return 30; }
+        if word(o4, 8) != ins_abc(Op::Move, 0, 1, 0) { return 31; }
+        if word(o4, 9) != ins_abc(Op::Move, 1, 0, 0) { return 28; }
+
+        let o5 = build(h, g, cty, "If{true, Do{Def{v, 1}, Defun{v, 2}}, 0}");
+        if shape(h, cty, o5, 12, 3, 1) != 0 { return 32; }
+        if word(o5, 5) != ins_ad(Op::LoadI, 1, 2) { return 33; }
+        if word(o5, 7) != ins_abc(Op::Fusion, 1, 1, 2) { return 34; }
         0
     } |}
 
@@ -915,6 +939,37 @@ rejects_rest_expr := native{| import "planck/lib/vm/types.native";
         0
     } |}
 
+rejects_undefined_undef := native{| import "planck/lib/vm/types.native";
+    extern fn new_heap() -> *Heap;
+    extern fn fresh_type(h: *Heap) -> u64;
+    extern fn new_global(h: *Heap, tty: u64) -> u64;
+    extern fn build(h: *Heap, g: u64, cty: u64, src: [u8]) -> *u64;
+
+    fn rejects_undefined_undef() -> i64 {
+        let h = new_heap();
+        let cty = fresh_type(h);
+        let g = new_global(h, fresh_type(h));
+        build(h, g, cty, "Undef{w}");
+        0
+    } |}
+
+rejects_scoped_undef := native{| import "planck/lib/vm/types.native";
+    extern fn new_heap() -> *Heap;
+    extern fn sym(h: *Heap, t: [u8]) -> u64;
+    extern fn fresh_type(h: *Heap) -> u64;
+    extern fn new_global(h: *Heap, tty: u64) -> u64;
+    extern fn etab_define(h: *Heap, t: u64, cty: u64, sym: u64) -> u64;
+    extern fn build(h: *Heap, g: u64, cty: u64, src: [u8]) -> *u64;
+
+    fn rejects_scoped_undef() -> i64 {
+        let h = new_heap();
+        let cty = fresh_type(h);
+        let g = new_global(h, fresh_type(h));
+        etab_define(h, g, cty, sym(h, "f"));
+        build(h, g, cty, "If{true, Undef{f}, 0}");
+        0
+    } |}
+
 rejects_many_registers := native{| import "planck/lib/vm/types.native";
     extern fn new_heap() -> *Heap;
     extern fn fresh_type(h: *Heap) -> u64;
@@ -942,6 +997,8 @@ sections := native{| import "planck/lib/vm/types.native";
     extern fn rejects_functions() -> i64;
     extern fn rejects_scoped_def() -> i64;
     extern fn rejects_many_registers() -> i64;
+    extern fn rejects_undefined_undef() -> i64;
+    extern fn rejects_scoped_undef() -> i64;
     extern fn compiles_patterns() -> i64;
     extern fn rejects_patterns() -> i64;
     extern fn rejects_malformed() -> i64;
@@ -976,7 +1033,9 @@ sections := native{| import "planck/lib/vm/types.native";
             9 => rejects_rest_first(),
             10 => rejects_rest_two(),
             11 => rejects_invalid_pattern(),
-            _ => rejects_rest_expr()
+            12 => rejects_rest_expr(),
+            13 => rejects_undefined_undef(),
+            _ => rejects_scoped_undef()
         }
     }
     fn exit_code(i: u64) -> i64 {
@@ -1010,12 +1069,14 @@ sections := native{| import "planck/lib/vm/types.native";
         report(exit_code(10));
         report(exit_code(11));
         report(exit_code(12));
+        report(exit_code(13));
+        report(exit_code(14));
         0
     }
 |}
 
 results := {
-    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([sections, compiles_constants, compiles_conditions, compiles_constructions, compiles_locals, compiles_env_slots, compiles_functions, rejects_undefined, rejects_functions, rejects_scoped_def, rejects_many_registers, compiles_patterns, rejects_patterns, rejects_malformed, rejects_unquote, rejects_lambda_args, rejects_typeof, rejects_rest_first, rejects_rest_two, rejects_invalid_pattern, rejects_rest_expr, helpers, compile::program, verify::program, env::program, reader::program, num::program, obj::program, bignum::program, heap::program, reporter])), "main"))
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([sections, compiles_constants, compiles_conditions, compiles_constructions, compiles_locals, compiles_env_slots, compiles_functions, rejects_undefined, rejects_functions, rejects_scoped_def, rejects_many_registers, compiles_patterns, rejects_patterns, rejects_malformed, rejects_unquote, rejects_lambda_args, rejects_typeof, rejects_rest_first, rejects_rest_two, rejects_invalid_pattern, rejects_rest_expr, rejects_undefined_undef, rejects_scoped_undef, helpers, compile::program, verify::program, env::program, reader::program, num::program, obj::program, bignum::program, heap::program, reporter])), "main"))
     os::chmod(exe, 493)
     unwrap(os::run(f"./{exe}", (), "", ""))
 }
@@ -1046,6 +1107,8 @@ check(rejected(6, 0), (1, "undefined variable: nosuch\n"))
 check(rejected(7, 1), (1, "compile error: not implemented: duplicate parameter name: x\n"))
 check(rejected(8, 2), (1, "undefined variable: y\n"))
 check(rejected(9, 3), (1, "compile error: the expression needs more than 256 registers\n"))
+check(rejected(20, 13), (1, "compile error: undefined variable: w\n"))
+check(rejected(21, 14), (1, "compile error: Undef is allowed only at the top level: Undef{f}\n"))
 
 section("patterns")
 check(string::parse_int(codes.nth(10)), 0)
