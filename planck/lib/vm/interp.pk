@@ -9,9 +9,13 @@ import native
 "   stack of fcap frames that it makes for the call and gives back at the "
 "   end. The loop collects the heap between two instructions when the "
 "   heap wants it. A filled stack stops the program with stack "
-"   overflow. A runtime error calls fail_value(h, message, value) with the "
-"   message of planck0, and the value that it returns is the value of the "
-"   instruction. HANDLE, PERFORM, a call of a continuation, a call that no "
+"   overflow. A runtime error of the loop or of a builtin calls "
+"   fail_value(h, message, value) with the message of planck0. fail_value "
+"   puts in h.pending the Error{loc, message} of planck0, whose message "
+"   is the String of the line that planck0 writes, and returns a value "
+"   that the instruction takes. After the instruction the loop picks up "
+"   the Error, writes its message and a newline to the standard error "
+"   and stops the program with the status 1. HANDLE, PERFORM, a call of a continuation, a call that no "
 "   alternative takes, a builtin other than the ones that wrap and unwrap "
 "   the values of a type, the equality of plain arrays and PUSH, AGET, "
 "   AGETI, ASET, ALEN, HASH, PLAINGET and PLAINSET stop the program with a "
@@ -39,6 +43,7 @@ module interp {
         extern fn set_byte(h: *Heap, s: u64, i: u64, b: u64) -> i64;
         extern fn intern_sym(h: *Heap, s: u64) -> u64;
         extern fn str_eq(h: *Heap, x: u64, y: u64) -> u64;
+        extern fn str_len(h: *Heap, s: u64) -> u64;
         extern fn big_same(h: *Heap, a: u64, b: u64) -> u64;
         extern fn new_mexpr(h: *Heap, head: u64, n: u64) -> u64;
         extern fn set_arg(h: *Heap, m: u64, i: u64, v: u64) -> i64;
@@ -149,6 +154,15 @@ module interp {
 
         fn ip_unsupported(m: [u8]) -> i64 {
             die(m);
+            0
+        }
+
+        fn ip_raise(h: *Heap) -> i64 {
+            let m = mexpr_arg(h, h.pending, 1);
+            syscall(1, 2, (h.w as u64) + m + 16, str_len(h, m));
+            let nl = "\n";
+            syscall(1, 2, nl.ptr as u64, nl.len);
+            syscall(231, 1);
             0
         }
 
@@ -603,10 +617,11 @@ module interp {
             let st = ip_enter(vm, 0, f, 0, 1, ret_make(0, 0, 0), 0);
             if st == 1 { vm.done = 1; }
             if st == 2 { ip_no_match(); }
-            while vm.done == 0 {
+            while vm.done == 0 && h.pending == 0 {
                 if h.want == 1 { ip_collect(vm); }
                 ip_step(vm);
             }
+            if h.pending != 0 { ip_raise(h); }
             let v = vm.val;
             free(vm.regs as *u8);
             free(vm.fs as *u8);

@@ -15,7 +15,9 @@ import native
 "   are those places and the objects that obj_put remembered. A major "
 "   collection also makes the words 0 to 16 of the heap new and copies the "
 "   live objects of both generations to the array h.t and back, so that the "
-"   old generation is compact. A moved object leaves the header "
+"   old generation is compact. gc_begin also makes h.pending new, the "
+"   Error that a failed builtin left for the VM to pick up, 0 when there "
+"   is none. A moved object leaves the header "
 "   (new index << 2) | 3. The table of the interned objects does not keep "
 "   the objects alive; its entries of the dead objects are deleted and "
 "   the others get the new references and the slots of the new hashes. "
@@ -138,6 +140,7 @@ module gc {
                     i = i + 1;
                 }
             }
+            h.pending = fwd(h, h.pending);
             0
         }
 

@@ -21,11 +21,25 @@ import string
 exe := "tmp-vm-interp.bin"
 
 reporter := native{| import "planck/lib/vm/types.native";
+    extern fn new_string(h: *Heap, n: u64) -> u64;
+    extern fn set_byte(h: *Heap, s: u64, i: u64, b: u64) -> i64;
+    extern fn fin_string(h: *Heap, s: u64) -> u64;
+    extern fn new_mexpr(h: *Heap, head: u64, n: u64) -> u64;
+    extern fn set_arg(h: *Heap, m: u64, i: u64, v: u64) -> i64;
+    extern fn fin_mexpr(h: *Heap, m: u64) -> u64;
+    extern fn sym(h: *Heap, t: [u8]) -> u64;
     fn fail_value(h: *Heap, msg: [u8], v: u64) -> i64 {
-        let nl = "\n";
-        syscall(1, 2, msg.ptr as u64, msg.len);
-        syscall(1, 2, nl.ptr as u64, nl.len);
-        12345
+        let s = new_string(h, msg.len);
+        let mut i = 0 as u64;
+        while i < msg.len {
+            set_byte(h, s, i, msg[i] as u64);
+            i = i + 1;
+        }
+        let e = new_mexpr(h, sym(h, "Error"), 2);
+        set_arg(h, e, 0, sym(h, "none"));
+        set_arg(h, e, 1, fin_string(h, s));
+        h.pending = fin_mexpr(h, e);
+        0
     }
     fn fail_text(msg: [u8]) -> i64 {
         let nl = "\n";
@@ -645,34 +659,123 @@ runs_rest_next := native{| import "planck/lib/vm/types.native";
         0
     } |}
 
-runs_errors := native{| import "planck/lib/vm/types.native";
+keeps_pending := native{| import "planck/lib/vm/types.native";
+    extern fn new_heap() -> *Heap;
+    extern fn mk_int(n: i64) -> u64;
+    extern fn sym(h: *Heap, t: [u8]) -> u64;
+    extern fn mexpr_head(h: *Heap, m: u64) -> u64;
+    extern fn mexpr_arg(h: *Heap, m: u64, i: u64) -> u64;
+    extern fn str_len(h: *Heap, s: u64) -> u64;
+    extern fn str_byte(h: *Heap, s: u64, i: u64) -> u64;
+    extern fn gc_begin(h: *Heap) -> i64;
+    extern fn gc_end(h: *Heap) -> i64;
+    extern fn fail_value(h: *Heap, msg: [u8], v: u64) -> i64;
+
+    fn keeps_pending() -> i64 {
+        let h = new_heap();
+        fail_value(h, "boom: ", mk_int(1));
+        let e = h.pending;
+        gc_begin(h);
+        gc_end(h);
+        if h.pending == e { return 1; }
+        if mexpr_head(h, h.pending) != sym(h, "Error") { return 2; }
+        let m = mexpr_arg(h, h.pending, 1);
+        if str_len(h, m) != 6 || str_byte(h, m, 0) != 98 { return 3; }
+        0
+    } |}
+
+fails := native{| import "planck/lib/vm/types.native";
     extern fn alloc(n: u64) -> *u8;
     extern fn new_heap() -> *Heap;
     extern fn fresh_type(h: *Heap) -> u64;
     extern fn mk_int(n: i64) -> u64;
     extern fn sym(h: *Heap, t: [u8]) -> u64;
     extern fn define(h: *Heap, name: [u8], v: u64) -> u64;
+    extern fn new_builtin(h: *Heap, id: u64, arity: u64, ref: u64) -> u64;
+    extern fn unwrap_id() -> u64;
     extern fn ins_abc(op: Op, a: u64, b: u64, c: u64) -> u64;
     extern fn ins_ad(op: Op, a: u64, d: u64) -> u64;
+    extern fn code_of(h: *Heap, cty: u64, nregs: u64, arity: u64, p: *u32, n: u64, ks: *u64, nk: u64) -> u64;
     extern fn top(h: *Heap, cty: u64, nregs: u64, p: *u32, n: u64, ks: *u64, nk: u64) -> u64;
     extern fn vm_run(h: *Heap, f: u64, rcap: u64, fcap: u64) -> u64;
 
-    fn runs_errors() -> i64 {
+    fn run_ins(h: *Heap, cty: u64, p: *u32, n: u64, ks: *u64, nk: u64) -> i64 {
+        vm_run(h, top(h, cty, 3, p, n, ks, nk), 64, 8);
+        0
+    }
+
+    fn fails_not_a_function() -> i64 {
         let h = new_heap();
-        let cty = fresh_type(h);
-        let p = alloc(4 * 8) as *u32;
+        let p = alloc(4 * 3) as *u32;
         p[0] = ins_ad(Op::LoadI, 0, 5) as u32;
         p[1] = ins_abc(Op::Call, 1, 0, 0) as u32;
-        p[2] = ins_ad(Op::GetGlobal, 1, 0) as u32;
-        p[3] = ins_ad(Op::LoadK, 2, 1) as u32;
-        p[4] = ins_abc(Op::Add, 1, 2, 0) as u32;
-        p[5] = ins_abc(Op::Add, 1, 0, 2) as u32;
-        p[6] = ins_abc(Op::Fusion, 1, 0, 0) as u32;
-        p[7] = ins_abc(Op::Ret, 1, 0, 0) as u32;
-        let ks = alloc(16) as *u64;
+        p[2] = ins_abc(Op::Ret, 1, 0, 0) as u32;
+        run_ins(h, fresh_type(h), p, 3, alloc(8) as *u64, 0)
+    }
+
+    fn fails_before_definition() -> i64 {
+        let h = new_heap();
+        let ks = alloc(8) as *u64;
         ks[0] = define(h, "late", 0);
+        let p = alloc(4 * 2) as *u32;
+        p[0] = ins_ad(Op::GetGlobal, 1, 0) as u32;
+        p[1] = ins_abc(Op::Ret, 1, 0, 0) as u32;
+        run_ins(h, fresh_type(h), p, 2, ks, 1)
+    }
+
+    fn fails_add(left: u64) -> i64 {
+        let h = new_heap();
+        let ks = alloc(8) as *u64;
+        ks[0] = sym(h, "x");
+        let p = alloc(4 * 4) as *u32;
+        p[0] = ins_ad(Op::LoadI, 0, 5) as u32;
+        p[1] = ins_ad(Op::LoadK, 2, 0) as u32;
+        if left == 1 { p[2] = ins_abc(Op::Add, 1, 2, 0) as u32; } else { p[2] = ins_abc(Op::Add, 1, 0, 2) as u32; }
+        p[3] = ins_abc(Op::Ret, 1, 0, 0) as u32;
+        run_ins(h, fresh_type(h), p, 4, ks, 1)
+    }
+
+    fn fails_fusion() -> i64 {
+        let h = new_heap();
+        let p = alloc(4 * 3) as *u32;
+        p[0] = ins_ad(Op::LoadI, 0, 5) as u32;
+        p[1] = ins_abc(Op::Fusion, 1, 0, 0) as u32;
+        p[2] = ins_abc(Op::Ret, 1, 0, 0) as u32;
+        run_ins(h, fresh_type(h), p, 3, alloc(8) as *u64, 0)
+    }
+
+    fn fails_unwrap() -> i64 {
+        let h = new_heap();
+        let ks = alloc(8) as *u64;
+        ks[0] = new_builtin(h, unwrap_id(), 1, fresh_type(h));
+        let p = alloc(4 * 4) as *u32;
+        p[0] = ins_ad(Op::LoadK, 0, 0) as u32;
+        p[1] = ins_ad(Op::LoadI, 1, 7) as u32;
+        p[2] = ins_abc(Op::Call, 0, 0, 1) as u32;
+        p[3] = ins_abc(Op::Ret, 0, 0, 0) as u32;
+        run_ins(h, fresh_type(h), p, 4, ks, 1)
+    }
+
+    fn fails_in_a_callee() -> i64 {
+        let h = new_heap();
+        let cty = fresh_type(h);
+        let b = alloc(4 * 2) as *u32;
+        b[0] = ins_abc(Op::Add, 1, 0, 0) as u32;
+        b[1] = ins_abc(Op::Ret, 1, 0, 0) as u32;
+        let ks = alloc(16) as *u64;
+        ks[0] = code_of(h, cty, 2, 1, b, 2, ks, 0);
         ks[1] = sym(h, "x");
-        if vm_run(h, top(h, cty, 3, p, 8, ks, 2), 64, 8) != 12345 { return 1; }
+        let p = alloc(4 * 4) as *u32;
+        p[0] = ins_ad(Op::Closure, 0, 0) as u32;
+        p[1] = ins_ad(Op::LoadK, 1, 1) as u32;
+        p[2] = ins_abc(Op::Call, 0, 0, 1) as u32;
+        p[3] = ins_abc(Op::Ret, 0, 0, 0) as u32;
+        run_ins(h, cty, p, 4, ks, 2)
+    }
+
+    fn fails_entering() -> i64 {
+        let h = new_heap();
+        vm_run(h, mk_int(5), 64, 8);
         0
     } |}
 
@@ -763,7 +866,7 @@ sections := native{| import "planck/lib/vm/types.native";
     extern fn runs_alternatives() -> i64;
     extern fn runs_constructions() -> i64;
     extern fn runs_collections() -> i64;
-    extern fn runs_errors() -> i64;
+    extern fn keeps_pending() -> i64;
     extern fn runs_gc_in_calls() -> i64;
     extern fn runs_builtins() -> i64;
     extern fn runs_rest_next() -> i64;
@@ -774,6 +877,13 @@ sections := native{| import "planck/lib/vm/types.native";
     extern fn stops_invalid_opcode() -> i64;
     extern fn stops_not_an_environment() -> i64;
     extern fn stops_head_not_a_symbol() -> i64;
+    extern fn fails_not_a_function() -> i64;
+    extern fn fails_before_definition() -> i64;
+    extern fn fails_add(left: u64) -> i64;
+    extern fn fails_fusion() -> i64;
+    extern fn fails_unwrap() -> i64;
+    extern fn fails_in_a_callee() -> i64;
+    extern fn fails_entering() -> i64;
     fn report(code: i64) -> i64 {
         let b = alloc(3);
         let c = code as u64;
@@ -792,7 +902,15 @@ sections := native{| import "planck/lib/vm/types.native";
             3 => stops_no_alternative(),
             4 => stops_invalid_opcode(),
             5 => stops_not_an_environment(),
-            _ => stops_head_not_a_symbol()
+            6 => stops_head_not_a_symbol(),
+            7 => fails_not_a_function(),
+            8 => fails_before_definition(),
+            9 => fails_add(1),
+            10 => fails_add(0),
+            11 => fails_fusion(),
+            12 => fails_unwrap(),
+            13 => fails_in_a_callee(),
+            _ => fails_entering()
         }
     }
     fn exit_code(i: u64) -> i64 {
@@ -812,12 +930,12 @@ sections := native{| import "planck/lib/vm/types.native";
         report(runs_alternatives());
         report(runs_constructions());
         report(runs_collections());
-        report(runs_errors());
+        report(keeps_pending());
         report(runs_gc_in_calls());
         report(runs_builtins());
         report(runs_rest_next());
         let mut i = 0 as u64;
-        while i < 7 {
+        while i < 15 {
             report(exit_code(i));
             i = i + 1;
         }
@@ -826,7 +944,7 @@ sections := native{| import "planck/lib/vm/types.native";
 |}
 
 results := {
-    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([sections, runs_arithmetic, runs_calls, runs_closures, runs_alternatives, runs_constructions, runs_collections, runs_errors, runs_gc_in_calls, runs_builtins, runs_rest_next, overflows, stops, helpers, interp::program, verify::program, env::program, prim_str::program, builtin::program, num::program, gc::program, obj::program, bignum::program, heap::program, reporter])), "main"))
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([sections, runs_arithmetic, runs_calls, runs_closures, runs_alternatives, runs_constructions, runs_collections, keeps_pending, runs_gc_in_calls, runs_builtins, runs_rest_next, overflows, stops, fails, helpers, interp::program, verify::program, env::program, prim_str::program, builtin::program, num::program, gc::program, obj::program, bignum::program, heap::program, reporter])), "main"))
     os::chmod(exe, 493)
     unwrap(os::run(f"./{exe}", (), "", ""))
 }
@@ -851,13 +969,8 @@ check(string::parse_int(codes.nth(4)), 0)
 section("collections during the run")
 check(string::parse_int(codes.nth(5)), 0)
 
-section("runtime errors")
+section("the pending error during a collection")
 check(string::parse_int(codes.nth(6)), 0)
-check(errors.nth(0), "not a function: ")
-check(errors.nth(1), "variable used before definition: ")
-check(errors.nth(2), "int_add: integer is expected: ")
-check(errors.nth(3), "int_add: integer is expected: ")
-check(errors.nth(4), "Fusion: function is expected: ")
 
 section("collections during a call")
 check(string::parse_int(codes.nth(7)), 0)
@@ -869,16 +982,26 @@ section("NEXT from a function with the rest of the arguments")
 check(string::parse_int(codes.nth(9)), 0)
 
 section("stack overflow")
-check((string::parse_int(codes.nth(10)), errors.nth(5)), (1, "stack overflow"))
-check((string::parse_int(codes.nth(11)), errors.nth(6)), (1, "stack overflow"))
+check((string::parse_int(codes.nth(10)), errors.nth(0)), (1, "stack overflow"))
+check((string::parse_int(codes.nth(11)), errors.nth(1)), (1, "stack overflow"))
 
 section("what is not supported yet")
-check((string::parse_int(codes.nth(12)), errors.nth(7)), (1, "AGET is not supported yet"))
-check((string::parse_int(codes.nth(13)), errors.nth(8)), (1, "a call that no alternative takes is not supported yet"))
+check((string::parse_int(codes.nth(12)), errors.nth(2)), (1, "AGET is not supported yet"))
+check((string::parse_int(codes.nth(13)), errors.nth(3)), (1, "a call that no alternative takes is not supported yet"))
 
 section("invalid opcode and invalid bytecode")
-check((string::parse_int(codes.nth(14)), errors.nth(9)), (1, "invalid opcode"))
-check((string::parse_int(codes.nth(15)), errors.nth(10)), (1, "invalid bytecode: ENVGET or ENVSET: not an environment"))
-check((string::parse_int(codes.nth(16)), errors.nth(11)), (1, "invalid bytecode: BUILD: the head is not a symbol"))
+check((string::parse_int(codes.nth(14)), errors.nth(4)), (1, "invalid opcode"))
+check((string::parse_int(codes.nth(15)), errors.nth(5)), (1, "invalid bytecode: ENVGET or ENVSET: not an environment"))
+check((string::parse_int(codes.nth(16)), errors.nth(6)), (1, "invalid bytecode: BUILD: the head is not a symbol"))
+
+section("runtime errors stop the program with the message of planck0")
+check((string::parse_int(codes.nth(17)), errors.nth(7)), (1, "not a function: "))
+check((string::parse_int(codes.nth(18)), errors.nth(8)), (1, "variable used before definition: "))
+check((string::parse_int(codes.nth(19)), errors.nth(9)), (1, "int_add: integer is expected: "))
+check((string::parse_int(codes.nth(20)), errors.nth(10)), (1, "int_add: integer is expected: "))
+check((string::parse_int(codes.nth(21)), errors.nth(11)), (1, "Fusion: function is expected: "))
+check((string::parse_int(codes.nth(22)), errors.nth(12)), (1, "unwrap: not a value of the type: "))
+check((string::parse_int(codes.nth(23)), errors.nth(13)), (1, "int_add: integer is expected: "))
+check((string::parse_int(codes.nth(24)), errors.nth(14)), (1, "not a function: "))
 
 finish()
