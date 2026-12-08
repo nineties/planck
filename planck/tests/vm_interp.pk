@@ -682,6 +682,21 @@ keeps_pending := native{| import "planck/lib/vm/types.native";
         let m = mexpr_arg(h, h.pending, 1);
         if str_len(h, m) != 6 || str_byte(h, m, 0) != 98 { return 3; }
         0
+    }
+
+    fn keeps_pending_major() -> i64 {
+        let h = new_heap();
+        fail_value(h, "boom: ", mk_int(1));
+        gc_begin(h);
+        gc_end(h);
+        h.old_want = 0;
+        gc_begin(h);
+        gc_end(h);
+        if h.majors != 1 { return 1; }
+        if mexpr_head(h, h.pending) != sym(h, "Error") { return 2; }
+        let m = mexpr_arg(h, h.pending, 1);
+        if str_len(h, m) != 6 || str_byte(h, m, 0) != 98 { return 3; }
+        0
     } |}
 
 fails := native{| import "planck/lib/vm/types.native";
@@ -771,6 +786,40 @@ fails := native{| import "planck/lib/vm/types.native";
         p[2] = ins_abc(Op::Call, 0, 0, 1) as u32;
         p[3] = ins_abc(Op::Ret, 0, 0, 0) as u32;
         run_ins(h, cty, p, 4, ks, 2)
+    }
+
+    fn fails_unwrap_tail() -> i64 {
+        let h = new_heap();
+        let ks = alloc(8) as *u64;
+        ks[0] = new_builtin(h, unwrap_id(), 1, fresh_type(h));
+        let p = alloc(4 * 3) as *u32;
+        p[0] = ins_ad(Op::LoadK, 0, 0) as u32;
+        p[1] = ins_ad(Op::LoadI, 1, 7) as u32;
+        p[2] = ins_abc(Op::TCall, 0, 0, 1) as u32;
+        run_ins(h, fresh_type(h), p, 3, ks, 1)
+    }
+
+    fn fails_next() -> i64 {
+        let h = new_heap();
+        let cty = fresh_type(h);
+        let a = alloc(4 * 4) as *u32;
+        a[0] = ins_ad(Op::MatchEq, 0, 0) as u32;
+        a[1] = ins_abc(Op::Next, 0, 0, 0) as u32;
+        a[2] = ins_ad(Op::LoadI, 1, 100) as u32;
+        a[3] = ins_abc(Op::Ret, 1, 0, 0) as u32;
+        let ka = alloc(8) as *u64;
+        ka[0] = mk_int(0);
+        let ks = alloc(16) as *u64;
+        ks[0] = code_of(h, cty, 2, 1, a, 4, ka, 1);
+        ks[1] = new_builtin(h, unwrap_id(), 1, fresh_type(h));
+        let p = alloc(4 * 6) as *u32;
+        p[0] = ins_ad(Op::Closure, 0, 0) as u32;
+        p[1] = ins_ad(Op::LoadK, 1, 1) as u32;
+        p[2] = ins_abc(Op::Fusion, 0, 0, 1) as u32;
+        p[3] = ins_ad(Op::LoadI, 1, 7) as u32;
+        p[4] = ins_abc(Op::Call, 0, 0, 1) as u32;
+        p[5] = ins_abc(Op::Ret, 0, 0, 0) as u32;
+        run_ins(h, cty, p, 6, ks, 2)
     }
 
     fn fails_entering() -> i64 {
@@ -867,6 +916,7 @@ sections := native{| import "planck/lib/vm/types.native";
     extern fn runs_constructions() -> i64;
     extern fn runs_collections() -> i64;
     extern fn keeps_pending() -> i64;
+    extern fn keeps_pending_major() -> i64;
     extern fn runs_gc_in_calls() -> i64;
     extern fn runs_builtins() -> i64;
     extern fn runs_rest_next() -> i64;
@@ -883,6 +933,8 @@ sections := native{| import "planck/lib/vm/types.native";
     extern fn fails_fusion() -> i64;
     extern fn fails_unwrap() -> i64;
     extern fn fails_in_a_callee() -> i64;
+    extern fn fails_unwrap_tail() -> i64;
+    extern fn fails_next() -> i64;
     extern fn fails_entering() -> i64;
     fn report(code: i64) -> i64 {
         let b = alloc(3);
@@ -910,6 +962,8 @@ sections := native{| import "planck/lib/vm/types.native";
             11 => fails_fusion(),
             12 => fails_unwrap(),
             13 => fails_in_a_callee(),
+            14 => fails_unwrap_tail(),
+            15 => fails_next(),
             _ => fails_entering()
         }
     }
@@ -931,11 +985,12 @@ sections := native{| import "planck/lib/vm/types.native";
         report(runs_constructions());
         report(runs_collections());
         report(keeps_pending());
+        report(keeps_pending_major());
         report(runs_gc_in_calls());
         report(runs_builtins());
         report(runs_rest_next());
         let mut i = 0 as u64;
-        while i < 15 {
+        while i < 17 {
             report(exit_code(i));
             i = i + 1;
         }
@@ -972,36 +1027,41 @@ check(string::parse_int(codes.nth(5)), 0)
 section("the pending error during a collection")
 check(string::parse_int(codes.nth(6)), 0)
 
-section("collections during a call")
+section("the pending error during a major collection")
 check(string::parse_int(codes.nth(7)), 0)
 
-section("calls of the builtins that wrap and unwrap")
+section("collections during a call")
 check(string::parse_int(codes.nth(8)), 0)
 
-section("NEXT from a function with the rest of the arguments")
+section("calls of the builtins that wrap and unwrap")
 check(string::parse_int(codes.nth(9)), 0)
 
+section("NEXT from a function with the rest of the arguments")
+check(string::parse_int(codes.nth(10)), 0)
+
 section("stack overflow")
-check((string::parse_int(codes.nth(10)), errors.nth(0)), (1, "stack overflow"))
-check((string::parse_int(codes.nth(11)), errors.nth(1)), (1, "stack overflow"))
+check((string::parse_int(codes.nth(11)), errors.nth(0)), (1, "stack overflow"))
+check((string::parse_int(codes.nth(12)), errors.nth(1)), (1, "stack overflow"))
 
 section("what is not supported yet")
-check((string::parse_int(codes.nth(12)), errors.nth(2)), (1, "AGET is not supported yet"))
-check((string::parse_int(codes.nth(13)), errors.nth(3)), (1, "a call that no alternative takes is not supported yet"))
+check((string::parse_int(codes.nth(13)), errors.nth(2)), (1, "AGET is not supported yet"))
+check((string::parse_int(codes.nth(14)), errors.nth(3)), (1, "a call that no alternative takes is not supported yet"))
 
 section("invalid opcode and invalid bytecode")
-check((string::parse_int(codes.nth(14)), errors.nth(4)), (1, "invalid opcode"))
-check((string::parse_int(codes.nth(15)), errors.nth(5)), (1, "invalid bytecode: ENVGET or ENVSET: not an environment"))
-check((string::parse_int(codes.nth(16)), errors.nth(6)), (1, "invalid bytecode: BUILD: the head is not a symbol"))
+check((string::parse_int(codes.nth(15)), errors.nth(4)), (1, "invalid opcode"))
+check((string::parse_int(codes.nth(16)), errors.nth(5)), (1, "invalid bytecode: ENVGET or ENVSET: not an environment"))
+check((string::parse_int(codes.nth(17)), errors.nth(6)), (1, "invalid bytecode: BUILD: the head is not a symbol"))
 
-section("runtime errors stop the program with the message of planck0")
-check((string::parse_int(codes.nth(17)), errors.nth(7)), (1, "not a function: "))
-check((string::parse_int(codes.nth(18)), errors.nth(8)), (1, "variable used before definition: "))
-check((string::parse_int(codes.nth(19)), errors.nth(9)), (1, "int_add: integer is expected: "))
-check((string::parse_int(codes.nth(20)), errors.nth(10)), (1, "int_add: integer is expected: "))
-check((string::parse_int(codes.nth(21)), errors.nth(11)), (1, "Fusion: function is expected: "))
-check((string::parse_int(codes.nth(22)), errors.nth(12)), (1, "unwrap: not a value of the type: "))
-check((string::parse_int(codes.nth(23)), errors.nth(13)), (1, "int_add: integer is expected: "))
-check((string::parse_int(codes.nth(24)), errors.nth(14)), (1, "not a function: "))
+section("runtime errors stop the program with the message")
+check((string::parse_int(codes.nth(18)), errors.nth(7)), (1, "not a function: "))
+check((string::parse_int(codes.nth(19)), errors.nth(8)), (1, "variable used before definition: "))
+check((string::parse_int(codes.nth(20)), errors.nth(9)), (1, "int_add: integer is expected: "))
+check((string::parse_int(codes.nth(21)), errors.nth(10)), (1, "int_add: integer is expected: "))
+check((string::parse_int(codes.nth(22)), errors.nth(11)), (1, "Fusion: function is expected: "))
+check((string::parse_int(codes.nth(23)), errors.nth(12)), (1, "unwrap: not a value of the type: "))
+check((string::parse_int(codes.nth(24)), errors.nth(13)), (1, "int_add: integer is expected: "))
+check((string::parse_int(codes.nth(25)), errors.nth(14)), (1, "unwrap: not a value of the type: "))
+check((string::parse_int(codes.nth(26)), errors.nth(15)), (1, "unwrap: not a value of the type: "))
+check((string::parse_int(codes.nth(27)), errors.nth(16)), (1, "not a function: "))
 
 finish()
