@@ -23,7 +23,10 @@ import native
 "   already made is put with obj_put, which remembers an object of the old "
 "   generation that refers to the nursery. Strings, symbols and M-expressions "
 "   are interned: fin_string, fin_mexpr and intern_sym give the one object "
-"   that is equal to a new one, so that equal ones are the same reference. "
+"   that is equal to a new one, so that equal ones are the same reference; "
+"   two floats in M-expressions are the same when their bits are. A Float "
+"   is one word, the bits of a binary64 of IEEE 754: fl_new(h, x) and "
+"   fl_new_bits(h, b) make one, fl_val and fl_bits read it. "
 "   heap_new(words, nursery, tab_cap, rem_cap, rec_cap) makes a heap; tab_cap "
 "   is a power of two and at most words. A program that uses it declares "
 "   the functions with extern fn and joins it with asm::link to obj::program "
@@ -227,7 +230,7 @@ module obj {
 
         fn arg_key(h: *Heap, a: u64) -> u64 {
             if (a & 1) == 1 { return a; }
-            if kind_of(h, a) == Kind::Big {
+            if kind_of(h, a) == Kind::Big || kind_of(h, a) == Kind::Float {
                 let mut acc = 17 as u64;
                 let n = obj_size(h, a);
                 let mut i = 0 as u64;
@@ -278,6 +281,7 @@ module obj {
             if a == b { return 1; }
             if (a & 1) == 1 || (b & 1) == 1 { return 0; }
             if kind_of(h, a) == Kind::Big && kind_of(h, b) == Kind::Big { return big_same(h, a, b); }
+            if kind_of(h, a) == Kind::Float && kind_of(h, b) == Kind::Float { return big_same(h, a, b); }
             0
         }
 
@@ -456,6 +460,26 @@ module obj {
                 h.w[at] = (w & 4294967295) | ((d & 4294967295) << 32);
             }
             0
+        }
+
+        fn fl_new_bits(h: *Heap, b: u64) -> u64 {
+            let v = alloc_obj(h, Kind::Float, 1);
+            h.w[(v >> 3) + 1] = b;
+            v
+        }
+
+        fn fl_new(h: *Heap, x: f64) -> u64 {
+            let v = alloc_obj(h, Kind::Float, 1);
+            let p = h.w as *f64;
+            p[(v >> 3) + 1] = x;
+            v
+        }
+
+        fn fl_bits(h: *Heap, v: u64) -> u64 { h.w[(v >> 3) + 1] }
+
+        fn fl_val(h: *Heap, v: u64) -> f64 {
+            let p = h.w as *f64;
+            p[(v >> 3) + 1]
         }
 
         fn data_arg(h: *Heap, d: u64, i: u64) -> u64 { h.w[(d >> 3) + 3 + i] }

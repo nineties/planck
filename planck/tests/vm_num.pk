@@ -277,6 +277,124 @@ check(run(native{| import "planck/lib/vm/types.native";
         0
     } |}), (0, ""))
 
+section("floats")
+check(run(native{| import "planck/lib/vm/types.native";
+    extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
+    extern fn mk_int(n: i64) -> u64;
+    extern fn mk(h: *Heap, t: [u8]) -> u64;
+    extern fn sy(h: *Heap, t: [u8]) -> u64;
+    extern fn bg(h: *Heap, neg: u64, n: u64, d0: u64, d1: u64, d2: u64) -> u64;
+    extern fn fl_new_bits(h: *Heap, b: u64) -> u64;
+    extern fn fl_bits(h: *Heap, v: u64) -> u64;
+    extern fn p_int_add(h: *Heap, a: u64, b: u64) -> u64;
+    extern fn p_int_sub(h: *Heap, a: u64, b: u64) -> u64;
+    extern fn p_int_mul(h: *Heap, a: u64, b: u64) -> u64;
+    extern fn p_int_div(h: *Heap, a: u64, b: u64) -> u64;
+    extern fn p_int_quo(h: *Heap, a: u64, b: u64) -> u64;
+    extern fn p_int_mod(h: *Heap, a: u64, b: u64) -> u64;
+    extern fn p_int_lt(h: *Heap, a: u64, b: u64) -> u64;
+    extern fn p_int_le(h: *Heap, a: u64, b: u64) -> u64;
+    extern fn p_int_gt(h: *Heap, a: u64, b: u64) -> u64;
+    extern fn p_int_ge(h: *Heap, a: u64, b: u64) -> u64;
+    extern fn p_bit_shl(h: *Heap, a: u64, k: u64) -> u64;
+    extern fn nm_equal(h: *Heap, a: u64, b: u64) -> u64;
+    extern fn nm_read_float(h: *Heap, s: *u8, n: u64) -> u64;
+    extern fn nm_show_float(h: *Heap, v: u64) -> u64;
+
+    fn fl(h: *Heap, b: u64) -> u64 { fl_new_bits(h, b) }
+
+    fn rd(h: *Heap, t: [u8]) -> u64 { nm_read_float(h, t.ptr, t.len) }
+
+    fn is_nan(h: *Heap, v: u64) -> u64 {
+        let b = fl_bits(h, v);
+        if ((b >> 52) & 2047) == 2047 && (b & 4503599627370495) != 0 { return 1; }
+        0
+    }
+
+    fn shows(h: *Heap, v: u64, t: [u8]) -> u64 {
+        if nm_show_float(h, v) == mk(h, t) { return 1; }
+        0
+    }
+
+    fn back(h: *Heap, t: [u8], u: [u8]) -> u64 { shows(h, rd(h, t), u) }
+
+    fn main() -> i64 {
+        let h = heap_new(65536, 16384, 1024, 256, 256);
+        let t = sy(h, "true");
+        let f = sy(h, "false");
+        let x15 = fl(h, 4609434218613702656);
+        let x20 = fl(h, 4611686018427387904);
+        let x05 = fl(h, 4602678819172646912);
+        let n75 = fl(h, 13843502304583483392);
+        let x75 = fl(h, 4620130267728707584);
+        let zero = fl(h, 0);
+        let nzero = fl(h, 9223372036854775808);
+        let ninf = fl(h, 18442240474082181120);
+        let p53 = fl(h, 4845873199050653696);
+        let nan = p_int_div(h, zero, mk_int(0));
+        if fl_bits(h, p_int_div(h, mk_int(7), x20)) != 4615063718147915776 { return 1; }
+        if p_int_div(h, mk_int(7), mk_int(2)) != mk_int(3) { return 2; }
+        if fl_bits(h, p_int_add(h, x15, mk_int(2))) != 4615063718147915776 { return 3; }
+        if fl_bits(h, p_int_sub(h, mk_int(2), x05)) != 4609434218613702656 { return 4; }
+        if fl_bits(h, p_int_mul(h, x15, x20)) != 4613937818241073152 { return 5; }
+        if fl_bits(h, p_int_div(h, x15, mk_int(0))) != 9218868437227405312 { return 6; }
+        if fl_bits(h, p_int_div(h, mk_int(0 - 1), zero)) != 18442240474082181120 { return 7; }
+        if is_nan(h, nan) == 0 { return 8; }
+        if fl_bits(h, p_int_mod(h, n75, mk_int(2))) != 4602678819172646912 { return 9; }
+        if fl_bits(h, p_int_mod(h, x75, mk_int(0 - 2))) != 13826050856027422720 { return 10; }
+        if is_nan(h, p_int_mod(h, x75, mk_int(0))) == 0 { return 11; }
+        if fl_bits(h, p_int_add(h, bg(h, 0, 3, 0, 0, 1), zero)) != 4895412794951729152 { return 12; }
+        if fl_bits(h, p_int_mul(h, p_bit_shl(h, mk_int(1), mk_int(1024)), x15)) != 9218868437227405312 { return 13; }
+        if fl_bits(h, p_int_sub(h, mk_int(0), zero)) != 0 { return 14; }
+        if fl_bits(h, p_int_sub(h, mk_int(0), nzero)) != 0 { return 15; }
+        if p_int_lt(h, mk_int(1), x15) != t { return 16; }
+        if p_int_lt(h, x15, mk_int(1)) != f { return 17; }
+        if p_int_le(h, mk_int(2), x20) != t { return 18; }
+        if p_int_gt(h, nan, mk_int(1)) != f { return 19; }
+        if p_int_ge(h, nan, nan) != f { return 20; }
+        if p_int_lt(h, ninf, bg(h, 1, 3, 0, 0, 1)) != t { return 21; }
+        if p_int_gt(h, p_int_add(h, mk_int(9007199254740992), mk_int(1)), p53) != t { return 22; }
+        if nm_equal(h, p_int_add(h, mk_int(9007199254740992), mk_int(1)), p53) != 0 { return 23; }
+        if nm_equal(h, mk_int(9007199254740992), p53) != 1 { return 24; }
+        if nm_equal(h, mk_int(1), rd(h, "1.0")) != 1 { return 25; }
+        if nm_equal(h, zero, nzero) != 1 { return 26; }
+        if nm_equal(h, nan, nan) != 0 { return 27; }
+        if nm_equal(h, bg(h, 0, 3, 0, 0, 1), fl(h, 4895412794951729152)) != 1 { return 28; }
+        if nm_equal(h, mk(h, "a"), x15) != 0 { return 29; }
+        if p_int_ge(h, mk_int(0 - 2), rd(h, "-1.5")) != f { return 30; }
+        if p_int_gt(h, mk_int(0 - 1), rd(h, "-1.5")) != t { return 31; }
+        if fl_bits(h, rd(h, "0.1")) != 4591870180066957722 { return 32; }
+        if back(h, "1.5", "1.5") == 0 { return 33; }
+        if back(h, "2.0", "2.0") == 0 { return 34; }
+        if back(h, "-0.25", "-0.25") == 0 { return 35; }
+        if back(h, "1.5e-3", "0.0015") == 0 { return 36; }
+        if back(h, "2.0E10", "20000000000.0") == 0 { return 37; }
+        if back(h, "1e10", "10000000000.0") == 0 { return 38; }
+        if back(h, "1.5e+3", "1500.0") == 0 { return 39; }
+        if back(h, "1e16", "1.0e16") == 0 { return 40; }
+        if back(h, "1e15", "1000000000000000.0") == 0 { return 41; }
+        if back(h, "1e-5", "0.00001") == 0 { return 42; }
+        if back(h, "1e-6", "1.0e-6") == 0 { return 43; }
+        if shows(h, p_int_add(h, rd(h, "0.1"), rd(h, "0.2")), "0.30000000000000004") == 0 { return 44; }
+        if back(h, "123456789012345678.0", "1.2345678901234568e17") == 0 { return 45; }
+        if back(h, "1.7976931348623157e308", "1.7976931348623157e308") == 0 { return 46; }
+        if back(h, "1e309", "inf") == 0 { return 47; }
+        if back(h, "-1e309", "-inf") == 0 { return 48; }
+        if back(h, "5e-324", "5.0e-324") == 0 { return 49; }
+        if back(h, "1e-400", "0.0") == 0 { return 50; }
+        if back(h, "-0.0", "-0.0") == 0 { return 51; }
+        if back(h, "2.2250738585072014e-308", "2.2250738585072014e-308") == 0 { return 52; }
+        if back(h, "9007199254740993.0", "9007199254740992.0") == 0 { return 53; }
+        if back(h, "0.000123", "0.000123") == 0 { return 54; }
+        if shows(h, nan, "nan") == 0 { return 55; }
+        if shows(h, p_int_div(h, mk_int(1), rd(h, "3.0")), "0.3333333333333333") == 0 { return 56; }
+        if back(h, "123e18", "1.23e20") == 0 { return 57; }
+        if back(h, "100.0", "100.0") == 0 { return 58; }
+        if back(h, "4.35", "4.35") == 0 { return 59; }
+        p_int_quo(h, x15, mk_int(1));
+        0
+    } |}), (0, "int_quo: integer is expected: B\n"))
+
 section("errors")
 check(run(native{| import "planck/lib/vm/types.native";
     extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;

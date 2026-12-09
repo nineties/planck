@@ -13,7 +13,20 @@ import native
 "   planck0, and returns the same "
 "   value: an integer of 2n + 1 "
 "   when it is in the range of mk_int, otherwise a Big of obj, and the "
-"   symbol true or false for a comparison. The arithmetic of a Big is done "
+"   symbol true or false for a comparison. int_add, int_sub, int_mul, "
+"   int_div, int_mod, int_lt, int_le, int_gt and int_ge also take a Float "
+"   of obj: when an argument is a Float, the other is changed to the "
+"   nearest binary64, inf or -inf out of its range, and the result is a "
+"   Float. A division by zero then gives inf, -inf or nan, and the "
+"   remainder has the sign of the divisor. A comparison of an integer and "
+"   a Float compares the exact values, and nan is not less than, greater "
+"   than or equal to any value. nm_equal(h, a, b) is 1 when a and b are "
+"   numbers of the same value and 0 otherwise. nm_read_float(h, s, n) "
+"   reads the decimal literal of the n bytes at s, such as -1.5e-3, into "
+"   the nearest Float, and nm_show_float(h, v) gives the String of the "
+"   shortest decimal that reads back to the Float v: 2.0, 0.1, 1.0e16 from "
+"   1e16 on, 1.0e-6 below 1e-5, -0.0, inf, -inf and nan. "
+"   The arithmetic of a Big is done "
 "   by bignum::program; the digits are copied between the Big of the heap "
 "   and the *u32 of bignum, and the *u32 is given back with big_free. A "
 "   wrong argument calls fail_value(h, message, value), which a program "
@@ -53,6 +66,11 @@ module num {
         extern fn str_byte(h: *Heap, s: u64, i: u64) -> u64;
         extern fn fin_string(h: *Heap, s: u64) -> u64;
         extern fn fail_value(h: *Heap, msg: [u8], v: u64) -> i64;
+        extern fn big_cmp(a: *u32, b: *u32) -> i64;
+        extern fn fl_new(h: *Heap, x: f64) -> u64;
+        extern fn fl_new_bits(h: *Heap, b: u64) -> u64;
+        extern fn fl_bits(h: *Heap, v: u64) -> u64;
+        extern fn fl_val(h: *Heap, v: u64) -> f64;
 
         fn nm_sym(h: *Heap, m: [u8]) -> u64 {
             let s = new_string(h, m.len);
@@ -110,6 +128,495 @@ module num {
             b
         }
 
+        fn nm_is_real(h: *Heap, v: u64) -> u64 {
+            if nm_is_num(h, v) == 1 { return 1; }
+            is_kind(h, v, Kind::Float)
+        }
+
+        fn nm_has_float(h: *Heap, a: u64, b: u64) -> u64 {
+            if is_kind(h, a, Kind::Float) == 1 { return 1; }
+            is_kind(h, b, Kind::Float)
+        }
+
+        fn nm_bitlen(a: *u32) -> u64 {
+            let n = a[1] as u64;
+            if n == 0 { return 0; }
+            let mut top = a[2 + n] as u64;
+            let mut c = (n - 1) * 32;
+            while top > 0 {
+                c = c + 1;
+                top = top >> 1;
+            }
+            c
+        }
+
+        fn nm_low(a: *u32) -> u64 {
+            let n = a[1] as u64;
+            if n == 0 { return 0; }
+            if n == 1 { return a[3] as u64; }
+            (a[3] as u64) | ((a[4] as u64) << 32)
+        }
+
+        fn nm_pow(b: u64, n: u64) -> *u32 {
+            let mut r = big_from_i64(1);
+            let mut x = big_from_i64(b as i64);
+            let mut k = n;
+            while k > 0 {
+                if (k & 1) == 1 {
+                    let t = big_mul(r, x);
+                    big_free(r);
+                    r = t;
+                }
+                k = k >> 1;
+                if k > 0 {
+                    let t = big_mul(x, x);
+                    big_free(x);
+                    x = t;
+                }
+            }
+            big_free(x);
+            r
+        }
+
+        fn nm_scale(a: *u32, b: u64, n: u64) -> *u32 {
+            let p = nm_pow(b, n);
+            let r = big_mul(a, p);
+            big_free(p);
+            r
+        }
+
+        fn nm_round_bits(num: *u32, den: *u32) -> u64 {
+            if num[1] == 0 { return 0; }
+            let mut e = (nm_bitlen(num) as i64) - (nm_bitlen(den) as i64) - 53;
+            if e < 0 - 1074 { e = 0 - 1074; }
+            let mut q = 0 as u64;
+            let mut go = 1;
+            while go == 1 {
+                let mut sn = 0 as u64;
+                let mut sd = 0 as u64;
+                if e < 0 { sn = (0 - e) as u64; } else { sd = e as u64; }
+                let n2 = nm_scale(num, 2, sn);
+                let d2 = nm_scale(den, 2, sd);
+                let qb = big_div(n2, d2);
+                if nm_bitlen(qb) > 53 {
+                    e = e + 1;
+                } else {
+                    let r = big_rem(n2, d2);
+                    let r2 = big_add(r, r);
+                    let c = big_cmp(r2, d2);
+                    q = nm_low(qb);
+                    if c > 0 || (c == 0 && (q & 1) == 1) { q = q + 1; }
+                    big_free(r);
+                    big_free(r2);
+                    go = 0;
+                }
+                big_free(qb);
+                big_free(n2);
+                big_free(d2);
+            }
+            if q == 9007199254740992 {
+                q = 4503599627370496;
+                e = e + 1;
+            }
+            if q < 4503599627370496 { return q; }
+            let biased = e + 1075;
+            if biased >= 2047 { return 9218868437227405312; }
+            ((biased as u64) << 52) + q - 4503599627370496
+        }
+
+        fn nm_big_bits(h: *Heap, v: u64) -> u64 {
+            let x = nm_to_big(h, v);
+            let neg = x[0] as u64;
+            x[0] = 0;
+            let one = big_from_i64(1);
+            let b = nm_round_bits(x, one);
+            big_free(x);
+            big_free(one);
+            b | (neg << 63)
+        }
+
+        fn nm_f64(h: *Heap, v: u64) -> f64 {
+            if (v & 1) == 1 { return int_of(v) as f64; }
+            if is_kind(h, v, Kind::Float) == 1 { return fl_val(h, v); }
+            fl_val(h, fl_new_bits(h, nm_big_bits(h, v)))
+        }
+
+        fn nm_float_mod(x: f64, y: f64) -> f64 {
+            let mut r = x % y;
+            if r == 0.0 {
+                if y < 0.0 { return 0.0 * (0.0 - 1.0); }
+                return 0.0;
+            }
+            if r < 0.0 && y > 0.0 { r = r + y; }
+            if r > 0.0 && y < 0.0 { r = r + y; }
+            r
+        }
+
+        fn nm_float_op(h: *Heap, op: u64, a: u64, b: u64) -> u64 {
+            let x = nm_f64(h, a);
+            let y = nm_f64(h, b);
+            if op == 0 { return fl_new(h, x + y); }
+            if op == 1 { return fl_new(h, x - y); }
+            if op == 2 { return fl_new(h, x * y); }
+            if op == 3 { return fl_new(h, x / y); }
+            fl_new(h, nm_float_mod(x, y))
+        }
+
+        fn nm_trunc_of(h: *Heap, bits: u64) -> u64 {
+            let ex = (bits >> 52) & 2047;
+            if ex < 1023 { return mk_int(0); }
+            let m = (bits & 4503599627370495) | 4503599627370496;
+            let neg = bits >> 63;
+            if ex <= 1075 {
+                let mag = m >> (1075 - ex);
+                if neg == 1 { return mk_int(0 - (mag as i64)); }
+                return mk_int(mag as i64);
+            }
+            let x = big_from_i64(m as i64);
+            let r = nm_scale(x, 2, ex - 1075);
+            big_free(x);
+            if neg == 1 { r[0] = 1; }
+            nm_from_big(h, r)
+        }
+
+        fn nm_frac(bits: u64) -> u64 {
+            let ex = (bits >> 52) & 2047;
+            if ex >= 1075 { return 0; }
+            if ex < 1023 {
+                if (bits & 9223372036854775807) != 0 { return 1; }
+                return 0;
+            }
+            let m = (bits & 4503599627370495) | 4503599627370496;
+            if (m & (((1 as u64) << (1075 - ex)) - 1)) != 0 { return 1; }
+            0
+        }
+
+        fn nm_cmp_int_float(h: *Heap, n: u64, f: u64) -> i64 {
+            let bits = fl_bits(h, f);
+            let neg = bits >> 63;
+            if ((bits >> 52) & 2047) == 2047 {
+                if (bits & 4503599627370495) != 0 { return 2; }
+                if neg == 1 { return 1; }
+                return 0 - 1;
+            }
+            let c = nm_cmp(h, n, nm_trunc_of(h, bits));
+            if c != 0 { return c; }
+            if nm_frac(bits) == 0 { return 0; }
+            if neg == 1 { return 1; }
+            0 - 1
+        }
+
+        fn nm_rcmp(h: *Heap, a: u64, b: u64) -> i64 {
+            let fa = is_kind(h, a, Kind::Float);
+            let fb = is_kind(h, b, Kind::Float);
+            if fa == 0 && fb == 0 { return nm_cmp(h, a, b); }
+            if fa == 1 && fb == 1 {
+                let x = fl_val(h, a);
+                let y = fl_val(h, b);
+                if x < y { return 0 - 1; }
+                if x > y { return 1; }
+                if x == y { return 0; }
+                return 2;
+            }
+            if fb == 1 { return nm_cmp_int_float(h, a, b); }
+            let c = nm_cmp_int_float(h, b, a);
+            if c == 2 { return 2; }
+            0 - c
+        }
+
+        fn nm_equal(h: *Heap, a: u64, b: u64) -> u64 {
+            if nm_is_real(h, a) == 0 || nm_is_real(h, b) == 0 { return 0; }
+            if nm_rcmp(h, a, b) == 0 { return 1; }
+            0
+        }
+
+        fn nm_read_float(h: *Heap, s: *u8, n: u64) -> u64 {
+            let mut i = 0 as u64;
+            let mut neg = 0 as u64;
+            if n > 0 && s[0] == 45 {
+                neg = 1;
+                i = 1;
+            }
+            let buf = alloc(n + 1);
+            let mut nd = 0 as u64;
+            let mut fd = 0 as u64;
+            while i < n && s[i] >= 48 && s[i] <= 57 {
+                buf[nd] = s[i];
+                nd = nd + 1;
+                i = i + 1;
+            }
+            if i < n && s[i] == 46 {
+                i = i + 1;
+                while i < n && s[i] >= 48 && s[i] <= 57 {
+                    buf[nd] = s[i];
+                    nd = nd + 1;
+                    fd = fd + 1;
+                    i = i + 1;
+                }
+            }
+            let mut ex = 0 as i64;
+            let mut eneg = 0 as u64;
+            if i < n && (s[i] == 101 || s[i] == 69) {
+                i = i + 1;
+                if i < n && s[i] == 45 {
+                    eneg = 1;
+                    i = i + 1;
+                } else {
+                    if i < n && s[i] == 43 { i = i + 1; }
+                }
+                while i < n && s[i] >= 48 && s[i] <= 57 {
+                    if ex < 100000000 { ex = ex * 10 + (s[i] as i64) - 48; }
+                    i = i + 1;
+                }
+            }
+            if eneg == 1 { ex = 0 - ex; }
+            let mut lead = 0 as u64;
+            while lead < nd && buf[lead] == 48 { lead = lead + 1; }
+            let sig = nd - lead;
+            let x = ex - (fd as i64);
+            let mut bits = 0 as u64;
+            if sig > 0 && (sig as i64) + x > 310 { bits = 9218868437227405312; }
+            if sig > 0 && (sig as i64) + x <= 310 && (sig as i64) + x >= 0 - 330 {
+                let m = big_from_decimal(((buf as u64) + lead) as *u8, sig);
+                let one = big_from_i64(1);
+                if x >= 0 {
+                    let num = nm_scale(m, 10, x as u64);
+                    bits = nm_round_bits(num, one);
+                    big_free(num);
+                } else {
+                    let den = nm_scale(one, 10, (0 - x) as u64);
+                    bits = nm_round_bits(m, den);
+                    big_free(den);
+                }
+                big_free(m);
+                big_free(one);
+            }
+            free(buf);
+            fl_new_bits(h, bits | (neg << 63))
+        }
+
+        fn nm_cmp_pow10(nn: *u32, dd: *u32, k: i64) -> i64 {
+            if k >= 0 {
+                let t = nm_scale(dd, 10, k as u64);
+                let c = big_cmp(nn, t);
+                big_free(t);
+                return c;
+            }
+            let t = nm_scale(nn, 10, (0 - k) as u64);
+            let c = big_cmp(t, dd);
+            big_free(t);
+            c
+        }
+
+        fn nm_reads_back(c: u64, s: i64, target: u64) -> u64 {
+            let cb = big_from_i64(c as i64);
+            let one = big_from_i64(1);
+            let mut b = 0 as u64;
+            if s <= 0 {
+                let num = nm_scale(cb, 10, (0 - s) as u64);
+                b = nm_round_bits(num, one);
+                big_free(num);
+            } else {
+                let den = nm_scale(one, 10, s as u64);
+                b = nm_round_bits(cb, den);
+                big_free(den);
+            }
+            big_free(cb);
+            big_free(one);
+            if b == target { return 1; }
+            0
+        }
+
+        fn nm_put(buf: *u8, at: u64, t: [u8]) -> u64 {
+            let p = t.ptr;
+            let mut i = 0 as u64;
+            while i < t.len {
+                buf[at + i] = p[i];
+                i = i + 1;
+            }
+            at + t.len
+        }
+
+        fn nm_put_int(buf: *u8, at: u64, x: i64) -> u64 {
+            let mut pos = at;
+            let mut m = x as u64;
+            if x < 0 {
+                buf[pos] = 45;
+                pos = pos + 1;
+                m = (0 - x) as u64;
+            }
+            let mut n = 1 as u64;
+            let mut t = m / 10;
+            while t > 0 {
+                n = n + 1;
+                t = t / 10;
+            }
+            let mut i = n;
+            while i > 0 {
+                i = i - 1;
+                buf[pos + i] = (48 + m % 10) as u8;
+                m = m / 10;
+            }
+            pos + n
+        }
+
+        fn nm_shortest(bits: u64, dg: *u8, sc: *i64) -> u64 {
+            let ex = (bits >> 52) & 2047;
+            let mut m = bits & 4503599627370495;
+            let mut e2 = 0 - 1074;
+            if ex > 0 {
+                m = m | 4503599627370496;
+                e2 = (ex as i64) - 1075;
+            }
+            let mb = big_from_i64(m as i64);
+            let one = big_from_i64(1);
+            let mut nn = mb;
+            let mut dd = one;
+            if e2 >= 0 {
+                nn = nm_scale(mb, 2, e2 as u64);
+                big_free(mb);
+            } else {
+                dd = nm_scale(one, 2, (0 - e2) as u64);
+                big_free(one);
+            }
+            let mut bl = 0 as i64;
+            let mut t = m;
+            while t > 0 {
+                bl = bl + 1;
+                t = t >> 1;
+            }
+            bl = bl + e2;
+            let mut k = ((bl - 1) * 78913) >> 18;
+            while nm_cmp_pow10(nn, dd, k + 1) >= 0 { k = k + 1; }
+            while nm_cmp_pow10(nn, dd, k) < 0 { k = k - 1; }
+            let target = bits & 9223372036854775807;
+            let mut found = 0 as u64;
+            let mut p = 1 as i64;
+            while found == 0 {
+                let s = p - 1 - k;
+                let up = if s >= 0 { s as u64 } else { 0 as u64 };
+                let dn = if s < 0 { (0 - s) as u64 } else { 0 as u64 };
+                let num = nm_scale(nn, 10, up);
+                let den = nm_scale(dd, 10, dn);
+                let qb = big_div(num, den);
+                let rb = big_rem(num, den);
+                let r2 = big_add(rb, rb);
+                let c = big_cmp(r2, den);
+                let lo = nm_low(qb);
+                let mut first = lo;
+                let mut second = lo + 1;
+                if c > 0 || (c == 0 && (lo & 1) == 1) {
+                    first = lo + 1;
+                    second = lo;
+                }
+                if rb[1] == 0 { second = lo; }
+                if nm_reads_back(first, s, target) == 1 {
+                    found = first;
+                    sc[0] = s;
+                } else {
+                    if second != first && nm_reads_back(second, s, target) == 1 {
+                        found = second;
+                        sc[0] = s;
+                    }
+                }
+                big_free(num);
+                big_free(den);
+                big_free(qb);
+                big_free(rb);
+                big_free(r2);
+                p = p + 1;
+            }
+            big_free(nn);
+            big_free(dd);
+            let mut n = 0 as u64;
+            let mut x = found;
+            while x > 0 {
+                n = n + 1;
+                x = x / 10;
+            }
+            x = found;
+            let mut i = n;
+            while i > 0 {
+                i = i - 1;
+                dg[i] = (48 + x % 10) as u8;
+                x = x / 10;
+            }
+            n
+        }
+
+        fn nm_show_float(h: *Heap, v: u64) -> u64 {
+            let bits = fl_bits(h, v);
+            let ex = (bits >> 52) & 2047;
+            let fr = bits & 4503599627370495;
+            let buf = alloc(64);
+            let mut pos = 0 as u64;
+            if ex == 2047 && fr != 0 {
+                pos = nm_put(buf, pos, "nan");
+            } else {
+                if (bits >> 63) == 1 { pos = nm_put(buf, pos, "-"); }
+                if ex == 2047 {
+                    pos = nm_put(buf, pos, "inf");
+                } else {
+                    if ex == 0 && fr == 0 {
+                        pos = nm_put(buf, pos, "0.0");
+                    } else {
+                        let dg = alloc(24);
+                        let sc = alloc(8) as *i64;
+                        let full = nm_shortest(bits, dg, sc);
+                        let k = (full as i64) - 1 - sc[0];
+                        let mut n = full;
+                        while n > 1 && dg[n - 1] == 48 { n = n - 1; }
+                        if k >= 16 || k < 0 - 5 {
+                            buf[pos] = dg[0];
+                            pos = nm_put(buf, pos + 1, ".");
+                            if n == 1 { pos = nm_put(buf, pos, "0"); }
+                            let mut i = 1 as u64;
+                            while i < n {
+                                buf[pos] = dg[i];
+                                pos = pos + 1;
+                                i = i + 1;
+                            }
+                            pos = nm_put_int(buf, nm_put(buf, pos, "e"), k);
+                        } else {
+                            if k >= 0 {
+                                let mut i = 0 as u64;
+                                while i <= (k as u64) {
+                                    if i < n { buf[pos] = dg[i]; } else { buf[pos] = 48; }
+                                    pos = pos + 1;
+                                    i = i + 1;
+                                }
+                                pos = nm_put(buf, pos, ".");
+                                if n <= i { pos = nm_put(buf, pos, "0"); }
+                                while i < n {
+                                    buf[pos] = dg[i];
+                                    pos = pos + 1;
+                                    i = i + 1;
+                                }
+                            } else {
+                                pos = nm_put(buf, pos, "0.");
+                                let mut z = 0 - k - 1;
+                                while z > 0 {
+                                    pos = nm_put(buf, pos, "0");
+                                    z = z - 1;
+                                }
+                                let mut i = 0 as u64;
+                                while i < n {
+                                    buf[pos] = dg[i];
+                                    pos = pos + 1;
+                                    i = i + 1;
+                                }
+                            }
+                        }
+                        free(dg);
+                        free(sc as *u8);
+                    }
+                }
+            }
+            let out = nm_string_of(h, buf, 0, pos);
+            free(buf);
+            out
+        }
+
         fn nm_from_i64(h: *Heap, s: i64) -> u64 {
             if s >= 0 - 4611686018427387904 && s <= 4611686018427387903 { return mk_int(s); }
             nm_from_big(h, big_from_i64(s))
@@ -163,8 +670,9 @@ module num {
         }
 
         fn p_int_add(h: *Heap, a: u64, b: u64) -> u64 {
-            if nm_is_num(h, a) == 0 { return fail_value(h, "int_add: integer is expected: ", a) as u64; }
-            if nm_is_num(h, b) == 0 { return fail_value(h, "int_add: integer is expected: ", b) as u64; }
+            if nm_is_real(h, a) == 0 { return fail_value(h, "int_add: integer is expected: ", a) as u64; }
+            if nm_is_real(h, b) == 0 { return fail_value(h, "int_add: integer is expected: ", b) as u64; }
+            if nm_has_float(h, a, b) == 1 { return nm_float_op(h, 0, a, b); }
             if (a & 1) == 1 && (b & 1) == 1 { return nm_from_i64(h, int_of(a) + int_of(b)); }
             let x = nm_to_big(h, a);
             let y = nm_to_big(h, b);
@@ -175,8 +683,9 @@ module num {
         }
 
         fn p_int_sub(h: *Heap, a: u64, b: u64) -> u64 {
-            if nm_is_num(h, a) == 0 { return fail_value(h, "int_sub: integer is expected: ", a) as u64; }
-            if nm_is_num(h, b) == 0 { return fail_value(h, "int_sub: integer is expected: ", b) as u64; }
+            if nm_is_real(h, a) == 0 { return fail_value(h, "int_sub: integer is expected: ", a) as u64; }
+            if nm_is_real(h, b) == 0 { return fail_value(h, "int_sub: integer is expected: ", b) as u64; }
+            if nm_has_float(h, a, b) == 1 { return nm_float_op(h, 1, a, b); }
             if (a & 1) == 1 && (b & 1) == 1 { return nm_from_i64(h, int_of(a) - int_of(b)); }
             let x = nm_to_big(h, a);
             let y = nm_to_big(h, b);
@@ -187,8 +696,9 @@ module num {
         }
 
         fn p_int_mul(h: *Heap, a: u64, b: u64) -> u64 {
-            if nm_is_num(h, a) == 0 { return fail_value(h, "int_mul: integer is expected: ", a) as u64; }
-            if nm_is_num(h, b) == 0 { return fail_value(h, "int_mul: integer is expected: ", b) as u64; }
+            if nm_is_real(h, a) == 0 { return fail_value(h, "int_mul: integer is expected: ", a) as u64; }
+            if nm_is_real(h, b) == 0 { return fail_value(h, "int_mul: integer is expected: ", b) as u64; }
+            if nm_has_float(h, a, b) == 1 { return nm_float_op(h, 2, a, b); }
             if (a & 1) == 1 && (b & 1) == 1 {
                 let x = int_of(a);
                 let y = int_of(b);
@@ -239,8 +749,9 @@ module num {
         }
 
         fn p_int_div(h: *Heap, a: u64, b: u64) -> u64 {
-            if nm_is_num(h, a) == 0 { return fail_value(h, "int_div: integer is expected: ", a) as u64; }
-            if nm_is_num(h, b) == 0 { return fail_value(h, "int_div: integer is expected: ", b) as u64; }
+            if nm_is_real(h, a) == 0 { return fail_value(h, "int_div: integer is expected: ", a) as u64; }
+            if nm_is_real(h, b) == 0 { return fail_value(h, "int_div: integer is expected: ", b) as u64; }
+            if nm_has_float(h, a, b) == 1 { return nm_float_op(h, 3, a, b); }
             if b == mk_int(0) { return fail_value(h, "division by zero: ", a) as u64; }
             if (a & 1) == 1 && (b & 1) == 1 { return nm_from_i64(h, int_of(a) / int_of(b)); }
             nm_big_divide(h, a, b, 0)
@@ -255,8 +766,9 @@ module num {
         }
 
         fn p_int_mod(h: *Heap, a: u64, b: u64) -> u64 {
-            if nm_is_num(h, a) == 0 { return fail_value(h, "int_mod: integer is expected: ", a) as u64; }
-            if nm_is_num(h, b) == 0 { return fail_value(h, "int_mod: integer is expected: ", b) as u64; }
+            if nm_is_real(h, a) == 0 { return fail_value(h, "int_mod: integer is expected: ", a) as u64; }
+            if nm_is_real(h, b) == 0 { return fail_value(h, "int_mod: integer is expected: ", b) as u64; }
+            if nm_has_float(h, a, b) == 1 { return nm_float_op(h, 4, a, b); }
             if b == mk_int(0) { return fail_value(h, "division by zero: ", a) as u64; }
             if (a & 1) == 1 && (b & 1) == 1 {
                 let x = int_of(a);
@@ -639,30 +1151,34 @@ module num {
         }
 
         fn p_int_lt(h: *Heap, a: u64, b: u64) -> u64 {
-            if nm_is_num(h, a) == 0 { return fail_value(h, "int_lt: integer is expected: ", a) as u64; }
-            if nm_is_num(h, b) == 0 { return fail_value(h, "int_lt: integer is expected: ", b) as u64; }
-            if nm_cmp(h, a, b) < 0 { return nm_truth(h, 1); }
+            if nm_is_real(h, a) == 0 { return fail_value(h, "int_lt: integer is expected: ", a) as u64; }
+            if nm_is_real(h, b) == 0 { return fail_value(h, "int_lt: integer is expected: ", b) as u64; }
+            let c = nm_rcmp(h, a, b);
+            if c == 0 - 1 { return nm_truth(h, 1); }
             nm_truth(h, 0)
         }
 
         fn p_int_le(h: *Heap, a: u64, b: u64) -> u64 {
-            if nm_is_num(h, a) == 0 { return fail_value(h, "int_le: integer is expected: ", a) as u64; }
-            if nm_is_num(h, b) == 0 { return fail_value(h, "int_le: integer is expected: ", b) as u64; }
-            if nm_cmp(h, a, b) <= 0 { return nm_truth(h, 1); }
+            if nm_is_real(h, a) == 0 { return fail_value(h, "int_le: integer is expected: ", a) as u64; }
+            if nm_is_real(h, b) == 0 { return fail_value(h, "int_le: integer is expected: ", b) as u64; }
+            let c = nm_rcmp(h, a, b);
+            if c == 0 - 1 || c == 0 { return nm_truth(h, 1); }
             nm_truth(h, 0)
         }
 
         fn p_int_gt(h: *Heap, a: u64, b: u64) -> u64 {
-            if nm_is_num(h, a) == 0 { return fail_value(h, "int_gt: integer is expected: ", a) as u64; }
-            if nm_is_num(h, b) == 0 { return fail_value(h, "int_gt: integer is expected: ", b) as u64; }
-            if nm_cmp(h, a, b) > 0 { return nm_truth(h, 1); }
+            if nm_is_real(h, a) == 0 { return fail_value(h, "int_gt: integer is expected: ", a) as u64; }
+            if nm_is_real(h, b) == 0 { return fail_value(h, "int_gt: integer is expected: ", b) as u64; }
+            let c = nm_rcmp(h, a, b);
+            if c == 1 { return nm_truth(h, 1); }
             nm_truth(h, 0)
         }
 
         fn p_int_ge(h: *Heap, a: u64, b: u64) -> u64 {
-            if nm_is_num(h, a) == 0 { return fail_value(h, "int_ge: integer is expected: ", a) as u64; }
-            if nm_is_num(h, b) == 0 { return fail_value(h, "int_ge: integer is expected: ", b) as u64; }
-            if nm_cmp(h, a, b) >= 0 { return nm_truth(h, 1); }
+            if nm_is_real(h, a) == 0 { return fail_value(h, "int_ge: integer is expected: ", a) as u64; }
+            if nm_is_real(h, b) == 0 { return fail_value(h, "int_ge: integer is expected: ", b) as u64; }
+            let c = nm_rcmp(h, a, b);
+            if c == 0 || c == 1 { return nm_truth(h, 1); }
             nm_truth(h, 0)
         }
     |}
