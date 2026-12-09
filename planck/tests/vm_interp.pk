@@ -400,6 +400,8 @@ runs_constructions := native{| import "planck/lib/vm/types.native";
     extern fn new_mexpr(h: *Heap, head: u64, n: u64) -> u64;
     extern fn set_arg(h: *Heap, m: u64, i: u64, v: u64) -> i64;
     extern fn fin_mexpr(h: *Heap, m: u64) -> u64;
+    extern fn mexpr_arity(h: *Heap, m: u64) -> u64;
+    extern fn mexpr_arg(h: *Heap, m: u64, i: u64) -> u64;
     extern fn ins_abc(op: Op, a: u64, b: u64, c: u64) -> u64;
     extern fn ins_ad(op: Op, a: u64, d: u64) -> u64;
     extern fn ins_j(op: Op, sj: u64) -> u64;
@@ -494,6 +496,28 @@ runs_constructions := native{| import "planck/lib/vm/types.native";
         let rest = vm_run(h, top(h, cty, 7, d, 22, kd, 2), 64, 8);
         let empty = fin_mexpr(h, new_mexpr(h, sym(h, "Tuple"), 0));
         if rest != pair(h, "Tuple", pair(h, "Tuple", mk_int(2), mk_int(3)), empty) { return 3; }
+
+        let wide = new_mexpr(h, sym(h, "Foo"), 300);
+        let mut i = 0 as u64;
+        while i < 300 {
+            set_arg(h, wide, i, mk_int(i as i64));
+            i = i + 1;
+        }
+        let e = alloc(4 * 7) as *u32;
+        e[0] = ins_ad(Op::LoadK, 0, 0) as u32;
+        e[1] = ins_abc(Op::MatchHeadGe, 0, 1, 255) as u32;
+        e[2] = ins_j(Op::Jmp, 2) as u32;
+        e[3] = ins_abc(Op::FieldRest, 1, 0, 255) as u32;
+        e[4] = ins_abc(Op::Ret, 1, 0, 0) as u32;
+        e[5] = ins_ad(Op::LoadI, 1, 65535) as u32;
+        e[6] = ins_abc(Op::Ret, 1, 0, 0) as u32;
+        let ke = alloc(16) as *u64;
+        ke[0] = fin_mexpr(h, wide);
+        ke[1] = sym(h, "Foo");
+        let tail = vm_run(h, top(h, cty, 2, e, 7, ke, 2), 64, 8);
+        if tail == mk_int(65535) { return 4; }
+        if mexpr_arity(h, tail) != 45 { return 6; }
+        if mexpr_arg(h, tail, 0) != mk_int(255) || mexpr_arg(h, tail, 44) != mk_int(299) { return 5; }
         0
     } |}
 
@@ -1031,6 +1055,16 @@ stops := native{| import "planck/lib/vm/types.native";
         ks[0] = sym(h, "Foo");
         vm_run(h, top(h, fresh_type(h), 2, p, 4, ks, 1), 64, 8);
         0
+    }
+
+    fn stops_field_rest_not_mexpr() -> i64 {
+        let h = new_heap();
+        let p = alloc(4 * 3) as *u32;
+        p[0] = ins_ad(Op::LoadI, 0, 7) as u32;
+        p[1] = ins_abc(Op::FieldRest, 1, 0, 0) as u32;
+        p[2] = ins_abc(Op::Ret, 1, 0, 0) as u32;
+        vm_run(h, top(h, fresh_type(h), 2, p, 3, alloc(8) as *u64, 0), 64, 8);
+        0
     } |}
 
 effects := native{| import "planck/lib/vm/types.native";
@@ -1273,6 +1307,7 @@ sections := native{| import "planck/lib/vm/types.native";
     extern fn stops_not_an_environment() -> i64;
     extern fn stops_head_not_a_symbol() -> i64;
     extern fn stops_field_rest_out_of_range() -> i64;
+    extern fn stops_field_rest_not_mexpr() -> i64;
     extern fn fails_not_a_function() -> i64;
     extern fn fails_before_definition() -> i64;
     extern fn fails_add(left: u64) -> i64;
@@ -1323,7 +1358,8 @@ sections := native{| import "planck/lib/vm/types.native";
             21 => stops_unhandled_effect(),
             22 => stops_unhandled_error(),
             23 => fails_handler(),
-            _ => stops_field_rest_out_of_range()
+            24 => stops_field_rest_out_of_range(),
+            _ => stops_field_rest_not_mexpr()
         }
     }
     fn exit_code(i: u64) -> i64 {
@@ -1349,7 +1385,7 @@ sections := native{| import "planck/lib/vm/types.native";
         report(runs_builtins());
         report(runs_rest_next());
         let mut i = 0 as u64;
-        while i < 25 {
+        while i < 26 {
             report(exit_code(i));
             i = i + 1;
         }
@@ -1419,6 +1455,7 @@ check((string::parse_int(codes.nth(15)), errors.nth(4)), (1, "invalid opcode"))
 check((string::parse_int(codes.nth(16)), errors.nth(5)), (1, "invalid bytecode: ENVGET or ENVSET: not an environment"))
 check((string::parse_int(codes.nth(17)), errors.nth(6)), (1, "invalid bytecode: BUILD: the head is not a symbol"))
 check((string::parse_int(codes.nth(35)), errors.nth(24)), (1, "invalid bytecode: FIELDREST: the index is out of range"))
+check((string::parse_int(codes.nth(36)), errors.nth(25)), (1, "invalid bytecode: FIELDREST: not an M-expression"))
 
 section("runtime errors stop the program with the message")
 check((string::parse_int(codes.nth(18)), errors.nth(7)), (1, "not a function: "))
@@ -1434,10 +1471,10 @@ check((string::parse_int(codes.nth(27)), errors.nth(16)), (1, "not a function: "
 check((string::parse_int(codes.nth(34)), errors.nth(23)), (1, "Handle: function is expected for the handler: "))
 
 section("HANDLE, PERFORM and the calls of continuations")
-check(string::parse_int(codes.nth(36)), 0)
+check(string::parse_int(codes.nth(37)), 0)
 
 section("runtime errors caught by a handler")
-check(string::parse_int(codes.nth(37)), 0)
+check(string::parse_int(codes.nth(38)), 0)
 
 section("an effect that no handler takes")
 check((string::parse_int(codes.nth(32)), errors.nth(21)), (1, "unhandled effect: Ask{}"))
