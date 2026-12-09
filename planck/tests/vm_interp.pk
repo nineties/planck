@@ -464,6 +464,36 @@ runs_constructions := native{| import "planck/lib/vm/types.native";
         let kc = alloc(8) as *u64;
         kc[0] = mk_int(3);
         if vm_run(h, top(h, cty, 5, c, 23, kc, 1), 64, 8) != mk_int(77) { return 2; }
+
+        let d = alloc(4 * 22) as *u32;
+        d[0] = ins_ad(Op::LoadK, 0, 0) as u32;
+        d[1] = ins_ad(Op::LoadI, 1, 1) as u32;
+        d[2] = ins_ad(Op::LoadI, 2, 2) as u32;
+        d[3] = ins_ad(Op::LoadI, 3, 3) as u32;
+        d[4] = ins_abc(Op::Build, 0, 0, 3) as u32;
+        d[5] = ins_abc(Op::MatchHeadGe, 0, 0, 1) as u32;
+        d[6] = ins_j(Op::Jmp, 13) as u32;
+        d[7] = ins_abc(Op::FieldRest, 4, 0, 1) as u32;
+        d[8] = ins_abc(Op::MatchHeadGe, 0, 0, 4) as u32;
+        d[9] = ins_j(Op::Jmp, 1) as u32;
+        d[10] = ins_j(Op::Jmp, 9) as u32;
+        d[11] = ins_abc(Op::FieldRest, 5, 0, 3) as u32;
+        d[12] = ins_abc(Op::MatchHeadGe, 0, 1, 0) as u32;
+        d[13] = ins_j(Op::Jmp, 1) as u32;
+        d[14] = ins_j(Op::Jmp, 5) as u32;
+        d[15] = ins_abc(Op::MatchHeadGe, 1, 0, 0) as u32;
+        d[16] = ins_j(Op::Jmp, 1) as u32;
+        d[17] = ins_j(Op::Jmp, 2) as u32;
+        d[18] = ins_abc(Op::Tuple, 6, 4, 2) as u32;
+        d[19] = ins_abc(Op::Ret, 6, 0, 0) as u32;
+        d[20] = ins_ad(Op::LoadI, 6, 65535) as u32;
+        d[21] = ins_abc(Op::Ret, 6, 0, 0) as u32;
+        let kd = alloc(16) as *u64;
+        kd[0] = sym(h, "Foo");
+        kd[1] = sym(h, "Bar");
+        let rest = vm_run(h, top(h, cty, 7, d, 22, kd, 2), 64, 8);
+        let empty = fin_mexpr(h, new_mexpr(h, sym(h, "Tuple"), 0));
+        if rest != pair(h, "Tuple", pair(h, "Tuple", mk_int(2), mk_int(3)), empty) { return 3; }
         0
     } |}
 
@@ -988,6 +1018,19 @@ stops := native{| import "planck/lib/vm/types.native";
         p[2] = ins_abc(Op::Ret, 0, 0, 0) as u32;
         vm_run(h, top(h, fresh_type(h), 1, p, 3, alloc(8) as *u64, 0), 64, 8);
         0
+    }
+
+    fn stops_field_rest_out_of_range() -> i64 {
+        let h = new_heap();
+        let p = alloc(4 * 4) as *u32;
+        p[0] = ins_ad(Op::LoadK, 0, 0) as u32;
+        p[1] = ins_abc(Op::Build, 0, 0, 0) as u32;
+        p[2] = ins_abc(Op::FieldRest, 1, 0, 1) as u32;
+        p[3] = ins_abc(Op::Ret, 1, 0, 0) as u32;
+        let ks = alloc(8) as *u64;
+        ks[0] = sym(h, "Foo");
+        vm_run(h, top(h, fresh_type(h), 2, p, 4, ks, 1), 64, 8);
+        0
     } |}
 
 effects := native{| import "planck/lib/vm/types.native";
@@ -1229,6 +1272,7 @@ sections := native{| import "planck/lib/vm/types.native";
     extern fn stops_invalid_opcode() -> i64;
     extern fn stops_not_an_environment() -> i64;
     extern fn stops_head_not_a_symbol() -> i64;
+    extern fn stops_field_rest_out_of_range() -> i64;
     extern fn fails_not_a_function() -> i64;
     extern fn fails_before_definition() -> i64;
     extern fn fails_add(left: u64) -> i64;
@@ -1278,7 +1322,8 @@ sections := native{| import "planck/lib/vm/types.native";
             20 => stops_tcall_no_match(),
             21 => stops_unhandled_effect(),
             22 => stops_unhandled_error(),
-            _ => fails_handler()
+            23 => fails_handler(),
+            _ => stops_field_rest_out_of_range()
         }
     }
     fn exit_code(i: u64) -> i64 {
@@ -1304,7 +1349,7 @@ sections := native{| import "planck/lib/vm/types.native";
         report(runs_builtins());
         report(runs_rest_next());
         let mut i = 0 as u64;
-        while i < 24 {
+        while i < 25 {
             report(exit_code(i));
             i = i + 1;
         }
@@ -1373,6 +1418,7 @@ section("invalid opcode and invalid bytecode")
 check((string::parse_int(codes.nth(15)), errors.nth(4)), (1, "invalid opcode"))
 check((string::parse_int(codes.nth(16)), errors.nth(5)), (1, "invalid bytecode: ENVGET or ENVSET: not an environment"))
 check((string::parse_int(codes.nth(17)), errors.nth(6)), (1, "invalid bytecode: BUILD: the head is not a symbol"))
+check((string::parse_int(codes.nth(35)), errors.nth(24)), (1, "invalid bytecode: FIELDREST: the index is out of range"))
 
 section("runtime errors stop the program with the message")
 check((string::parse_int(codes.nth(18)), errors.nth(7)), (1, "not a function: "))
@@ -1388,10 +1434,10 @@ check((string::parse_int(codes.nth(27)), errors.nth(16)), (1, "not a function: "
 check((string::parse_int(codes.nth(34)), errors.nth(23)), (1, "Handle: function is expected for the handler: "))
 
 section("HANDLE, PERFORM and the calls of continuations")
-check(string::parse_int(codes.nth(35)), 0)
+check(string::parse_int(codes.nth(36)), 0)
 
 section("runtime errors caught by a handler")
-check(string::parse_int(codes.nth(36)), 0)
+check(string::parse_int(codes.nth(37)), 0)
 
 section("an effect that no handler takes")
 check((string::parse_int(codes.nth(32)), errors.nth(21)), (1, "unhandled effect: Ask{}"))

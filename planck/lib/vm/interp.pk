@@ -756,6 +756,31 @@ module interp {
             1
         }
 
+        fn ip_match_head_ge(vm: *Vm, q: u64, w: u64) -> u64 {
+            let h = vm.h;
+            let m = ip_reg(vm, q, ins_a(w));
+            if is_kind(h, m, Kind::MExpr) == 0 { return 0; }
+            if mexpr_head(h, m) != ip_const(vm, q, ins_b(w)) { return 0; }
+            if mexpr_arity(h, m) < ins_c(w) { return 0; }
+            1
+        }
+
+        fn ip_field_rest(vm: *Vm, q: u64, w: u64) -> i64 {
+            let h = vm.h;
+            let from = ins_c(w);
+            let m = ip_reg(vm, q, ins_b(w));
+            if is_kind(h, m, Kind::MExpr) == 0 { die("invalid bytecode: FIELDREST: not an M-expression"); }
+            if from > mexpr_arity(h, m) { die("invalid bytecode: FIELDREST: the index is out of range"); }
+            let n = mexpr_arity(h, m) - from;
+            let t = new_mexpr(h, vm.syms[3], n);
+            let mut i = 0 as u64;
+            while i < n {
+                set_arg(h, t, i, mexpr_arg(h, m, from + i));
+                i = i + 1;
+            }
+            ip_set(vm, q, ins_a(w), fin_mexpr(h, t))
+        }
+
         fn ip_step(vm: *Vm) -> i64 {
             let h = vm.h;
             let q = vm.fp - 1;
@@ -816,6 +841,7 @@ module interp {
                 }
                 Op::Handle => { ip_handle(vm, q, w); }
                 Op::Perform => { ip_perform(vm, q, w); }
+                Op::MatchHeadGe => { ip_skip(vm, q, ip_match_head_ge(vm, q, w)); }
                 Op::Ext => { die("invalid opcode"); }
                 Op::Add => { ip_set(vm, q, a, p_int_add(h, ip_reg(vm, q, b), ip_reg(vm, q, c))); }
                 Op::Sub => { ip_set(vm, q, a, p_int_sub(h, ip_reg(vm, q, b), ip_reg(vm, q, c))); }
@@ -842,6 +868,7 @@ module interp {
                 Op::Hash => { ip_unsupported("HASH is not supported yet"); }
                 Op::PlainGet => { ip_unsupported("PLAINGET is not supported yet"); }
                 Op::PlainSet => { ip_unsupported("PLAINSET is not supported yet"); }
+                Op::FieldRest => { ip_field_rest(vm, q, w); }
             }
             let mut more = 1 as u64;
             while more == 1 && h.pending != 0 { more = ip_fault(vm); }
