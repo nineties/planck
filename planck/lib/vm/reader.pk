@@ -13,7 +13,10 @@ import native
 "   of planck0. Like planck0, an integer literal is decimal, octal with a "
 "   leading 0, or 0x, 0o and 0b, and a minus sign that is followed by a "
 "   digit is a part of the literal. A literal out of the range of mk_int is "
-"   read like planck0. A program that "
+"   read like planck0. Unlike planck0, decimal digits with a fraction .d "
+"   or an exponent e or E with an optional sign and digits, or both, such as "
+"   1.5, -0.25, 1.5e-3, 2.0E10, 1e10 and 1.5e+3, are a Float, the nearest "
+"   binary64 to the literal; .5 and 1. are not. A program that "
 "   uses it declares parse_one with extern fn, joins it with asm::link to "
 "   reader::program, num::program, obj::program, bignum::program and "
 "   heap::program, and defines fail_value as num::program asks. "
@@ -35,6 +38,7 @@ module reader {
         extern fn mexpr_head(h: *Heap, m: u64) -> u64;
         extern fn p_str_to_int(h: *Heap, s: u64) -> u64;
         extern fn p_int_sub(h: *Heap, a: u64, b: u64) -> u64;
+        extern fn nm_read_float(h: *Heap, s: *u8, n: u64) -> u64;
 
         struct Parser {
             h: *Heap,
@@ -190,6 +194,34 @@ module reader {
             Parsed{v: mk_int(value as i64), at: i}
         }
 
+        fn parse_float_end(p: *Parser, at: u64) -> u64 {
+            let mut i = at;
+            while parse_is_digit(parse_peek(p, i)) == 1 { i = i + 1; }
+            let q = i;
+            if parse_peek(p, i) == 46 && parse_is_digit(parse_peek(p, i + 1)) == 1 {
+                i = i + 1;
+                while parse_is_digit(parse_peek(p, i)) == 1 { i = i + 1; }
+            }
+            let c = parse_peek(p, i);
+            if c == 101 || c == 69 {
+                let mut j = i + 1;
+                let sign = parse_peek(p, j);
+                if sign == 43 || sign == 45 { j = j + 1; }
+                if parse_is_digit(parse_peek(p, j)) == 1 {
+                    while parse_is_digit(parse_peek(p, j)) == 1 { j = j + 1; }
+                    i = j;
+                }
+            }
+            if i == q { return 0; }
+            i
+        }
+
+        fn parse_number(p: *Parser, from: u64, at: u64, negative: u64) -> Parsed {
+            let end = parse_float_end(p, at);
+            if end == 0 { return parse_int(p, at, negative); }
+            Parsed{v: nm_read_float(p.h, ((p.s as u64) + from) as *u8, end - from), at: end}
+        }
+
         fn parse_string(p: *Parser, at: u64) -> Parsed {
             let mut i = at + 1;
             let mut n = 0 as u64;
@@ -285,8 +317,8 @@ module reader {
         fn parse_value_at(p: *Parser, i: u64) -> Parsed {
             let c = parse_peek(p, i);
             if parse_is_lead(c) == 1 { return parse_head(p, i); }
-            if parse_is_digit(c) == 1 { return parse_int(p, i, 0); }
-            if c == 45 && parse_is_digit(parse_peek(p, i + 1)) == 1 { return parse_int(p, i + 1, 1); }
+            if parse_is_digit(c) == 1 { return parse_number(p, i, i, 0); }
+            if c == 45 && parse_is_digit(parse_peek(p, i + 1)) == 1 { return parse_number(p, i, i + 1, 1); }
             if c == 34 { return parse_string(p, i); }
             if c < 0 { return Parsed{v: parse_error(p, "unexpected end of input"), at: i}; }
             Parsed{v: parse_error(p, "unexpected character"), at: i + 1}

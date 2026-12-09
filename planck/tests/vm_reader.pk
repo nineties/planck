@@ -362,6 +362,58 @@ reads_long_strings := native{| import "planck/lib/vm/types.native";
         0
     } |}
 
+reads_floats := native{| import "planck/lib/vm/types.native";
+    extern fn new_heap() -> *Heap;
+    extern fn mk_int(n: i64) -> u64;
+    extern fn cell() -> *u64;
+    extern fn parse_at(h: *Heap, src: [u8], at: *u64) -> u64;
+    extern fn kind_of(h: *Heap, v: u64) -> Kind;
+    extern fn mexpr_arity(h: *Heap, m: u64) -> u64;
+    extern fn mexpr_arg(h: *Heap, v: u64, i: u64) -> u64;
+    extern fn fl_bits(h: *Heap, v: u64) -> u64;
+    extern fn same(h: *Heap, src: [u8], want: u64, end: u64) -> i64;
+    extern fn syntax_error(h: *Heap, src: [u8], message: [u8], end: u64) -> i64;
+    fn float_at(h: *Heap, src: [u8], bits: u64, end: u64) -> i64 {
+        let at = cell();
+        let v = parse_at(h, src, at);
+        if (v & 1) == 1 { return 1; }
+        if kind_of(h, v) != Kind::Float { return 2; }
+        if fl_bits(h, v) != bits { return 3; }
+        if at[0] != end { return 4; }
+        0
+    }
+    fn reads_floats() -> i64 {
+        let h = new_heap();
+        if float_at(h, "1.5", 4609434218613702656, 3) != 0 { return 1; }
+        if float_at(h, "-0.25", 13821547256400052224, 5) != 0 { return 2; }
+        if float_at(h, "1.5e-3", 4564560351926583034, 6) != 0 { return 3; }
+        if float_at(h, "2.0E10", 4761044086503243776, 6) != 0 { return 4; }
+        if float_at(h, "1e10", 4756540486875873280, 4) != 0 { return 5; }
+        if float_at(h, "1.5e+3", 4654311885213007872, 6) != 0 { return 6; }
+        if float_at(h, "0.1 ", 4591870180066957722, 4) != 0 { return 7; }
+        if float_at(h, "08.5", 4620974692658839552, 4) != 0 { return 8; }
+        if float_at(h, "-0.0", 9223372036854775808, 4) != 0 { return 9; }
+        if syntax_error(h, "1e", "malformed integer literal", 2) != 0 { return 10; }
+        if same(h, "0x1e5", mk_int(485), 5) != 0 { return 11; }
+        if same(h, "12.", mk_int(12), 2) != 0 { return 12; }
+        if syntax_error(h, ".5", "unexpected character", 1) != 0 { return 13; }
+        let at = cell();
+        let m = parse_at(h, "F{1.5, 2}", at);
+        if kind_of(h, m) != Kind::MExpr || mexpr_arity(h, m) != 2 { return 14; }
+        if fl_bits(h, mexpr_arg(h, m, 0)) != 4609434218613702656 || mexpr_arg(h, m, 1) != mk_int(2) { return 15; }
+        at[0] = 0;
+        let a = parse_at(h, "F{1.5}", at);
+        at[0] = 0;
+        if parse_at(h, "F{1.5}", at) != a { return 16; }
+        at[0] = 0;
+        if parse_at(h, "F{1}", at) == a { return 17; }
+        at[0] = 0;
+        let z = parse_at(h, "F{0.0}", at);
+        at[0] = 0;
+        if parse_at(h, "F{-0.0}", at) == z { return 18; }
+        0
+    } |}
+
 sections := native{| import "planck/lib/vm/types.native";
     extern fn alloc(n: u64) -> *u8;
     extern fn reads_integers() -> i64;
@@ -373,6 +425,7 @@ sections := native{| import "planck/lib/vm/types.native";
     extern fn reads_limits() -> i64;
     extern fn reads_multibyte() -> i64;
     extern fn reads_long_strings() -> i64;
+    extern fn reads_floats() -> i64;
     fn report(code: i64) -> i64 {
         let b = alloc(3);
         let c = code as u64;
@@ -392,13 +445,14 @@ sections := native{| import "planck/lib/vm/types.native";
         report(reads_syntax_errors());
         report(reads_limits());
         report(reads_long_strings());
+        report(reads_floats());
         reads_multibyte();
         0
     }
 |}
 
 results := {
-    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([sections, reads_integers, reads_big_integers, reads_big_digits_out_of_base, reads_strings, reads_mexprs, reads_syntax_errors, reads_limits, reads_multibyte, reads_long_strings, helpers, reporter, reader::program, num::program, obj::program, bignum::program, heap::program])), "main"))
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([sections, reads_integers, reads_big_integers, reads_big_digits_out_of_base, reads_strings, reads_mexprs, reads_syntax_errors, reads_limits, reads_multibyte, reads_long_strings, reads_floats, helpers, reporter, reader::program, num::program, obj::program, bignum::program, heap::program])), "main"))
     os::chmod(exe, 493)
     unwrap(os::run(f"./{exe}", (), "", ""))
 }
@@ -430,6 +484,9 @@ check(codes.nth(6), "0")
 
 section("string length")
 check(codes.nth(7), "0")
+
+section("floats")
+check(codes.nth(8), "0")
 
 section("multibyte characters")
 check(results[0], 1)
