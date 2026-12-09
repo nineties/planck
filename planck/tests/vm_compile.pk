@@ -848,6 +848,60 @@ compiles_patterns := native{| import "planck/lib/vm/types.native";
         0
     } |}
 
+compiles_guard_args := native{| import "planck/lib/vm/types.native";
+    extern fn new_heap() -> *Heap;
+    extern fn sym(h: *Heap, t: [u8]) -> u64;
+    extern fn fresh_type(h: *Heap) -> u64;
+    extern fn new_global(h: *Heap, tty: u64) -> u64;
+    extern fn etab_define(h: *Heap, t: u64, cty: u64, sym: u64) -> u64;
+    extern fn ins_abc(op: Op, a: u64, b: u64, c: u64) -> u64;
+    extern fn ins_ad(op: Op, a: u64, d: u64) -> u64;
+    extern fn build(h: *Heap, g: u64, cty: u64, src: [u8]) -> *u64;
+    extern fn kid(h: *Heap, out: *u64, i: u64) -> *u64;
+    extern fn word(out: *u64, i: u64) -> u64;
+    extern fn shape(h: *Heap, cty: u64, out: *u64, n: u64, nr: u64, nk: u64) -> i64;
+
+    fn compiles_guard_args() -> i64 {
+        let h = new_heap();
+        let cty = fresh_type(h);
+        let g = new_global(h, fresh_type(h));
+        etab_define(h, g, cty, sym(h, "add"));
+        let next = ins_abc(Op::Next, 0, 0, 0);
+
+        let o1 = build(h, g, cty, "Apply{Lambda{Tuple{k}, Fusion{Lambda{Tuple{v}, Apply{Fusion{Lambda{Tuple{x}, If{Do{Set{x, 99}, false}, x, Apply{k, Tuple{v}}}}, k}, Tuple{v}}}, k}}, Tuple{Lambda{Tuple{x}, Apply{add, Tuple{x, 1}}}}}");
+        let c1 = kid(h, kid(h, kid(h, o1, 0), 1), 1);
+        if shape(h, cty, c1, 12, 3, 2) != 0 { return 1; }
+        if word(c1, 0) != ins_ad(Op::NewEnv, 0, 1) { return 2; }
+        if word(c1, 1) != ins_abc(Op::EnvSet, 0, 0, 0) { return 3; }
+        if word(c1, 2) != ins_ad(Op::LoadI, 1, 99) { return 4; }
+        if word(c1, 3) != ins_abc(Op::EnvSet, 1, 0, 0) { return 5; }
+        if word(c1, 9) != ins_abc(Op::EnvGet, 1, 2, 0) { return 6; }
+        if word(c1, 10) != ins_abc(Op::EnvGet, 2, 1, 0) { return 7; }
+        if word(c1, 11) != ins_abc(Op::TCall, 0, 1, 1) { return 8; }
+
+        let o2 = build(h, g, cty, "Apply{Lambda{Tuple{k}, Fusion{Lambda{Tuple{v}, Apply{Fusion{Lambda{Tuple{F{x}}, If{Do{Set{x, 99}, false}, x, Apply{k, Tuple{v}}}}, k}, Tuple{v}}}, k}}, Tuple{Lambda{Tuple{x}, Apply{add, Tuple{x, 1}}}}}");
+        let c2 = kid(h, kid(h, kid(h, o2, 0), 1), 1);
+        if shape(h, cty, c2, 15, 4, 3) != 0 { return 9; }
+        if word(c2, 0) != ins_abc(Op::MatchHead, 0, 1, 1) { return 10; }
+        if word(c2, 1) != next { return 11; }
+        if word(c2, 2) != ins_abc(Op::Field, 1, 0, 0) { return 12; }
+        if word(c2, 3) != ins_ad(Op::NewEnv, 0, 1) { return 13; }
+        if word(c2, 4) != ins_abc(Op::EnvSet, 1, 0, 0) { return 14; }
+        if word(c2, 5) != ins_ad(Op::LoadI, 2, 99) { return 15; }
+        if word(c2, 6) != ins_abc(Op::EnvSet, 2, 0, 0) { return 16; }
+        if word(c2, 13) != ins_abc(Op::EnvGet, 3, 1, 0) { return 17; }
+
+        let c3 = kid(h, build(h, g, cty, "Lambda{Tuple{F{y}, x}, Do{Set{x, 99}, y}}"), 0);
+        if shape(h, cty, c3, 7, 4, 2) != 0 { return 18; }
+        if word(c3, 0) != ins_abc(Op::MatchHead, 0, 1, 1) { return 19; }
+        if word(c3, 1) != next { return 20; }
+        if word(c3, 2) != ins_abc(Op::Field, 2, 0, 0) { return 21; }
+        if word(c3, 3) != ins_ad(Op::LoadI, 3, 99) { return 22; }
+        if word(c3, 4) != ins_abc(Op::Move, 1, 3, 0) { return 23; }
+        if word(c3, 5) != ins_abc(Op::Move, 3, 2, 0) { return 24; }
+        0
+    } |}
+
 rejects_undefined := native{| import "planck/lib/vm/types.native";
     extern fn new_heap() -> *Heap;
     extern fn sym(h: *Heap, t: [u8]) -> u64;
@@ -1260,6 +1314,7 @@ sections := native{| import "planck/lib/vm/types.native";
     extern fn rejects_lambda_undef() -> i64;
     extern fn rejects_scope_undef() -> i64;
     extern fn rejects_defun_none() -> i64;
+    extern fn compiles_guard_args() -> i64;
     fn report(code: i64) -> i64 {
         let b = alloc(3);
         let c = code as u64;
@@ -1338,12 +1393,13 @@ sections := native{| import "planck/lib/vm/types.native";
         report(exit_code(20));
         report(exit_code(21));
         report(exit_code(22));
+        report(compiles_guard_args());
         0
     }
 |}
 
 results := {
-    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([sections, compiles_constants, compiles_conditions, compiles_constructions, compiles_locals, compiles_env_slots, compiles_functions, rejects_undefined, rejects_functions, rejects_scoped_def, rejects_many_registers, compiles_patterns, rejects_patterns, rejects_malformed, rejects_unquote, rejects_lambda_args, rejects_typeof, rejects_rest_first, rejects_rest_two, rejects_invalid_pattern, rejects_rest_expr, rejects_undefined_undef, rejects_scoped_undef, rejects_wide_pattern, rejects_pattern_constants, rejects_defun_name, rejects_defun_arity, rejects_undef_arity, rejects_lambda_undef, rejects_scope_undef, rejects_defun_none, helpers, compile::program, verify::program, env::program, reader::program, num::program, obj::program, bignum::program, heap::program, reporter])), "main"))
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([sections, compiles_constants, compiles_conditions, compiles_constructions, compiles_locals, compiles_env_slots, compiles_functions, rejects_undefined, rejects_functions, rejects_scoped_def, rejects_many_registers, compiles_patterns, rejects_patterns, rejects_malformed, rejects_unquote, rejects_lambda_args, rejects_typeof, rejects_rest_first, rejects_rest_two, rejects_invalid_pattern, rejects_rest_expr, rejects_undefined_undef, rejects_scoped_undef, rejects_wide_pattern, rejects_pattern_constants, rejects_defun_name, rejects_defun_arity, rejects_undef_arity, rejects_lambda_undef, rejects_scope_undef, rejects_defun_none, compiles_guard_args, helpers, compile::program, verify::program, env::program, reader::program, num::program, obj::program, bignum::program, heap::program, reporter])), "main"))
     os::chmod(exe, 493)
     unwrap(os::run(f"./{exe}", (), "", ""))
 }
@@ -1388,6 +1444,9 @@ check(rejected(17, 10), (1, "compile error: a rest pattern x... must be the last
 check(rejected(18, 11), (1, "compile error: invalid pattern: <type>\n"))
 check(rejected(22, 15), (1, f"compile error: a pattern has more than 255 arguments: F{{{"_, ".string_repeat(255)}_}}\n"))
 check(rejected(23, 16), (1, "compile error: a function has more than 255 constants before the head of a pattern: G{y}\n"))
+
+section("arguments kept for the next function")
+check(string::parse_int(codes.nth(30)), 0)
 
 section("malformed expressions")
 check(rejected(12, 5), (1, "compile error: malformed expression: Def{1, 2}\n"))
