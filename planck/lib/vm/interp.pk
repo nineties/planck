@@ -40,6 +40,10 @@ import native
 "   matching failed: f <-> (a, b) and a newline to the "
 "   standard error, with the function and the arguments given by "
 "   show_value, and stops the program with the status 1. "
+"   The equality of TEQ, TNE, TEQK, TNEK, TEQI, MATCHEQ, EQ and NE, and of "
+"   the arguments of M-expressions, arrays and data in them, takes a Float "
+"   equal to a number of the same value, so 1 and 1.0 and 0.0 and -0.0 are "
+"   equal, and nan is equal to nothing. "
 "   A builtin other than the ones that wrap and unwrap "
 "   the values of a type, the equality of plain arrays and PUSH, AGET, "
 "   AGETI, ASET, ALEN, HASH, PLAINGET and PLAINSET stop the program with a "
@@ -122,6 +126,7 @@ module interp {
         extern fn p_int_le(h: *Heap, a: u64, b: u64) -> u64;
         extern fn p_int_gt(h: *Heap, a: u64, b: u64) -> u64;
         extern fn p_int_ge(h: *Heap, a: u64, b: u64) -> u64;
+        extern fn nm_equal(h: *Heap, a: u64, b: u64) -> u64;
         extern fn p_mexpr_head(h: *Heap, m: u64) -> u64;
         extern fn p_mexpr_arity(h: *Heap, m: u64) -> u64;
         extern fn p_mexpr_arg(h: *Heap, m: u64, i: u64) -> u64;
@@ -284,6 +289,7 @@ module interp {
         }
 
         fn ip_equal(h: *Heap, a: u64, b: u64) -> u64 {
+            if is_kind(h, a, Kind::Float) == 1 || is_kind(h, b, Kind::Float) == 1 { return nm_equal(h, a, b); }
             if a == b { return 1; }
             if (a & 1) == 1 || (b & 1) == 1 { return 0; }
             let k = kind_of(h, a);

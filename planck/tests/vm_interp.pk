@@ -192,6 +192,9 @@ runs_arithmetic := native{| import "planck/lib/vm/types.native";
     extern fn back(pc: u64, to: u64) -> u64;
     extern fn top(h: *Heap, cty: u64, nregs: u64, p: *u32, n: u64, ks: *u64, nk: u64) -> u64;
     extern fn vm_run(h: *Heap, f: u64, rcap: u64, fcap: u64) -> u64;
+    extern fn sym(h: *Heap, t: [u8]) -> u64;
+    extern fn fl_new_bits(h: *Heap, b: u64) -> u64;
+    extern fn fl_bits(h: *Heap, v: u64) -> u64;
 
     fn runs_arithmetic() -> i64 {
         let h = new_heap();
@@ -234,6 +237,35 @@ runs_arithmetic := native{| import "planck/lib/vm/types.native";
         s[6] = ins_j(Op::Jmp, back(6, 2)) as u32;
         s[7] = ins_abc(Op::Ret, 0, 0, 0) as u32;
         if vm_run(h, top(h, cty, 2, s, 8, ks, 0), 64, 8) != mk_int(5050) { return 2; }
+
+        let fk = alloc(24) as *u64;
+        fk[0] = fl_new_bits(h, 4607182418800017408);
+        fk[1] = fl_new_bits(h, 9221120237041090560);
+        fk[2] = fl_new_bits(h, 4611686018427387904);
+        let e = alloc(4 * 4) as *u32;
+        e[0] = ins_ad(Op::LoadK, 0, 0) as u32;
+        e[1] = ins_ad(Op::LoadI, 1, 1) as u32;
+        e[2] = ins_abc(Op::Eq, 2, 0, 1) as u32;
+        e[3] = ins_abc(Op::Ret, 2, 0, 0) as u32;
+        if vm_run(h, top(h, cty, 3, e, 4, fk, 3), 64, 8) != sym(h, "true") { return 3; }
+        let n = alloc(4 * 3) as *u32;
+        n[0] = ins_ad(Op::LoadK, 0, 1) as u32;
+        n[1] = ins_abc(Op::Eq, 1, 0, 0) as u32;
+        n[2] = ins_abc(Op::Ret, 1, 0, 0) as u32;
+        if vm_run(h, top(h, cty, 2, n, 3, fk, 3), 64, 8) != sym(h, "false") { return 4; }
+        let d = alloc(4 * 4) as *u32;
+        d[0] = ins_ad(Op::LoadI, 0, 7) as u32;
+        d[1] = ins_ad(Op::LoadK, 1, 2) as u32;
+        d[2] = ins_abc(Op::Div, 2, 0, 1) as u32;
+        d[3] = ins_abc(Op::Ret, 2, 0, 0) as u32;
+        if fl_bits(h, vm_run(h, top(h, cty, 3, d, 4, fk, 3), 64, 8)) != 4615063718147915776 { return 5; }
+        let m = alloc(4 * 5) as *u32;
+        m[0] = ins_ad(Op::LoadI, 0, 2) as u32;
+        m[1] = ins_abc(Op::TeqK, 0, 2, 1) as u32;
+        m[2] = ins_j(Op::Jmp, 1) as u32;
+        m[3] = ins_ad(Op::LoadI, 0, 0) as u32;
+        m[4] = ins_abc(Op::Ret, 0, 0, 0) as u32;
+        if vm_run(h, top(h, cty, 1, m, 5, fk, 3), 64, 8) != mk_int(2) { return 6; }
         0
     } |}
 
