@@ -1363,7 +1363,7 @@ effects := native{| import "planck/lib/vm/types.native";
         m[2] = ins_abc(Op::Field, 2, 0, 1) as u32;
         m[3] = ins_abc(Op::Ret, 2, 0, 0) as u32;
         let s = handled(h, cty, adds_x(h, cty), code_of(h, cty, 3, 2, m, 4, ks1(sym(h, "Error")), 1));
-        if is_kind(h, s, Kind::String) == 0 || str_len(h, s) != 30 { return 5; }
+        if is_kind(h, s, Kind::String) == 0 || str_len(h, s) != 29 { return 5; }
         let inner = handled_code(h, cty, adds_x(h, cty), answers(h, cty, "Ask", 0, 999));
         if handled(h, cty, inner, resumes_with(h, cty, "Error", 2, mk_int(1))) != mk_int(103) { return 6; }
         0
@@ -1554,7 +1554,7 @@ builtin_ops := native{| import "planck/lib/vm/types.native";
         let h = new_heap();
         let cty = fresh_type(h);
         let g = etab_new(h, fresh_type(h), 64);
-        let add = prim_global(h, g, "int_add", BuiltinId::IntAdd);
+        let add = prim_global(h, g, "int_add", BuiltinId::NumAdd);
         let f = compiled_fn(h, g, cty, call_of(h, "int_add"));
         if apply2(h, cty, f, mk_int(6), mk_int(3)) != mk_int(9) { return 1; }
         let b = cell_value(h, add);
@@ -1563,8 +1563,8 @@ builtin_ops := native{| import "planck/lib/vm/types.native";
         cell_set(h, add, b);
         if apply2(h, cty, f, mk_int(6), mk_int(3)) != mk_int(9) { return 3; }
 
-        prim_global(h, g, "int_le", BuiltinId::IntLe);
-        let gt = prim_global(h, g, "int_gt", BuiltinId::IntGt);
+        prim_global(h, g, "int_le", BuiltinId::NumLe);
+        let gt = prim_global(h, g, "int_gt", BuiltinId::NumGt);
         let c = compiled_fn(h, g, cty, pair(h, "Tuple", call_of(h, "int_le"), call_of(h, "int_gt")));
         let t = sym(h, "true");
         let n = sym(h, "false");
@@ -1822,11 +1822,11 @@ check((string::parse_int(codes.nth(36)), errors.nth(25)), (1, "invalid bytecode:
 section("runtime errors stop the program with the message")
 check((string::parse_int(codes.nth(18)), errors.nth(7)), (1, "not a function: "))
 check((string::parse_int(codes.nth(19)), errors.nth(8)), (1, "variable used before definition: "))
-check((string::parse_int(codes.nth(20)), errors.nth(9)), (1, "int_add: integer is expected: "))
-check((string::parse_int(codes.nth(21)), errors.nth(10)), (1, "int_add: integer is expected: "))
+check((string::parse_int(codes.nth(20)), errors.nth(9)), (1, "num_add: number is expected: "))
+check((string::parse_int(codes.nth(21)), errors.nth(10)), (1, "num_add: number is expected: "))
 check((string::parse_int(codes.nth(22)), errors.nth(11)), (1, "Fusion: function is expected: "))
 check((string::parse_int(codes.nth(23)), errors.nth(12)), (1, "unwrap: not a value of the type: "))
-check((string::parse_int(codes.nth(24)), errors.nth(13)), (1, "int_add: integer is expected: "))
+check((string::parse_int(codes.nth(24)), errors.nth(13)), (1, "num_add: number is expected: "))
 check((string::parse_int(codes.nth(25)), errors.nth(14)), (1, "unwrap: not a value of the type: "))
 check((string::parse_int(codes.nth(26)), errors.nth(15)), (1, "unwrap: not a value of the type: "))
 check((string::parse_int(codes.nth(27)), errors.nth(16)), (1, "not a function: "))
@@ -1843,12 +1843,12 @@ check(string::parse_int(codes.nth(40)), 0)
 
 section("an effect that no handler takes")
 check((string::parse_int(codes.nth(32)), errors.nth(21)), (1, "unhandled effect: Ask{}"))
-check((string::parse_int(codes.nth(33)), errors.nth(22)), (1, "int_add: integer is expected: "))
+check((string::parse_int(codes.nth(33)), errors.nth(22)), (1, "num_add: number is expected: "))
 
 section("builtins as instructions and names assigned again")
 check(string::parse_int(codes.nth(41)), 0)
-check((string::parse_int(codes.nth(42)), errors.nth(27)), (1, "int_le: integer is expected: "))
-check((string::parse_int(codes.nth(43)), errors.nth(28)), (1, "int_gt: integer is expected: "))
+check((string::parse_int(codes.nth(42)), errors.nth(27)), (1, "num_le: number is expected: "))
+check((string::parse_int(codes.nth(43)), errors.nth(28)), (1, "num_gt: number is expected: "))
 
 section("functions with typed parameters in the errors")
 check((string::parse_int(codes.nth(44)), errors.nth(29)), (1, "matching failed: <lambda:(0)> <-> (<lambda:(TypeOf{x, Int})>)"))
