@@ -244,15 +244,19 @@ module num {
             b | (neg << 63)
         }
 
-        fn nm_f64(h: *Heap, v: u64) -> f64 {
-            if (v & 1) == 1 { return int_of(v) as f64; }
-            if is_kind(h, v, Kind::Float) == 1 { return fl_val(h, v); }
+        fn nm_bits_f64(b: u64) -> f64 {
             let p = alloc(8) as *u64;
-            p[0] = nm_big_bits(h, v);
+            p[0] = b;
             let q = p as *f64;
             let x = q[0];
             free(p as *u8);
             x
+        }
+
+        fn nm_f64(h: *Heap, v: u64) -> f64 {
+            if (v & 1) == 1 { return int_of(v) as f64; }
+            if is_kind(h, v, Kind::Float) == 1 { return fl_val(h, v); }
+            nm_bits_f64(nm_big_bits(h, v))
         }
 
         fn nm_float_mod(x: f64, y: f64) -> f64 {
@@ -972,15 +976,6 @@ module num {
             nm_big_bits(h, a)
         }
 
-        fn nm_bits_f64(b: u64) -> f64 {
-            let p = alloc(8) as *u64;
-            p[0] = b;
-            let q = p as *f64;
-            let x = q[0];
-            free(p as *u8);
-            x
-        }
-
         fn p_ffloor(h: *Heap, a: u64) -> u64 {
             if nm_is_real(h, a) == 0 { return fail_value(h, "ffloor: number is expected: ", a) as u64; }
             let bits = nm_real_bits(h, a);
@@ -1029,8 +1024,7 @@ module num {
 
         fn p_ftos(h: *Heap, a: u64) -> u64 {
             if nm_is_real(h, a) == 0 { return fail_value(h, "ftos: number is expected: ", a) as u64; }
-            if is_kind(h, a, Kind::Float) == 1 { return nm_show_float(h, a); }
-            nm_show_float(h, fl_new_bits(h, nm_big_bits(h, a)))
+            nm_show_float(h, fl_new_bits(h, nm_real_bits(h, a)))
         }
 
         fn nm_float_text(h: *Heap, s: u64, n: u64) -> u64 {
