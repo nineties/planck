@@ -58,7 +58,7 @@ module prim_str {
         extern fn unwrap_id() -> u64;
         extern fn fail_value(h: *Heap, msg: [u8], v: u64) -> i64;
 
-        fn ps_sym(h: *Heap, m: [u8]) -> u64 {
+        fn ps_bytes(h: *Heap, m: [u8]) -> u64 {
             let s = new_string(h, m.len);
             let p = m.ptr;
             let mut i = 0 as u64;
@@ -66,18 +66,15 @@ module prim_str {
                 set_byte(h, s, i, p[i] as u64);
                 i = i + 1;
             }
-            intern_sym(h, s)
+            s
+        }
+
+        fn ps_sym(h: *Heap, m: [u8]) -> u64 {
+            intern_sym(h, ps_bytes(h, m))
         }
 
         fn ps_fail(h: *Heap, m: [u8]) -> u64 {
-            let s = new_string(h, m.len);
-            let p = m.ptr;
-            let mut i = 0 as u64;
-            while i < m.len {
-                set_byte(h, s, i, p[i] as u64);
-                i = i + 1;
-            }
-            let msg = fin_string(h, s);
+            let msg = fin_string(h, ps_bytes(h, m));
             let e = new_mexpr(h, ps_sym(h, "Error"), 2);
             set_arg(h, e, 0, ps_sym(h, "none"));
             set_arg(h, e, 1, msg);
