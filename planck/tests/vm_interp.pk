@@ -1277,12 +1277,22 @@ effects := native{| import "planck/lib/vm/types.native";
     }
 
     fn calls_seven_through_next(h: *Heap, cty: u64) -> u64 {
-        let p = alloc(4 * 4) as *u32;
+        let p = alloc(4 * 5) as *u32;
         p[0] = ins_ad(Op::Closure, 0, 0) as u32;
         p[1] = ins_ad(Op::LoadI, 1, 7) as u32;
         p[2] = ins_abc(Op::Call, 0, 0, 1) as u32;
+        p[3] = ins_abc(Op::AddI, 0, 0, 1) as u32;
+        p[4] = ins_abc(Op::Ret, 0, 0, 0) as u32;
+        code_of(h, cty, 2, 0, p, 5, ks1(takes_zero(h, cty)), 1)
+    }
+
+    fn calls_inner(h: *Heap, cty: u64, inner: u64) -> u64 {
+        let p = alloc(4 * 4) as *u32;
+        p[0] = ins_ad(Op::Closure, 0, 0) as u32;
+        p[1] = ins_abc(Op::Call, 0, 0, 0) as u32;
+        p[2] = ins_abc(Op::AddI, 0, 0, 1) as u32;
         p[3] = ins_abc(Op::Ret, 0, 0, 0) as u32;
-        code_of(h, cty, 2, 0, p, 4, ks1(takes_zero(h, cty)), 1)
+        code_of(h, cty, 1, 0, p, 4, ks1(inner), 1)
     }
 
     fn keeps_effect(h: *Heap, cty: u64, head: [u8], arity: u64) -> u64 {
@@ -1316,7 +1326,10 @@ effects := native{| import "planck/lib/vm/types.native";
         if r != 0 { return 30 + r; }
         if handled(h, cty, calls_with_seven_and_x(h, cty, Op::Call), resumes_with(h, cty, "MatchingFailed", 3, mk_int(41))) != mk_int(42) { return 41; }
         if handled(h, cty, calls_with_seven_and_x(h, cty, Op::TCall), resumes_with(h, cty, "MatchingFailed", 3, mk_int(41))) != mk_int(41) { return 42; }
-        if handled(h, cty, calls_seven_through_next(h, cty), resumes_with(h, cty, "MatchingFailed", 3, mk_int(41))) != mk_int(41) { return 43; }
+        if handled(h, cty, calls_seven_through_next(h, cty), resumes_with(h, cty, "MatchingFailed", 3, mk_int(41))) != mk_int(42) { return 43; }
+        r = mismatch_of(h, handled(h, cty, calls_inner(h, cty, calls_with_seven_and_x(h, cty, Op::TCall)), keeps_effect(h, cty, "MatchingFailed", 3)), 2);
+        if r != 0 { return 50 + r; }
+        if handled(h, cty, calls_inner(h, cty, calls_with_seven_and_x(h, cty, Op::TCall)), resumes_with(h, cty, "MatchingFailed", 3, mk_int(41))) != mk_int(42) { return 45; }
         let inner = handled_code(h, cty, calls_with_seven_and_x(h, cty, Op::Call), answers(h, cty, "Ask", 0, 999));
         if handled(h, cty, inner, resumes_with(h, cty, "MatchingFailed", 3, mk_int(41))) != mk_int(142) { return 44; }
         0
