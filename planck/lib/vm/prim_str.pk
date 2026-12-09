@@ -14,12 +14,13 @@ import native
 "   mexpr_new, mexpr_args, type, type_name, type_new, wrap and unwrap of "
 "   planck0, and returns the same value. p_wrap and p_unwrap take the "
 "   Builtin that is called before them. "
-"   A wrong argument calls fail_value(h, message, value) or "
-"   fail_text(message), which a program that uses prim_str::program "
-"   defines, declared with extern fn; fail_value puts in h.pending the "
-"   Error of the message as interp::program asks, fail_text "
-"   prints the message and stops, and the function returns what they "
-"   return. A string that is "
+"   A wrong argument calls fail_value(h, message, value), which a program "
+"   that uses prim_str::program defines, declared with extern fn; "
+"   fail_value puts in h.pending the Error of the message as "
+"   interp::program asks, and the function returns what it returns. "
+"   mexpr_new with an M-expression whose head is not Tuple puts in "
+"   h.pending Error{none, message} with the message of planck0 and "
+"   returns 0. A string that is "
 "   made is given by fin_string, so that equal strings are the same "
 "   reference. A program that uses the functions declares them with extern "
 "   fn and joins it with asm::link to prim_str::program, obj::program, "
@@ -56,7 +57,6 @@ module prim_str {
         extern fn wrap_id() -> u64;
         extern fn unwrap_id() -> u64;
         extern fn fail_value(h: *Heap, msg: [u8], v: u64) -> i64;
-        extern fn fail_text(msg: [u8]) -> i64;
 
         fn ps_sym(h: *Heap, m: [u8]) -> u64 {
             let s = new_string(h, m.len);
@@ -67,6 +67,22 @@ module prim_str {
                 i = i + 1;
             }
             intern_sym(h, s)
+        }
+
+        fn ps_fail(h: *Heap, m: [u8]) -> u64 {
+            let s = new_string(h, m.len);
+            let p = m.ptr;
+            let mut i = 0 as u64;
+            while i < m.len {
+                set_byte(h, s, i, p[i] as u64);
+                i = i + 1;
+            }
+            let msg = fin_string(h, s);
+            let e = new_mexpr(h, ps_sym(h, "Error"), 2);
+            set_arg(h, e, 0, ps_sym(h, "none"));
+            set_arg(h, e, 1, msg);
+            h.pending = fin_mexpr(h, e);
+            0
         }
 
         fn ps_is_num(h: *Heap, v: u64) -> u64 {
@@ -267,7 +283,7 @@ module prim_str {
             }
             if is_kind(h, args, Kind::Array) == 0 {
                 if is_kind(h, args, Kind::MExpr) == 0 { return fail_value(h, "mexpr_new: Mexpr is expected: ", args) as u64; }
-                if mexpr_head(h, args) != ps_sym(h, "Tuple") { return fail_text("mexpr_new: M-expr with head Tuple is expected") as u64; }
+                if mexpr_head(h, args) != ps_sym(h, "Tuple") { return ps_fail(h, "mexpr_new: M-expr with head Tuple is expected"); }
                 count = mexpr_arity(h, args);
             }
             let m = new_mexpr(h, head, count);

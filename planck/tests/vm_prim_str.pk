@@ -41,14 +41,6 @@ helpers := native{| import "planck/lib/vm/types.native";
         12345
     }
 
-    fn fail_text(msg: [u8]) -> i64 {
-        let b = alloc(1);
-        b[0] = 10;
-        syscall(1, 2, msg.ptr as u64, msg.len);
-        syscall(1, 2, b as u64, 1);
-        54321
-    }
-
     fn mk(h: *Heap, t: [u8]) -> u64 {
         let p = t.ptr as *u8;
         let s = new_string(h, t.len);
@@ -201,6 +193,9 @@ if (prim_str_selected(2)) check(run(native{| import "planck/lib/vm/types.native"
     extern fn p_mexpr_arg(h: *Heap, m: u64, i: u64) -> u64;
     extern fn p_mexpr_new(h: *Heap, head: u64, args: u64) -> u64;
     extern fn p_mexpr_args(h: *Heap, m: u64) -> u64;
+    extern fn mexpr_head(h: *Heap, m: u64) -> u64;
+    extern fn mexpr_arity(h: *Heap, m: u64) -> u64;
+    extern fn mexpr_arg(h: *Heap, m: u64, i: u64) -> u64;
     fn main() -> i64 {
         let h = heap_new(65536, 16384, 1024, 256, 256);
         let a = mk(h, "foo");
@@ -229,12 +224,19 @@ if (prim_str_selected(2)) check(run(native{| import "planck/lib/vm/types.native"
         p_mexpr_arg(h, m2, mk_int(2));
         p_mexpr_new(h, a, arr2(h, a, a));
         p_mexpr_new(h, sym, mk_int(1));
-        p_mexpr_new(h, sym, m2);
+        if h.pending != 0 { return 2; }
+        if p_mexpr_new(h, sym, m2) != 0 { return 3; }
+        let e = h.pending;
+        if e == 0 { return 4; }
+        if mexpr_head(h, e) != sy(h, "Error") || mexpr_arity(h, e) != 2 { return 5; }
+        if mexpr_arg(h, e, 0) != sy(h, "none") { return 6; }
+        if mexpr_arg(h, e, 1) != mk(h, "mexpr_new: M-expr with head Tuple is expected") { return 7; }
+        h.pending = 0;
         p_str_join(h, mk_int(1));
         p_str_join(h, mx2(h, sy(h, "Tuple"), a, mk_int(1)));
         p_mexpr_args(h, a);
         0
-    } |}), (0, "str_len: String is expected: I\nstr_cat: String is expected: E\nstr_cat: String is expected: E\nstr_cmp: String is expected: I\nstr_ord: index out of range: I\nstr_ord: index out of range: I\nstr_ord: integer is expected: D\nstr_ord: String is expected: I\nstr_chr: not implemented for a multibyte character: I\nstr_chr: out of range: I\nstr_sub: index out of range: F\nstr_sub: index out of range: F\nstr_find: index out of range: I\nsym_intern: string contains NULL: D\nsym_name: Symbol is expected: D\nmexpr_head: Mexpr is expected: D\nmexpr_arity: Mexpr is expected: D\nmexpr_arg: index out of range: I\nmexpr_new: Symbol is expected: D\nmexpr_new: Mexpr is expected: I\nmexpr_new: M-expr with head Tuple is expected\nstr_join: Array or Tuple is expected: I\nstr_join: String is expected: I\nmexpr_args: Mexpr is expected: D\n"))
+    } |}), (0, "str_len: String is expected: I\nstr_cat: String is expected: E\nstr_cat: String is expected: E\nstr_cmp: String is expected: I\nstr_ord: index out of range: I\nstr_ord: index out of range: I\nstr_ord: integer is expected: D\nstr_ord: String is expected: I\nstr_chr: not implemented for a multibyte character: I\nstr_chr: out of range: I\nstr_sub: index out of range: F\nstr_sub: index out of range: F\nstr_find: index out of range: I\nsym_intern: string contains NULL: D\nsym_name: Symbol is expected: D\nmexpr_head: Mexpr is expected: D\nmexpr_arity: Mexpr is expected: D\nmexpr_arg: index out of range: I\nmexpr_new: Symbol is expected: D\nmexpr_new: Mexpr is expected: I\nstr_join: Array or Tuple is expected: I\nstr_join: String is expected: I\nmexpr_args: Mexpr is expected: D\n"))
 
 section("new types")
 if (prim_str_selected(3)) check(run(native{| import "planck/lib/vm/types.native";
