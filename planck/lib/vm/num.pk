@@ -26,6 +26,15 @@ import native
 "   the nearest Float, and nm_show_float(h, v) gives the String of the "
 "   shortest decimal that reads back to the Float v: 2.0, 0.1, 1.0e16 from "
 "   1e16 on, 1.0e-6 below 1e-5, -0.0, inf, -inf and nan. "
+"   p_ffloor, p_ftoi, p_ftobits, p_bitstof, p_ftos and p_stof take the "
+"   argument of ffloor, ftoi, ftobits, bitstof, ftos and stof of the VM, "
+"   which planck0 does not have; where a Float is expected, an integer is "
+"   taken as the nearest Float. ffloor gives the floor as a Float; ftoi "
+"   gives the integer of a finite Float rounded toward 0; ftobits gives "
+"   the 64 bits of a Float as a non-negative integer, and bitstof gives "
+"   the Float of such an integer below 2^64; ftos gives the String that "
+"   nm_show_float gives; stof reads a String such as 1.5, -2, .5, 1. or "
+"   +1e10 into the nearest Float, and gives none for any other String. "
 "   The arithmetic of a Big is done "
 "   by bignum::program; the digits are copied between the Big of the heap "
 "   and the *u32 of bignum, and the *u32 is given back with big_free. A "
@@ -956,6 +965,119 @@ module num {
             let out = nm_base_string(h, x, k as u64);
             big_free(x);
             out
+        }
+
+        fn nm_real_bits(h: *Heap, a: u64) -> u64 {
+            if is_kind(h, a, Kind::Float) == 1 { return fl_bits(h, a); }
+            nm_big_bits(h, a)
+        }
+
+        fn nm_bits_f64(b: u64) -> f64 {
+            let p = alloc(8) as *u64;
+            p[0] = b;
+            let q = p as *f64;
+            let x = q[0];
+            free(p as *u8);
+            x
+        }
+
+        fn p_ffloor(h: *Heap, a: u64) -> u64 {
+            if nm_is_real(h, a) == 0 { return fail_value(h, "ffloor: number is expected: ", a) as u64; }
+            let bits = nm_real_bits(h, a);
+            let ex = (bits >> 52) & 2047;
+            if ex >= 1075 || nm_frac(bits) == 0 { return fl_new_bits(h, bits); }
+            let neg = bits >> 63;
+            if ex < 1023 {
+                if neg == 1 { return fl_new_bits(h, 13830554455654793216); }
+                return fl_new_bits(h, 0);
+            }
+            let t = bits & ~(((1 as u64) << (1075 - ex)) - 1);
+            if neg == 1 { return fl_new(h, nm_bits_f64(t) - 1.0); }
+            fl_new_bits(h, t)
+        }
+
+        fn p_ftoi(h: *Heap, a: u64) -> u64 {
+            if nm_is_real(h, a) == 0 { return fail_value(h, "ftoi: number is expected: ", a) as u64; }
+            let bits = nm_real_bits(h, a);
+            if ((bits >> 52) & 2047) == 2047 { return fail_value(h, "ftoi: finite number is expected: ", a) as u64; }
+            nm_trunc_of(h, bits)
+        }
+
+        fn p_ftobits(h: *Heap, a: u64) -> u64 {
+            if nm_is_real(h, a) == 0 { return fail_value(h, "ftobits: number is expected: ", a) as u64; }
+            let bits = nm_real_bits(h, a);
+            if bits <= 4611686018427387903 { return mk_int(bits as i64); }
+            let r = obj_big_new(h, 0, 2);
+            obj_big_set_digit(h, r, 0, bits & 4294967295);
+            obj_big_set_digit(h, r, 1, bits >> 32);
+            r
+        }
+
+        fn p_bitstof(h: *Heap, a: u64) -> u64 {
+            if (a & 1) == 1 {
+                if int_of(a) < 0 { return fail_value(h, "bitstof: unsigned 64-bit integer is expected: ", a) as u64; }
+                return fl_new_bits(h, int_of(a) as u64);
+            }
+            if is_kind(h, a, Kind::Big) == 0 { return fail_value(h, "bitstof: integer is expected: ", a) as u64; }
+            let n = obj_big_len(h, a);
+            if obj_big_neg(h, a) == 1 || n > 2 { return fail_value(h, "bitstof: unsigned 64-bit integer is expected: ", a) as u64; }
+            let mut b = 0 as u64;
+            if n >= 1 { b = obj_big_digit(h, a, 0); }
+            if n == 2 { b = b | (obj_big_digit(h, a, 1) << 32); }
+            fl_new_bits(h, b)
+        }
+
+        fn p_ftos(h: *Heap, a: u64) -> u64 {
+            if nm_is_real(h, a) == 0 { return fail_value(h, "ftos: number is expected: ", a) as u64; }
+            if is_kind(h, a, Kind::Float) == 1 { return nm_show_float(h, a); }
+            nm_show_float(h, fl_new_bits(h, nm_big_bits(h, a)))
+        }
+
+        fn nm_float_text(h: *Heap, s: u64, n: u64) -> u64 {
+            let mut i = 0 as u64;
+            if n > 0 && (str_byte(h, s, 0) == 45 || str_byte(h, s, 0) == 43) { i = 1; }
+            let mut digits = 0 as u64;
+            while i < n && nm_digit(str_byte(h, s, i)) < 10 {
+                i = i + 1;
+                digits = digits + 1;
+            }
+            if i < n && str_byte(h, s, i) == 46 {
+                i = i + 1;
+                while i < n && nm_digit(str_byte(h, s, i)) < 10 {
+                    i = i + 1;
+                    digits = digits + 1;
+                }
+            }
+            if digits == 0 { return 0; }
+            if i < n && (str_byte(h, s, i) == 101 || str_byte(h, s, i) == 69) {
+                i = i + 1;
+                if i < n && (str_byte(h, s, i) == 45 || str_byte(h, s, i) == 43) { i = i + 1; }
+                let e = i;
+                while i < n && nm_digit(str_byte(h, s, i)) < 10 { i = i + 1; }
+                if i == e { return 0; }
+            }
+            if i == n { return 1; }
+            0
+        }
+
+        fn p_stof(h: *Heap, s: u64) -> u64 {
+            if is_kind(h, s, Kind::String) == 0 { return fail_value(h, "stof: String is expected: ", s) as u64; }
+            let n = str_len(h, s);
+            if nm_float_text(h, s, n) == 0 { return nm_sym(h, "none"); }
+            let buf = alloc(n + 1);
+            let mut len = 0 as u64;
+            let mut j = 0 as u64;
+            while j < n {
+                let c = str_byte(h, s, j);
+                if c != 43 {
+                    buf[len] = c as u8;
+                    len = len + 1;
+                }
+                j = j + 1;
+            }
+            let r = nm_read_float(h, buf, len);
+            free(buf);
+            r
         }
 
         fn nm_twos(a: *u32, n: u64) -> *u32 {
