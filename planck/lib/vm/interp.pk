@@ -14,12 +14,31 @@ import native
 "   puts in h.pending the Error{loc, message} "
 "   and returns a value "
 "   that the instruction takes. After the instruction the loop picks up "
-"   the Error, writes its message and a newline to the standard error "
-"   and stops the program with the status 1. A call that no alternative "
+"   the Error and performs it in the top frame; the value that resumes "
+"   it is the result of the instruction: the register A, the truth of a "
+"   condition instruction, or the value that the frame returns for "
+"   TCALL and NEXT. With no handler that takes it, the loop writes its "
+"   message and a newline to the standard error and stops the program "
+"   with the status 1. HANDLE calls the body in a boundary frame, whose "
+"   ret has the kind 1, with the body and the handler in the two "
+"   registers below its base; TCALL in a boundary frame calls the callee "
+"   in a new frame whose ret has the mode 3, which returns the value "
+"   from the frame below too. PERFORM finds the nearest boundary frame, "
+"   makes a continuation of the frames and the registers from it to the "
+"   top frame, and calls the handler in the boundary frame, whose ret "
+"   then has the kind 2, with the effect and the continuation; when no "
+"   alternative of the handler takes them, the next boundary frame below "
+"   gets the effect with the longer continuation. An effect that no "
+"   handler takes writes unhandled effect: v and a newline to the "
+"   standard error and stops the program with the status 1. A call of a "
+"   continuation copies its frames and registers to the top of the "
+"   stacks, so a continuation can be called more than once; the "
+"   environments are not copied, so the calls share the variables that "
+"   live in them. A call that no alternative "
 "   takes writes matching failed: f <-> (a, b) and a newline to the "
 "   standard error, with the function and the arguments given by "
-"   show_value, and stops the program with the status 1. HANDLE, PERFORM, "
-"   a call of a continuation, a builtin other than the ones that wrap and unwrap "
+"   show_value, and stops the program with the status 1. "
+"   A builtin other than the ones that wrap and unwrap "
 "   the values of a type, the equality of plain arrays and PUSH, AGET, "
 "   AGETI, ASET, ALEN, HASH, PLAINGET and PLAINSET stop the program with a "
 "   message that says that it is not supported yet. A program that uses "
@@ -72,6 +91,15 @@ module interp {
         extern fn ret_make(reg: u64, mode: u64, kind: u64) -> u64;
         extern fn ret_reg(r: u64) -> u64;
         extern fn ret_mode(r: u64) -> u64;
+        extern fn ret_kind(r: u64) -> u64;
+        extern fn new_cont(h: *Heap, reg: u64, frames: u64, regs: u64) -> u64;
+        extern fn cont_reg(h: *Heap, c: u64) -> u64;
+        extern fn cont_frames(h: *Heap, c: u64) -> u64;
+        extern fn cont_regs(h: *Heap, c: u64) -> u64;
+        extern fn cont_frame_put(h: *Heap, c: u64, i: u64, f: *Frame) -> i64;
+        extern fn cont_frame_get(h: *Heap, c: u64, i: u64, f: *Frame) -> i64;
+        extern fn cont_reg_get(h: *Heap, c: u64, i: u64) -> u64;
+        extern fn cont_reg_put(h: *Heap, c: u64, i: u64, v: u64) -> i64;
         extern fn op_from(n: u64) -> Op;
         extern fn cell_value(h: *Heap, c: u64) -> u64;
         extern fn cell_name(h: *Heap, c: u64) -> u64;
@@ -109,7 +137,9 @@ module interp {
             fp: u64,
             syms: *u64,
             val: u64,
-            done: u64
+            done: u64,
+            rw: u64,
+            tmp: *Frame
         }
 
         fn ip_sym(h: *Heap, m: [u8]) -> u64 {
@@ -269,7 +299,7 @@ module interp {
         fn ip_deliver(vm: *Vm, q: u64, rt: u64, v: u64) -> i64 {
             let mode = ret_mode(rt);
             if mode == 0 { return ip_set(vm, q, ret_reg(rt), v); }
-            if mode == 3 { return 0; }
+            if mode == 3 { return ip_return(vm, v); }
             if ip_truth(vm, v) != mode - 1 { vm.fs[q].pc = vm.fs[q].pc + 1; }
             0
         }
@@ -306,7 +336,38 @@ module interp {
             0
         }
 
-        fn ip_enter(vm: *Vm, q: u64, f: u64, c: u64, nb: u64, rt: u64, start: u64) -> u64 {
+        fn ip_resume(vm: *Vm, q: u64, k: u64, nb: u64, rt: u64, sl: u64) -> u64 {
+            let h = vm.h;
+            let v = vm.regs[nb];
+            let nf = cont_frames(h, k);
+            let nr = cont_regs(h, k);
+            ip_window(vm, sl, nr);
+            if q + nf > vm.fcap { die("stack overflow"); }
+            let mut i = 0 as u64;
+            while i < nr {
+                vm.regs[sl + i] = cont_reg_get(h, k, i);
+                i = i + 1;
+            }
+            let f = vm.tmp;
+            let mut j = 0 as u64;
+            while j < nf {
+                cont_frame_get(h, k, j, f);
+                vm.fs[q + j].fun = f.fun;
+                vm.fs[q + j].env = f.env;
+                vm.fs[q + j].alts = f.alts;
+                vm.fs[q + j].next = f.next;
+                vm.fs[q + j].base = f.base + sl;
+                vm.fs[q + j].pc = f.pc;
+                vm.fs[q + j].ret = f.ret;
+                j = j + 1;
+            }
+            vm.fs[q].ret = ret_make(ret_reg(rt), ret_mode(rt), 1);
+            vm.fp = q + nf;
+            ip_deliver(vm, q + nf - 1, cont_reg(h, k), v);
+            0
+        }
+
+        fn ip_enter(vm: *Vm, q: u64, f: u64, c: u64, nb: u64, rt: u64, start: u64, sl: u64) -> u64 {
             let h = vm.h;
             if ip_is_func(h, f) == 0 {
                 vm.val = fail_value(h, "not a function: ", f) as u64;
@@ -325,7 +386,7 @@ module interp {
                 vm.val = ip_builtin(vm, alt, nb);
                 return 1;
             }
-            if ak == Kind::Cont { ip_unsupported("a call of a continuation is not supported yet"); }
+            if ak == Kind::Cont { return ip_resume(vm, q, alt, nb, rt, sl); }
             let code = ip_code(h, alt);
             ip_window(vm, nb, ip_nregs(h, code));
             if q >= vm.fcap { die("stack overflow"); }
@@ -378,13 +439,34 @@ module interp {
             let a = ins_a(w);
             let b = ins_b(w);
             let nb = vm.fs[q].base + b + 1;
-            let st = ip_enter(vm, q + 1, ip_reg(vm, q, b), ins_c(w), nb, ret_make(a, 0, 0), 0);
+            let st = ip_enter(vm, q + 1, ip_reg(vm, q, b), ins_c(w), nb, ret_make(a, 0, 0), 0, nb);
             if st == 1 { return ip_set(vm, q, a, vm.val); }
             if st == 2 { return ip_no_match(vm, ip_reg(vm, q, b), nb, ins_c(w)); }
             0
         }
 
+        fn ip_value_out(vm: *Vm) -> i64 {
+            let h = vm.h;
+            if h.pending != 0 {
+                vm.rw = ret_make(0, 3, 0);
+                return 0;
+            }
+            ip_return(vm, vm.val)
+        }
+
+        fn ip_call_through(vm: *Vm, q: u64, w: u64) -> i64 {
+            let b = ins_b(w);
+            let c = ins_c(w);
+            let nb = vm.fs[q].base + b + 1;
+            let st = ip_enter(vm, q + 1, ip_reg(vm, q, b), c, nb, ret_make(0, 3, 0), 0, nb);
+            if st == 1 { return ip_value_out(vm); }
+            if st == 2 { return ip_no_match(vm, ip_reg(vm, q, b), nb, c); }
+            0
+        }
+
         fn ip_tcall(vm: *Vm, q: u64, w: u64) -> i64 {
+            let rt = vm.fs[q].ret;
+            if ret_kind(rt) == 1 { return ip_call_through(vm, q, w); }
             let b = ins_b(w);
             let c = ins_c(w);
             let base = vm.fs[q].base;
@@ -394,9 +476,8 @@ module interp {
                 vm.regs[base - 1 + i] = vm.regs[base + b + i];
                 i = i + 1;
             }
-            let rt = vm.fs[q].ret;
-            let st = ip_enter(vm, q, f, c, base, ret_make(ret_reg(rt), ret_mode(rt), 0), 0);
-            if st == 1 { return ip_return(vm, vm.val); }
+            let st = ip_enter(vm, q, f, c, base, ret_make(ret_reg(rt), ret_mode(rt), 0), 0, base - 1);
+            if st == 1 { return ip_value_out(vm); }
             if st == 2 { return ip_no_match(vm, f, base, c); }
             0
         }
@@ -404,11 +485,154 @@ module interp {
         fn ip_next(vm: *Vm, q: u64) -> i64 {
             let alts = vm.fs[q].alts;
             let c = ip_argc(vm, q);
-            if alts == ip_none(vm) { return ip_no_match(vm, vm.fs[q].fun, vm.fs[q].base, c); }
-            let st = ip_enter(vm, q, alts, c, vm.fs[q].base, vm.fs[q].ret, vm.fs[q].next);
-            if st == 1 { return ip_return(vm, vm.val); }
-            if st == 2 { return ip_no_match(vm, alts, vm.fs[q].base, c); }
+            let base = vm.fs[q].base;
+            let kind = ret_kind(vm.fs[q].ret);
+            if alts == ip_none(vm) {
+                if kind == 2 { return ip_forward(vm, q); }
+                return ip_no_match(vm, vm.fs[q].fun, base, c);
+            }
+            let st = ip_enter(vm, q, alts, c, base, vm.fs[q].ret, vm.fs[q].next, base - 1);
+            if st == 1 { return ip_value_out(vm); }
+            if st == 2 {
+                if kind == 2 { return ip_forward(vm, q); }
+                return ip_no_match(vm, alts, base, c);
+            }
             0
+        }
+
+        fn ip_boundary(vm: *Vm, q: u64) -> u64 {
+            let mut i = q + 1;
+            while i > 0 {
+                i = i - 1;
+                if ret_kind(vm.fs[i].ret) == 1 { return i; }
+            }
+            vm.fcap
+        }
+
+        fn ip_end(vm: *Vm, q: u64) -> u64 { vm.fs[q].base + ip_nregs(vm.h, ip_code(vm.h, vm.fs[q].fun)) }
+
+        fn ip_capture(vm: *Vm, b: u64, last: u64, s0: u64, rend: u64, reg: u64, prior: u64) -> u64 {
+            let h = vm.h;
+            let nfa = last + 1 - b;
+            let nra = rend - s0;
+            let mut nfp = 0 as u64;
+            let mut nrp = 0 as u64;
+            if prior != 0 {
+                nfp = cont_frames(h, prior);
+                nrp = cont_regs(h, prior);
+            }
+            let k = new_cont(h, reg, nfa + nfp, nra + nrp);
+            let f = vm.tmp;
+            let mut j = 0 as u64;
+            while j < nfa {
+                f.fun = vm.fs[b + j].fun;
+                f.env = vm.fs[b + j].env;
+                f.alts = vm.fs[b + j].alts;
+                f.next = vm.fs[b + j].next;
+                f.base = vm.fs[b + j].base - s0;
+                f.pc = vm.fs[b + j].pc;
+                f.ret = vm.fs[b + j].ret;
+                cont_frame_put(h, k, j, f);
+                j = j + 1;
+            }
+            j = 0;
+            while j < nfp {
+                cont_frame_get(h, prior, j, f);
+                f.base = f.base + nra;
+                cont_frame_put(h, k, nfa + j, f);
+                j = j + 1;
+            }
+            let mut i = 0 as u64;
+            while i < nra {
+                cont_reg_put(h, k, i, vm.regs[s0 + i]);
+                i = i + 1;
+            }
+            i = 0;
+            while i < nrp {
+                cont_reg_put(h, k, nra + i, cont_reg_get(h, prior, i));
+                i = i + 1;
+            }
+            k
+        }
+
+        fn ip_unhandled(vm: *Vm, v: u64, reg: u64) -> i64 {
+            let h = vm.h;
+            if ret_kind(reg) == 1 {
+                h.pending = v;
+                return ip_raise(h);
+            }
+            ip_text("unhandled effect: ");
+            ip_write(h, show_value(h, v));
+            ip_text("\n");
+            syscall(231, 1);
+            0
+        }
+
+        fn ip_offer(vm: *Vm, b: u64, v: u64, k: u64) -> i64 {
+            let fb = vm.fs[b].base;
+            let rt = ret_make(ret_reg(vm.fs[b].ret), ret_mode(vm.fs[b].ret), 2);
+            ip_window(vm, fb, 2);
+            vm.regs[fb] = v;
+            vm.regs[fb + 1] = k;
+            vm.fs[b].ret = rt;
+            vm.fp = b + 1;
+            let st = ip_enter(vm, b, vm.regs[fb - 1], 2, fb, rt, 0, fb - 1);
+            if st == 1 { return ip_value_out(vm); }
+            if st == 2 { return ip_forward(vm, b); }
+            0
+        }
+
+        fn ip_forward(vm: *Vm, t: u64) -> i64 {
+            let h = vm.h;
+            let tb = vm.fs[t].base;
+            let v = vm.regs[tb];
+            let k = vm.regs[tb + 1];
+            let mut b = vm.fcap;
+            if t > 0 { b = ip_boundary(vm, t - 1); }
+            if b == vm.fcap { return ip_unhandled(vm, v, cont_reg(h, k)); }
+            ip_offer(vm, b, v, ip_capture(vm, b, t - 1, vm.fs[b].base - 2, tb - 2, cont_reg(h, k), k))
+        }
+
+        fn ip_fault(vm: *Vm) -> u64 {
+            let h = vm.h;
+            if vm.fp == 0 { return 0; }
+            let q = vm.fp - 1;
+            let b = ip_boundary(vm, q);
+            if b == vm.fcap { return 0; }
+            let v = h.pending;
+            h.pending = 0;
+            let k = ip_capture(vm, b, q, vm.fs[b].base - 2, ip_end(vm, q), vm.rw | ret_make(0, 0, 1), 0);
+            ip_offer(vm, b, v, k);
+            1
+        }
+
+        fn ip_handle(vm: *Vm, q: u64, w: u64) -> i64 {
+            let h = vm.h;
+            let a = ins_a(w);
+            let b = ins_b(w);
+            let hd = ip_reg(vm, q, b + 1);
+            if ip_is_func(h, hd) == 0 { return ip_set(vm, q, a, fail_value(h, "Handle: function is expected for the handler: ", hd) as u64); }
+            let nb = vm.fs[q].base + b + 2;
+            let st = ip_enter(vm, q + 1, ip_reg(vm, q, b), 0, nb, ret_make(a, 0, 1), 0, nb - 1);
+            if st == 1 { return ip_set(vm, q, a, vm.val); }
+            if st == 2 { return ip_no_match(vm, ip_reg(vm, q, b), nb, 0); }
+            0
+        }
+
+        fn ip_perform(vm: *Vm, q: u64, w: u64) -> i64 {
+            let v = ip_reg(vm, q, ins_b(w));
+            let b = ip_boundary(vm, q);
+            if b == vm.fcap { return ip_unhandled(vm, v, ret_make(0, 0, 0)); }
+            ip_offer(vm, b, v, ip_capture(vm, b, q, vm.fs[b].base - 2, ip_end(vm, q), ret_make(ins_a(w), 0, 0), 0))
+        }
+
+        fn ip_compare(vm: *Vm, q: u64, w: u64, r: u64) -> i64 {
+            let h = vm.h;
+            if h.pending != 0 {
+                vm.rw = ret_make(0, ins_c(w) + 1, 0);
+                return 0;
+            }
+            ip_cond(vm, q, w, ip_truth(vm, r))
         }
 
         fn ip_closure(vm: *Vm, q: u64, w: u64) -> i64 {
@@ -542,6 +766,7 @@ module interp {
             let a = ins_a(w);
             let b = ins_b(w);
             let c = ins_c(w);
+            vm.rw = ret_make(a, 0, 0);
             match op_from(ins_op(w)) {
                 Op::Move => { ip_set(vm, q, a, ip_reg(vm, q, b)); }
                 Op::LoadI => { ip_set(vm, q, a, mk_int(ins_sd(w))); }
@@ -562,13 +787,13 @@ module interp {
                 Op::Test => { ip_cond(vm, q, w, ip_truth(vm, ip_reg(vm, q, a))); }
                 Op::Teq => { ip_cond(vm, q, w, ip_equal(h, ip_reg(vm, q, a), ip_reg(vm, q, b))); }
                 Op::Tne => { ip_cond(vm, q, w, 1 - ip_equal(h, ip_reg(vm, q, a), ip_reg(vm, q, b))); }
-                Op::Tlt => { ip_cond(vm, q, w, ip_truth(vm, p_int_lt(h, ip_reg(vm, q, a), ip_reg(vm, q, b)))); }
-                Op::Tge => { ip_cond(vm, q, w, ip_truth(vm, p_int_ge(h, ip_reg(vm, q, a), ip_reg(vm, q, b)))); }
+                Op::Tlt => { ip_compare(vm, q, w, p_int_lt(h, ip_reg(vm, q, a), ip_reg(vm, q, b))); }
+                Op::Tge => { ip_compare(vm, q, w, p_int_ge(h, ip_reg(vm, q, a), ip_reg(vm, q, b))); }
                 Op::TeqK => { ip_cond(vm, q, w, ip_equal(h, ip_reg(vm, q, a), ip_const(vm, q, b))); }
                 Op::TneK => { ip_cond(vm, q, w, 1 - ip_equal(h, ip_reg(vm, q, a), ip_const(vm, q, b))); }
                 Op::TeqI => { ip_cond(vm, q, w, ip_equal(h, ip_reg(vm, q, a), mk_int(ins_sb(w)))); }
-                Op::TltI => { ip_cond(vm, q, w, ip_truth(vm, p_int_lt(h, ip_reg(vm, q, a), mk_int(ins_sb(w))))); }
-                Op::TgeI => { ip_cond(vm, q, w, ip_truth(vm, p_int_ge(h, ip_reg(vm, q, a), mk_int(ins_sb(w))))); }
+                Op::TltI => { ip_compare(vm, q, w, p_int_lt(h, ip_reg(vm, q, a), mk_int(ins_sb(w)))); }
+                Op::TgeI => { ip_compare(vm, q, w, p_int_ge(h, ip_reg(vm, q, a), mk_int(ins_sb(w)))); }
                 Op::Call => { ip_call(vm, q, w); }
                 Op::TCall => { ip_tcall(vm, q, w); }
                 Op::Ret => { ip_return(vm, ip_reg(vm, q, a)); }
@@ -589,8 +814,8 @@ module interp {
                     let t = type_of(h, ip_reg(vm, q, a));
                     if t == ip_reg(vm, q, b) { ip_skip(vm, q, 1); }
                 }
-                Op::Handle => { ip_unsupported("HANDLE is not supported yet"); }
-                Op::Perform => { ip_unsupported("PERFORM is not supported yet"); }
+                Op::Handle => { ip_handle(vm, q, w); }
+                Op::Perform => { ip_perform(vm, q, w); }
                 Op::Ext => { die("invalid opcode"); }
                 Op::Add => { ip_set(vm, q, a, p_int_add(h, ip_reg(vm, q, b), ip_reg(vm, q, c))); }
                 Op::Sub => { ip_set(vm, q, a, p_int_sub(h, ip_reg(vm, q, b), ip_reg(vm, q, c))); }
@@ -618,6 +843,8 @@ module interp {
                 Op::PlainGet => { ip_unsupported("PLAINGET is not supported yet"); }
                 Op::PlainSet => { ip_unsupported("PLAINSET is not supported yet"); }
             }
+            let mut more = 1 as u64;
+            while more == 1 && h.pending != 0 { more = ip_fault(vm); }
             0
         }
 
@@ -638,9 +865,11 @@ module interp {
             vm.syms[4] = ip_sym(h, "Cons");
             vm.val = 0;
             vm.done = 0;
+            vm.rw = 0;
+            vm.tmp = alloc(size_of(Frame)) as *Frame;
             ip_window(vm, 0, 1);
             vm.regs[0] = f;
-            let st = ip_enter(vm, 0, f, 0, 1, ret_make(0, 0, 0), 0);
+            let st = ip_enter(vm, 0, f, 0, 1, ret_make(0, 0, 0), 0, 0);
             if st == 1 { vm.done = 1; }
             if st == 2 { ip_no_match(vm, f, 1, 0); }
             while vm.done == 0 && h.pending == 0 {
@@ -652,6 +881,7 @@ module interp {
             free(vm.regs as *u8);
             free(vm.fs as *u8);
             free(vm.syms as *u8);
+            free(vm.tmp as *u8);
             free(vm as *u8);
             v
         }
