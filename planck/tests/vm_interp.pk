@@ -990,6 +990,221 @@ stops := native{| import "planck/lib/vm/types.native";
         0
     } |}
 
+effects := native{| import "planck/lib/vm/types.native";
+    extern fn alloc(n: u64) -> *u8;
+    extern fn new_heap() -> *Heap;
+    extern fn fresh_type(h: *Heap) -> u64;
+    extern fn mk_int(n: i64) -> u64;
+    extern fn sym(h: *Heap, t: [u8]) -> u64;
+    extern fn is_kind(h: *Heap, v: u64, k: Kind) -> u64;
+    extern fn str_len(h: *Heap, s: u64) -> u64;
+    extern fn new_builtin(h: *Heap, id: u64, arity: u64, ref: u64) -> u64;
+    extern fn unwrap_id() -> u64;
+    extern fn ins_abc(op: Op, a: u64, b: u64, c: u64) -> u64;
+    extern fn ins_ad(op: Op, a: u64, d: u64) -> u64;
+    extern fn ins_j(op: Op, sj: u64) -> u64;
+    extern fn code_of(h: *Heap, cty: u64, nregs: u64, arity: u64, p: *u32, n: u64, ks: *u64, nk: u64) -> u64;
+    extern fn top(h: *Heap, cty: u64, nregs: u64, p: *u32, n: u64, ks: *u64, nk: u64) -> u64;
+    extern fn vm_run(h: *Heap, f: u64, rcap: u64, fcap: u64) -> u64;
+
+    fn ks1(a: u64) -> *u64 {
+        let k = alloc(8) as *u64;
+        k[0] = a;
+        k
+    }
+
+    fn ks2(a: u64, b: u64) -> *u64 {
+        let k = alloc(16) as *u64;
+        k[0] = a;
+        k[1] = b;
+        k
+    }
+
+    fn handled(h: *Heap, cty: u64, body: u64, handler: u64) -> u64 {
+        let p = alloc(4 * 4) as *u32;
+        p[0] = ins_ad(Op::Closure, 0, 0) as u32;
+        p[1] = ins_ad(Op::Closure, 1, 1) as u32;
+        p[2] = ins_abc(Op::Handle, 0, 0, 0) as u32;
+        p[3] = ins_abc(Op::Ret, 0, 0, 0) as u32;
+        vm_run(h, top(h, cty, 2, p, 4, ks2(body, handler), 2), 256, 32)
+    }
+
+    fn handled_code(h: *Heap, cty: u64, body: u64, handler: u64) -> u64 {
+        let p = alloc(4 * 5) as *u32;
+        p[0] = ins_ad(Op::Closure, 0, 0) as u32;
+        p[1] = ins_ad(Op::Closure, 1, 1) as u32;
+        p[2] = ins_abc(Op::Handle, 0, 0, 0) as u32;
+        p[3] = ins_abc(Op::AddI, 0, 0, 100) as u32;
+        p[4] = ins_abc(Op::Ret, 0, 0, 0) as u32;
+        code_of(h, cty, 2, 0, p, 5, ks2(body, handler), 2)
+    }
+
+    fn resumes_with(h: *Heap, cty: u64, head: [u8], arity: u64, v: u64) -> u64 {
+        let p = alloc(4 * 5) as *u32;
+        p[0] = ins_abc(Op::MatchHead, 0, 0, arity) as u32;
+        p[1] = ins_abc(Op::Next, 0, 0, 0) as u32;
+        p[2] = ins_abc(Op::Move, 2, 1, 0) as u32;
+        p[3] = ins_ad(Op::LoadK, 3, 1) as u32;
+        p[4] = ins_abc(Op::TCall, 0, 2, 1) as u32;
+        code_of(h, cty, 4, 2, p, 5, ks2(sym(h, head), v), 2)
+    }
+
+    fn answers(h: *Heap, cty: u64, head: [u8], arity: u64, n: u64) -> u64 {
+        let p = alloc(4 * 4) as *u32;
+        p[0] = ins_abc(Op::MatchHead, 0, 0, arity) as u32;
+        p[1] = ins_abc(Op::Next, 0, 0, 0) as u32;
+        p[2] = ins_ad(Op::LoadI, 2, n) as u32;
+        p[3] = ins_abc(Op::Ret, 2, 0, 0) as u32;
+        code_of(h, cty, 3, 2, p, 4, ks1(sym(h, head)), 1)
+    }
+
+    fn asks(h: *Heap, cty: u64, then: u64) -> u64 {
+        let p = alloc(4 * 5) as *u32;
+        p[0] = ins_ad(Op::LoadK, 0, 0) as u32;
+        p[1] = ins_abc(Op::Build, 0, 0, 0) as u32;
+        p[2] = ins_abc(Op::Perform, 0, 0, 0) as u32;
+        p[3] = ins_abc(Op::AddI, 0, 0, then) as u32;
+        p[4] = ins_abc(Op::Ret, 0, 0, 0) as u32;
+        code_of(h, cty, 1, 0, p, 5, ks1(sym(h, "Ask")), 1)
+    }
+
+    fn adds_x(h: *Heap, cty: u64) -> u64 {
+        let p = alloc(4 * 5) as *u32;
+        p[0] = ins_ad(Op::LoadI, 0, 2) as u32;
+        p[1] = ins_ad(Op::LoadK, 1, 0) as u32;
+        p[2] = ins_abc(Op::Add, 0, 0, 1) as u32;
+        p[3] = ins_abc(Op::AddI, 0, 0, 2) as u32;
+        p[4] = ins_abc(Op::Ret, 0, 0, 0) as u32;
+        code_of(h, cty, 2, 0, p, 5, ks1(sym(h, "x")), 1)
+    }
+
+    fn shares_variables(h: *Heap, cty: u64) -> u64 {
+        let f = alloc(4 * 11) as *u32;
+        f[0] = ins_ad(Op::NewEnv, 0, 1) as u32;
+        f[1] = ins_ad(Op::LoadI, 0, 0) as u32;
+        f[2] = ins_abc(Op::EnvSet, 0, 0, 0) as u32;
+        f[3] = ins_ad(Op::LoadK, 0, 0) as u32;
+        f[4] = ins_abc(Op::Build, 0, 0, 0) as u32;
+        f[5] = ins_abc(Op::Perform, 0, 0, 0) as u32;
+        f[6] = ins_abc(Op::EnvGet, 0, 0, 0) as u32;
+        f[7] = ins_abc(Op::AddI, 0, 0, 1) as u32;
+        f[8] = ins_abc(Op::EnvSet, 0, 0, 0) as u32;
+        f[9] = ins_abc(Op::EnvGet, 0, 0, 0) as u32;
+        f[10] = ins_abc(Op::Ret, 0, 0, 0) as u32;
+        let fc = code_of(h, cty, 1, 0, f, 11, ks1(sym(h, "Ask")), 1);
+        let b = alloc(4 * 2) as *u32;
+        b[0] = ins_ad(Op::Closure, 0, 0) as u32;
+        b[1] = ins_abc(Op::TCall, 0, 0, 0) as u32;
+        let bc = code_of(h, cty, 1, 0, b, 2, ks1(fc), 1);
+        let k = alloc(4 * 10) as *u32;
+        k[0] = ins_abc(Op::MatchHead, 0, 0, 0) as u32;
+        k[1] = ins_abc(Op::Next, 0, 0, 0) as u32;
+        k[2] = ins_abc(Op::Move, 2, 1, 0) as u32;
+        k[3] = ins_abc(Op::LoadNone, 3, 1, 0) as u32;
+        k[4] = ins_abc(Op::Call, 2, 2, 1) as u32;
+        k[5] = ins_abc(Op::Move, 3, 1, 0) as u32;
+        k[6] = ins_abc(Op::LoadNone, 4, 1, 0) as u32;
+        k[7] = ins_abc(Op::Call, 3, 3, 1) as u32;
+        k[8] = ins_abc(Op::Add, 2, 2, 3) as u32;
+        k[9] = ins_abc(Op::Ret, 2, 0, 0) as u32;
+        let kc = code_of(h, cty, 5, 2, k, 10, ks1(sym(h, "Ask")), 1);
+        handled(h, cty, bc, kc)
+    }
+
+    fn asks_twice(h: *Heap, cty: u64) -> u64 {
+        let p = alloc(4 * 8) as *u32;
+        p[0] = ins_ad(Op::LoadK, 0, 0) as u32;
+        p[1] = ins_abc(Op::Build, 0, 0, 0) as u32;
+        p[2] = ins_abc(Op::Perform, 0, 0, 0) as u32;
+        p[3] = ins_ad(Op::LoadK, 1, 0) as u32;
+        p[4] = ins_abc(Op::Build, 1, 1, 0) as u32;
+        p[5] = ins_abc(Op::Perform, 1, 1, 0) as u32;
+        p[6] = ins_abc(Op::Add, 0, 0, 1) as u32;
+        p[7] = ins_abc(Op::Ret, 0, 0, 0) as u32;
+        code_of(h, cty, 2, 0, p, 8, ks1(sym(h, "Ask")), 1)
+    }
+
+    fn compares_x(h: *Heap, cty: u64) -> u64 {
+        let p = alloc(4 * 8) as *u32;
+        p[0] = ins_ad(Op::LoadK, 0, 0) as u32;
+        p[1] = ins_ad(Op::LoadI, 1, 3) as u32;
+        p[2] = ins_abc(Op::Tlt, 0, 1, 1) as u32;
+        p[3] = ins_j(Op::Jmp, 2) as u32;
+        p[4] = ins_ad(Op::LoadI, 0, 10) as u32;
+        p[5] = ins_abc(Op::Ret, 0, 0, 0) as u32;
+        p[6] = ins_ad(Op::LoadI, 0, 20) as u32;
+        p[7] = ins_abc(Op::Ret, 0, 0, 0) as u32;
+        code_of(h, cty, 2, 0, p, 8, ks1(sym(h, "x")), 1)
+    }
+
+    fn unwraps_in_tail(h: *Heap, cty: u64) -> u64 {
+        let p = alloc(4 * 3) as *u32;
+        p[0] = ins_ad(Op::LoadK, 0, 0) as u32;
+        p[1] = ins_ad(Op::LoadI, 1, 7) as u32;
+        p[2] = ins_abc(Op::TCall, 0, 0, 1) as u32;
+        code_of(h, cty, 2, 0, p, 3, ks1(new_builtin(h, unwrap_id(), 1, fresh_type(h))), 1)
+    }
+
+    fn runs_effects() -> i64 {
+        let h = new_heap();
+        let cty = fresh_type(h);
+        if shares_variables(h, cty) != mk_int(3) { return 1; }
+        if handled(h, cty, asks(h, cty, 1), answers(h, cty, "Ask", 0, 42)) != mk_int(42) { return 2; }
+        if handled(h, cty, asks_twice(h, cty), resumes_with(h, cty, "Ask", 0, mk_int(10))) != mk_int(20) { return 3; }
+        let inner = handled_code(h, cty, asks(h, cty, 1), answers(h, cty, "Other", 0, 999));
+        if handled(h, cty, inner, resumes_with(h, cty, "Ask", 0, mk_int(5))) != mk_int(106) { return 4; }
+        if handled(h, cty, asks(h, cty, 1), resumes_with(h, cty, "Ask", 0, mk_int(5))) != mk_int(6) { return 5; }
+        0
+    }
+
+    fn runs_caught_errors() -> i64 {
+        let h = new_heap();
+        let cty = fresh_type(h);
+        if handled(h, cty, adds_x(h, cty), resumes_with(h, cty, "Error", 2, mk_int(40))) != mk_int(42) { return 1; }
+        if handled(h, cty, unwraps_in_tail(h, cty), resumes_with(h, cty, "Error", 2, mk_int(5))) != mk_int(5) { return 2; }
+        if handled(h, cty, compares_x(h, cty), resumes_with(h, cty, "Error", 2, sym(h, "true"))) != mk_int(20) { return 3; }
+        if handled(h, cty, compares_x(h, cty), resumes_with(h, cty, "Error", 2, sym(h, "false"))) != mk_int(10) { return 4; }
+        let m = alloc(4 * 4) as *u32;
+        m[0] = ins_abc(Op::MatchHead, 0, 0, 2) as u32;
+        m[1] = ins_abc(Op::Next, 0, 0, 0) as u32;
+        m[2] = ins_abc(Op::Field, 2, 0, 1) as u32;
+        m[3] = ins_abc(Op::Ret, 2, 0, 0) as u32;
+        let s = handled(h, cty, adds_x(h, cty), code_of(h, cty, 3, 2, m, 4, ks1(sym(h, "Error")), 1));
+        if is_kind(h, s, Kind::String) == 0 || str_len(h, s) != 30 { return 5; }
+        let inner = handled_code(h, cty, adds_x(h, cty), answers(h, cty, "Ask", 0, 999));
+        if handled(h, cty, inner, resumes_with(h, cty, "Error", 2, mk_int(1))) != mk_int(103) { return 6; }
+        0
+    }
+
+    fn stops_unhandled_effect() -> i64 {
+        let h = new_heap();
+        let cty = fresh_type(h);
+        let p = alloc(4 * 2) as *u32;
+        p[0] = ins_ad(Op::Closure, 0, 0) as u32;
+        p[1] = ins_abc(Op::TCall, 0, 0, 0) as u32;
+        vm_run(h, top(h, cty, 1, p, 2, ks1(asks(h, cty, 1)), 1), 256, 32);
+        0
+    }
+
+    fn stops_unhandled_error() -> i64 {
+        let h = new_heap();
+        let cty = fresh_type(h);
+        handled(h, cty, adds_x(h, cty), answers(h, cty, "Ask", 0, 999));
+        0
+    }
+
+    fn fails_handler() -> i64 {
+        let h = new_heap();
+        let cty = fresh_type(h);
+        let p = alloc(4 * 4) as *u32;
+        p[0] = ins_ad(Op::Closure, 0, 0) as u32;
+        p[1] = ins_ad(Op::LoadI, 1, 5) as u32;
+        p[2] = ins_abc(Op::Handle, 0, 0, 0) as u32;
+        p[3] = ins_abc(Op::Ret, 0, 0, 0) as u32;
+        vm_run(h, top(h, cty, 2, p, 4, ks1(asks(h, cty, 1)), 1), 256, 32);
+        0
+    } |}
+
 sections := native{| import "planck/lib/vm/types.native";
     extern fn alloc(n: u64) -> *u8;
     extern fn runs_arithmetic() -> i64;
@@ -1023,6 +1238,11 @@ sections := native{| import "planck/lib/vm/types.native";
     extern fn fails_unwrap_tail() -> i64;
     extern fn fails_next() -> i64;
     extern fn fails_entering() -> i64;
+    extern fn runs_effects() -> i64;
+    extern fn runs_caught_errors() -> i64;
+    extern fn stops_unhandled_effect() -> i64;
+    extern fn stops_unhandled_error() -> i64;
+    extern fn fails_handler() -> i64;
     fn report(code: i64) -> i64 {
         let b = alloc(3);
         let c = code as u64;
@@ -1055,7 +1275,10 @@ sections := native{| import "planck/lib/vm/types.native";
             17 => stops_next_no_match(),
             18 => stops_fusion_no_match(),
             19 => stops_rest_next_no_match(),
-            _ => stops_tcall_no_match()
+            20 => stops_tcall_no_match(),
+            21 => stops_unhandled_effect(),
+            22 => stops_unhandled_error(),
+            _ => fails_handler()
         }
     }
     fn exit_code(i: u64) -> i64 {
@@ -1081,16 +1304,18 @@ sections := native{| import "planck/lib/vm/types.native";
         report(runs_builtins());
         report(runs_rest_next());
         let mut i = 0 as u64;
-        while i < 21 {
+        while i < 24 {
             report(exit_code(i));
             i = i + 1;
         }
+        report(runs_effects());
+        report(runs_caught_errors());
         0
     }
 |}
 
 results := {
-    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([sections, runs_arithmetic, runs_calls, runs_closures, runs_alternatives, runs_constructions, runs_collections, keeps_pending, runs_gc_in_calls, runs_builtins, runs_rest_next, overflows, stops, fails, helpers, interp::program, printer::program, verify::program, env::program, prim_str::program, builtin::program, num::program, gc::program, obj::program, bignum::program, heap::program, reporter])), "main"))
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([sections, effects, runs_arithmetic, runs_calls, runs_closures, runs_alternatives, runs_constructions, runs_collections, keeps_pending, runs_gc_in_calls, runs_builtins, runs_rest_next, overflows, stops, fails, helpers, interp::program, printer::program, verify::program, env::program, prim_str::program, builtin::program, num::program, gc::program, obj::program, bignum::program, heap::program, reporter])), "main"))
     os::chmod(exe, 493)
     unwrap(os::run(f"./{exe}", (), "", ""))
 }
@@ -1160,5 +1385,16 @@ check((string::parse_int(codes.nth(24)), errors.nth(13)), (1, "int_add: integer 
 check((string::parse_int(codes.nth(25)), errors.nth(14)), (1, "unwrap: not a value of the type: "))
 check((string::parse_int(codes.nth(26)), errors.nth(15)), (1, "unwrap: not a value of the type: "))
 check((string::parse_int(codes.nth(27)), errors.nth(16)), (1, "not a function: "))
+check((string::parse_int(codes.nth(34)), errors.nth(23)), (1, "Handle: function is expected for the handler: "))
+
+section("HANDLE, PERFORM and the calls of continuations")
+check(string::parse_int(codes.nth(35)), 0)
+
+section("runtime errors caught by a handler")
+check(string::parse_int(codes.nth(36)), 0)
+
+section("an effect that no handler takes")
+check((string::parse_int(codes.nth(32)), errors.nth(21)), (1, "unhandled effect: Ask{}"))
+check((string::parse_int(codes.nth(33)), errors.nth(22)), (1, "int_add: integer is expected: "))
 
 finish()
