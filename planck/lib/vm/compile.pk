@@ -773,11 +773,11 @@ module compile {
             (1 << 24) | vid
         }
 
-        fn cc_pat_arg(ch: *Cx, q: u64, r: u64, j: u64) -> i64 {
+        fn cc_pat_arg(ch: *Cx, op: Op, q: u64, r: u64, j: u64) -> i64 {
             if q == ch.s_under { return 0; }
             let s = ch.arity + ch.npat;
             ch.npat = ch.npat + 1;
-            cc_emit(ch, ins_abc(Op::Field, s, r, j), 0);
+            cc_emit(ch, ins_abc(op, s, r, j), 0);
             cc_bind(ch, q, s)
         }
 
@@ -801,15 +801,22 @@ module compile {
             if n >= 256 { return fail_value(h, "compile error: a pattern has more than 255 arguments: ", p); }
             let k = cc_k(ch, hd);
             if k >= 256 { return fail_value(h, "compile error: a function has more than 255 constants before the head of a pattern: ", p); }
-            cc_emit(ch, ins_abc(Op::MatchHead, r, k, n), 0);
+            let mut fixed = n;
+            if n > 0 {
+                if cc_is_form(ch, mexpr_arg(h, p, n - 1), ch.s_rest, 1) == 1 { fixed = n - 1; }
+            }
+            if fixed < n {
+                cc_emit(ch, ins_abc(Op::MatchHeadGe, r, k, fixed), 0);
+            } else {
+                cc_emit(ch, ins_abc(Op::MatchHead, r, k, n), 0);
+            }
             cc_next(ch);
             let mut j = 0 as u64;
-            while j < n {
-                let q = mexpr_arg(h, p, j);
-                if j + 1 == n && cc_is_form(ch, q, ch.s_rest, 1) == 1 { die("compile error: a pattern is not supported yet"); }
-                cc_pat_arg(ch, q, r, j);
+            while j < fixed {
+                cc_pat_arg(ch, Op::Field, mexpr_arg(h, p, j), r, j);
                 j = j + 1;
             }
+            if fixed < n { cc_pat_arg(ch, Op::FieldRest, mexpr_arg(h, mexpr_arg(h, p, fixed), 0), r, fixed); }
             0
         }
 
