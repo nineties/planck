@@ -1137,6 +1137,20 @@ rejects_defun_name := native{| import "planck/lib/vm/types.native";
         0
     } |}
 
+rejects_defun_none := native{| import "planck/lib/vm/types.native";
+    extern fn new_heap() -> *Heap;
+    extern fn fresh_type(h: *Heap) -> u64;
+    extern fn new_global(h: *Heap, tty: u64) -> u64;
+    extern fn build(h: *Heap, g: u64, cty: u64, src: [u8]) -> *u64;
+
+    fn rejects_defun_none() -> i64 {
+        let h = new_heap();
+        let cty = fresh_type(h);
+        let g = new_global(h, fresh_type(h));
+        build(h, g, cty, "Defun{none, f}");
+        0
+    } |}
+
 rejects_defun_arity := native{| import "planck/lib/vm/types.native";
     extern fn new_heap() -> *Heap;
     extern fn fresh_type(h: *Heap) -> u64;
@@ -1245,6 +1259,7 @@ sections := native{| import "planck/lib/vm/types.native";
     extern fn rejects_undef_arity() -> i64;
     extern fn rejects_lambda_undef() -> i64;
     extern fn rejects_scope_undef() -> i64;
+    extern fn rejects_defun_none() -> i64;
     fn report(code: i64) -> i64 {
         let b = alloc(3);
         let c = code as u64;
@@ -1278,7 +1293,8 @@ sections := native{| import "planck/lib/vm/types.native";
             18 => rejects_defun_arity(),
             19 => rejects_undef_arity(),
             20 => rejects_lambda_undef(),
-            _ => rejects_scope_undef()
+            21 => rejects_scope_undef(),
+            _ => rejects_defun_none()
         }
     }
     fn exit_code(i: u64) -> i64 {
@@ -1321,12 +1337,13 @@ sections := native{| import "planck/lib/vm/types.native";
         report(exit_code(19));
         report(exit_code(20));
         report(exit_code(21));
+        report(exit_code(22));
         0
     }
 |}
 
 results := {
-    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([sections, compiles_constants, compiles_conditions, compiles_constructions, compiles_locals, compiles_env_slots, compiles_functions, rejects_undefined, rejects_functions, rejects_scoped_def, rejects_many_registers, compiles_patterns, rejects_patterns, rejects_malformed, rejects_unquote, rejects_lambda_args, rejects_typeof, rejects_rest_first, rejects_rest_two, rejects_invalid_pattern, rejects_rest_expr, rejects_undefined_undef, rejects_scoped_undef, rejects_wide_pattern, rejects_pattern_constants, rejects_defun_name, rejects_defun_arity, rejects_undef_arity, rejects_lambda_undef, rejects_scope_undef, helpers, compile::program, verify::program, env::program, reader::program, num::program, obj::program, bignum::program, heap::program, reporter])), "main"))
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([sections, compiles_constants, compiles_conditions, compiles_constructions, compiles_locals, compiles_env_slots, compiles_functions, rejects_undefined, rejects_functions, rejects_scoped_def, rejects_many_registers, compiles_patterns, rejects_patterns, rejects_malformed, rejects_unquote, rejects_lambda_args, rejects_typeof, rejects_rest_first, rejects_rest_two, rejects_invalid_pattern, rejects_rest_expr, rejects_undefined_undef, rejects_scoped_undef, rejects_wide_pattern, rejects_pattern_constants, rejects_defun_name, rejects_defun_arity, rejects_undef_arity, rejects_lambda_undef, rejects_scope_undef, rejects_defun_none, helpers, compile::program, verify::program, env::program, reader::program, num::program, obj::program, bignum::program, heap::program, reporter])), "main"))
     os::chmod(exe, 493)
     unwrap(os::run(f"./{exe}", (), "", ""))
 }
@@ -1378,6 +1395,7 @@ check(rejected(13, 6), (1, "compile error: UnQuote outside of QuasiQuote: UnQuot
 check(rejected(14, 7), (1, "compile error: malformed expression: Lambda{x, 1}\n"))
 check(rejected(24, 17), (1, "compile error: malformed expression: Defun{1, f}\n"))
 check(rejected(25, 18), (1, "compile error: malformed expression: Defun{x}\n"))
+check(rejected(29, 22), (1, "compile error: malformed expression: Defun{none, f}\n"))
 check(rejected(26, 19), (1, "compile error: malformed expression: Undef{x, y}\n"))
 check(rejected(19, 12), (1, "compile error: x... is allowed only as the last parameter of a function without a guard, or as the last argument of a pattern: Rest{x}\n"))
 
