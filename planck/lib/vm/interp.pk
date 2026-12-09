@@ -290,21 +290,18 @@ module interp {
 
         fn ip_equal(h: *Heap, a: u64, b: u64) -> u64 {
             if is_kind(h, a, Kind::Float) == 1 || is_kind(h, b, Kind::Float) == 1 { return nm_equal(h, a, b); }
-            if (a & 1) == 1 || (b & 1) == 1 {
-                if a == b { return 1; }
-                return 0;
-            }
+            if a == b { return 1; }
+            if (a & 1) == 1 || (b & 1) == 1 { return 0; }
             let k = kind_of(h, a);
             if k != kind_of(h, b) { return 0; }
+            if k == Kind::Big { return big_same(h, a, b); }
+            if k == Kind::String { return str_eq(h, a, b); }
             if k == Kind::MExpr { return ip_equal_slots(h, a, b, 1); }
             if k == Kind::Array { return ip_equal_slots(h, a, b, 2); }
             if k == Kind::Data {
                 if data_type(h, a) != data_type(h, b) { return 0; }
                 return ip_equal_slots(h, a, b, 3);
             }
-            if a == b { return 1; }
-            if k == Kind::Big { return big_same(h, a, b); }
-            if k == Kind::String { return str_eq(h, a, b); }
             if k == Kind::Plain { ip_unsupported("the equality of plain arrays is not supported yet"); }
             0
         }
