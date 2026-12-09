@@ -1374,6 +1374,10 @@ effects := native{| import "planck/lib/vm/types.native";
 
 builtin_ops := native{| import "planck/lib/vm/types.native";
     extern fn alloc(n: u64) -> *u8;
+    extern fn new_mexpr(h: *Heap, head: u64, n: u64) -> u64;
+    extern fn set_arg(h: *Heap, m: u64, i: u64, v: u64) -> i64;
+    extern fn fin_mexpr(h: *Heap, m: u64) -> u64;
+    extern fn new_type(h: *Heap, name: u64, fields: u64) -> u64;
     extern fn new_heap() -> *Heap;
     extern fn fresh_type(h: *Heap) -> u64;
     extern fn mk_int(n: i64) -> u64;
@@ -1459,6 +1463,39 @@ builtin_ops := native{| import "planck/lib/vm/types.native";
         0
     }
 
+    fn one(h: *Heap, head: [u8], a: u64) -> u64 {
+        let m = new_mexpr(h, sym(h, head), 1);
+        set_arg(h, m, 0, a);
+        fin_mexpr(h, m)
+    }
+
+    fn type_global(h: *Heap, g: u64, name: [u8]) -> u64 {
+        let t = new_type(h, sym(h, name), fin_mexpr(h, new_mexpr(h, sym(h, "Tuple"), 0)));
+        cell_set(h, etab_define(h, g, fresh_type(h), sym(h, name)), t);
+        t
+    }
+
+    fn typed_fn(h: *Heap, x: [u8], ty: [u8]) -> u64 {
+        pair(h, "Lambda", one(h, "Tuple", pair(h, "TypeOf", sym(h, x), sym(h, ty))), sym(h, x))
+    }
+
+    fn fails_typed_print() -> i64 {
+        let h = new_heap();
+        let cty = fresh_type(h);
+        let g = etab_new(h, fresh_type(h), 64);
+        type_global(h, g, "Str");
+        type_global(h, g, "Int");
+        let d = new_mexpr(h, sym(h, "Do"), 6);
+        set_arg(h, d, 0, pair(h, "Def", sym(h, "S"), sym(h, "Str")));
+        set_arg(h, d, 1, pair(h, "Def", sym(h, "g"), typed_fn(h, "y", "S")));
+        set_arg(h, d, 2, pair(h, "Def", sym(h, "T2"), sym(h, "Int")));
+        set_arg(h, d, 3, pair(h, "Def", sym(h, "f"), typed_fn(h, "x", "T2")));
+        set_arg(h, d, 4, pair(h, "Def", sym(h, "h"), pair(h, "Lambda", one(h, "Tuple", mk_int(0)), mk_int(1))));
+        set_arg(h, d, 5, pair(h, "Apply", sym(h, "h"), one(h, "Tuple", sym(h, "f"))));
+        vm_run(h, lambda_of(h, compile_expr(h, 0, g, fresh_type(h), cty, fin_mexpr(h, d)), sym(h, "none")), 64, 8);
+        0
+    }
+
     fn fails_compare(gt: u64) -> i64 {
         let h = new_heap();
         let cty = fresh_type(h);
@@ -1517,6 +1554,7 @@ sections := native{| import "planck/lib/vm/types.native";
     extern fn fails_handler() -> i64;
     extern fn runs_builtin_ops() -> i64;
     extern fn fails_compare(gt: u64) -> i64;
+    extern fn fails_typed_print() -> i64;
     fn report(code: i64) -> i64 {
         let b = alloc(3);
         let c = code as u64;
@@ -1557,7 +1595,8 @@ sections := native{| import "planck/lib/vm/types.native";
             25 => stops_field_rest_not_mexpr(),
             26 => stops_mismatch_not_taken(),
             27 => fails_compare(0),
-            _ => fails_compare(1)
+            28 => fails_compare(1),
+            _ => fails_typed_print()
         }
     }
     fn exit_code(i: u64) -> i64 {
@@ -1593,6 +1632,7 @@ sections := native{| import "planck/lib/vm/types.native";
         report(runs_builtin_ops());
         report(exit_code(27));
         report(exit_code(28));
+        report(exit_code(29));
         0
     }
 |}
@@ -1690,5 +1730,8 @@ section("builtins as instructions and names assigned again")
 check(string::parse_int(codes.nth(41)), 0)
 check((string::parse_int(codes.nth(42)), errors.nth(27)), (1, "int_le: integer is expected: "))
 check((string::parse_int(codes.nth(43)), errors.nth(28)), (1, "int_gt: integer is expected: "))
+
+section("functions with typed parameters in the errors")
+check((string::parse_int(codes.nth(44)), errors.nth(29)), (1, "matching failed: <lambda:(0)> <-> (<lambda:(TypeOf{x, Int})>)"))
 
 finish()

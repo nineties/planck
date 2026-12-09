@@ -177,10 +177,14 @@ prints_objects := native{| import "planck/lib/vm/types.native";
         l
     }
     fn lam(h: *Heap, ps: u64) -> u64 { lam_with(h, ps, 1) }
-    fn made_lam(h: *Heap, ps: u64, made: u64) -> u64 {
-        let l = alloc_obj(h, Kind::Lambda, 4);
-        obj_put(h, l, 2, obj_get(h, lam(h, ps), 2));
-        obj_put(h, l, 4, made);
+    fn typed_lam(h: *Heap, ps: u64, env: u64, s0: i64, s1: i64) -> u64 {
+        let l = lam(h, ps);
+        let slots = alloc_obj(h, Kind::Array, 4);
+        obj_put(h, slots, 2, mk_int(1));
+        obj_put(h, slots, 3, mk_int(s0));
+        obj_put(h, slots, 4, mk_int(s1));
+        code_set_params(h, obj_get(h, l, 2), slots);
+        obj_put(h, l, 3, env);
         l
     }
     fn prints_objects() -> i64 {
@@ -224,12 +228,20 @@ prints_objects := native{| import "planck/lib/vm/types.native";
         if show_value(h, mx1(h, tuple, f)) != mk(h, "Tuple{<lambda:(TypeOf{_, nomatch})>}") { return 13; }
         let tyof = sy(h, "TypeOf");
         let int_t = new_type(h, sy(h, "Int"), fin_mexpr(h, new_mexpr(h, tuple, 0)));
-        let typed = made_lam(h, mx1(h, tuple, mx2(h, tyof, sy(h, "x"), sy(h, "T2"))), mx1(h, tuple, mx2(h, tyof, sy(h, "x"), int_t)));
+        let env = alloc_obj(h, Kind::Env, 3);
+        obj_put(h, env, 1, sy(h, "none"));
+        obj_put(h, env, 2, t);
+        obj_put(h, env, 3, int_t);
+        let typed = typed_lam(h, mx1(h, tuple, mx2(h, tyof, sy(h, "x"), sy(h, "T2"))), env, 1, 0);
         if show_value(h, typed) != mk(h, "<lambda:(TypeOf{x, Int})>") { return 19; }
-        let nested = made_lam(h, mx1(h, tuple, sy(h, "p")), mx2(h, tuple, sy(h, "y"), mx1(h, sy(h, "Foo"), mx2(h, tyof, sy(h, "z"), t))));
-        if show_value(h, nested) != mk(h, "<lambda:(y, Foo{TypeOf{z, Point}})>") { return 20; }
+        let nested = typed_lam(h, mx2(h, tuple, mx2(h, tyof, sy(h, "y"), sy(h, "A")), mx1(h, sy(h, "Foo"), mx2(h, tyof, sy(h, "z"), sy(h, "B")))), env, 1, 0);
+        if show_value(h, nested) != mk(h, "<lambda:(TypeOf{y, Int}, Foo{TypeOf{z, Point}})>") { return 20; }
         let failed = mx2(h, tuple, mk_int(0), typed);
         if show_value(h, failed) != mk(h, "Tuple{0, <lambda:(TypeOf{x, Int})>}") { return 21; }
+        let quoted = typed_lam(h, mx2(h, tuple, mx1(h, sy(h, "Quote"), mx2(h, tyof, sy(h, "a"), sy(h, "b"))), mx2(h, tyof, sy(h, "x"), sy(h, "T"))), env, 0, 1);
+        if show_value(h, quoted) != mk(h, "<lambda:(Quote{TypeOf{a, b}}, TypeOf{x, Point})>") { return 22; }
+        obj_put(h, env, 3, t);
+        if show_value(h, typed) != mk(h, "<lambda:(TypeOf{x, Point})>") { return 23; }
         0
     } |}
 

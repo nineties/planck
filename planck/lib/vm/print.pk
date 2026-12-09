@@ -8,8 +8,8 @@ import native
 "   integer or a Big in decimal, a String in double quotes with the escapes "
 "   of planck0, a Symbol by its name, an M-expression as head{a, b}, a "
 "   Lambda as <lambda:(p, q)> with the patterns of its parameters, where "
-"   a pattern TypeOf{x, T} shows the type that T named when the function "
-"   was made, a Fusion as its functions joined by |, a "
+"   a pattern TypeOf{x, T} shows the type that the environment of the "
+"   function holds for T, a Fusion as its functions joined by |, a "
 "   Builtin as <prim:r> with r the value that it refers to, a Cont as "
 "   <cont>, an Array as <array>, a Type by its name and a Data as #<name> "
 "   with the name of its type. A Plain, a Float, a Complex, an Env and a "
@@ -141,13 +141,11 @@ module printer {
             }
             if k == Kind::Lambda {
                 let mut pos = pr_text(h, out, at, "<lambda:(");
-                if obj_size(h, v) >= 4 {
-                    pos = pr_params(h, out, pos, obj_get(h, v, 4));
-                } else {
-                    let code = obj_get(h, v, 2);
-                    let pi = int_of(code_params(h, code));
-                    if pi >= 0 { pos = pr_params(h, out, pos, obj_get(h, code_consts(h, code), 2 + (pi as u64))); }
-                }
+                let code = obj_get(h, v, 2);
+                let slots = code_params(h, code);
+                let mut pi = 0 - 1;
+                if (slots & 1) == 1 { pi = int_of(slots); } else { pi = int_of(obj_get(h, slots, 2)); }
+                if pi >= 0 { pos = pr_params(h, out, pos, obj_get(h, code_consts(h, code), 2 + (pi as u64)), obj_get(h, v, 3), slots); }
                 return pr_text(h, out, pos, ")>");
             }
             if k == Kind::Fusion {
@@ -175,16 +173,88 @@ module printer {
             pr_text(h, out, at, "<?>")
         }
 
-        fn pr_params(h: *Heap, out: u64, at: u64, ps: u64) -> u64 {
+        fn pr_params(h: *Heap, out: u64, at: u64, ps: u64, env: u64, slots: u64) -> u64 {
             let n = mexpr_arity(h, ps);
             let mut pos = at;
+            let mut k = 0 as u64;
             let mut i = 0 as u64;
             while i < n {
                 if i > 0 { pos = pr_text(h, out, pos, ", "); }
-                pos = pr_value(h, out, pos, mexpr_arg(h, ps, i));
+                pos = pr_pattern(h, out, pos, mexpr_arg(h, ps, i), env, slots, k);
+                k = k + pr_types_in(h, mexpr_arg(h, ps, i));
                 i = i + 1;
             }
             pos
+        }
+
+        fn pr_is(h: *Heap, v: u64, t: [u8]) -> u64 {
+            if (v & 1) == 1 { return 0; }
+            if kind_of(h, v) != Kind::Symbol { return 0; }
+            let s = obj_get(h, v, 1);
+            if str_len(h, s) != t.len { return 0; }
+            let p = t.ptr;
+            let mut i = 0 as u64;
+            while i < t.len {
+                if str_byte(h, s, i) != p[i] as u64 { return 0; }
+                i = i + 1;
+            }
+            1
+        }
+
+        fn pr_typed(h: *Heap, p: u64) -> u64 {
+            if (p & 1) == 1 { return 0; }
+            if kind_of(h, p) != Kind::MExpr { return 0; }
+            let hd = mexpr_head(h, p);
+            if pr_is(h, hd, "Quote") == 1 { return 0; }
+            if pr_is(h, hd, "TypeOf") == 1 && mexpr_arity(h, p) == 2 { return 2; }
+            1
+        }
+
+        fn pr_types_in(h: *Heap, p: u64) -> u64 {
+            let t = pr_typed(h, p);
+            if t == 0 { return 0; }
+            if t == 2 { return 1 + pr_types_in(h, mexpr_arg(h, p, 0)); }
+            let n = mexpr_arity(h, p);
+            let mut c = 0 as u64;
+            let mut i = 0 as u64;
+            while i < n {
+                c = c + pr_types_in(h, mexpr_arg(h, p, i));
+                i = i + 1;
+            }
+            c
+        }
+
+        fn pr_type_at(h: *Heap, env: u64, slots: u64, k: u64, written: u64) -> u64 {
+            if (slots & 1) == 1 { return written; }
+            if k + 3 > obj_size(h, slots) { return written; }
+            if (env & 1) == 1 { return written; }
+            if kind_of(h, env) != Kind::Env { return written; }
+            let s = int_of(obj_get(h, slots, 3 + k)) as u64;
+            if s + 2 > obj_size(h, env) { return written; }
+            obj_get(h, env, 2 + s)
+        }
+
+        fn pr_pattern(h: *Heap, out: u64, at: u64, p: u64, env: u64, slots: u64, k: u64) -> u64 {
+            let t = pr_typed(h, p);
+            if t == 0 { return pr_value(h, out, at, p); }
+            let mut pos = pr_value(h, out, at, mexpr_head(h, p));
+            pos = pr_byte(h, out, pos, 123);
+            if t == 2 {
+                pos = pr_pattern(h, out, pos, mexpr_arg(h, p, 0), env, slots, k + 1);
+                pos = pr_text(h, out, pos, ", ");
+                pos = pr_value(h, out, pos, pr_type_at(h, env, slots, k, mexpr_arg(h, p, 1)));
+                return pr_byte(h, out, pos, 125);
+            }
+            let n = mexpr_arity(h, p);
+            let mut j = k;
+            let mut i = 0 as u64;
+            while i < n {
+                if i > 0 { pos = pr_text(h, out, pos, ", "); }
+                pos = pr_pattern(h, out, pos, mexpr_arg(h, p, i), env, slots, j);
+                j = j + pr_types_in(h, mexpr_arg(h, p, i));
+                i = i + 1;
+            }
+            pr_byte(h, out, pos, 125)
         }
 
         fn show_value(h: *Heap, v: u64) -> u64 {
