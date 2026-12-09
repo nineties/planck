@@ -81,6 +81,7 @@ module interp {
         extern fn code_arity(h: *Heap, c: u64) -> u64;
         extern fn code_instrs(h: *Heap, c: u64) -> u64;
         extern fn code_consts(h: *Heap, c: u64) -> u64;
+        extern fn code_params(h: *Heap, c: u64) -> u64;
         extern fn ins_op(w: u64) -> u64;
         extern fn ins_a(w: u64) -> u64;
         extern fn ins_b(w: u64) -> u64;
@@ -668,11 +669,51 @@ module interp {
             ip_cond(vm, q, w, ip_truth(vm, r))
         }
 
+        fn ip_typed(vm: *Vm, p: u64, env: u64, slots: u64, k: *u64) -> u64 {
+            let h = vm.h;
+            if (p & 1) == 1 { return p; }
+            if kind_of(h, p) != Kind::MExpr { return p; }
+            let hd = mexpr_head(h, p);
+            let n = mexpr_arity(h, p);
+            if hd == vm.syms[7] && n > 0 { return p; }
+            let m = new_mexpr(h, hd, n);
+            let mut j = 0 as u64;
+            if hd == vm.syms[6] && n == 2 {
+                if k[0] + 3 > obj_size(h, slots) { die("invalid bytecode: CLOSURE: fewer types than type patterns"); }
+                let s = int_of(obj_get(h, slots, 3 + k[0])) as u64;
+                k[0] = k[0] + 1;
+                if s + 1 >= obj_size(h, env) { die("invalid bytecode: CLOSURE: the slot of a type is out of range"); }
+                set_arg(h, m, 1, obj_get(h, env, 2 + s));
+                set_arg(h, m, 0, ip_typed(vm, mexpr_arg(h, p, 0), env, slots, k));
+                return fin_mexpr(h, m);
+            }
+            while j < n {
+                set_arg(h, m, j, ip_typed(vm, mexpr_arg(h, p, j), env, slots, k));
+                j = j + 1;
+            }
+            fin_mexpr(h, m)
+        }
+
         fn ip_closure(vm: *Vm, q: u64, w: u64) -> i64 {
             let h = vm.h;
-            let l = alloc_obj(h, Kind::Lambda, 3);
-            obj_put(h, l, 2, ip_const(vm, q, ins_d(w)));
-            obj_put(h, l, 3, vm.fs[q].env);
+            let code = ip_const(vm, q, ins_d(w));
+            let env = vm.fs[q].env;
+            let ps = code_params(h, code);
+            if (ps & 1) == 1 {
+                let l = alloc_obj(h, Kind::Lambda, 3);
+                obj_put(h, l, 2, code);
+                obj_put(h, l, 3, env);
+                return ip_set(vm, q, ins_a(w), l);
+            }
+            if is_kind(h, env, Kind::Env) == 0 { die("invalid bytecode: CLOSURE: the types are not in an environment"); }
+            let k = alloc(8) as *u64;
+            k[0] = 0;
+            let made = ip_typed(vm, ip_k(h, code, int_of(obj_get(h, ps, 2)) as u64), env, ps, k);
+            free(k as *u8);
+            let l = alloc_obj(h, Kind::Lambda, 4);
+            obj_put(h, l, 2, code);
+            obj_put(h, l, 3, env);
+            obj_put(h, l, 4, made);
             ip_set(vm, q, ins_a(w), l)
         }
 
@@ -919,13 +960,15 @@ module interp {
             vm.fs = alloc(fcap * size_of(Frame)) as *Frame;
             vm.fcap = fcap;
             vm.fp = 0;
-            vm.syms = alloc(6 * 8) as *u64;
+            vm.syms = alloc(8 * 8) as *u64;
             vm.syms[0] = ip_sym(h, "none");
             vm.syms[1] = ip_sym(h, "true");
             vm.syms[2] = ip_sym(h, "false");
             vm.syms[3] = ip_sym(h, "Tuple");
             vm.syms[4] = ip_sym(h, "Cons");
             vm.syms[5] = ip_sym(h, "MatchingFailed");
+            vm.syms[6] = ip_sym(h, "TypeOf");
+            vm.syms[7] = ip_sym(h, "Quote");
             vm.val = 0;
             vm.done = 0;
             vm.rw = 0;

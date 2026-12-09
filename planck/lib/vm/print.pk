@@ -7,8 +7,9 @@ import native
 "   planck0, written in native. show_value(h, v) gives the String of v: an "
 "   integer or a Big in decimal, a String in double quotes with the escapes "
 "   of planck0, a Symbol by its name, an M-expression as head{a, b}, a "
-"   Lambda as <lambda:(p, q)> with the patterns of the parameters that are "
-"   in the constants of its Code, a Fusion as its functions joined by |, a "
+"   Lambda as <lambda:(p, q)> with the patterns of its parameters, where "
+"   a pattern TypeOf{x, T} shows the type that T named when the function "
+"   was made, a Fusion as its functions joined by |, a "
 "   Builtin as <prim:r> with r the value that it refers to, a Cont as "
 "   <cont>, an Array as <array>, a Type by its name and a Data as #<name> "
 "   with the name of its type. A Plain, a Float, a Complex, an Env and a "
@@ -139,18 +140,13 @@ module printer {
                 return pr_byte(h, out, pos, 125);
             }
             if k == Kind::Lambda {
-                let code = obj_get(h, v, 2);
-                let pi = int_of(code_params(h, code));
                 let mut pos = pr_text(h, out, at, "<lambda:(");
-                if pi >= 0 {
-                    let ps = obj_get(h, code_consts(h, code), 2 + (pi as u64));
-                    let n = mexpr_arity(h, ps);
-                    let mut i = 0 as u64;
-                    while i < n {
-                        if i > 0 { pos = pr_text(h, out, pos, ", "); }
-                        pos = pr_value(h, out, pos, mexpr_arg(h, ps, i));
-                        i = i + 1;
-                    }
+                if obj_size(h, v) >= 4 {
+                    pos = pr_params(h, out, pos, obj_get(h, v, 4));
+                } else {
+                    let code = obj_get(h, v, 2);
+                    let pi = int_of(code_params(h, code));
+                    if pi >= 0 { pos = pr_params(h, out, pos, obj_get(h, code_consts(h, code), 2 + (pi as u64))); }
                 }
                 return pr_text(h, out, pos, ")>");
             }
@@ -177,6 +173,18 @@ module printer {
                 return pr_byte(h, out, pr_value(h, out, pos, type_name_of(h, data_type(h, v))), 62);
             }
             pr_text(h, out, at, "<?>")
+        }
+
+        fn pr_params(h: *Heap, out: u64, at: u64, ps: u64) -> u64 {
+            let n = mexpr_arity(h, ps);
+            let mut pos = at;
+            let mut i = 0 as u64;
+            while i < n {
+                if i > 0 { pos = pr_text(h, out, pos, ", "); }
+                pos = pr_value(h, out, pos, mexpr_arg(h, ps, i));
+                i = i + 1;
+            }
+            pos
         }
 
         fn show_value(h: *Heap, v: u64) -> u64 {

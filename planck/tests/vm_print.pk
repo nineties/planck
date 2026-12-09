@@ -164,6 +164,7 @@ prints_objects := native{| import "planck/lib/vm/types.native";
     extern fn new_data(h: *Heap, ty: u64, n: u64) -> u64;
     extern fn new_cont(h: *Heap, reg: u64, frames: u64, regs: u64) -> u64;
     extern fn show_value(h: *Heap, v: u64) -> u64;
+    extern fn obj_get(h: *Heap, o: u64, j: u64) -> u64;
     fn lam_with(h: *Heap, ps: u64, params: i64) -> u64 {
         let consts = alloc_obj(h, Kind::Array, 3);
         obj_put(h, consts, 2, mk_int(5));
@@ -176,6 +177,12 @@ prints_objects := native{| import "planck/lib/vm/types.native";
         l
     }
     fn lam(h: *Heap, ps: u64) -> u64 { lam_with(h, ps, 1) }
+    fn made_lam(h: *Heap, ps: u64, made: u64) -> u64 {
+        let l = alloc_obj(h, Kind::Lambda, 4);
+        obj_put(h, l, 2, obj_get(h, lam(h, ps), 2));
+        obj_put(h, l, 4, made);
+        l
+    }
     fn prints_objects() -> i64 {
         let h = heap_new(65536, 16384, 1024, 256, 256);
         let tuple = sy(h, "Tuple");
@@ -215,6 +222,14 @@ prints_objects := native{| import "planck/lib/vm/types.native";
         if show_value(h, alloc_obj(h, Kind::Complex, 2)) != mk(h, "<?>") { return 17; }
         if show_value(h, alloc_obj(h, Kind::Spare, 1)) != mk(h, "<?>") { return 18; }
         if show_value(h, mx1(h, tuple, f)) != mk(h, "Tuple{<lambda:(TypeOf{_, nomatch})>}") { return 13; }
+        let tyof = sy(h, "TypeOf");
+        let int_t = new_type(h, sy(h, "Int"), fin_mexpr(h, new_mexpr(h, tuple, 0)));
+        let typed = made_lam(h, mx1(h, tuple, mx2(h, tyof, sy(h, "x"), sy(h, "T2"))), mx1(h, tuple, mx2(h, tyof, sy(h, "x"), int_t)));
+        if show_value(h, typed) != mk(h, "<lambda:(TypeOf{x, Int})>") { return 19; }
+        let nested = made_lam(h, mx1(h, tuple, sy(h, "p")), mx2(h, tuple, sy(h, "y"), mx1(h, sy(h, "Foo"), mx2(h, tyof, sy(h, "z"), t))));
+        if show_value(h, nested) != mk(h, "<lambda:(y, Foo{TypeOf{z, Point}})>") { return 20; }
+        let failed = mx2(h, tuple, mk_int(0), typed);
+        if show_value(h, failed) != mk(h, "Tuple{0, <lambda:(TypeOf{x, Int})>}") { return 21; }
         0
     } |}
 

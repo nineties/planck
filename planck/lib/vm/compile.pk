@@ -77,6 +77,9 @@ module compile {
             npat: u64,
             rest: u64,
             pd: u64,
+            tvids: *u64,
+            ntv: u64,
+            captv: u64,
             s_apply: u64,
             s_at: u64,
             s_do: u64,
@@ -133,6 +136,8 @@ module compile {
             c.capkids = 4;
             c.kids = alloc(c.capkids * 8) as *u64;
             c.kidk = alloc(c.capkids * 8) as *u64;
+            c.captv = 4;
+            c.tvids = alloc(c.captv * 8) as *u64;
             c.params = mk_int(0 - 1);
             c
         }
@@ -862,6 +867,30 @@ module compile {
             (1 << 24) | vid
         }
 
+        fn cc_type_param(ch: *Cx, vid: u64) -> i64 {
+            if ch.ntv == ch.captv {
+                ch.tvids = cc_grow(ch.tvids, ch.ntv, ch.captv);
+                ch.captv = ch.captv * 2;
+            }
+            ch.tvids[ch.ntv] = vid;
+            ch.ntv = ch.ntv + 1;
+            0
+        }
+
+        fn cc_params(c: *Cx) -> u64 {
+            if c.ntv == 0 { return c.params; }
+            let h = c.h;
+            let o = c.parent;
+            let a = alloc_obj(h, Kind::Array, 2 + c.ntv);
+            obj_put(h, a, 2, c.params);
+            let mut i = 0 as u64;
+            while i < c.ntv {
+                obj_put(h, a, 3 + i, mk_int(o.vars[c.tvids[i] * 6 + 3] as i64));
+                i = i + 1;
+            }
+            a
+        }
+
         fn cc_pat_arg(ch: *Cx, op: Op, q: u64, r: u64, j: u64) -> i64 {
             if q == ch.s_under { return 0; }
             let s = ch.arity + ch.npat;
@@ -880,6 +909,7 @@ module compile {
             if hd == ch.s_typeof {
                 if n != 2 { return fail_value(h, "compile error: malformed TypeOf pattern: ", p); }
                 let rf = cc_hoist(ch, mexpr_arg(h, p, 1));
+                cc_type_param(ch, rf & 16777215);
                 cc_touch(ch, rf);
                 cc_getvar(ch, 0, rf);
                 cc_emit(ch, ins_abc(Op::MatchType, r, 0, 0), 2);
@@ -1130,7 +1160,7 @@ module compile {
             code_set_arity(h, code, mk_int((c.arity + (c.rest << 8)) as i64));
             code_set_instrs(h, code, s);
             code_set_consts(h, code, consts);
-            code_set_params(h, code, c.params);
+            code_set_params(h, code, cc_params(c));
             code_set_file(h, code, mk_int(0 - 1));
             code
         }
@@ -1149,6 +1179,7 @@ module compile {
             free(c.scope_vid as *u8);
             free(c.kids as *u8);
             free(c.kidk as *u8);
+            free(c.tvids as *u8);
             free(c as *u8);
             0
         }
