@@ -1340,6 +1340,113 @@ rejects_many_registers := native{| import "planck/lib/vm/types.native";
         0
     } |}
 
+compiles_builtin_ops := native{| import "planck/lib/vm/types.native";
+    extern fn new_heap() -> *Heap;
+    extern fn mk_int(n: i64) -> u64;
+    extern fn sym(h: *Heap, t: [u8]) -> u64;
+    extern fn parse(h: *Heap, src: [u8]) -> u64;
+    extern fn fresh_type(h: *Heap) -> u64;
+    extern fn new_global(h: *Heap, tty: u64) -> u64;
+    extern fn etab_define(h: *Heap, t: u64, cty: u64, sym: u64) -> u64;
+    extern fn cell_set(h: *Heap, c: u64, v: u64) -> i64;
+    extern fn cell_value(h: *Heap, c: u64) -> u64;
+    extern fn new_builtin(h: *Heap, id: u64, arity: u64, ref: u64) -> u64;
+    extern fn new_mexpr(h: *Heap, head: u64, n: u64) -> u64;
+    extern fn set_arg(h: *Heap, m: u64, i: u64, v: u64) -> i64;
+    extern fn compile_expr(h: *Heap, scope: u64, global: u64, cty: u64, kty: u64, e: u64) -> u64;
+    extern fn unpack(h: *Heap, kty: u64, code: u64) -> *u64;
+    extern fn ins_abc(op: Op, a: u64, b: u64, c: u64) -> u64;
+    extern fn ins_ad(op: Op, a: u64, d: u64) -> u64;
+    extern fn ins_j(op: Op, sj: u64) -> u64;
+    extern fn build(h: *Heap, g: u64, cty: u64, src: [u8]) -> *u64;
+    extern fn kid(h: *Heap, out: *u64, i: u64) -> *u64;
+    extern fn word(out: *u64, i: u64) -> u64;
+    extern fn konst(out: *u64, i: u64) -> u64;
+    extern fn shape(h: *Heap, cty: u64, out: *u64, n: u64, nr: u64, nk: u64) -> i64;
+
+    fn prim_cell(h: *Heap, g: u64, cty: u64, name: [u8], id: BuiltinId, arity: u64) -> u64 {
+        let cell = etab_define(h, g, cty, sym(h, name));
+        cell_set(h, cell, new_builtin(h, id as u64, arity, sym(h, name)));
+        cell
+    }
+
+    fn after_constants(h: *Heap, g: u64, cty: u64, count: u64) -> *u64 {
+        let e = new_mexpr(h, sym(h, "Do"), count + 1);
+        let mut i = 0 as u64;
+        while i < count {
+            set_arg(h, e, i, mk_int((40000 + i) as i64));
+            i = i + 1;
+        }
+        set_arg(h, e, count, parse(h, "Apply{int_add, Tuple{1, 2}}"));
+        let kty = fresh_type(h);
+        unpack(h, kty, compile_expr(h, 0, g, cty, kty, e))
+    }
+
+    fn compiles_builtin_ops() -> i64 {
+        let h = new_heap();
+        let cty = fresh_type(h);
+        let g = new_global(h, fresh_type(h));
+        let add = prim_cell(h, g, cty, "int_add", BuiltinId::IntAdd, 2);
+        let le = prim_cell(h, g, cty, "int_le", BuiltinId::IntLe, 2);
+        let hd = prim_cell(h, g, cty, "mexpr_head", BuiltinId::MexprHead, 1);
+        prim_cell(h, g, cty, "bit_xor", BuiltinId::BitXor, 2);
+        prim_cell(h, g, cty, "w", BuiltinId::Wrap, 1);
+
+        let o1 = build(h, g, cty, "Apply{int_add, Tuple{1, 2}}");
+        if shape(h, cty, o1, 8, 3, 2) != 0 { return 1; }
+        if word(o1, 0) != ins_ad(Op::GetGlobal, 0, 0) { return 2; }
+        if konst(o1, 0) != add { return 3; }
+        if word(o1, 1) != ins_ad(Op::LoadI, 1, 1) { return 4; }
+        if word(o1, 2) != ins_ad(Op::LoadI, 2, 2) { return 5; }
+        if word(o1, 3) != ins_abc(Op::TeqK, 0, 1, 0) { return 6; }
+        if konst(o1, 1) != cell_value(h, add) { return 7; }
+        if word(o1, 4) != ins_j(Op::Jmp, 2) { return 8; }
+        if word(o1, 5) != ins_abc(Op::Add, 0, 1, 2) { return 9; }
+        if word(o1, 6) != ins_abc(Op::Ret, 0, 0, 0) { return 10; }
+        if word(o1, 7) != ins_abc(Op::TCall, 0, 0, 2) { return 11; }
+
+        let o2 = build(h, g, cty, "Do{Apply{int_le, Tuple{1, 2}}, 5}");
+        if shape(h, cty, o2, 10, 3, 2) != 0 { return 12; }
+        if konst(o2, 0) != le { return 13; }
+        if word(o2, 3) != ins_abc(Op::TeqK, 0, 1, 0) { return 14; }
+        if word(o2, 4) != ins_j(Op::Jmp, 2) { return 15; }
+        if word(o2, 5) != ins_abc(Op::Le, 0, 1, 2) { return 16; }
+        if word(o2, 6) != ins_j(Op::Jmp, 1) { return 17; }
+        if word(o2, 7) != ins_abc(Op::Call, 0, 0, 2) { return 18; }
+        if word(o2, 8) != ins_ad(Op::LoadI, 0, 5) { return 19; }
+        if word(o2, 9) != ins_abc(Op::Ret, 0, 0, 0) { return 20; }
+
+        let o3 = build(h, g, cty, "Apply{mexpr_head, Tuple{Quote{F{1}}}}");
+        if shape(h, cty, o3, 7, 2, 3) != 0 { return 21; }
+        if konst(o3, 0) != hd { return 22; }
+        if word(o3, 1) != ins_ad(Op::LoadK, 1, 1) { return 23; }
+        if word(o3, 2) != ins_abc(Op::TeqK, 0, 2, 0) { return 24; }
+        if konst(o3, 2) != cell_value(h, hd) { return 25; }
+        if word(o3, 4) != ins_abc(Op::Head, 0, 1, 0) { return 26; }
+        if word(o3, 6) != ins_abc(Op::TCall, 0, 0, 1) { return 27; }
+
+        let o4 = build(h, g, cty, "Apply{int_add, Tuple{1}}");
+        if shape(h, cty, o4, 3, 2, 1) != 0 { return 28; }
+        if word(o4, 2) != ins_abc(Op::TCall, 0, 0, 1) { return 29; }
+        let o5 = build(h, g, cty, "Apply{bit_xor, Tuple{6, 3}}");
+        if shape(h, cty, o5, 4, 3, 1) != 0 { return 30; }
+        if word(o5, 3) != ins_abc(Op::TCall, 0, 0, 2) { return 31; }
+        let o6 = build(h, g, cty, "Apply{w, Tuple{1}}");
+        if shape(h, cty, o6, 3, 2, 1) != 0 { return 32; }
+        let o7 = build(h, g, cty, "Lambda{Tuple{int_add}, Apply{int_add, Tuple{1, 2}}}");
+        let k7 = kid(h, o7, 0);
+        if k7[1] != 4 || k7[4] != 1 { return 33; }
+
+        let o8 = after_constants(h, g, cty, 254);
+        if shape(h, cty, o8, 262, 3, 256) != 0 { return 34; }
+        if word(o8, 257) != ins_abc(Op::TeqK, 0, 255, 0) { return 35; }
+        if word(o8, 259) != ins_abc(Op::Add, 0, 1, 2) { return 36; }
+        let o9 = after_constants(h, g, cty, 255);
+        if shape(h, cty, o9, 259, 3, 256) != 0 { return 37; }
+        if word(o9, 258) != ins_abc(Op::TCall, 0, 0, 2) { return 38; }
+        0
+    } |}
+
 sections := native{| import "planck/lib/vm/types.native";
     extern fn alloc(n: u64) -> *u8;
     extern fn compiles_constants() -> i64;
@@ -1374,6 +1481,7 @@ sections := native{| import "planck/lib/vm/types.native";
     extern fn rejects_defun_none() -> i64;
     extern fn compiles_guard_args() -> i64;
     extern fn compiles_wide_rest() -> i64;
+    extern fn compiles_builtin_ops() -> i64;
     fn report(code: i64) -> i64 {
         let b = alloc(3);
         let c = code as u64;
@@ -1454,12 +1562,13 @@ sections := native{| import "planck/lib/vm/types.native";
         report(exit_code(22));
         report(compiles_guard_args());
         report(compiles_wide_rest());
+        report(compiles_builtin_ops());
         0
     }
 |}
 
 results := {
-    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([sections, compiles_constants, compiles_conditions, compiles_constructions, compiles_locals, compiles_env_slots, compiles_functions, rejects_undefined, rejects_functions, rejects_scoped_def, rejects_many_registers, compiles_patterns, rejects_patterns, rejects_malformed, rejects_unquote, rejects_lambda_args, rejects_typeof, rejects_rest_first, rejects_rest_two, rejects_invalid_pattern, rejects_rest_expr, rejects_undefined_undef, rejects_scoped_undef, rejects_wide_pattern, rejects_pattern_constants, rejects_defun_name, rejects_defun_arity, rejects_undef_arity, rejects_lambda_undef, rejects_scope_undef, rejects_defun_none, compiles_guard_args, compiles_wide_rest, helpers, compile::program, verify::program, env::program, reader::program, num::program, obj::program, bignum::program, heap::program, reporter])), "main"))
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([sections, compiles_constants, compiles_conditions, compiles_constructions, compiles_locals, compiles_env_slots, compiles_functions, rejects_undefined, rejects_functions, rejects_scoped_def, rejects_many_registers, compiles_patterns, rejects_patterns, rejects_malformed, rejects_unquote, rejects_lambda_args, rejects_typeof, rejects_rest_first, rejects_rest_two, rejects_invalid_pattern, rejects_rest_expr, rejects_undefined_undef, rejects_scoped_undef, rejects_wide_pattern, rejects_pattern_constants, rejects_defun_name, rejects_defun_arity, rejects_undef_arity, rejects_lambda_undef, rejects_scope_undef, rejects_defun_none, compiles_guard_args, compiles_wide_rest, compiles_builtin_ops, helpers, compile::program, verify::program, env::program, reader::program, num::program, obj::program, bignum::program, heap::program, reporter])), "main"))
     os::chmod(exe, 493)
     unwrap(os::run(f"./{exe}", (), "", ""))
 }
@@ -1518,5 +1627,8 @@ check(rejected(25, 18), (1, "compile error: malformed expression: Defun{x}\n"))
 check(rejected(29, 22), (1, "compile error: malformed expression: Defun{none, f}\n"))
 check(rejected(26, 19), (1, "compile error: malformed expression: Undef{x, y}\n"))
 check(rejected(19, 12), (1, "compile error: x... is allowed only as the last parameter of a function without a guard, or as the last argument of a pattern: Rest{x}\n"))
+
+section("builtins as instructions")
+check(string::parse_int(codes.nth(32)), 0)
 
 finish()

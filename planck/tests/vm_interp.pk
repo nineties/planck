@@ -15,6 +15,7 @@ import vm::verify
 import vm::builtin
 import vm::prim_str
 import vm::interp
+import vm::compile
 import vm::print
 import os
 import string
@@ -1371,6 +1372,107 @@ effects := native{| import "planck/lib/vm/types.native";
         0
     } |}
 
+builtin_ops := native{| import "planck/lib/vm/types.native";
+    extern fn alloc(n: u64) -> *u8;
+    extern fn new_heap() -> *Heap;
+    extern fn fresh_type(h: *Heap) -> u64;
+    extern fn mk_int(n: i64) -> u64;
+    extern fn sym(h: *Heap, t: [u8]) -> u64;
+    extern fn pair(h: *Heap, head: [u8], a: u64, b: u64) -> u64;
+    extern fn is_kind(h: *Heap, v: u64, k: Kind) -> u64;
+    extern fn mexpr_arg(h: *Heap, m: u64, i: u64) -> u64;
+    extern fn etab_new(h: *Heap, tty: u64, cap: u64) -> u64;
+    extern fn etab_define(h: *Heap, t: u64, cty: u64, sym: u64) -> u64;
+    extern fn cell_set(h: *Heap, c: u64, v: u64) -> i64;
+    extern fn cell_value(h: *Heap, c: u64) -> u64;
+    extern fn new_builtin(h: *Heap, id: u64, arity: u64, ref: u64) -> u64;
+    extern fn compile_expr(h: *Heap, scope: u64, global: u64, cty: u64, kty: u64, e: u64) -> u64;
+    extern fn ins_abc(op: Op, a: u64, b: u64, c: u64) -> u64;
+    extern fn ins_ad(op: Op, a: u64, d: u64) -> u64;
+    extern fn code_of(h: *Heap, cty: u64, nregs: u64, arity: u64, p: *u32, n: u64, ks: *u64, nk: u64) -> u64;
+    extern fn lambda_of(h: *Heap, code: u64, env: u64) -> u64;
+    extern fn top(h: *Heap, cty: u64, nregs: u64, p: *u32, n: u64, ks: *u64, nk: u64) -> u64;
+    extern fn vm_run(h: *Heap, f: u64, rcap: u64, fcap: u64) -> u64;
+
+    fn prim_global(h: *Heap, g: u64, name: [u8], id: BuiltinId) -> u64 {
+        let cell = etab_define(h, g, fresh_type(h), sym(h, name));
+        cell_set(h, cell, new_builtin(h, id as u64, 2, sym(h, name)));
+        cell
+    }
+
+    fn compiled_fn(h: *Heap, g: u64, cty: u64, body: u64) -> u64 {
+        let e = pair(h, "Lambda", pair(h, "Tuple", sym(h, "x"), sym(h, "y")), body);
+        vm_run(h, lambda_of(h, compile_expr(h, 0, g, fresh_type(h), cty, e), sym(h, "none")), 64, 8)
+    }
+
+    fn call_of(h: *Heap, name: [u8]) -> u64 { pair(h, "Apply", sym(h, name), pair(h, "Tuple", sym(h, "x"), sym(h, "y"))) }
+
+    fn apply2(h: *Heap, cty: u64, f: u64, x: u64, y: u64) -> u64 {
+        let p = alloc(4 * 4) as *u32;
+        p[0] = ins_ad(Op::LoadK, 0, 0) as u32;
+        p[1] = ins_ad(Op::LoadK, 1, 1) as u32;
+        p[2] = ins_ad(Op::LoadK, 2, 2) as u32;
+        p[3] = ins_abc(Op::TCall, 0, 0, 2) as u32;
+        let ks = alloc(24) as *u64;
+        ks[0] = f;
+        ks[1] = x;
+        ks[2] = y;
+        vm_run(h, top(h, cty, 3, p, 4, ks, 3), 64, 8)
+    }
+
+    fn hundred(h: *Heap, cty: u64) -> u64 {
+        let p = alloc(4 * 2) as *u32;
+        p[0] = ins_ad(Op::LoadI, 2, 100) as u32;
+        p[1] = ins_abc(Op::Ret, 2, 0, 0) as u32;
+        lambda_of(h, code_of(h, cty, 3, 2, p, 2, alloc(8) as *u64, 0), sym(h, "none"))
+    }
+
+    fn is_pair_of(h: *Heap, t: u64, a: u64, b: u64) -> u64 {
+        if is_kind(h, t, Kind::MExpr) == 0 { return 0; }
+        if mexpr_arg(h, t, 0) != a || mexpr_arg(h, t, 1) != b { return 0; }
+        1
+    }
+
+    fn runs_builtin_ops() -> i64 {
+        let h = new_heap();
+        let cty = fresh_type(h);
+        let g = etab_new(h, fresh_type(h), 64);
+        let add = prim_global(h, g, "int_add", BuiltinId::IntAdd);
+        let f = compiled_fn(h, g, cty, call_of(h, "int_add"));
+        if apply2(h, cty, f, mk_int(6), mk_int(3)) != mk_int(9) { return 1; }
+        let b = cell_value(h, add);
+        cell_set(h, add, hundred(h, cty));
+        if apply2(h, cty, f, mk_int(6), mk_int(3)) != mk_int(100) { return 2; }
+        cell_set(h, add, b);
+        if apply2(h, cty, f, mk_int(6), mk_int(3)) != mk_int(9) { return 3; }
+
+        prim_global(h, g, "int_le", BuiltinId::IntLe);
+        let gt = prim_global(h, g, "int_gt", BuiltinId::IntGt);
+        let c = compiled_fn(h, g, cty, pair(h, "Tuple", call_of(h, "int_le"), call_of(h, "int_gt")));
+        let t = sym(h, "true");
+        let n = sym(h, "false");
+        if is_pair_of(h, apply2(h, cty, c, mk_int(3), mk_int(5)), t, n) == 0 { return 4; }
+        if is_pair_of(h, apply2(h, cty, c, mk_int(5), mk_int(5)), t, n) == 0 { return 5; }
+        if is_pair_of(h, apply2(h, cty, c, mk_int(6), mk_int(5)), n, t) == 0 { return 6; }
+        cell_set(h, gt, hundred(h, cty));
+        if is_pair_of(h, apply2(h, cty, c, mk_int(6), mk_int(5)), n, mk_int(100)) == 0 { return 7; }
+        0
+    }
+
+    fn fails_compare(gt: u64) -> i64 {
+        let h = new_heap();
+        let cty = fresh_type(h);
+        let p = alloc(4 * 4) as *u32;
+        p[0] = ins_ad(Op::LoadI, 0, 5) as u32;
+        p[1] = ins_ad(Op::LoadK, 2, 0) as u32;
+        if gt == 1 { p[2] = ins_abc(Op::Gt, 1, 0, 2) as u32; } else { p[2] = ins_abc(Op::Le, 1, 2, 0) as u32; }
+        p[3] = ins_abc(Op::Ret, 1, 0, 0) as u32;
+        let ks = alloc(8) as *u64;
+        ks[0] = sym(h, "x");
+        vm_run(h, top(h, cty, 3, p, 4, ks, 1), 64, 8);
+        0
+    } |}
+
 sections := native{| import "planck/lib/vm/types.native";
     extern fn alloc(n: u64) -> *u8;
     extern fn runs_arithmetic() -> i64;
@@ -1413,6 +1515,8 @@ sections := native{| import "planck/lib/vm/types.native";
     extern fn stops_unhandled_effect() -> i64;
     extern fn stops_unhandled_error() -> i64;
     extern fn fails_handler() -> i64;
+    extern fn runs_builtin_ops() -> i64;
+    extern fn fails_compare(gt: u64) -> i64;
     fn report(code: i64) -> i64 {
         let b = alloc(3);
         let c = code as u64;
@@ -1451,7 +1555,9 @@ sections := native{| import "planck/lib/vm/types.native";
             23 => fails_handler(),
             24 => stops_field_rest_out_of_range(),
             25 => stops_field_rest_not_mexpr(),
-            _ => stops_mismatch_not_taken()
+            26 => stops_mismatch_not_taken(),
+            27 => fails_compare(0),
+            _ => fails_compare(1)
         }
     }
     fn exit_code(i: u64) -> i64 {
@@ -1484,12 +1590,15 @@ sections := native{| import "planck/lib/vm/types.native";
         report(runs_effects());
         report(runs_caught_errors());
         report(runs_caught_mismatches());
+        report(runs_builtin_ops());
+        report(exit_code(27));
+        report(exit_code(28));
         0
     }
 |}
 
 results := {
-    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([sections, effects, runs_arithmetic, runs_calls, runs_closures, runs_alternatives, runs_constructions, runs_collections, keeps_pending, runs_gc_in_calls, runs_builtins, runs_rest_next, overflows, stops, fails, helpers, interp::program, printer::program, verify::program, env::program, prim_str::program, builtin::program, num::program, gc::program, obj::program, bignum::program, heap::program, reporter])), "main"))
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([sections, effects, runs_arithmetic, runs_calls, runs_closures, runs_alternatives, runs_constructions, runs_collections, keeps_pending, runs_gc_in_calls, runs_builtins, runs_rest_next, overflows, stops, fails, builtin_ops, helpers, interp::program, compile::program, printer::program, verify::program, env::program, prim_str::program, builtin::program, num::program, gc::program, obj::program, bignum::program, heap::program, reporter])), "main"))
     os::chmod(exe, 493)
     unwrap(os::run(f"./{exe}", (), "", ""))
 }
@@ -1576,5 +1685,10 @@ check(string::parse_int(codes.nth(40)), 0)
 section("an effect that no handler takes")
 check((string::parse_int(codes.nth(32)), errors.nth(21)), (1, "unhandled effect: Ask{}"))
 check((string::parse_int(codes.nth(33)), errors.nth(22)), (1, "int_add: integer is expected: "))
+
+section("builtins as instructions and names assigned again")
+check(string::parse_int(codes.nth(41)), 0)
+check((string::parse_int(codes.nth(42)), errors.nth(27)), (1, "int_le: integer is expected: "))
+check((string::parse_int(codes.nth(43)), errors.nth(28)), (1, "int_gt: integer is expected: "))
 
 finish()

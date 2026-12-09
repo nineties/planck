@@ -34,6 +34,8 @@ module compile {
         extern fn scope_find_here(h: *Heap, scope: u64, global: u64, sym: u64) -> u64;
         extern fn scope_define(h: *Heap, scope: u64, global: u64, cty: u64, sym: u64) -> u64;
         extern fn scope_remove(h: *Heap, scope: u64, global: u64, sym: u64) -> u64;
+        extern fn cell_value(h: *Heap, c: u64) -> u64;
+        extern fn obj_get(h: *Heap, o: u64, j: u64) -> u64;
 
         struct Cx {
             h: *Heap,
@@ -423,13 +425,100 @@ module compile {
             n
         }
 
+        fn cc_prim_op(id: u64) -> Op {
+            if id == BuiltinId::IntAdd as u64 { return Op::Add; }
+            if id == BuiltinId::IntSub as u64 { return Op::Sub; }
+            if id == BuiltinId::IntMul as u64 { return Op::Mul; }
+            if id == BuiltinId::IntDiv as u64 { return Op::Div; }
+            if id == BuiltinId::IntMod as u64 { return Op::Mod; }
+            if id == BuiltinId::IntLt as u64 { return Op::Lt; }
+            if id == BuiltinId::IntLe as u64 { return Op::Le; }
+            if id == BuiltinId::IntGt as u64 { return Op::Gt; }
+            if id == BuiltinId::IntGe as u64 { return Op::Ge; }
+            if id == BuiltinId::Equal as u64 { return Op::Eq; }
+            if id == BuiltinId::NotEqual as u64 { return Op::Ne; }
+            if id == BuiltinId::MexprHead as u64 { return Op::Head; }
+            if id == BuiltinId::MexprArity as u64 { return Op::Arity; }
+            if id == BuiltinId::MexprArg as u64 { return Op::Arg; }
+            if id == BuiltinId::Type as u64 { return Op::TypeOf; }
+            if id == BuiltinId::StrLen as u64 { return Op::StrLen; }
+            if id == BuiltinId::StrOrd as u64 { return Op::Ord; }
+            if id == BuiltinId::ArrayGet as u64 { return Op::AGet; }
+            if id == BuiltinId::ArrayLen as u64 { return Op::ALen; }
+            if id == BuiltinId::Hash as u64 { return Op::Hash; }
+            if id == BuiltinId::PackedarrayGet as u64 { return Op::PlainGet; }
+            Op::Ext
+        }
+
+        fn cc_op_argc(op: Op) -> u64 {
+            match op {
+                Op::Head => 1,
+                Op::Arity => 1,
+                Op::TypeOf => 1,
+                Op::StrLen => 1,
+                Op::ALen => 1,
+                Op::Hash => 1,
+                _ => 2
+            }
+        }
+
+        fn cc_builtin_of(c: *Cx, f: u64, n: u64) -> u64 {
+            let h = c.h;
+            if cc_is_symbol(c, f) == 0 || cc_is_literal(c, f) == 1 { return 0; }
+            if cc_lookup(c, f) != 0 { return 0; }
+            let cell = scope_find(h, c.scope, c.global, f);
+            if cell == 0 { return 0; }
+            let b = cell_value(h, cell);
+            if b == 0 || (b & 1) == 1 { return 0; }
+            if is_kind(h, b, Kind::Builtin) == 0 { return 0; }
+            let op = cc_prim_op(int_of(obj_get(h, b, 2)) as u64);
+            if op == Op::Ext || cc_op_argc(op) != n { return 0; }
+            b
+        }
+
+        fn cc_k_byte(c: *Cx, v: u64) -> u64 {
+            let mut i = 0 as u64;
+            while i < c.nk {
+                if c.consts[i] == v { return i; }
+                i = i + 1;
+            }
+            if c.nk >= 256 { return 256; }
+            cc_k_add(c, v)
+        }
+
+        fn cc_prim_call(c: *Cx, b: u64, k: u64, d: u64, n: u64, tail: u64) -> u64 {
+            let op = cc_prim_op(int_of(obj_get(c.h, b, 2)) as u64);
+            let lslow = cc_fresh(c);
+            cc_emit(c, ins_abc(Op::TeqK, cc_t(c, d), k, 0), 1);
+            cc_jump(c, lslow);
+            if n == 1 { cc_emit(c, ins_abc(op, d, d + 1, 0), 3); } else { cc_emit(c, ins_abc(op, d, d + 1, d + 2), 7); }
+            if tail == 1 {
+                cc_emit(c, ins_abc(Op::Ret, d, 0, 0), 1);
+                cc_label(c, lslow);
+                cc_emit(c, ins_abc(Op::TCall, 0, d, n), 2);
+                return 1;
+            }
+            let lend = cc_fresh(c);
+            cc_jump(c, lend);
+            cc_label(c, lslow);
+            cc_emit(c, ins_abc(Op::Call, d, d, n), 3);
+            cc_label(c, lend);
+            0
+        }
+
         fn cc_call(c: *Cx, e: u64, d: u64, tail: u64) -> u64 {
             let args = mexpr_arg(c.h, e, 1);
             if cc_is_mexpr(c, args) == 0 { return cc_malformed(c, e) as u64; }
             if mexpr_head(c.h, args) != c.s_tuple { return cc_malformed(c, e) as u64; }
-            cc_cx(c, mexpr_arg(c.h, e, 0), d);
+            let f = mexpr_arg(c.h, e, 0);
+            let b = cc_builtin_of(c, f, mexpr_arity(c.h, args));
+            cc_cx(c, f, d);
             let n = cc_args(c, args, d);
             c.has_call = 1;
+            if b != 0 {
+                let k = cc_k_byte(c, b);
+                if k < 256 { return cc_prim_call(c, b, k, d, n, tail); }
+            }
             if tail == 1 {
                 cc_emit(c, ins_abc(Op::TCall, 0, d, n), 2);
                 return 1;
