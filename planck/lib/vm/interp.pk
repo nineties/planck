@@ -35,7 +35,9 @@ import native
 "   stacks, so a continuation can be called more than once; the "
 "   environments are not copied, so the calls share the variables that "
 "   live in them. A call that no alternative "
-"   takes writes matching failed: f <-> (a, b) and a newline to the "
+"   takes performs MatchingFailed{f, Tuple{a, b}, none} in the same way "
+"   as a runtime error; with no handler that takes it, the loop writes "
+"   matching failed: f <-> (a, b) and a newline to the "
 "   standard error, with the function and the arguments given by "
 "   show_value, and stops the program with the status 1. "
 "   A builtin other than the ones that wrap and unwrap "
@@ -201,8 +203,28 @@ module interp {
             0
         }
 
-        fn ip_raise(h: *Heap) -> i64 {
-            ip_write(h, mexpr_arg(h, h.pending, 1));
+        fn ip_mismatch(h: *Heap, f: u64, t: u64) -> i64 {
+            ip_text("matching failed: ");
+            ip_write(h, show_value(h, f));
+            ip_text(" <-> (");
+            let mut i = 0 as u64;
+            while i < mexpr_arity(h, t) {
+                if i > 0 { ip_text(", "); }
+                ip_write(h, show_value(h, mexpr_arg(h, t, i)));
+                i = i + 1;
+            }
+            ip_text(")");
+            0
+        }
+
+        fn ip_raise(vm: *Vm) -> i64 {
+            let h = vm.h;
+            let e = h.pending;
+            if mexpr_head(h, e) == vm.syms[5] {
+                ip_mismatch(h, mexpr_arg(h, e, 0), mexpr_arg(h, e, 1));
+            } else {
+                ip_write(h, mexpr_arg(h, e, 1));
+            }
             ip_text("\n");
             syscall(231, 1);
             0
@@ -282,7 +304,7 @@ module interp {
             gc_begin(h);
             gc_root(h, vm.regs, vm.high);
             gc_root_records(h, (vm.fs as u64) as *u64, vm.fp, 7, 3);
-            gc_root(h, vm.syms, 5);
+            gc_root(h, vm.syms, 6);
             gc_end(h);
             0
         }
@@ -421,17 +443,18 @@ module interp {
 
         fn ip_no_match(vm: *Vm, f: u64, from: u64, n: u64) -> i64 {
             let h = vm.h;
-            ip_text("matching failed: ");
-            ip_write(h, show_value(h, f));
-            ip_text(" <-> (");
+            let t = new_mexpr(h, vm.syms[3], n);
             let mut i = 0 as u64;
             while i < n {
-                if i > 0 { ip_text(", "); }
-                ip_write(h, show_value(h, vm.regs[from + i]));
+                set_arg(h, t, i, vm.regs[from + i]);
                 i = i + 1;
             }
-            ip_text(")\n");
-            syscall(231, 1);
+            let args = fin_mexpr(h, t);
+            let e = new_mexpr(h, vm.syms[5], 3);
+            set_arg(h, e, 0, f);
+            set_arg(h, e, 1, args);
+            set_arg(h, e, 2, ip_none(vm));
+            h.pending = fin_mexpr(h, e);
             0
         }
 
@@ -460,7 +483,10 @@ module interp {
             let nb = vm.fs[q].base + b + 1;
             let st = ip_enter(vm, q + 1, ip_reg(vm, q, b), c, nb, ret_make(0, 3, 0), 0, nb);
             if st == 1 { return ip_value_out(vm); }
-            if st == 2 { return ip_no_match(vm, ip_reg(vm, q, b), nb, c); }
+            if st == 2 {
+                ip_no_match(vm, ip_reg(vm, q, b), nb, c);
+                return ip_value_out(vm);
+            }
             0
         }
 
@@ -478,7 +504,10 @@ module interp {
             }
             let st = ip_enter(vm, q, f, c, base, ret_make(ret_reg(rt), ret_mode(rt), 0), 0, base - 1);
             if st == 1 { return ip_value_out(vm); }
-            if st == 2 { return ip_no_match(vm, f, base, c); }
+            if st == 2 {
+                ip_no_match(vm, f, base, c);
+                return ip_value_out(vm);
+            }
             0
         }
 
@@ -489,13 +518,15 @@ module interp {
             let kind = ret_kind(vm.fs[q].ret);
             if alts == ip_none(vm) {
                 if kind == 2 { return ip_forward(vm, q); }
-                return ip_no_match(vm, vm.fs[q].fun, base, c);
+                ip_no_match(vm, vm.fs[q].fun, base, c);
+                return ip_value_out(vm);
             }
             let st = ip_enter(vm, q, alts, c, base, vm.fs[q].ret, vm.fs[q].next, base - 1);
             if st == 1 { return ip_value_out(vm); }
             if st == 2 {
                 if kind == 2 { return ip_forward(vm, q); }
-                return ip_no_match(vm, alts, base, c);
+                ip_no_match(vm, alts, base, c);
+                return ip_value_out(vm);
             }
             0
         }
@@ -559,7 +590,7 @@ module interp {
             let h = vm.h;
             if ret_kind(reg) == 1 {
                 h.pending = v;
-                return ip_raise(h);
+                return ip_raise(vm);
             }
             ip_text("unhandled effect: ");
             ip_write(h, show_value(h, v));
@@ -884,12 +915,13 @@ module interp {
             vm.fs = alloc(fcap * size_of(Frame)) as *Frame;
             vm.fcap = fcap;
             vm.fp = 0;
-            vm.syms = alloc(5 * 8) as *u64;
+            vm.syms = alloc(6 * 8) as *u64;
             vm.syms[0] = ip_sym(h, "none");
             vm.syms[1] = ip_sym(h, "true");
             vm.syms[2] = ip_sym(h, "false");
             vm.syms[3] = ip_sym(h, "Tuple");
             vm.syms[4] = ip_sym(h, "Cons");
+            vm.syms[5] = ip_sym(h, "MatchingFailed");
             vm.val = 0;
             vm.done = 0;
             vm.rw = 0;
@@ -903,7 +935,7 @@ module interp {
                 if h.want == 1 { ip_collect(vm); }
                 ip_step(vm);
             }
-            if h.pending != 0 { ip_raise(h); }
+            if h.pending != 0 { ip_raise(vm); }
             let v = vm.val;
             free(vm.regs as *u8);
             free(vm.fs as *u8);
