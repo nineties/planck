@@ -12,7 +12,8 @@ import native
 "   function holds for T, a Fusion as its functions joined by |, a "
 "   Builtin as <prim:r> with r the value that it refers to, a Cont as "
 "   <cont>, an Array as <array>, a Type by its name and a Data as #<name> "
-"   with the name of its type. A Plain, a Float, a Complex, an Env and a "
+"   with the name of its type, and a Float as nm_show_float of num gives "
+"   it, such as 2.0, 1.0e16 or nan. A Plain, a Complex, an Env and a "
 "   Spare give <?>. The String is given by fin_string. The digits of a Big "
 "   are given by p_int_to_str. A program that uses show_value declares it "
 "   with extern fn and joins it with asm::link to printer::program, "
@@ -39,6 +40,7 @@ module printer {
         extern fn code_consts(h: *Heap, c: u64) -> u64;
         extern fn code_params(h: *Heap, c: u64) -> u64;
         extern fn p_int_to_str(h: *Heap, a: u64, base: u64) -> u64;
+        extern fn nm_show_float(h: *Heap, v: u64) -> u64;
 
         fn pr_byte(h: *Heap, out: u64, at: u64, b: u64) -> u64 {
             if out != 0 { set_byte(h, out, at, b); }
@@ -125,6 +127,7 @@ module printer {
             if (v & 1) == 1 { return pr_int(h, out, at, int_of(v)); }
             let k = kind_of(h, v);
             if k == Kind::Big { return pr_bytes(h, out, at, p_int_to_str(h, v, mk_int(10))); }
+            if k == Kind::Float { return pr_bytes(h, out, at, nm_show_float(h, v)); }
             if k == Kind::String { return pr_quoted(h, out, at, v); }
             if k == Kind::Symbol { return pr_bytes(h, out, at, obj_get(h, v, 1)); }
             if k == Kind::MExpr {

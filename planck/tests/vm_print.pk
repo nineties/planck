@@ -83,6 +83,7 @@ prints_scalars := native{| import "planck/lib/vm/types.native";
     extern fn obj_big_new(h: *Heap, neg: u64, n: u64) -> u64;
     extern fn obj_big_set_digit(h: *Heap, b: u64, i: u64, d: u64) -> i64;
     extern fn show_value(h: *Heap, v: u64) -> u64;
+    extern fn fl_new_bits(h: *Heap, b: u64) -> u64;
     fn prints_scalars() -> i64 {
         let h = heap_new(65536, 16384, 1024, 256, 256);
         if show_value(h, mk_int(0)) != mk(h, "0") { return 1; }
@@ -102,6 +103,13 @@ prints_scalars := native{| import "planck/lib/vm/types.native";
             d = d + 1;
         }
         if show_value(h, wide) != mk(h, "-1461501637330902918203684832716283019655932542975") { return 19; }
+        if show_value(h, fl_new_bits(h, 4611686018427387904)) != mk(h, "2.0") { return 30; }
+        if show_value(h, fl_new_bits(h, 13826050856027422720)) != mk(h, "-0.5") { return 31; }
+        if show_value(h, fl_new_bits(h, 9218868437227405312)) != mk(h, "inf") { return 32; }
+        if show_value(h, fl_new_bits(h, 9221120237041090560)) != mk(h, "nan") { return 33; }
+        if show_value(h, fl_new_bits(h, 4846369599423283200)) != mk(h, "1.0e16") { return 34; }
+        if show_value(h, fl_new_bits(h, 4517329193108106637)) != mk(h, "1.0e-6") { return 35; }
+        if show_value(h, mx1(h, sy(h, "Tuple"), fl_new_bits(h, 4609434218613702656))) != mk(h, "Tuple{1.5}") { return 36; }
         if show_value(h, mk(h, "abc")) != mk(h, "`abc`") { return 8; }
         if show_value(h, mk(h, "")) != mk(h, "``") { return 9; }
         let raw = new_string(h, 13);
@@ -221,7 +229,7 @@ prints_objects := native{| import "planck/lib/vm/types.native";
         obj_put(h, a, 2, mk_int(1));
         if show_value(h, a) != mk(h, "<array>") { return 9; }
         if show_value(h, alloc_obj(h, Kind::Plain, 2)) != mk(h, "<?>") { return 10; }
-        if show_value(h, alloc_obj(h, Kind::Float, 1)) != mk(h, "<?>") { return 11; }
+        if show_value(h, alloc_obj(h, Kind::Float, 1)) != mk(h, "0.0") { return 11; }
         if show_value(h, alloc_obj(h, Kind::Env, 2)) != mk(h, "<?>") { return 12; }
         if show_value(h, alloc_obj(h, Kind::Complex, 2)) != mk(h, "<?>") { return 17; }
         if show_value(h, alloc_obj(h, Kind::Spare, 1)) != mk(h, "<?>") { return 18; }
