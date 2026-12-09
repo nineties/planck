@@ -219,6 +219,8 @@ module reader {
         fn parse_number(p: *Parser, from: u64, at: u64, negative: u64) -> Parsed {
             let end = parse_float_end(p, at);
             if end == 0 { return parse_int(p, at, negative); }
+            let c = parse_peek(p, end);
+            if c == 101 || c == 69 { return Parsed{v: parse_error(p, "malformed float literal"), at: end + 1}; }
             Parsed{v: nm_read_float(p.h, ((p.s as u64) + from) as *u8, end - from), at: end}
         }
 

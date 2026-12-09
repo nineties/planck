@@ -238,7 +238,12 @@ module num {
         fn nm_f64(h: *Heap, v: u64) -> f64 {
             if (v & 1) == 1 { return int_of(v) as f64; }
             if is_kind(h, v, Kind::Float) == 1 { return fl_val(h, v); }
-            fl_val(h, fl_new_bits(h, nm_big_bits(h, v)))
+            let p = alloc(8) as *u64;
+            p[0] = nm_big_bits(h, v);
+            let q = p as *f64;
+            let x = q[0];
+            free(p as *u8);
+            x
         }
 
         fn nm_float_mod(x: f64, y: f64) -> f64 {

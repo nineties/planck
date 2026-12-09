@@ -195,6 +195,36 @@ runs_arithmetic := native{| import "planck/lib/vm/types.native";
     extern fn sym(h: *Heap, t: [u8]) -> u64;
     extern fn fl_new_bits(h: *Heap, b: u64) -> u64;
     extern fn fl_bits(h: *Heap, v: u64) -> u64;
+    extern fn new_mexpr(h: *Heap, head: u64, n: u64) -> u64;
+    extern fn set_arg(h: *Heap, m: u64, i: u64, v: u64) -> i64;
+    extern fn fin_mexpr(h: *Heap, m: u64) -> u64;
+
+    fn arith_float_cond(h: *Heap, cty: u64, k: u64, w: u64, ks: *u64, nk: u64) -> u64 {
+        let p = alloc(4 * 7) as *u32;
+        p[0] = ins_ad(Op::LoadK, 0, k) as u32;
+        p[1] = ins_ad(Op::LoadI, 1, 1) as u32;
+        p[2] = ins_ad(Op::LoadI, 2, 9) as u32;
+        p[3] = w as u32;
+        p[4] = ins_j(Op::Jmp, 1) as u32;
+        p[5] = ins_ad(Op::LoadI, 2, 0) as u32;
+        p[6] = ins_abc(Op::Ret, 2, 0, 0) as u32;
+        vm_run(h, top(h, cty, 3, p, 7, ks, nk), 64, 8)
+    }
+
+    fn arith_float_mexpr(h: *Heap, x: u64) -> u64 {
+        let m = new_mexpr(h, sym(h, "F"), 1);
+        set_arg(h, m, 0, x);
+        fin_mexpr(h, m)
+    }
+
+    fn arith_float_eq(h: *Heap, cty: u64, a: u64, b: u64, w: u64, ks: *u64, nk: u64) -> u64 {
+        let p = alloc(4 * 4) as *u32;
+        p[0] = ins_ad(Op::LoadK, 0, a) as u32;
+        p[1] = ins_ad(Op::LoadK, 1, b) as u32;
+        p[2] = w as u32;
+        p[3] = ins_abc(Op::Ret, 2, 0, 0) as u32;
+        vm_run(h, top(h, cty, 3, p, 4, ks, nk), 64, 8)
+    }
 
     fn runs_arithmetic() -> i64 {
         let h = new_heap();
@@ -266,6 +296,28 @@ runs_arithmetic := native{| import "planck/lib/vm/types.native";
         m[3] = ins_ad(Op::LoadI, 0, 0) as u32;
         m[4] = ins_abc(Op::Ret, 0, 0, 0) as u32;
         if vm_run(h, top(h, cty, 1, m, 5, fk, 3), 64, 8) != mk_int(2) { return 6; }
+
+        let mx = alloc(40) as *u64;
+        mx[0] = fl_new_bits(h, 4607182418800017408);
+        mx[1] = fl_new_bits(h, 9221120237041090560);
+        mx[2] = arith_float_mexpr(h, mk_int(1));
+        mx[3] = arith_float_mexpr(h, fl_new_bits(h, 4607182418800017408));
+        mx[4] = arith_float_mexpr(h, fl_new_bits(h, 9221120237041090560));
+        let t = sym(h, "true");
+        let f = sym(h, "false");
+        if arith_float_cond(h, cty, 0, ins_abc(Op::Teq, 0, 1, 1), mx, 5) != mk_int(9) { return 7; }
+        if arith_float_cond(h, cty, 0, ins_abc(Op::Tne, 0, 1, 1), mx, 5) != mk_int(0) { return 8; }
+        if arith_float_cond(h, cty, 0, ins_abc(Op::TeqI, 0, 1, 1), mx, 5) != mk_int(9) { return 9; }
+        if arith_float_cond(h, cty, 1, ins_abc(Op::Teq, 0, 0, 1), mx, 5) != mk_int(0) { return 10; }
+        if arith_float_cond(h, cty, 1, ins_abc(Op::Tne, 0, 0, 1), mx, 5) != mk_int(9) { return 11; }
+        if arith_float_cond(h, cty, 1, ins_abc(Op::TeqI, 0, 1, 1), mx, 5) != mk_int(0) { return 12; }
+        if arith_float_eq(h, cty, 0, 0, ins_abc(Op::Ne, 2, 0, 1), mx, 5) != f { return 13; }
+        if arith_float_eq(h, cty, 1, 1, ins_abc(Op::Ne, 2, 0, 1), mx, 5) != t { return 14; }
+        if mx[2] == mx[3] { return 15; }
+        if arith_float_eq(h, cty, 2, 3, ins_abc(Op::Eq, 2, 0, 1), mx, 5) != t { return 16; }
+        if arith_float_eq(h, cty, 2, 3, ins_abc(Op::Ne, 2, 0, 1), mx, 5) != f { return 17; }
+        if arith_float_eq(h, cty, 4, 4, ins_abc(Op::Eq, 2, 0, 1), mx, 5) != f { return 18; }
+        if arith_float_eq(h, cty, 4, 4, ins_abc(Op::Ne, 2, 0, 1), mx, 5) != t { return 19; }
         0
     } |}
 
@@ -366,6 +418,7 @@ runs_alternatives := native{| import "planck/lib/vm/types.native";
     extern fn code_of(h: *Heap, cty: u64, nregs: u64, arity: u64, p: *u32, n: u64, ks: *u64, nk: u64) -> u64;
     extern fn top(h: *Heap, cty: u64, nregs: u64, p: *u32, n: u64, ks: *u64, nk: u64) -> u64;
     extern fn vm_run(h: *Heap, f: u64, rcap: u64, fcap: u64) -> u64;
+    extern fn fl_new_bits(h: *Heap, b: u64) -> u64;
 
     fn runs_alternatives() -> i64 {
         let h = new_heap();
@@ -414,6 +467,40 @@ runs_alternatives := native{| import "planck/lib/vm/types.native";
         }
         q[18] = ins_abc(Op::Ret, 2, 0, 0) as u32;
         if vm_run(h, top(h, cty, 7, q, 19, ks, 3), 64, 8) != mk_int(151) { return 1; }
+
+        let fa = alloc(4 * 4) as *u32;
+        fa[0] = ins_ad(Op::MatchEq, 0, 0) as u32;
+        fa[1] = ins_abc(Op::Next, 0, 0, 0) as u32;
+        fa[2] = ins_ad(Op::LoadI, 1, 100) as u32;
+        fa[3] = ins_abc(Op::Ret, 1, 0, 0) as u32;
+        let fb = alloc(4 * 2) as *u32;
+        fb[0] = ins_ad(Op::LoadI, 1, 5) as u32;
+        fb[1] = ins_abc(Op::Ret, 1, 0, 0) as u32;
+        let kf = alloc(8) as *u64;
+        kf[0] = fl_new_bits(h, 4607182418800017408);
+        let fs = alloc(40) as *u64;
+        fs[0] = code_of(h, cty, 2, 1, fa, 4, kf, 1);
+        fs[1] = code_of(h, cty, 2, 1, fb, 2, kf, 0);
+        fs[2] = mk_int(1);
+        fs[3] = fl_new_bits(h, 4607182418800017408);
+        fs[4] = fl_new_bits(h, 9221120237041090560);
+        let u = alloc(4 * 15) as *u32;
+        u[0] = ins_ad(Op::Closure, 0, 0) as u32;
+        u[1] = ins_ad(Op::Closure, 1, 1) as u32;
+        u[2] = ins_abc(Op::Fusion, 1, 0, 1) as u32;
+        u[3] = ins_abc(Op::Move, 2, 1, 0) as u32;
+        u[4] = ins_ad(Op::LoadK, 3, 2) as u32;
+        u[5] = ins_abc(Op::Call, 2, 2, 1) as u32;
+        u[6] = ins_abc(Op::Move, 3, 1, 0) as u32;
+        u[7] = ins_ad(Op::LoadK, 4, 3) as u32;
+        u[8] = ins_abc(Op::Call, 3, 3, 1) as u32;
+        u[9] = ins_abc(Op::Add, 2, 2, 3) as u32;
+        u[10] = ins_abc(Op::Move, 3, 1, 0) as u32;
+        u[11] = ins_ad(Op::LoadK, 4, 4) as u32;
+        u[12] = ins_abc(Op::Call, 3, 3, 1) as u32;
+        u[13] = ins_abc(Op::Add, 2, 2, 3) as u32;
+        u[14] = ins_abc(Op::Ret, 2, 0, 0) as u32;
+        if vm_run(h, top(h, cty, 5, u, 15, fs, 5), 64, 8) != mk_int(205) { return 2; }
         0
     } |}
 
@@ -1422,6 +1509,7 @@ builtin_ops := native{| import "planck/lib/vm/types.native";
     extern fn lambda_of(h: *Heap, code: u64, env: u64) -> u64;
     extern fn top(h: *Heap, cty: u64, nregs: u64, p: *u32, n: u64, ks: *u64, nk: u64) -> u64;
     extern fn vm_run(h: *Heap, f: u64, rcap: u64, fcap: u64) -> u64;
+    extern fn fl_new_bits(h: *Heap, b: u64) -> u64;
 
     fn prim_global(h: *Heap, g: u64, name: [u8], id: BuiltinId) -> u64 {
         let cell = etab_define(h, g, fresh_type(h), sym(h, name));
@@ -1485,6 +1573,12 @@ builtin_ops := native{| import "planck/lib/vm/types.native";
         if is_pair_of(h, apply2(h, cty, c, mk_int(6), mk_int(5)), n, t) == 0 { return 6; }
         cell_set(h, gt, hundred(h, cty));
         if is_pair_of(h, apply2(h, cty, c, mk_int(6), mk_int(5)), n, mk_int(100)) == 0 { return 7; }
+
+        let one_f = fl_new_bits(h, 4607182418800017408);
+        let fp = pair(h, "Lambda", pair(h, "Tuple", one_f, sym(h, "y")), sym(h, "y"));
+        let fl = vm_run(h, lambda_of(h, compile_expr(h, 0, g, fresh_type(h), cty, fp), sym(h, "none")), 64, 8);
+        if apply2(h, cty, fl, mk_int(1), mk_int(5)) != mk_int(5) { return 8; }
+        if apply2(h, cty, fl, fl_new_bits(h, 4607182418800017408), mk_int(6)) != mk_int(6) { return 9; }
         0
     }
 

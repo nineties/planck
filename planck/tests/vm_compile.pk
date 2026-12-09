@@ -867,6 +867,35 @@ compiles_patterns := native{| import "planck/lib/vm/types.native";
         0
     } |}
 
+compiles_float_patterns := native{| import "planck/lib/vm/types.native";
+    extern fn new_heap() -> *Heap;
+    extern fn sym(h: *Heap, t: [u8]) -> u64;
+    extern fn fresh_type(h: *Heap) -> u64;
+    extern fn new_global(h: *Heap, tty: u64) -> u64;
+    extern fn is_kind(h: *Heap, v: u64, k: Kind) -> u64;
+    extern fn fl_bits(h: *Heap, v: u64) -> u64;
+    extern fn ins_abc(op: Op, a: u64, b: u64, c: u64) -> u64;
+    extern fn ins_ad(op: Op, a: u64, d: u64) -> u64;
+    extern fn build(h: *Heap, g: u64, cty: u64, src: [u8]) -> *u64;
+    extern fn kid(h: *Heap, out: *u64, i: u64) -> *u64;
+    extern fn word(out: *u64, i: u64) -> u64;
+    extern fn konst(out: *u64, i: u64) -> u64;
+
+    fn compiles_float_patterns() -> i64 {
+        let h = new_heap();
+        let cty = fresh_type(h);
+        let g = new_global(h, fresh_type(h));
+        let c = kid(h, build(h, g, cty, "Lambda{Tuple{1.0, y}, y}"), 0);
+        if word(c, 0) != ins_ad(Op::MatchEq, 0, 1) { return 1; }
+        if word(c, 1) != ins_abc(Op::Next, 0, 0, 0) { return 2; }
+        if is_kind(h, konst(c, 1), Kind::Float) == 0 { return 3; }
+        if fl_bits(h, konst(c, 1)) != 4607182418800017408 { return 4; }
+        let d = kid(h, build(h, g, cty, "Lambda{Tuple{-0.0}, 0}"), 0);
+        if word(d, 0) != ins_ad(Op::MatchEq, 0, 1) { return 5; }
+        if fl_bits(h, konst(d, 1)) != 9223372036854775808 { return 6; }
+        0
+    } |}
+
 compiles_guard_args := native{| import "planck/lib/vm/types.native";
     extern fn new_heap() -> *Heap;
     extern fn sym(h: *Heap, t: [u8]) -> u64;
@@ -1482,6 +1511,7 @@ sections := native{| import "planck/lib/vm/types.native";
     extern fn compiles_guard_args() -> i64;
     extern fn compiles_wide_rest() -> i64;
     extern fn compiles_builtin_ops() -> i64;
+    extern fn compiles_float_patterns() -> i64;
     fn report(code: i64) -> i64 {
         let b = alloc(3);
         let c = code as u64;
@@ -1563,12 +1593,13 @@ sections := native{| import "planck/lib/vm/types.native";
         report(compiles_guard_args());
         report(compiles_wide_rest());
         report(compiles_builtin_ops());
+        report(compiles_float_patterns());
         0
     }
 |}
 
 results := {
-    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([sections, compiles_constants, compiles_conditions, compiles_constructions, compiles_locals, compiles_env_slots, compiles_functions, rejects_undefined, rejects_functions, rejects_scoped_def, rejects_many_registers, compiles_patterns, rejects_patterns, rejects_malformed, rejects_unquote, rejects_lambda_args, rejects_typeof, rejects_rest_first, rejects_rest_two, rejects_invalid_pattern, rejects_rest_expr, rejects_undefined_undef, rejects_scoped_undef, rejects_wide_pattern, rejects_pattern_constants, rejects_defun_name, rejects_defun_arity, rejects_undef_arity, rejects_lambda_undef, rejects_scope_undef, rejects_defun_none, compiles_guard_args, compiles_wide_rest, compiles_builtin_ops, helpers, compile::program, verify::program, env::program, reader::program, num::program, obj::program, bignum::program, heap::program, reporter])), "main"))
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([sections, compiles_constants, compiles_conditions, compiles_constructions, compiles_locals, compiles_env_slots, compiles_functions, rejects_undefined, rejects_functions, rejects_scoped_def, rejects_many_registers, compiles_patterns, rejects_patterns, rejects_malformed, rejects_unquote, rejects_lambda_args, rejects_typeof, rejects_rest_first, rejects_rest_two, rejects_invalid_pattern, rejects_rest_expr, rejects_undefined_undef, rejects_scoped_undef, rejects_wide_pattern, rejects_pattern_constants, rejects_defun_name, rejects_defun_arity, rejects_undef_arity, rejects_lambda_undef, rejects_scope_undef, rejects_defun_none, compiles_guard_args, compiles_wide_rest, compiles_builtin_ops, compiles_float_patterns, helpers, compile::program, verify::program, env::program, reader::program, num::program, obj::program, bignum::program, heap::program, reporter])), "main"))
     os::chmod(exe, 493)
     unwrap(os::run(f"./{exe}", (), "", ""))
 }
@@ -1630,5 +1661,8 @@ check(rejected(19, 12), (1, "compile error: x... is allowed only as the last par
 
 section("builtins as instructions")
 check(string::parse_int(codes.nth(32)), 0)
+
+section("float literals in patterns")
+check(string::parse_int(codes.nth(33)), 0)
 
 finish()
