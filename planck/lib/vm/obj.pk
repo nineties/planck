@@ -10,11 +10,13 @@ import native
 "   object in the words h.w of the heap, a multiple of 8. An object is a "
 "   header, size << 6 | kind << 2 | r << 1 | 1, and size words. The kinds "
 "   are Big, Float, Complex, String, Symbol, MExpr, Array, Plain, Lambda, "
-"   Fusion, Builtin, Cont, Env, Type and Data, numbered 0 to 13 and 15 as "
-"   in the header; Spare is 14. The words 0 to 16 of the heap are the roots of "
-"   the image (7 to 15 are the types of the values that kind_of cannot tell: "
+"   Fusion, Builtin, Cont, Env, Type, List and Data, numbered 0 to 15 as "
+"   in the header. The words 0 to 16 of the heap are the roots of "
+"   the image (7 to 16 are the types of the values that kind_of cannot tell: "
 "   the type of an integer, a string, a symbol, an M-expression, a "
-"   function, an array, a plain array, a float and a complex number). "
+"   function, an array, a plain array, a float, a complex number and a "
+"   list). A List is, as in planck0, an object of no word, the empty "
+"   list, or of two words, the head and the tail, which is a List. "
 "   The heap is the old generation, the words 0 to h.ns, and the nursery, "
 "   the words h.ns to h.ne. alloc_obj(h, kind, size) makes an object with "
 "   zeros in the nursery, or in the old generation when size is h.big_size or "
@@ -33,7 +35,8 @@ import native
 "   value_equal(h, a, b) is 1 when a and b are equal and 0 otherwise: "
 "   numbers by their values, so 1 and 1.0 and 0.0 and -0.0 are equal and "
 "   nan is equal to nothing; strings by their bytes; M-expressions by the "
-"   heads and the arguments, arrays by the elements and data by the types "
+"   heads and the arguments, arrays and lists by the elements and data by "
+"   the types "
 "   and the arguments, each with value_equal, and such an object is equal "
 "   to itself; plain arrays by the kinds, the lengths and the elements; "
 "   other values by the reference. value_hash(h, v) is a non-negative "
@@ -82,7 +85,7 @@ module obj {
                 11 => Kind::Cont,
                 12 => Kind::Env,
                 13 => Kind::Type,
-                14 => Kind::Spare,
+                14 => Kind::List,
                 _ => Kind::Data
             }
         }
@@ -419,6 +422,20 @@ module obj {
             1
         }
 
+        fn ve_list(h: *Heap, a: u64, b: u64) -> u64 {
+            let mut x = a;
+            let mut y = b;
+            while obj_size(h, x) == 2 {
+                if x == y { return 1; }
+                if obj_size(h, y) != 2 { return 0; }
+                if value_equal(h, obj_get(h, x, 1), obj_get(h, y, 1)) == 0 { return 0; }
+                x = obj_get(h, x, 2);
+                y = obj_get(h, y, 2);
+            }
+            if obj_size(h, y) == 0 { return 1; }
+            0
+        }
+
         fn value_equal(h: *Heap, a: u64, b: u64) -> u64 {
             if is_kind(h, a, Kind::Float) == 1 || is_kind(h, b, Kind::Float) == 1 { return ve_num(h, a, b); }
             if a == b { return 1; }
@@ -429,6 +446,7 @@ module obj {
             if k == Kind::String { return str_eq(h, a, b); }
             if k == Kind::MExpr { return ve_slots(h, a, b, 1); }
             if k == Kind::Array { return ve_slots(h, a, b, 2); }
+            if k == Kind::List { return ve_list(h, a, b); }
             if k == Kind::Plain { return ve_words(h, a, b); }
             if k == Kind::Data {
                 if data_type(h, a) != data_type(h, b) { return 0; }
@@ -491,6 +509,16 @@ module obj {
             r
         }
 
+        fn vh_list(h: *Heap, v: u64) -> u64 {
+            let mut r = 14 as u64;
+            let mut l = v;
+            while obj_size(h, l) == 2 {
+                r = mixh(r, value_hash(h, obj_get(h, l, 1)));
+                l = obj_get(h, l, 2);
+            }
+            r
+        }
+
         fn value_hash(h: *Heap, v: u64) -> u64 {
             if (v & 1) == 1 { return vh_num(h, v); }
             let k = kind_of(h, v);
@@ -499,6 +527,7 @@ module obj {
             if k == Kind::Symbol { return mixh(4, key_hash(h, obj_get(h, v, 1))); }
             if k == Kind::MExpr { return vh_slots(h, 5, v, 1); }
             if k == Kind::Array { return vh_slots(h, 6, v, 2); }
+            if k == Kind::List { return vh_list(h, v); }
             if k == Kind::Plain {
                 let mut r = 7 as u64;
                 let n = obj_size(h, v);
@@ -606,6 +635,7 @@ module obj {
                 Kind::Plain => h.w[13],
                 Kind::Float => h.w[14],
                 Kind::Complex => h.w[15],
+                Kind::List => h.w[16],
                 Kind::Big => h.w[7],
                 _ => h.w[11]
             }

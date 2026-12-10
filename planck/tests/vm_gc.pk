@@ -338,6 +338,47 @@ scenarios := native{| import "planck/lib/vm/types.native";
         0
     }
 
+    fn list_sum(h: *Heap, l: u64) -> i64 {
+        let mut cur = l;
+        let mut sum = 0;
+        while (h.w[cur >> 3] >> 6) == 2 {
+            sum = sum + int_of(obj_get(h, obj_get(h, cur, 1), 2));
+            cur = obj_get(h, cur, 2);
+        }
+        sum
+    }
+
+    fn scenario_list() -> i64 {
+        let h = heap_new(65536, 16384, 1024, 256, 256);
+        let roots = alloc(128) as *u64;
+        let mut l = alloc_obj(h, Kind::List, 0);
+        let mut i = 1 as u64;
+        while i <= 1000 {
+            let c = alloc_obj(h, Kind::List, 2);
+            h.w[(c >> 3) + 1] = env(h, mk_int(0), mk_int(i as i64));
+            h.w[(c >> 3) + 2] = l;
+            l = c;
+            i = i + 1;
+        }
+        garbage(h, 100);
+        roots[0] = l;
+        collect(h, roots, 1);
+        if h.minors != 1 || roots[0] >= h.ns * 8 { return 1; }
+        if kind_of(h, roots[0]) != Kind::List || list_sum(h, roots[0]) != 500500 { return 2; }
+        if h.old_top != 17 + 6001 { return 3; }
+        let mut last = roots[0];
+        while (h.w[obj_get(h, last, 2) >> 3] >> 6) == 2 { last = obj_get(h, last, 2); }
+        obj_put(h, last, 1, env(h, mk_int(0), mk_int(100)));
+        garbage(h, 20);
+        collect(h, roots, 1);
+        if list_sum(h, roots[0]) != 500599 || h.old_top != 17 + 6004 { return 4; }
+        h.old_want = 0;
+        collect(h, roots, 1);
+        if h.majors != 1 || h.old_top != 17 + 6001 { return 5; }
+        if kind_of(h, roots[0]) != Kind::List || list_sum(h, roots[0]) != 500599 { return 6; }
+        0
+    }
+
     fn scenario_records() -> i64 {
         let h = heap_new(65536, 16384, 1024, 256, 256);
         let recs = alloc(8 * 12) as *u64;
@@ -387,5 +428,8 @@ if (gc_selected(6)) check(run(native{| extern fn scenario_intern(rec_cap: u64, m
 section("object layouts")
 if (gc_selected(7)) check(run(native{| extern fn scenario_layouts() -> i64; fn main() -> i64 { scenario_layouts() } |}), 0)
 if (gc_selected(8)) check(run(native{| extern fn scenario_records() -> i64; fn main() -> i64 { scenario_records() } |}), 0)
+
+section("lists")
+if (gc_selected(9)) check(run(native{| extern fn scenario_list() -> i64; fn main() -> i64 { scenario_list() } |}), 0)
 
 finish()
