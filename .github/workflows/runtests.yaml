@@ -80,6 +80,12 @@ jobs:
           chmod +x planck0
         env:
           GH_TOKEN: ${{ github.token }}
+      - name: Restore the library object of vm_num.pk
+        if: contains(matrix.units, 'vm_num.pk')
+        uses: actions/cache@v4
+        with:
+          path: lib-objects
+          key: lib-object-vm_num-${{ hashFiles('planck/lib/**', '.github/planck0-version') }}
       - name: Run tests
         env:
           UNITS: ${{ matrix.units }}
@@ -90,9 +96,11 @@ jobs:
             case "$name" in
               builtins.pk) set -- one "two words" ;;
               run_errors.pk|run_examples.pk) set -- ./planck0 "$@" ;;
+              vm_num.pk) set -- "$@" lib-objects/vm_num.o ;;
             esac
             ./planck0 "planck/tests/$name" "$@" < /dev/null
           }
+          mkdir -p lib-objects
           IFS=';' read -ra units <<< "$UNITS"
           for i in "${!units[@]}"; do
             (
