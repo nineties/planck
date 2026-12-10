@@ -371,4 +371,57 @@ if (prim_array_selected(3)) check(run(native{| import "planck/lib/vm/types.nativ
         0
     } |}), (0, "array_new: integer is expected: D\narray_new: bad length: I\narray_new: bad length: I\narray_get: Array is expected: I\narray_get: integer is expected: E\narray_get: index out of range: I\narray_get: index out of range: A\narray_set: Array is expected: H\narray_set: index out of range: I\narray_len: Array is expected: F\narray_copy: Array is expected: I\narray_copy: integer is expected: B\narray_copy: index out of range: I\narray_copy: index out of range: I\npackedarray_new_i16: integer is expected: E\nbad packedarray length: I\npackedarray_len: PackedArray is expected: G\npackedarray_kind: PackedArray is expected: I\npackedarray_get: index out of range: I\npackedarray_get: integer is expected: D\npackedarray_set: index out of range: I\npackedarray_set: not a u8: I\npackedarray_set: integer is expected: D\npackedarray_set: not an i8: I\npackedarray_set: not an i8: A\npackedarray_set: not an i16: I\npackedarray_set: not a u16: I\npackedarray_set: not an i32: I\npackedarray_set: out of range: I\npackedarray_set: out of range: I\npackedarray_set: out of range: A\npackedarray_set: out of range: I\npackedarray_set: out of range: A\npackedarray_set: out of range: A\npackedarray_copy: kinds differ: H\npackedarray_copy: PackedArray is expected: G\npackedarray_copy: index out of range: I\n"))
 
+section("lists")
+if (prim_array_selected(4)) check(run(native{| import "planck/lib/vm/types.native";
+    extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
+    extern fn mk_int(n: i64) -> u64;
+    extern fn fl_new_bits(h: *Heap, b: u64) -> u64;
+    extern fn mk(h: *Heap, t: [u8]) -> u64;
+    extern fn sy(h: *Heap, t: [u8]) -> u64;
+    extern fn arr2(h: *Heap, a: u64, b: u64) -> u64;
+    extern fn is_kind(h: *Heap, v: u64, k: Kind) -> u64;
+    extern fn type_of(h: *Heap, v: u64) -> u64;
+    extern fn p_equal(h: *Heap, a: u64, b: u64) -> u64;
+    extern fn p_identical(h: *Heap, a: u64, b: u64) -> u64;
+    extern fn p_hash(h: *Heap, x: u64) -> u64;
+    extern fn p_list_new(h: *Heap) -> u64;
+    extern fn p_list_cons(h: *Heap, x: u64, t: u64) -> u64;
+    extern fn p_list_is_empty(h: *Heap, l: u64) -> u64;
+    extern fn p_list_head(h: *Heap, l: u64) -> u64;
+    extern fn p_list_tail(h: *Heap, l: u64) -> u64;
+
+    fn list3(h: *Heap, a: u64, b: u64, c: u64) -> u64 {
+        p_list_cons(h, a, p_list_cons(h, b, p_list_cons(h, c, p_list_new(h))))
+    }
+
+    fn main() -> i64 {
+        let h = heap_new(65536, 16384, 1024, 256, 256);
+        let t = sy(h, "true");
+        let f = sy(h, "false");
+        let e = p_list_new(h);
+        if is_kind(h, e, Kind::List) != 1 || p_list_is_empty(h, e) != t { return 1; }
+        let l = list3(h, mk_int(1), mk(h, "ab"), mk_int(3));
+        if p_list_is_empty(h, l) != f || p_list_head(h, l) != mk_int(1) { return 2; }
+        let l2 = p_list_tail(h, l);
+        if p_list_head(h, l2) != mk(h, "ab") || p_list_head(h, p_list_tail(h, l2)) != mk_int(3) { return 3; }
+        if p_list_is_empty(h, p_list_tail(h, p_list_tail(h, l2))) != t { return 4; }
+        if p_equal(h, e, p_list_new(h)) != t || p_identical(h, e, p_list_new(h)) != f { return 5; }
+        let m = list3(h, fl_new_bits(h, 4607182418800017408), mk(h, "ab"), mk_int(3));
+        if p_equal(h, l, m) != t || p_hash(h, l) != p_hash(h, m) { return 6; }
+        if p_equal(h, l, l2) != f || p_equal(h, l2, l) != f || p_equal(h, e, l) != f { return 7; }
+        if p_equal(h, l, list3(h, mk_int(1), mk(h, "ab"), mk_int(4))) != f { return 8; }
+        if p_equal(h, e, arr2(h, mk_int(1), mk_int(3))) != f || p_equal(h, e, mk_int(0)) != f { return 9; }
+        if p_equal(h, p_list_cons(h, l, e), p_list_cons(h, m, p_list_new(h))) != t { return 10; }
+        h.w[16] = sy(h, "List");
+        if type_of(h, l) != h.w[16] || type_of(h, e) != h.w[16] { return 11; }
+        p_list_cons(h, mk_int(1), mk_int(2));
+        p_list_cons(h, mk_int(1), arr2(h, mk_int(1), mk_int(3)));
+        p_list_is_empty(h, sy(h, "none"));
+        p_list_head(h, e);
+        p_list_tail(h, e);
+        p_list_head(h, mk(h, "x"));
+        p_list_tail(h, mk_int(0));
+        0
+    } |}), (0, "list_cons: List is expected: I\nlist_cons: List is expected: G\nlist_is_empty: List is expected: E\nlist_head: the list is empty: O\nlist_tail: the list is empty: O\nlist_head: List is expected: D\nlist_tail: List is expected: I\n"))
+
 finish()

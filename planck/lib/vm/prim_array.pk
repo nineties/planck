@@ -3,9 +3,10 @@
 import native
 
 " prim_array::program is the value Prog{funcs, datas} of asm::ir for the "
-"   builtins of planck0 on arrays, packed arrays, equality and hashes, "
-"   written in native: p_equal, p_not_equal, p_identical, p_hash, "
+"   builtins of planck0 on arrays, lists, packed arrays, equality and "
+"   hashes, written in native: p_equal, p_not_equal, p_identical, p_hash, "
 "   p_array_new, p_array_get, p_array_set, p_array_len, p_array_copy, "
+"   p_list_new, p_list_cons, p_list_is_empty, p_list_head, p_list_tail, "
 "   p_packedarray_new_u8, p_packedarray_new_u16, p_packedarray_new_i32, "
 "   p_packedarray_new_i8, p_packedarray_new_i16, p_packedarray_new_u32, "
 "   p_packedarray_new_i64, p_packedarray_new_u64, p_packedarray_len, "
@@ -15,7 +16,8 @@ import native
 "   returns the same value. equal and not_equal are value_equal of "
 "   obj::program; identical is true for the same reference and for two "
 "   Big or two Float of the same bits; hash is value_hash of obj::program "
-"   below 2^28. A packed array is a Plain of obj::program. An element of "
+"   below 2^28. A list is a List and a packed array is a Plain of "
+"   obj::program. An element of "
 "   i64 or u64 out of the range of an integer of obj::program is a Big. "
 "   A wrong argument calls fail_value(h, message, value), which a program "
 "   that uses prim_array::program defines, declared with extern fn, with "
@@ -129,6 +131,33 @@ module prim_array {
                 }
             }
             ps_sym(h, "none")
+        }
+
+        fn p_list_new(h: *Heap) -> u64 { alloc_obj(h, Kind::List, 0) }
+
+        fn p_list_cons(h: *Heap, x: u64, t: u64) -> u64 {
+            if is_kind(h, t, Kind::List) == 0 { return fail_value(h, "list_cons: List is expected: ", t) as u64; }
+            let l = alloc_obj(h, Kind::List, 2);
+            obj_put(h, l, 1, x);
+            obj_put(h, l, 2, t);
+            l
+        }
+
+        fn p_list_is_empty(h: *Heap, l: u64) -> u64 {
+            if is_kind(h, l, Kind::List) == 0 { return fail_value(h, "list_is_empty: List is expected: ", l) as u64; }
+            pa_bool(h, 1 - obj_size(h, l) / 2)
+        }
+
+        fn p_list_head(h: *Heap, l: u64) -> u64 {
+            if is_kind(h, l, Kind::List) == 0 { return fail_value(h, "list_head: List is expected: ", l) as u64; }
+            if obj_size(h, l) == 0 { return fail_value(h, "list_head: the list is empty: ", l) as u64; }
+            obj_get(h, l, 1)
+        }
+
+        fn p_list_tail(h: *Heap, l: u64) -> u64 {
+            if is_kind(h, l, Kind::List) == 0 { return fail_value(h, "list_tail: List is expected: ", l) as u64; }
+            if obj_size(h, l) == 0 { return fail_value(h, "list_tail: the list is empty: ", l) as u64; }
+            obj_get(h, l, 2)
         }
 
         fn pa_width(kind: u64) -> u64 {
