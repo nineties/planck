@@ -10,9 +10,12 @@ import native
 "   the arguments of os_put, os_exit, os_time_ns, os_read_file, os_write_file, "
 "   os_chmod, os_list_dir and gc_count of planck0, and gives the same value "
 "   or the same Ok{...} and Err{IoError{stage, path}}. A wrong argument "
-"   calls fail_value(h, message, value) or fail_text(message), which a "
-"   program that uses sys::program defines, declared with extern fn; they "
-"   print the message of planck0; the function returns what they return. A program that uses the "
+"   calls fail_value(h, message, value), which a program that uses "
+"   sys::program defines, declared with extern fn; fail_value puts in "
+"   h.pending the Error of the message as interp::program asks, and the "
+"   function returns what it returns. A string with multibyte characters "
+"   read from a file or a directory puts in h.pending Error{none, message} "
+"   with the message of planck0 and returns 0. A program that uses the "
 "   functions declares them with extern fn and joins its source with "
 "   asm::link to sys::program, obj::program and heap::program. An array is "
 "   an object of kind Array whose word 1 is the length and whose words "
@@ -37,7 +40,6 @@ module sys {
         extern fn set_arg(h: *Heap, m: u64, i: u64, v: u64) -> i64;
         extern fn fin_mexpr(h: *Heap, m: u64) -> u64;
         extern fn fail_value(h: *Heap, msg: [u8], v: u64) -> i64;
-        extern fn fail_text(msg: [u8]) -> i64;
 
         fn sys_failed(r: u64) -> u64 {
             let limit = 0 as u64 - 4096;
@@ -59,6 +61,22 @@ module sys {
         }
 
         fn sys_none(h: *Heap) -> u64 { sys_sym(h, "none") }
+
+        fn sys_fail(h: *Heap, m: [u8]) -> u64 {
+            let s = new_string(h, m.len);
+            let p = m.ptr;
+            let mut i = 0 as u64;
+            while i < m.len {
+                set_byte(h, s, i, p[i] as u64);
+                i = i + 1;
+            }
+            let msg = fin_string(h, s);
+            let e = new_mexpr(h, sys_sym(h, "Error"), 2);
+            set_arg(h, e, 0, sys_none(h));
+            set_arg(h, e, 1, msg);
+            h.pending = fin_mexpr(h, e);
+            0
+        }
 
         fn sys_ok(h: *Heap, v: u64) -> u64 {
             let ok = sys_sym(h, "Ok");
@@ -182,7 +200,7 @@ module sys {
             }
             syscall(3, fd);
             if got < size { return sys_io_err(h, "read", path); }
-            if sys_is_ascii(h, s) == 0 { return fail_text("os_read_file: not implemented for a string with multibyte characters") as u64; }
+            if sys_is_ascii(h, s) == 0 { return sys_fail(h, "os_read_file: not implemented for a string with multibyte characters"); }
             sys_ok(h, fin_string(h, s))
         }
 
@@ -257,10 +275,11 @@ module sys {
             let mut names = alloc(512) as *u64;
             let mut cap = 64 as u64;
             let mut count = 0 as u64;
+            let mut multibyte = 0 as u64;
             let mut n = syscall(217, fd, buf as u64, 4096);
-            while n > 0 && n <= 4096 {
+            while multibyte == 0 && n > 0 && n <= 4096 {
                 let mut off = 0 as u64;
-                while off < n {
+                while multibyte == 0 && off < n {
                     let reclen = (buf[off + 16] as u64) | ((buf[off + 17] as u64) << 8);
                     let mut len = 0 as u64;
                     while buf[off + 19 + len] != 0 { len = len + 1; }
@@ -271,8 +290,8 @@ module sys {
                             set_byte(h, s, j, buf[off + 19 + j] as u64);
                             j = j + 1;
                         }
-                        if sys_is_ascii(h, s) == 0 { return fail_text("os_list_dir: not implemented for a string with multibyte characters") as u64; }
-                        if count == cap {
+                        if sys_is_ascii(h, s) == 0 { multibyte = 1; }
+                        if multibyte == 0 && count == cap {
                             let bigger = alloc(cap * 16) as *u64;
                             let mut q = 0 as u64;
                             while q < count {
@@ -283,15 +302,21 @@ module sys {
                             names = bigger;
                             cap = cap * 2;
                         }
-                        names[count] = fin_string(h, s);
-                        count = count + 1;
+                        if multibyte == 0 {
+                            names[count] = fin_string(h, s);
+                            count = count + 1;
+                        }
                     }
                     off = off + reclen;
                 }
-                n = syscall(217, fd, buf as u64, 4096);
+                if multibyte == 0 { n = syscall(217, fd, buf as u64, 4096); }
             }
             syscall(3, fd);
             free(buf);
+            if multibyte == 1 {
+                free(names as *u8);
+                return sys_fail(h, "os_list_dir: not implemented for a string with multibyte characters");
+            }
             if sys_failed(n) == 1 {
                 free(names as *u8);
                 return sys_io_err(h, "read", path);

@@ -19,21 +19,12 @@ stubs := native{| import "planck/lib/vm/types.native";
         syscall(1, 2, msg.ptr as u64, msg.len);
         syscall(231, 7);
         0
-    }
-    fn fail_text(msg: [u8]) -> i64 {
-        syscall(1, 2, msg.ptr as u64, msg.len);
-        syscall(231, 8);
-        0
     } |}
 
 returning_stubs := native{| import "planck/lib/vm/types.native";
     fn fail_value(h: *Heap, msg: [u8], v: u64) -> i64 {
         syscall(1, 2, msg.ptr as u64, msg.len);
         12345
-    }
-    fn fail_text(msg: [u8]) -> i64 {
-        syscall(1, 2, msg.ptr as u64, msg.len);
-        54321
     } |}
 
 run_returning(prog) := {
@@ -84,7 +75,7 @@ r := run(native{| import "planck/lib/vm/types.native";
 check(r[0], 5)
 check(r[1], "hello\n")
 
-section("wrong arguments stop with the message of planck0")
+section("wrong arguments call the failure function")
 r := run(native{| import "planck/lib/vm/types.native";
     extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
     extern fn mk_int(n: i64) -> u64;
@@ -193,15 +184,19 @@ a := packedarray::new_u8(2)
 packedarray::set(a, 0, 195)
 packedarray::set(a, 1, 169)
 os::write_bytes("tmp-vm-sys-utf8.txt", a)
+unwrap(os::run("/bin/mkdir", ("-p", "tmp-vm-sys-utf8-dir"), "", ""))
+unwrap(os::run("/bin/sh", ("-c", "cp tmp-vm-sys-utf8.txt tmp-vm-sys-utf8-dir/$(cat tmp-vm-sys-utf8.txt)"), "", ""))
 r := run(native{| import "planck/lib/vm/types.native";
     extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
     extern fn new_string(h: *Heap, n: u64) -> u64;
     extern fn set_byte(h: *Heap, s: u64, i: u64, b: u64) -> i64;
     extern fn fin_string(h: *Heap, s: u64) -> u64;
+    extern fn intern_sym(h: *Heap, s: u64) -> u64;
+    extern fn mexpr_head(h: *Heap, m: u64) -> u64;
+    extern fn mexpr_arg(h: *Heap, m: u64, i: u64) -> u64;
     extern fn sys_read_file(h: *Heap, path: u64) -> u64;
-    fn main() -> i64 {
-        let h = heap_new(65536, 16384, 1024, 256, 256);
-        let m = "tmp-vm-sys-utf8.txt";
+    extern fn sys_list_dir(h: *Heap, path: u64) -> u64;
+    fn mkstr(h: *Heap, m: [u8]) -> u64 {
         let s = new_string(h, m.len);
         let p = m.ptr;
         let mut i = 0 as u64;
@@ -209,11 +204,25 @@ r := run(native{| import "planck/lib/vm/types.native";
             set_byte(h, s, i, p[i] as u64);
             i = i + 1;
         }
-        sys_read_file(h, fin_string(h, s));
+        fin_string(h, s)
+    }
+    fn main() -> i64 {
+        let h = heap_new(65536, 16384, 1024, 256, 256);
+        if sys_read_file(h, mkstr(h, "tmp-vm-sys-utf8.txt")) != 0 { return 1; }
+        let e = h.pending;
+        if e == 0 { return 2; }
+        if mexpr_head(h, e) != intern_sym(h, mkstr(h, "Error")) { return 3; }
+        if mexpr_arg(h, e, 0) != intern_sym(h, mkstr(h, "none")) { return 4; }
+        if mexpr_arg(h, e, 1) != mkstr(h, "os_read_file: not implemented for a string with multibyte characters") { return 5; }
+        h.pending = 0;
+        if sys_list_dir(h, mkstr(h, "tmp-vm-sys-utf8-dir")) != 0 { return 6; }
+        let d = h.pending;
+        if d == 0 { return 7; }
+        if mexpr_arg(h, d, 1) != mkstr(h, "os_list_dir: not implemented for a string with multibyte characters") { return 8; }
         0
     } |})
-check(r[0], 8)
-check(r[2], "os_read_file: not implemented for a string with multibyte characters")
+check(r[0], 0)
+check(r[2], "")
 
 section("chmod")
 r := run(native{| import "planck/lib/vm/types.native";
