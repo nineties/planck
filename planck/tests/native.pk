@@ -4,6 +4,7 @@ import test (*)
 import asm
 import asm::x86_64
 import asm::elf
+import asm::linker
 import native
 import os
 import string
@@ -15,11 +16,13 @@ native_shard := if (native_sharded) string::parse_int(native_args[1]) else 0
 native_shards := if (native_sharded) string::parse_int(native_args[2]) else 1
 native_selected(n) := n % native_shards == native_shard
 
-run(prog) := {
-    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, prog), "main"))
+run_image(image) := {
+    os::write_bytes(exe, elf::x86_64_executable(image, "main"))
     os::chmod(exe, 493)
     unwrap(os::run(f"./{exe}", (), "", ""))[0]
 }
+
+run(prog) := run_image(asm::assemble(x86_64::machine, prog))
 
 failure_of(thunk) := handle { thunk(); "no error" } with (Error{_, msg}, k) -> msg
 
@@ -418,6 +421,7 @@ if (native_selected(14)) check(failure_of(() -> parser_parse(syntax_parser, 'nat
 
 section("extern")
 if (native_selected(15)) check(run(asm::link([native{| extern fn twice(a: i64) -> i64; fn main() -> i64 { twice(21) } |}, native{| fn twice(a: i64) -> i64 { a * 2 } |}])), 42)
+if (native_selected(15)) check(run_image(linker::link([native{| extern fn twice(a: i64) -> i64; fn main() -> i64 { twice(21) } |}, native{| fn twice(a: i64) -> i64 { a * 2 } |}].map(p -> asm::assemble_object(x86_64::machine, p)), [], "main", elf::code_address)), 42)
 if (native_selected(15)) check(failure_of(() -> parser_parse(syntax_parser, 'native, "extern fn g(a: i64) -> i64; fn g(a: i64) -> i64 { a }")), "function g is defined twice")
 if (native_selected(15)) check(failure_of(() -> parser_parse(syntax_parser, 'native, "extern fn g(a: f128) -> i64;")), "g: unknown type f128")
 

@@ -35,7 +35,9 @@ import string
 "   return e;  leaves the function with e, and break;  leaves the innermost while; "
 "   only a variable declared with let mut is assigned. "
 "   extern fn name(a: t, ...) -> t;  declares a function that another source "
-"   defines; asm::link joins the two programs. static mut name: t = n;  "
+"   defines; asm::link joins the two programs. Every fn is wrapped in Export, "
+"   so it is also seen by the other objects when asm::linker::link joins the "
+"   objects of asm::assemble_object. static mut name: t = n;  "
 "   declares a global integer variable that every function of the same text "
 "   reads by its name and assigns with name = e;  a local of the same name "
 "   hides it. syscall(number, a, ...) calls the Linux system call with up to "
@@ -1334,7 +1336,7 @@ end
         support := runtime()
         uses_fmod := lowered.any(l -> arg(arg(l, 0), 2).any(i -> match i { Call{_, Sym{s}, _} -> s == "rt.fmod" | _ -> false }))
         fmod := if (uses_fmod) fmod_runtime() else Prog{[], []}
-        funcs := lowered.map(l -> arg(l, 0))
+        funcs := lowered.map(l -> Export{arg(l, 0)})
         if (datas.length() == 0 and uses_fmod == false) Prog{funcs, static_datas}
         else Prog{funcs.append(arg(support, 0)).append(if (uses_fmod) arg(fmod, 0) else []), datas.append(arg(support, 1)).append(static_datas)}
     }
