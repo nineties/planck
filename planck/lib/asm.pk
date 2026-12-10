@@ -16,9 +16,10 @@ import table
 "   for the others, that only the same object sees. "
 " asm::link(progs) joins "
 "   programs into one: the functions and data of all of them, each name "
-"   once. A name that two programs both define must have the same definition "
-"   in both (as the runtime that native adds to each program); otherwise it "
-"   stops. "
+"   once. A name marked export (each fn of native{| |}) stops when two "
+"   programs define it, even the same, as the linker does. Another name that "
+"   two programs both define must have the same definition in both (as the "
+"   runtime that native adds to each program); otherwise it stops. "
 module asm {
     check(f) := match f {
         Func{name, params, body} -> {
@@ -87,12 +88,15 @@ module asm {
     }
 
     merge(kind, name_of, xs) := {
+        exported(i) := match i { Export{_} -> true | _ -> false }
         seen := table::new()
         out := []
         for (x in xs) {
             key := name_of(x)
             if (seen.has(key)) {
-                if (seen.get(key, none) != x) panic(f"asm: link: {kind} {key} is defined twice, differently")
+                y := seen.get(key, none)
+                if (exported(x) or exported(y)) panic(f"asm: link: {kind} {key} is defined twice")
+                if (y != x) panic(f"asm: link: {kind} {key} is defined twice, differently")
             } else {
                 seen.set(key, x)
                 out = out.append([x])
