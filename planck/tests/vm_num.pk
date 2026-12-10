@@ -4,6 +4,7 @@ import test (*)
 import asm
 import asm::x86_64
 import asm::elf
+import asm::linker
 import native
 import native::bignum
 import native::fm
@@ -612,9 +613,12 @@ reports_errors := native{| import "planck/lib/vm/types.native";
         0
     } |}
 
+lib_object := asm::assemble_object(x86_64::machine, asm::link([helpers, obj::program, num::program, bignum::program, fm::program, heap::program]))
+
 run(n, section_main, prog) := {
     exe := f"tmp-vm-num-{n}.bin"
-    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([section_main, prog, helpers, obj::program, num::program, bignum::program, fm::program, heap::program])), "main"))
+    section := asm::assemble_object(x86_64::machine, asm::link([section_main, prog]))
+    os::write_bytes(exe, elf::x86_64_executable(linker::link([section, lib_object], [], "main", elf::code_address), "main"))
     os::chmod(exe, 493)
     r := unwrap(os::run(f"./{exe}", (), "", ""))
     (r[0], r[1], r[2])
