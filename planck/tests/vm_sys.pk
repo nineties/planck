@@ -10,9 +10,15 @@ import vm::obj
 import vm::sys
 import os
 import packedarray
+import string
 
-exe := "tmp-vm-sys.bin"
 dir := "tmp-vm-sys-dir"
+
+sys_args := os::argv()
+sys_sharded := array_len(sys_args) > 2
+sys_shard := if (sys_sharded) string::parse_int(sys_args[1]) else 0
+sys_shards := if (sys_sharded) string::parse_int(sys_args[2]) else 1
+sys_selected(n) := n % sys_shards == sys_shard
 
 stubs := native{| import "planck/lib/vm/types.native";
     fn fail_value(h: *Heap, msg: [u8], v: u64) -> i64 {
@@ -27,22 +33,24 @@ returning_stubs := native{| import "planck/lib/vm/types.native";
         12345
     } |}
 
-run_returning(prog) := {
+run_returning(n, prog) := {
+    exe := f"tmp-vm-sys-{n}.bin"
     os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([prog, returning_stubs, obj::program, heap::program, sys::program])), "main"))
     os::chmod(exe, 493)
     unwrap(os::run(f"./{exe}", (), "", ""))
 }
 
-run_args(prog, args) := {
+run_args(n, prog, args) := {
+    exe := f"tmp-vm-sys-{n}.bin"
     os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([prog, stubs, obj::program, heap::program, sys::program])), "main"))
     os::chmod(exe, 493)
     unwrap(os::run(f"./{exe}", args, "", ""))
 }
 
-run(prog) := run_args(prog, ())
+run(n, prog) := run_args(n, prog, ())
 
 section("output, exit, time and the count of collections")
-r := run(native{| import "planck/lib/vm/types.native";
+r := if (sys_selected(0)) run(0, native{| import "planck/lib/vm/types.native";
     extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
     extern fn mk_int(n: i64) -> u64;
     extern fn int_of(v: u64) -> i64;
@@ -73,12 +81,12 @@ r := run(native{| import "planck/lib/vm/types.native";
         if int_of(sys_gc_count(h)) != 0 { return 3; }
         sys_exit(h, mk_int(5));
         99
-    } |})
-check(r[0], 5)
-check(r[1], "hello\n")
+    } |}) else none
+if (sys_selected(0)) check(r[0], 5)
+if (sys_selected(0)) check(r[1], "hello\n")
 
 section("wrong arguments call the failure function")
-r := run(native{| import "planck/lib/vm/types.native";
+r := if (sys_selected(1)) run(1, native{| import "planck/lib/vm/types.native";
     extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
     extern fn mk_int(n: i64) -> u64;
     extern fn sys_put(h: *Heap, s: u64) -> u64;
@@ -86,10 +94,10 @@ r := run(native{| import "planck/lib/vm/types.native";
         let h = heap_new(65536, 16384, 1024, 256, 256);
         sys_put(h, mk_int(3));
         0
-    } |})
-check(r[0], 7)
-check(r[2], "os_put: String is expected: ")
-r := run(native{| import "planck/lib/vm/types.native";
+    } |}) else none
+if (sys_selected(1)) check(r[0], 7)
+if (sys_selected(1)) check(r[2], "os_put: String is expected: ")
+r := if (sys_selected(2)) run(2, native{| import "planck/lib/vm/types.native";
     extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
     extern fn mk_int(n: i64) -> u64;
     extern fn sys_exit(h: *Heap, n: u64) -> u64;
@@ -97,12 +105,12 @@ r := run(native{| import "planck/lib/vm/types.native";
         let h = heap_new(65536, 16384, 1024, 256, 256);
         sys_exit(h, mk_int(256));
         0
-    } |})
-check(r[0], 7)
-check(r[2], "os_exit: out of range: ")
+    } |}) else none
+if (sys_selected(2)) check(r[0], 7)
+if (sys_selected(2)) check(r[2], "os_exit: out of range: ")
 
 section("a wrong argument returns what the failure function returns")
-r := run_returning(native{| import "planck/lib/vm/types.native";
+r := if (sys_selected(3)) run_returning(3, native{| import "planck/lib/vm/types.native";
     extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
     extern fn mk_int(n: i64) -> u64;
     extern fn sys_put(h: *Heap, s: u64) -> u64;
@@ -173,13 +181,13 @@ r := run_returning(native{| import "planck/lib/vm/types.native";
         if sys_run(h, file, tuple1(h, file), empty, mk_int(1)) != 12345 { return 24; }
         if sys_run(h, file, tuple1(h, file), empty, nul) != 12345 { return 25; }
         10
-    } |})
-check(r[0], 10)
-check(r[2], "os_put: String is expected: os_exit: out of range: os_exit: out of range: os_chmod: String is expected: os_read_file: String is expected: os_write_file: String is expected: os_list_dir: String is expected: os_run: String is expected: os_exit: integer is expected: os_exit: out of range: os_chmod: integer is expected: os_chmod: out of range: os_chmod: string contains NULL: os_read_file: string contains NULL: os_write_file: string contains NULL: os_write_file: String is expected: os_list_dir: string contains NULL: os_run: string contains NULL: os_run: string contains NULL: os_run: String is expected: os_run: String is expected: os_run: String is expected: os_run: string contains NULL: ")
+    } |}) else none
+if (sys_selected(3)) check(r[0], 10)
+if (sys_selected(3)) check(r[2], "os_put: String is expected: os_exit: out of range: os_exit: out of range: os_chmod: String is expected: os_read_file: String is expected: os_write_file: String is expected: os_list_dir: String is expected: os_run: String is expected: os_exit: integer is expected: os_exit: out of range: os_chmod: integer is expected: os_chmod: out of range: os_chmod: string contains NULL: os_read_file: string contains NULL: os_write_file: string contains NULL: os_write_file: String is expected: os_list_dir: string contains NULL: os_run: string contains NULL: os_run: string contains NULL: os_run: String is expected: os_run: String is expected: os_run: String is expected: os_run: string contains NULL: ")
 
 section("files")
 os::write_file("tmp-vm-sys-in.txt", "abc\ndef")
-r := run(native{| import "planck/lib/vm/types.native";
+r := if (sys_selected(4)) run(4, native{| import "planck/lib/vm/types.native";
     extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
     extern fn new_string(h: *Heap, n: u64) -> u64;
     extern fn set_byte(h: *Heap, s: u64, i: u64, b: u64) -> i64;
@@ -234,9 +242,9 @@ r := run(native{| import "planck/lib/vm/types.native";
         if mexpr_arg(h, wio, 0) != mksym(h, "open") { return 12; }
         if mexpr_arg(h, wio, 1) != nodir { return 13; }
         0
-    } |})
-check(r[0], 0)
-check(unwrap(os::read_file("tmp-vm-sys-out.txt")), "xyz\n")
+    } |}) else none
+if (sys_selected(4)) check(r[0], 0)
+if (sys_selected(4)) check(unwrap(os::read_file("tmp-vm-sys-out.txt")), "xyz\n")
 
 section("a file with a byte of 128 or more")
 a := packedarray::new_u8(2)
@@ -245,7 +253,7 @@ packedarray::set(a, 1, 169)
 os::write_bytes("tmp-vm-sys-utf8.txt", a)
 unwrap(os::run("/bin/mkdir", ("-p", "tmp-vm-sys-utf8-dir"), "", ""))
 unwrap(os::run("/bin/sh", ("-c", "cp tmp-vm-sys-utf8.txt tmp-vm-sys-utf8-dir/$(cat tmp-vm-sys-utf8.txt)"), "", ""))
-r := run(native{| import "planck/lib/vm/types.native";
+r := if (sys_selected(5)) run(5, native{| import "planck/lib/vm/types.native";
     extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
     extern fn new_string(h: *Heap, n: u64) -> u64;
     extern fn set_byte(h: *Heap, s: u64, i: u64, b: u64) -> i64;
@@ -279,12 +287,12 @@ r := run(native{| import "planck/lib/vm/types.native";
         if d == 0 { return 7; }
         if mexpr_arg(h, d, 1) != mkstr(h, "os_list_dir: not implemented for a string with multibyte characters") { return 8; }
         0
-    } |})
-check(r[0], 0)
-check(r[2], "")
+    } |}) else none
+if (sys_selected(5)) check(r[0], 0)
+if (sys_selected(5)) check(r[2], "")
 
 section("chmod")
-r := run(native{| import "planck/lib/vm/types.native";
+r := if (sys_selected(6)) run(6, native{| import "planck/lib/vm/types.native";
     extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
     extern fn mk_int(n: i64) -> u64;
     extern fn new_string(h: *Heap, n: u64) -> u64;
@@ -312,10 +320,10 @@ r := run(native{| import "planck/lib/vm/types.native";
         if mexpr_head(h, r) != intern_sym(h, ok) { return 1; }
         sys_chmod(h, mkstr(h, "tmp-vm-sys-in.txt"), mk_int(4096));
         0
-    } |})
-check(r[0], 7)
-check(r[2], "os_chmod: out of range: ")
-check(unwrap(os::run("/usr/bin/stat", ("-c", "%a", "tmp-vm-sys-in.txt"), "", ""))[1], "755\n")
+    } |}) else none
+if (sys_selected(6)) check(r[0], 7)
+if (sys_selected(6)) check(r[2], "os_chmod: out of range: ")
+if (sys_selected(6)) check(unwrap(os::run("/usr/bin/stat", ("-c", "%a", "tmp-vm-sys-in.txt"), "", ""))[1], "755\n")
 
 section("directories")
 unwrap(os::run("/bin/mkdir", ("-p", dir), "", ""))
@@ -324,7 +332,7 @@ os::write_file(f"{dir}/a", "")
 os::write_file(f"{dir}/c2", "")
 os::write_file(f"{dir}/c", "")
 unwrap(os::run("/bin/sh", ("-c", "mkdir -p tmp-vm-sys-many && cd tmp-vm-sys-many && for i in $(seq -w 0 99); do touch 0${i}xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx; done"), "", ""))
-r := run(native{| import "planck/lib/vm/types.native";
+r := if (sys_selected(7)) run(7, native{| import "planck/lib/vm/types.native";
     extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
     extern fn new_string(h: *Heap, n: u64) -> u64;
     extern fn set_byte(h: *Heap, s: u64, i: u64, b: u64) -> i64;
@@ -383,11 +391,11 @@ r := run(native{| import "planck/lib/vm/types.native";
             i = i + 1;
         }
         0
-    } |})
-check(r[0], 0)
+    } |}) else none
+if (sys_selected(7)) check(r[0], 0)
 
 section("the arguments and running a program")
-r := run_args(native{| import "planck/lib/vm/types.native";
+r := if (sys_selected(8)) run_args(8, native{| import "planck/lib/vm/types.native";
     extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
     extern fn mk_int(n: i64) -> u64;
     extern fn int_of(v: u64) -> i64;
@@ -452,7 +460,7 @@ r := run_args(native{| import "planck/lib/vm/types.native";
         if mexpr_arg(h, mexpr_arg(h, d, 0), 0) != mksym(h, "exec") { return 13; }
         sys_run(h, mkstr(h, "/bin/echo"), mk_int(1), mkstr(h, ""), mkstr(h, ""));
         0
-    } |}, ("x1", "yz"))
-check(r[0], 7)
-check(r[1], "")
-check(r[2], "os_run: Array or Tuple is expected: ")
+    } |}, ("x1", "yz")) else none
+if (sys_selected(8)) check(r[0], 7)
+if (sys_selected(8)) check(r[1], "")
+if (sys_selected(8)) check(r[2], "os_run: Array or Tuple is expected: ")

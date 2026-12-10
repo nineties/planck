@@ -571,76 +571,36 @@ reports_errors := native{| import "planck/lib/vm/types.native";
         0
     } |}
 
-integer_sections := native{| import "planck/lib/vm/types.native";
-    extern fn report(code: i64) -> i64;
-    extern fn adds_and_subtracts() -> i64;
-    extern fn compares() -> i64;
-    extern fn multiplies_and_divides() -> i64;
-    extern fn converts_strings() -> i64;
-    extern fn bit_ops() -> i64;
-    fn main() -> i64 {
-        report(adds_and_subtracts());
-        report(compares());
-        report(multiplies_and_divides());
-        report(converts_strings());
-        report(bit_ops());
-        0
-    }
-|}
-
-float_sections := native{| import "planck/lib/vm/types.native";
-    extern fn report(code: i64) -> i64;
-    extern fn floats() -> i64;
-    extern fn float_builtins() -> i64;
-    extern fn reports_errors() -> i64;
-    fn main() -> i64 {
-        report(floats());
-        report(float_builtins());
-        report(reports_errors());
-        0
-    }
-|}
-
-run_part(n, progs) := {
+run(n, section_main, prog) := {
     exe := f"tmp-vm-num-{n}.bin"
-    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link(progs)), "main"))
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([section_main, prog, helpers, obj::program, num::program, bignum::program, heap::program])), "main"))
     os::chmod(exe, 493)
-    unwrap(os::run(f"./{exe}", (), "", ""))
+    r := unwrap(os::run(f"./{exe}", (), "", ""))
+    (r[0], r[1], r[2])
 }
 
-integers := if (num_selected(0)) run_part(0, [integer_sections, adds_and_subtracts, compares, multiplies_and_divides, converts_strings, bit_ops, helpers, obj::program, num::program, bignum::program, heap::program]) else none
-fractions := if (num_selected(1)) run_part(1, [float_sections, floats, float_builtins, reports_errors, helpers, obj::program, num::program, bignum::program, heap::program]) else none
-integer_codes := if (num_selected(0)) integers[1].split("\n") else []
-float_codes := if (num_selected(1)) fractions[1].split("\n") else []
-errors := if (num_selected(1)) fractions[2].split("\n") else []
-written(from, n) := [errors.drop(from).take(n).join("\n"), ""].join("\n")
-
 section("addition and subtraction")
-if (num_selected(0)) check(integer_codes.nth(0), "0")
+if (num_selected(0)) check(run(0, native{| extern fn report(code: i64) -> i64; extern fn adds_and_subtracts() -> i64; fn main() -> i64 { report(adds_and_subtracts()); 0 } |}, adds_and_subtracts), (0, "0\n", ""))
 
 section("comparison")
-if (num_selected(0)) check(integer_codes.nth(1), "0")
+if (num_selected(1)) check(run(1, native{| extern fn report(code: i64) -> i64; extern fn compares() -> i64; fn main() -> i64 { report(compares()); 0 } |}, compares), (0, "0\n", ""))
 
 section("multiplication, division and modulo")
-if (num_selected(0)) check(integer_codes.nth(2), "0")
+if (num_selected(2)) check(run(2, native{| extern fn report(code: i64) -> i64; extern fn multiplies_and_divides() -> i64; fn main() -> i64 { report(multiplies_and_divides()); 0 } |}, multiplies_and_divides), (0, "0\n", ""))
 
 section("conversion with strings")
-if (num_selected(0)) check(integer_codes.nth(3), "0")
+if (num_selected(3)) check(run(3, native{| extern fn report(code: i64) -> i64; extern fn converts_strings() -> i64; fn main() -> i64 { report(converts_strings()); 0 } |}, converts_strings), (0, "0\n", ""))
 
 section("bit operations")
-if (num_selected(0)) check(integer_codes.nth(4), "0")
+if (num_selected(4)) check(run(4, native{| extern fn report(code: i64) -> i64; extern fn bit_ops() -> i64; fn main() -> i64 { report(bit_ops()); 0 } |}, bit_ops), (0, "0\n", ""))
 
 section("floats")
-if (num_selected(1)) check((float_codes.nth(0), written(0, 1)), ("0", "int_quo: integer is expected: B\n"))
+if (num_selected(5)) check(run(5, native{| extern fn report(code: i64) -> i64; extern fn floats() -> i64; fn main() -> i64 { report(floats()); 0 } |}, floats), (0, "0\n", "int_quo: integer is expected: B\n"))
 
 section("float builtins")
-if (num_selected(1)) check((float_codes.nth(1), written(1, 11)), ("0", "ffloor: number is expected: D\nftoi: finite number is expected: B\nftoi: finite number is expected: B\nftoi: number is expected: E\nftobits: number is expected: D\nbitstof: integer is expected: B\nbitstof: unsigned 64-bit integer is expected: I\nbitstof: unsigned 64-bit integer is expected: A\nbitstof: unsigned 64-bit integer is expected: A\nftos: number is expected: D\nstof: String is expected: I\n"))
+if (num_selected(6)) check(run(6, native{| extern fn report(code: i64) -> i64; extern fn float_builtins() -> i64; fn main() -> i64 { report(float_builtins()); 0 } |}, float_builtins), (0, "0\n", "ffloor: number is expected: D\nftoi: finite number is expected: B\nftoi: finite number is expected: B\nftoi: number is expected: E\nftobits: number is expected: D\nbitstof: integer is expected: B\nbitstof: unsigned 64-bit integer is expected: I\nbitstof: unsigned 64-bit integer is expected: A\nbitstof: unsigned 64-bit integer is expected: A\nftos: number is expected: D\nstof: String is expected: I\n"))
 
 section("errors")
-if (num_selected(1)) check((float_codes.nth(2), written(12, 44)), ("0", "num_add: number is expected: D\nnum_add: number is expected: D\nnum_sub: number is expected: D\nnum_sub: number is expected: D\nnum_lt: number is expected: D\nnum_le: number is expected: D\nnum_gt: number is expected: D\nnum_ge: number is expected: D\nnum_mul: number is expected: D\nnum_mul: number is expected: D\nnum_div: number is expected: D\nnum_div: number is expected: D\nint_quo: integer is expected: D\nint_quo: integer is expected: D\nnum_mod: number is expected: D\nnum_mod: number is expected: D\ndivision by zero: I\ndivision by zero: I\ndivision by zero: I\nstr_to_int: String is expected: I\nstr_to_int: invalid integer: D\nstr_to_int: invalid integer: D\nstr_to_int: invalid integer: D\nstr_to_int: invalid integer: D\nstr_to_int: invalid integer: D\nint_to_str: integer is expected: D\nint_to_str: integer is expected: D\nint_to_str: base out of range: I\nint_to_str: base out of range: I\nint_to_str: base out of range: I\nint_to_str: base out of range: A\nint_to_str: base out of range: A\nbit_and: integer is expected: D\nbit_or: integer is expected: D\nbit_xor: integer is expected: D\nbit_not: integer is expected: D\nbit_shl: integer is expected: D\nbit_shl: integer is expected: D\nshift count must not be negative: I\nshift count must not be negative: A\nbit_shl: out of memory: A\nbit_sar: integer is expected: D\nbit_sar: integer is expected: D\nshift count must not be negative: I\n"))
-
-section("exit status and nothing else written")
-if (num_selected(0)) check((integers[0], integers[2]), (0, ""))
-if (num_selected(1)) check((fractions[0], errors.length()), (0, 57))
+if (num_selected(7)) check(run(7, native{| extern fn report(code: i64) -> i64; extern fn reports_errors() -> i64; fn main() -> i64 { report(reports_errors()); 0 } |}, reports_errors), (0, "0\n", "num_add: number is expected: D\nnum_add: number is expected: D\nnum_sub: number is expected: D\nnum_sub: number is expected: D\nnum_lt: number is expected: D\nnum_le: number is expected: D\nnum_gt: number is expected: D\nnum_ge: number is expected: D\nnum_mul: number is expected: D\nnum_mul: number is expected: D\nnum_div: number is expected: D\nnum_div: number is expected: D\nint_quo: integer is expected: D\nint_quo: integer is expected: D\nnum_mod: number is expected: D\nnum_mod: number is expected: D\ndivision by zero: I\ndivision by zero: I\ndivision by zero: I\nstr_to_int: String is expected: I\nstr_to_int: invalid integer: D\nstr_to_int: invalid integer: D\nstr_to_int: invalid integer: D\nstr_to_int: invalid integer: D\nstr_to_int: invalid integer: D\nint_to_str: integer is expected: D\nint_to_str: integer is expected: D\nint_to_str: base out of range: I\nint_to_str: base out of range: I\nint_to_str: base out of range: I\nint_to_str: base out of range: A\nint_to_str: base out of range: A\nbit_and: integer is expected: D\nbit_or: integer is expected: D\nbit_xor: integer is expected: D\nbit_not: integer is expected: D\nbit_shl: integer is expected: D\nbit_shl: integer is expected: D\nshift count must not be negative: I\nshift count must not be negative: A\nbit_shl: out of memory: A\nbit_sar: integer is expected: D\nbit_sar: integer is expected: D\nshift count must not be negative: I\n"))
 
 finish()
