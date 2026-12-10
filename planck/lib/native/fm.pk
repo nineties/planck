@@ -1,0 +1,410 @@
+# Copyright (C) 2026 nineties
+
+import native
+
+" fm::program is the value Prog{funcs, datas} of asm::ir for exp, log, pow, "
+"   sin, cos and atan2 on f64, written in native: fm_exp(x), fm_log(x), "
+"   fm_pow(x, y), fm_sin(x), fm_cos(x) and fm_atan2(y, x). Each result is "
+"   within 1 ulp of the true value and is not always the nearest f64. A program that uses it "
+"   declares the functions with extern fn and joins it with asm::link to "
+"   fm::program and heap::program, which gives alloc and free. "
+module fm {
+    export program := native{|
+        extern fn alloc(n: u64) -> *u8;
+        extern fn free(p: *u8) -> i64;
+
+        struct DD { hi: f64, lo: f64 }
+        struct Frexp { m: f64, k: i64 }
+        struct Red { hi: f64, lo: f64, n: i64 }
+
+        static FM_LOGDD_HI: [u64; 20] = [4599676419421066581, 4596373779694328218, 4594314991293244562, 4592670820000712476, 4591215111030249286, 4590207312512236308, 4589468260265693457, 4588638185040256542, 4587745830934523688, 4587023449039406616, 4586426698778222948, 4585925428558828667, 4585498420594159464, 4585130310279789462, 4584809698070499460, 4584391475231203080, 4583892375012758557, 4583447231574686416, 4583047743873852442, 4582687230582855930];
+        static FM_LOGDD_LO: [u64; 20] = [4356482039543059797, 13576551436671097242, 4351120611415237778, 4349476440122705692, 13566889168379647814, 13570384969489005332, 4337266681132945681, 4336436605907508766, 4344551451056516904, 4343829069161399832, 4338728719272845668, 13559978190042373816, 4342304040716152680, 4332928731147041686, 4337111718565122180, 13560065532580601608, 4337095115432855376, 13563624888551455440, 4337081918071309968, 13560118790225862456];
+        static FM_ATAN_HI: [u64; 18] = [0, 4597994306818310365, 4602023952714414927, 4603971362252824289, 4605249457297304856, 4606246168937394078, 4607027438436873883, 4607415030678003871, 4607664973725548100, 4607869541989825061, 4608039408546500008, 4608182331962897235, 4608304021247788384, 4608408737247613344, 4608499706684082597, 4608579408090310167, 4608649771108703485, 0];
+        static FM_ATAN_LO: [u64; 18] = [0, 4352917529811201981, 4357843414090174263, 4355615921203711405, 4359948597078003890, 4359725099994095376, 4354989121669668455, 13590685944610310341, 4367114252725532473, 13590287739070697553, 4365717899897431620, 13583186845020759559, 13566040155114470189, 4357765520398516079, 13588398283548541099, 4366579561646241450, 13590015703981942444, 0];
+        static FM_TPI: [i64; 56] = [10680707, 7228996, 1387004, 2578385, 16069853, 12639074, 9804092, 4427841, 16666979, 11263675, 12935607, 2387514, 4345298, 14681673, 3074569, 13734428, 16653803, 1880361, 10960616, 8533493, 3062596, 8710556, 7349940, 6258241, 3772886, 3769171, 3798172, 8675211, 12450088, 3874808, 9961438, 366607, 15675153, 9132554, 7151469, 3571407, 2607881, 12013382, 4155038, 6285869, 7677882, 13102053, 15825725, 473591, 9065106, 15363067, 6271263, 9264392, 5636912, 4652155, 7056368, 13614112, 10155062, 1944035, 9527646, 15080200];
+
+        fn fm_exp_q(r: f64) -> f64 {
+            5.0e-1 + r * (1.6666666666666666e-1 + r * (4.1666666666666664e-2 + r * (8.333333333333333e-3 + r * (1.388888888888889e-3 + r * (1.984126984126984e-4 + r * (2.48015873015873e-5 + r * (2.7557319223985893e-6 + r * (2.755731922398589e-7 + r * (2.505210838544172e-8 + r * (2.08767569878681e-9 + r * (1.6059043836821613e-10 + r * (1.1470745597729725e-11 + r * (7.647163731819816e-13)))))))))))))
+        }
+        fn fm_log_r(z: f64) -> f64 {
+            3.333333333333333e-1 + z * (2.0e-1 + z * (1.4285714285714285e-1 + z * (1.111111111111111e-1 + z * (9.090909090909091e-2 + z * (7.692307692307693e-2 + z * (6.666666666666667e-2 + z * (5.8823529411764705e-2 + z * (5.263157894736842e-2 + z * (4.7619047619047616e-2 + z * (4.3478260869565216e-2))))))))))
+        }
+        fn fm_sin_s(z: f64) -> f64 {
+            (-1.6666666666666666e-1) + z * (8.333333333333333e-3 + z * ((-1.984126984126984e-4) + z * (2.7557319223985893e-6 + z * ((-2.505210838544172e-8) + z * (1.6059043836821613e-10 + z * ((-7.647163731819816e-13) + z * (2.8114572543455206e-15 + z * ((-8.22063524662433e-18)))))))))
+        }
+        fn fm_cos_c(z: f64) -> f64 {
+            4.1666666666666664e-2 + z * ((-1.388888888888889e-3) + z * (2.48015873015873e-5 + z * ((-2.755731922398589e-7) + z * (2.08767569878681e-9 + z * ((-1.1470745597729725e-11) + z * (4.779477332387385e-14 + z * ((-1.5619206968586225e-16))))))))
+        }
+        fn fm_atan_a(z: f64) -> f64 {
+            (-3.333333333333333e-1) + z * (2.0e-1 + z * ((-1.4285714285714285e-1) + z * (1.111111111111111e-1 + z * ((-9.090909090909091e-2) + z * (7.692307692307693e-2 + z * ((-6.666666666666667e-2) + z * (5.8823529411764705e-2 + z * ((-5.263157894736842e-2)))))))))
+        }
+        fn fm_ln2_1() -> f64 { 6.931471806019545e-1 }
+        fn fm_ln2_2() -> f64 { (-4.200915072890502e-11) }
+        fn fm_ln2_3() -> f64 { 2.0941744292700725e-21 }
+        fn fm_inv_ln2() -> f64 { 1.4426950408889634e0 }
+        fn fm_pio2_1() -> f64 { 1.5707963267341256e0 }
+        fn fm_pio2_2() -> f64 { 6.077100506303966e-11 }
+        fn fm_pio2_3() -> f64 { 2.0222662487111665e-21 }
+        fn fm_pio2_4() -> f64 { 8.4784276603689e-32 }
+        fn fm_inv_pio2() -> f64 { 6.366197723675814e-1 }
+        fn fm_pi_1() -> f64 { 3.141592653589793e0 }
+        fn fm_pi_2() -> f64 { 1.2246467991473532e-16 }
+        fn fm_pio2d_1() -> f64 { 1.5707963267948966e0 }
+        fn fm_pio2d_2() -> f64 { 6.123233995736766e-17 }
+        fn fm_sqrt2() -> f64 { 1.4142135623730951e0 }
+
+        fn fm_expo(x: f64) -> i64 { ((f64_bits(x) >> 52) & 2047) as i64 }
+        fn fm_fabs(x: f64) -> f64 { f64_from_bits(f64_bits(x) & 9223372036854775807) }
+        fn fm_is_neg(x: f64) -> i64 { (f64_bits(x) >> 63) as i64 }
+        fn fm_two_pow(k: i64) -> f64 { f64_from_bits(((k + 1023) as u64) << 52) }
+        fn fm_inf() -> f64 { 1.0 / 0.0 }
+        fn fm_nan() -> f64 { 0.0 / 0.0 }
+        fn fm_round_i(x: f64) -> i64 {
+            if x < 0.0 { return (x - 0.5) as i64; }
+            (x + 0.5) as i64
+        }
+        fn fm_scale(y: f64, k: i64) -> f64 {
+            let a = k / 2;
+            y * fm_two_pow(a) * fm_two_pow(k - a)
+        }
+
+        fn fm_two_sum(a: f64, b: f64) -> DD {
+            let s = a + b;
+            let t = s - a;
+            DD{hi: s, lo: (a - (s - t)) + (b - t)}
+        }
+        fn fm_fast_two_sum(a: f64, b: f64) -> DD {
+            let s = a + b;
+            DD{hi: s, lo: b - (s - a)}
+        }
+        fn fm_split(a: f64) -> DD {
+            let c = 134217729.0 * a;
+            let hi = c - (c - a);
+            DD{hi: hi, lo: a - hi}
+        }
+        fn fm_two_prod(a: f64, b: f64) -> DD {
+            let p = a * b;
+            let x = fm_split(a);
+            let y = fm_split(b);
+            DD{hi: p, lo: (((x.hi * y.hi - p) + x.hi * y.lo) + x.lo * y.hi) + x.lo * y.lo}
+        }
+        fn fm_dd_add(a: DD, b: DD) -> DD {
+            let s = fm_two_sum(a.hi, b.hi);
+            let t = fm_two_sum(a.lo, b.lo);
+            let v = fm_fast_two_sum(s.hi, s.lo + t.hi);
+            fm_fast_two_sum(v.hi, t.lo + v.lo)
+        }
+        fn fm_dd_neg(a: DD) -> DD { DD{hi: -(a.hi), lo: -(a.lo)} }
+        fn fm_dd_mul(a: DD, b: DD) -> DD {
+            let p = fm_two_prod(a.hi, b.hi);
+            fm_fast_two_sum(p.hi, p.lo + (a.hi * b.lo + a.lo * b.hi))
+        }
+        fn fm_dd_mul_f(a: DD, b: f64) -> DD {
+            let p = fm_two_prod(a.hi, b);
+            fm_fast_two_sum(p.hi, p.lo + a.lo * b)
+        }
+        fn fm_dd_div(a: DD, b: DD) -> DD {
+            let q1 = a.hi / b.hi;
+            let r1 = fm_dd_add(a, fm_dd_neg(fm_dd_mul_f(b, q1)));
+            let q2 = r1.hi / b.hi;
+            let r2 = fm_dd_add(r1, fm_dd_neg(fm_dd_mul_f(b, q2)));
+            let q3 = r2.hi / b.hi;
+            fm_dd_add(fm_fast_two_sum(q1, q2), DD{hi: q3, lo: 0.0})
+        }
+
+        fn fm_exp_kernel(hi: f64, lo: f64) -> f64 {
+            let t = fm_dd_mul_f(fm_two_prod(hi, hi), fm_exp_q(hi));
+            let y = fm_dd_add(DD{hi: 1.0, lo: 0.0}, fm_dd_add(DD{hi: hi, lo: 0.0}, t));
+            let z = fm_fast_two_sum(y.hi, y.lo + y.hi * lo);
+            z.hi
+        }
+        fn fm_exp(x: f64) -> f64 {
+            if x != x { return x; }
+            if x > 800.0 { return fm_inf(); }
+            if x < -800.0 { return 0.0; }
+            let k = fm_round_i(x * fm_inv_ln2());
+            let kf = k as f64;
+            let r = ((x - kf * fm_ln2_1()) - kf * fm_ln2_2()) - kf * fm_ln2_3();
+            fm_scale(fm_exp_kernel(r, 0.0), k)
+        }
+
+        fn fm_frexp(x: f64) -> Frexp {
+            let mut y = x;
+            let mut k = 0;
+            if fm_expo(x) == 0 {
+                y = x * fm_two_pow(54);
+                k = -54;
+            }
+            k = k + fm_expo(y) - 1023;
+            let mut m = f64_from_bits((f64_bits(y) & 4503599627370495) | 4607182418800017408);
+            if m > fm_sqrt2() {
+                m = m * 0.5;
+                k = k + 1;
+            }
+            Frexp{m: m, k: k}
+        }
+        fn fm_log(x: f64) -> f64 {
+            if x != x { return x; }
+            if x < 0.0 { return fm_nan(); }
+            if x == 0.0 { return -(fm_inf()); }
+            if x == fm_inf() { return x; }
+            let e = fm_frexp(x);
+            let f = e.m - 1.0;
+            let s = f / (2.0 + f);
+            let z = s * s;
+            let lm = f - s * (f - 2.0 * z * fm_log_r(z));
+            if e.k == 0 { return lm; }
+            let kf = e.k as f64;
+            kf * fm_ln2_1() + (lm + (kf * fm_ln2_2() + kf * fm_ln2_3()))
+        }
+
+        fn fm_log_dd_mantissa(m: f64) -> DD {
+            let f = m - 1.0;
+            let s = fm_dd_div(DD{hi: f, lo: 0.0}, fm_two_sum(2.0, f));
+            let z = fm_dd_mul(s, s);
+            let mut acc_hi = f64_from_bits(FM_LOGDD_HI[19]);
+            let mut acc_lo = f64_from_bits(FM_LOGDD_LO[19]);
+            let mut i = 0 as u64;
+            while i < 19 {
+                let j = 18 - i;
+                let acc = fm_dd_add(fm_dd_mul(DD{hi: acc_hi, lo: acc_lo}, z), DD{hi: f64_from_bits(FM_LOGDD_HI[j]), lo: f64_from_bits(FM_LOGDD_LO[j])});
+                acc_hi = acc.hi;
+                acc_lo = acc.lo;
+                i = i + 1;
+            }
+            let u = fm_dd_mul(s, fm_dd_add(DD{hi: 1.0, lo: 0.0}, fm_dd_mul(z, DD{hi: acc_hi, lo: acc_lo})));
+            DD{hi: 2.0 * u.hi, lo: 2.0 * u.lo}
+        }
+        fn fm_log_dd(x: f64) -> DD {
+            let e = fm_frexp(x);
+            let lm = fm_log_dd_mantissa(e.m);
+            let kf = e.k as f64;
+            let big = fm_two_sum(kf * fm_ln2_1(), kf * fm_ln2_2());
+            fm_dd_add(fm_dd_add(big, DD{hi: kf * fm_ln2_3(), lo: 0.0}), lm)
+        }
+
+        fn fm_int_kind(y: f64) -> i64 {
+            if fm_fabs(y) >= 9007199254740992.0 { return 2; }
+            let t = y as i64;
+            if (t as f64) != y { return 0; }
+            if (t & 1) == 1 { return 1; }
+            2
+        }
+        fn fm_pow_is_special(x: f64, y: f64) -> i64 {
+            if y == 0.0 || x == 1.0 || x != x || y != y { return 1; }
+            if x == 0.0 || fm_fabs(x) == fm_inf() || fm_fabs(y) == fm_inf() { return 1; }
+            if fm_is_neg(x) == 1 && fm_int_kind(y) == 0 { return 1; }
+            0
+        }
+        fn fm_pow_extreme(x: f64, y: f64, small: i64) -> f64 {
+            let mut r = 0.0;
+            if small == 1 {
+                if y < 0.0 { r = fm_inf(); }
+            } else {
+                if y > 0.0 { r = fm_inf(); }
+            }
+            if fm_int_kind(y) == 1 && fm_is_neg(x) == 1 { return -(r); }
+            r
+        }
+        fn fm_pow_special(x: f64, y: f64) -> f64 {
+            if y == 0.0 || x == 1.0 { return 1.0; }
+            if x != x || y != y { return fm_nan(); }
+            let ax = fm_fabs(x);
+            if fm_fabs(y) == fm_inf() {
+                if ax == 1.0 { return 1.0; }
+                if ax > 1.0 {
+                    if y > 0.0 { return fm_inf(); }
+                    return 0.0;
+                }
+                if y > 0.0 { return 0.0; }
+                return fm_inf();
+            }
+            if x == 0.0 { return fm_pow_extreme(x, y, 1); }
+            if ax == fm_inf() { return fm_pow_extreme(x, y, 0); }
+            fm_nan()
+        }
+        fn fm_exp_dd(t: DD) -> f64 {
+            if t.hi > 800.0 { return fm_inf(); }
+            if t.hi < -800.0 { return 0.0; }
+            let k = fm_round_i(t.hi * fm_inv_ln2());
+            let kf = k as f64;
+            let a = fm_two_sum(t.hi - kf * fm_ln2_1(), -(kf * fm_ln2_2()));
+            let r = fm_fast_two_sum(a.hi, (a.lo + t.lo) - kf * fm_ln2_3());
+            fm_scale(fm_exp_kernel(r.hi, r.lo), k)
+        }
+        fn fm_pow(x: f64, y: f64) -> f64 {
+            if fm_pow_is_special(x, y) == 1 { return fm_pow_special(x, y); }
+            let r = fm_exp_dd(fm_dd_mul_f(fm_log_dd(fm_fabs(x)), y));
+            if fm_is_neg(x) == 1 && fm_int_kind(y) == 1 { return -(r); }
+            r
+        }
+
+        fn fm_reduce_small(x: f64) -> Red {
+            let n = fm_round_i(x * fm_inv_pio2());
+            let k = n as f64;
+            let a = x - k * fm_pio2_1();
+            let b = fm_two_sum(a, -(k * fm_pio2_2()));
+            let c = fm_two_sum(b.hi, -(k * fm_pio2_3()));
+            let r = fm_fast_two_sum(c.hi, (b.lo + c.lo) - k * fm_pio2_4());
+            Red{hi: r.hi, lo: r.lo, n: n}
+        }
+        fn fm_collect_cols(col: *i64, c0: i64, nc: i64, e: i64) -> Red {
+            let mut hi = 0.0;
+            let mut lo = 0.0;
+            let mut n = 0;
+            let mut i = nc - 1;
+            while i >= 0 {
+                let w = e - 24 * (c0 + i);
+                let v = col[i];
+                if w >= 0 {
+                    n = n + (v << w);
+                } else if w > -24 {
+                    n = n + (v >> (0 - w));
+                    let part = v & ((1 << (0 - w)) - 1);
+                    let f = fm_dd_add(DD{hi: hi, lo: lo}, DD{hi: (part as f64) * fm_two_pow(w), lo: 0.0});
+                    hi = f.hi;
+                    lo = f.lo;
+                } else {
+                    let f = fm_dd_add(DD{hi: hi, lo: lo}, DD{hi: (v as f64) * fm_two_pow(w), lo: 0.0});
+                    hi = f.hi;
+                    lo = f.lo;
+                }
+                i = i - 1;
+            }
+            Red{hi: hi, lo: lo, n: n & 3}
+        }
+        fn fm_reduce_big(x: f64) -> Red {
+            let bits = f64_bits(x);
+            let e = fm_expo(x) - 1075;
+            let m = (bits & 4503599627370495) | 4503599627370496;
+            let m0 = (m & 16777215) as i64;
+            let m1 = ((m >> 24) & 16777215) as i64;
+            let m2 = (m >> 48) as i64;
+            let mut c0 = -3;
+            while e - 24 * c0 > 1 { c0 = c0 + 1; }
+            let nc = 7;
+            let col = alloc(64) as *i64;
+            let mut c = 0;
+            while c < nc {
+                let j = c0 + c;
+                let mut s = 0;
+                if j >= 1 { s = s + FM_TPI[(j - 1) as u64] * m0; }
+                if j + 1 >= 1 { s = s + FM_TPI[j as u64] * m1; }
+                if j + 2 >= 1 { s = s + FM_TPI[(j + 1) as u64] * m2; }
+                col[c] = s;
+                c = c + 1;
+            }
+            let mut carry = 0;
+            c = nc - 1;
+            while c >= 0 {
+                let s = col[c] + carry;
+                col[c] = s & 16777215;
+                carry = s >> 24;
+                c = c - 1;
+            }
+            let out = fm_collect_cols(col, c0, nc, e);
+            free(col as *u8);
+            let mut n = out.n;
+            let mut fhi = out.hi;
+            let mut flo = out.lo;
+            if fhi >= 0.5 {
+                n = (n + 1) & 3;
+                let f = fm_dd_add(DD{hi: fhi, lo: flo}, DD{hi: -1.0, lo: 0.0});
+                fhi = f.hi;
+                flo = f.lo;
+            }
+            let r = fm_dd_mul(DD{hi: fhi, lo: flo}, DD{hi: fm_pio2d_1(), lo: fm_pio2d_2()});
+            Red{hi: r.hi, lo: r.lo, n: n}
+        }
+        fn fm_reduce(x: f64) -> Red {
+            if x < 1.0e6 { return fm_reduce_small(x); }
+            fm_reduce_big(x)
+        }
+
+        fn fm_sin_kernel(hi: f64, lo: f64) -> f64 {
+            let zz = fm_two_prod(hi, hi);
+            let t = fm_dd_mul_f(fm_dd_mul_f(zz, hi), fm_sin_s(zz.hi));
+            let s = fm_dd_add(DD{hi: hi, lo: 0.0}, t);
+            let z = fm_fast_two_sum(s.hi, s.lo + lo * (1.0 - 0.5 * zz.hi));
+            z.hi
+        }
+        fn fm_cos_kernel(hi: f64, lo: f64) -> f64 {
+            let zz = fm_two_prod(hi, hi);
+            let h = DD{hi: 0.5 * zz.hi, lo: 0.5 * zz.lo};
+            let q = fm_dd_add(h, fm_dd_neg(fm_dd_mul_f(fm_dd_mul(zz, zz), fm_cos_c(zz.hi))));
+            let c = fm_dd_add(DD{hi: 1.0, lo: 0.0}, fm_dd_neg(q));
+            let z = fm_fast_two_sum(c.hi, c.lo - hi * lo);
+            z.hi
+        }
+        fn fm_sin_pos(x: f64) -> f64 {
+            if x < 0.78 { return fm_sin_kernel(x, 0.0); }
+            let r = fm_reduce(x);
+            let q = r.n & 3;
+            if q == 0 { return fm_sin_kernel(r.hi, r.lo); }
+            if q == 1 { return fm_cos_kernel(r.hi, r.lo); }
+            if q == 2 { return -(fm_sin_kernel(r.hi, r.lo)); }
+            -(fm_cos_kernel(r.hi, r.lo))
+        }
+        fn fm_cos_pos(x: f64) -> f64 {
+            if x < 0.78 { return fm_cos_kernel(x, 0.0); }
+            let r = fm_reduce(x);
+            let q = r.n & 3;
+            if q == 0 { return fm_cos_kernel(r.hi, r.lo); }
+            if q == 1 { return -(fm_sin_kernel(r.hi, r.lo)); }
+            if q == 2 { return -(fm_cos_kernel(r.hi, r.lo)); }
+            fm_sin_kernel(r.hi, r.lo)
+        }
+        fn fm_sin(x: f64) -> f64 {
+            if x != x || fm_fabs(x) == fm_inf() { return fm_nan(); }
+            if fm_is_neg(x) == 1 { return -(fm_sin_pos(fm_fabs(x))); }
+            fm_sin_pos(x)
+        }
+        fn fm_cos(x: f64) -> f64 {
+            if x != x || fm_fabs(x) == fm_inf() { return fm_nan(); }
+            fm_cos_pos(fm_fabs(x))
+        }
+
+        fn fm_atan_pos(a: f64) -> f64 {
+            let mut t = a;
+            let mut inverse = 0;
+            if a > 4.125 {
+                t = 1.0 / a;
+                inverse = 1;
+            }
+            let j = fm_round_i(t * 4.0);
+            let c = (j as f64) * 0.25;
+            let u = (t - c) / (1.0 + t * c);
+            let z = u * u;
+            let r = f64_from_bits(FM_ATAN_HI[j as u64]) + ((u + u * z * fm_atan_a(z)) + f64_from_bits(FM_ATAN_LO[j as u64]));
+            if inverse == 1 { return (fm_pio2d_1() - r) + fm_pio2d_2(); }
+            r
+        }
+        fn fm_atan2(y: f64, x: f64) -> f64 {
+            if x != x || y != y { return fm_nan(); }
+            let ax = fm_fabs(x);
+            let ay = fm_fabs(y);
+            let mut r = 0.0;
+            if ay == 0.0 {
+                r = 0.0;
+                if fm_is_neg(x) == 1 { r = fm_pi_1(); }
+            } else if ax == 0.0 {
+                r = fm_pio2d_1();
+            } else if ax == fm_inf() {
+                if ay == fm_inf() {
+                    r = 0.5 * fm_pio2d_1();
+                    if fm_is_neg(x) == 1 { r = fm_pi_1() - r; }
+                } else {
+                    r = 0.0;
+                    if fm_is_neg(x) == 1 { r = fm_pi_1(); }
+                }
+            } else if ay == fm_inf() {
+                r = fm_pio2d_1();
+            } else {
+                r = fm_atan_pos(ay / ax);
+                if fm_is_neg(x) == 1 { r = (fm_pi_1() - r) + fm_pi_2(); }
+            }
+            if fm_is_neg(y) == 1 { return -(r); }
+            r
+        }
+    |}
+}
