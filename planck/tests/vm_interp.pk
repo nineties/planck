@@ -19,6 +19,7 @@ import vm::prim_array
 import vm::sys
 import vm::interp
 import vm::compile
+import vm::reader
 import vm::print
 import os
 import string
@@ -1547,6 +1548,7 @@ builtin_ops := native{| import "planck/lib/vm/types.native";
     extern fn p_hash(h: *Heap, x: u64) -> u64;
     extern fn p_packedarray_new_i8(h: *Heap, n: u64) -> u64;
     extern fn p_packedarray_set(h: *Heap, a: u64, i: u64, v: u64) -> u64;
+    extern fn p_equal(h: *Heap, a: u64, b: u64) -> u64;
 
     fn prim_n(h: *Heap, g: u64, name: [u8], id: BuiltinId, arity: u64) -> u64 {
         let cell = etab_define(h, g, fresh_type(h), sym(h, name));
@@ -1683,7 +1685,7 @@ builtin_ops := native{| import "planck/lib/vm/types.native";
         prim_n(h, g, "list_is_empty", BuiltinId::ListIsEmpty, 1);
         prim_n(h, g, "str_sub", BuiltinId::StrSub, 3);
         prim_n(h, g, "sym_intern", BuiltinId::SymIntern, 1);
-        prim_n(h, g, "eval", BuiltinId::Eval, 2);
+        prim_n(h, g, "gc_allocated_bytes", BuiltinId::GcAllocatedBytes, 0);
         prim_n(h, g, "fsqrt", BuiltinId::Fsqrt, 1);
         prim_n(h, g, "fpow", BuiltinId::Fpow, 2);
         g
@@ -1729,12 +1731,79 @@ builtin_ops := native{| import "planck/lib/vm/types.native";
         0
     }
 
-    fn stops_builtin_eval() -> i64 {
+    fn stops_builtin_unsupported() -> i64 {
         let h = new_heap();
         let cty = fresh_type(h);
         let g = builtin_globals(h);
-        let ev = compiled_fn(h, g, cty, call_of(h, "eval"));
-        apply2(h, cty, ev, mk_int(6), mk_int(3));
+        let un = compiled_fn(h, g, cty, apply_of(h, "gc_allocated_bytes", no_args(h)));
+        apply2(h, cty, un, mk_int(6), mk_int(3));
+        0
+    }
+
+    fn eval_globals(h: *Heap, kty: u64) -> u64 {
+        let tty = fresh_type(h);
+        let g = etab_new(h, tty, 64);
+        h.w[0] = g;
+        h.w[1] = fresh_type(h);
+        h.w[2] = tty;
+        h.w[3] = fresh_type(h);
+        h.w[4] = kty;
+        prim_n(h, g, "eval", BuiltinId::Eval, 2);
+        prim_n(h, g, "env_global", BuiltinId::EnvGlobal, 0);
+        prim_n(h, g, "env_new", BuiltinId::EnvNew, 0);
+        prim_n(h, g, "parse", BuiltinId::Parse, 1);
+        prim_n(h, g, "mexpr_arg", BuiltinId::MexprArg, 2);
+        g
+    }
+
+    fn in_global(h: *Heap, e: u64) -> u64 { apply_of(h, "eval", pair(h, "Tuple", e, apply_of(h, "env_global", no_args(h)))) }
+
+    fn eval_of_x(h: *Heap, kty: u64) -> u64 { compiled_fn(h, h.w[0], kty, in_global(h, sym(h, "x"))) }
+
+    fn parsed(h: *Heap, i: i64) -> u64 { apply_of(h, "mexpr_arg", pair(h, "Tuple", apply_of(h, "parse", one(h, "Tuple", sym(h, "x"))), mk_int(i))) }
+
+    fn runs_eval() -> i64 {
+        let h = new_heap();
+        let kty = fresh_type(h);
+        eval_globals(h, kty);
+        let ev = eval_of_x(h, kty);
+        apply2(h, kty, ev, pair(h, "Def", sym(h, "a"), mk_int(42)), mk_int(0));
+        if apply2(h, kty, ev, sym(h, "a"), mk_int(0)) != mk_int(42) { return 1; }
+        if apply2(h, kty, ev, in_global(h, one(h, "Quote", sym(h, "a"))), mk_int(0)) != mk_int(42) { return 2; }
+        apply2(h, kty, ev, in_global(h, one(h, "Quote", pair(h, "Def", sym(h, "c"), mk_int(5)))), mk_int(0));
+        if apply2(h, kty, ev, sym(h, "c"), mk_int(0)) != mk_int(5) { return 3; }
+        let local = compiled_fn(h, h.w[0], kty, apply_of(h, "eval", pair(h, "Tuple", sym(h, "x"), apply_of(h, "env_new", no_args(h)))));
+        if apply2(h, kty, local, sym(h, "a"), mk_int(0)) != mk_int(42) { return 4; }
+        let pe = compiled_fn(h, h.w[0], kty, in_global(h, parsed(h, 0)));
+        apply2(h, kty, pe, text(h, "Def{e, 9}  rest"), mk_int(0));
+        if apply2(h, kty, ev, sym(h, "e"), mk_int(0)) != mk_int(9) { return 5; }
+        let rest = compiled_fn(h, h.w[0], kty, parsed(h, 1));
+        if p_equal(h, apply2(h, kty, rest, text(h, "Def{e, 9}  rest"), mk_int(0)), text(h, "rest")) != sym(h, "true") { return 6; }
+        0
+    }
+
+    fn fails_eval_env() -> i64 {
+        let h = new_heap();
+        let kty = fresh_type(h);
+        eval_globals(h, kty);
+        let ev = compiled_fn(h, h.w[0], kty, call_of(h, "eval"));
+        apply2(h, kty, ev, mk_int(6), mk_int(3));
+        0
+    }
+
+    fn fails_eval_compile() -> i64 {
+        let h = new_heap();
+        let kty = fresh_type(h);
+        eval_globals(h, kty);
+        apply2(h, kty, eval_of_x(h, kty), sym(h, "zz"), mk_int(0));
+        0
+    }
+
+    fn fails_parse_string() -> i64 {
+        let h = new_heap();
+        let kty = fresh_type(h);
+        eval_globals(h, kty);
+        apply2(h, kty, compiled_fn(h, h.w[0], kty, parsed(h, 0)), mk_int(6), mk_int(0));
         0
     }
 
@@ -1856,10 +1925,14 @@ sections := native{| import "planck/lib/vm/types.native";
     extern fn fails_typed_print() -> i64;
     extern fn runs_builtin_calls() -> i64;
     extern fn fails_builtin_call() -> i64;
-    extern fn stops_builtin_eval() -> i64;
+    extern fn stops_builtin_unsupported() -> i64;
     extern fn runs_array_ops() -> i64;
     extern fn fails_array_get() -> i64;
     extern fn fails_builtin_sqrt() -> i64;
+    extern fn runs_eval() -> i64;
+    extern fn fails_eval_env() -> i64;
+    extern fn fails_eval_compile() -> i64;
+    extern fn fails_parse_string() -> i64;
     fn report(code: i64) -> i64 {
         let b = alloc(3);
         let c = code as u64;
@@ -1903,9 +1976,12 @@ sections := native{| import "planck/lib/vm/types.native";
             28 => fails_compare(1),
             29 => fails_typed_print(),
             30 => fails_builtin_call(),
-            31 => stops_builtin_eval(),
+            31 => stops_builtin_unsupported(),
             32 => fails_array_get(),
-            _ => fails_builtin_sqrt()
+            33 => fails_builtin_sqrt(),
+            34 => fails_eval_env(),
+            35 => fails_eval_compile(),
+            _ => fails_parse_string()
         }
     }
     fn exit_code(i: u64) -> i64 {
@@ -1948,12 +2024,16 @@ sections := native{| import "planck/lib/vm/types.native";
         report(runs_array_ops());
         report(exit_code(32));
         report(exit_code(33));
+        report(runs_eval());
+        report(exit_code(34));
+        report(exit_code(35));
+        report(exit_code(36));
         0
     }
 |}
 
 results := {
-    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([sections, effects, runs_arithmetic, runs_calls, runs_closures, runs_alternatives, runs_constructions, runs_collections, keeps_pending, runs_gc_in_calls, runs_builtins, runs_rest_next, overflows, stops, fails, builtin_ops, helpers, interp::program, compile::program, printer::program, verify::program, env::program, prim_str::program, prim_array::program, sys::program, builtin::program, num::program, gc::program, obj::program, bignum::program, fm::program, heap::program, reporter])), "main"))
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([sections, effects, runs_arithmetic, runs_calls, runs_closures, runs_alternatives, runs_constructions, runs_collections, keeps_pending, runs_gc_in_calls, runs_builtins, runs_rest_next, overflows, stops, fails, builtin_ops, helpers, interp::program, compile::program, reader::program, printer::program, verify::program, env::program, prim_str::program, prim_array::program, sys::program, builtin::program, num::program, gc::program, obj::program, bignum::program, fm::program, heap::program, reporter])), "main"))
     os::chmod(exe, 493)
     unwrap(os::run(f"./{exe}", (), "", ""))
 }
@@ -2058,5 +2138,11 @@ check((string::parse_int(codes.nth(50)), errors.nth(33)), (1, "fsqrt: number is 
 section("AGET, AGETI, ALEN, HASH and PLAINGET")
 check(string::parse_int(codes.nth(48)), 0)
 check((string::parse_int(codes.nth(49)), errors.nth(32)), (1, "array_get: index out of range: "))
+
+section("eval, env_global, env_new and parse")
+check(string::parse_int(codes.nth(51)), 0)
+check((string::parse_int(codes.nth(52)), errors.nth(34)), (1, "eval: not an environment: "))
+check((string::parse_int(codes.nth(53)), errors.nth(35)), (1, "undefined variable: "))
+check((string::parse_int(codes.nth(54)), errors.nth(36)), (1, "parse: String is expected: "))
 
 finish()

@@ -47,13 +47,24 @@ import native
 "   planck0, or of the float builtin of the VM. AGET, AGETI, ALEN, HASH "
 "   and PLAINGET give the values of array_get, array_len, hash and "
 "   packedarray_get, with the immediate C as the index of AGETI. The "
-"   builtins eval, "
-"   env_global, env_new, parse, os_write_bytes, os_read_bytes "
+"   words 0 to 4 of the heap are the global table, the type of a cell, "
+"   the type of a table, the type of an environment and the type of a "
+"   code, as env::program and compile::program take them; the program "
+"   puts them there before vm_run. eval(e, env) compiles e with "
+"   compile_expr in the scope of env and calls the code in a new frame "
+"   on the same stacks, as planck0 does, so that an eval in an eval sees "
+"   the same global table, the collections see the frames below, and a "
+"   handler below takes an effect in the code; an env that is not an "
+"   environment fails with eval: not an environment: env. env_global() "
+"   and env_new() give p_env_global and p_env_new, and parse(s) gives "
+"   Tuple{v, rest}, v being what parse_one reads from the String s and "
+"   rest the String after it. The builtins os_write_bytes, os_read_bytes "
 "   and gc_allocated_bytes, and "
 "   PUSH, ASET and PLAINSET stop the "
 "   program with a message that says that it is not supported yet. A "
 "   program that uses it declares vm_run with extern fn and joins it with "
-"   asm::link to interp::program, printer::program, env::program, "
+"   asm::link to interp::program, compile::program, reader::program, "
+"   printer::program, env::program, "
 "   prim_str::program, prim_array::program, sys::program, "
 "   builtin::program, num::program, gc::program, obj::program, "
 "   bignum::program, fm::program and heap::program, and defines "
@@ -209,6 +220,12 @@ module interp {
         extern fn value_equal(h: *Heap, a: u64, b: u64) -> u64;
         extern fn fail_value(h: *Heap, msg: [u8], v: u64) -> i64;
         extern fn show_value(h: *Heap, v: u64) -> u64;
+        extern fn envv_is(h: *Heap, v: u64, ety: u64) -> u64;
+        extern fn scope_of(h: *Heap, e: u64, global: u64) -> u64;
+        extern fn p_env_global(h: *Heap, ety: u64, global: u64) -> u64;
+        extern fn p_env_new(h: *Heap, ety: u64, tty: u64) -> u64;
+        extern fn compile_expr(h: *Heap, scope: u64, global: u64, cty: u64, kty: u64, e: u64) -> u64;
+        extern fn parse_one(h: *Heap, s: *u8, n: u64, at: *u64) -> u64;
 
         struct Vm {
             h: *Heap,
@@ -398,6 +415,8 @@ module interp {
             if id == BuiltinId::OsArgv as u64 { return sys_argv(h); }
             if id == BuiltinId::OsTimeNs as u64 { return sys_time_ns(h); }
             if id == BuiltinId::GcCount as u64 { return sys_gc_count(h); }
+            if id == BuiltinId::EnvGlobal as u64 { return p_env_global(h, h.w[3], h.w[0]); }
+            if id == BuiltinId::EnvNew as u64 { return p_env_new(h, h.w[3], h.w[2]); }
             ip_no_builtin()
         }
 
@@ -484,12 +503,28 @@ module interp {
             ip_no_builtin()
         }
 
+        fn ip_parse(vm: *Vm, s: u64) -> u64 {
+            let h = vm.h;
+            if is_kind(h, s, Kind::String) == 0 { return fail_value(h, "parse: String is expected: ", s) as u64; }
+            let n = str_len(h, s);
+            let at = alloc(8) as *u64;
+            at[0] = 0;
+            let v = parse_one(h, ((h.w as u64) + s + 16) as *u8, n, at);
+            let rest = p_str_sub(h, s, mk_int(at[0] as i64), mk_int(n as i64));
+            free(at as *u8);
+            let t = new_mexpr(h, vm.syms[3], 2);
+            set_arg(h, t, 0, v);
+            set_arg(h, t, 1, rest);
+            fin_mexpr(h, t)
+        }
+
         fn ip_builtin(vm: *Vm, f: u64, nb: u64) -> u64 {
             let h = vm.h;
             let id = int_of(obj_get(h, f, 2)) as u64;
             let r = vm.regs;
             if id == wrap_id() { return p_wrap(h, f, r[nb]); }
             if id == unwrap_id() { return p_unwrap(h, f, r[nb]); }
+            if id == BuiltinId::Parse as u64 { return ip_parse(vm, r[nb]); }
             let n = int_of(obj_get(h, f, 3)) as u64;
             if n == 0 { return ip_builtin0(h, id); }
             if n == 1 { return ip_builtin1(h, id, r[nb]); }
@@ -547,6 +582,24 @@ module interp {
             0
         }
 
+        fn ip_eval(vm: *Vm, q: u64, nb: u64, rt: u64, sl: u64) -> u64 {
+            let h = vm.h;
+            let env = vm.regs[nb + 1];
+            if envv_is(h, env, h.w[3]) == 0 {
+                vm.val = fail_value(h, "eval: not an environment: ", env) as u64;
+                return 1;
+            }
+            let code = compile_expr(h, scope_of(h, env, h.w[0]), h.w[0], h.w[1], h.w[4], vm.regs[nb]);
+            if h.pending != 0 {
+                vm.val = ip_none(vm);
+                return 1;
+            }
+            let l = alloc_obj(h, Kind::Lambda, 3);
+            obj_put(h, l, 2, code);
+            obj_put(h, l, 3, ip_none(vm));
+            ip_enter(vm, q, l, 0, nb, rt, 0, sl)
+        }
+
         fn ip_enter(vm: *Vm, q: u64, f: u64, c: u64, nb: u64, rt: u64, start: u64, sl: u64) -> u64 {
             let h = vm.h;
             if ip_is_func(h, f) == 0 {
@@ -563,6 +616,7 @@ module interp {
             let alt = ip_alt_at(h, f, sel);
             let ak = kind_of(h, alt);
             if ak == Kind::Builtin {
+                if int_of(obj_get(h, alt, 2)) as u64 == BuiltinId::Eval as u64 { return ip_eval(vm, q, nb, rt, sl); }
                 vm.val = ip_builtin(vm, alt, nb);
                 return 1;
             }
