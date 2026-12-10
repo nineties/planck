@@ -1,0 +1,342 @@
+# Copyright (C) 2026 nineties
+
+import native
+
+" prim_array::program is the value Prog{funcs, datas} of asm::ir for the "
+"   builtins of planck0 on arrays, packed arrays, equality and hashes, "
+"   written in native: p_equal, p_not_equal, p_identical, p_hash, "
+"   p_array_new, p_array_get, p_array_set, p_array_len, p_array_copy, "
+"   p_packedarray_new_u8, p_packedarray_new_u16, p_packedarray_new_i32, "
+"   p_packedarray_new_i8, p_packedarray_new_i16, p_packedarray_new_u32, "
+"   p_packedarray_new_i64, p_packedarray_new_u64, p_packedarray_len, "
+"   p_packedarray_kind, p_packedarray_get, p_packedarray_set and "
+"   p_packedarray_copy. Each takes the heap and the values of the "
+"   arguments of the builtin of planck0 of the same name without p_, and "
+"   returns the same value. equal and not_equal are value_equal of "
+"   obj::program; identical is true for the same reference and for two "
+"   Big or two Float of the same bits; hash is value_hash of obj::program "
+"   below 2^28. A packed array is a Plain of obj::program. An element of "
+"   i64 or u64 out of the range of an integer of obj::program is a Big. "
+"   A wrong argument calls fail_value(h, message, value), which a program "
+"   that uses prim_array::program defines, declared with extern fn, with "
+"   the message of planck0, and the function returns what it returns. "
+"   A program that uses the functions declares them with extern fn and "
+"   joins it with asm::link to prim_array::program, prim_str::program, "
+"   obj::program, builtin::program and heap::program. "
+module prim_array {
+    export program := native{|
+        import "planck/lib/vm/types.native";
+        extern fn mk_int(n: i64) -> u64;
+        extern fn int_of(v: u64) -> i64;
+        extern fn kind_of(h: *Heap, v: u64) -> Kind;
+        extern fn is_kind(h: *Heap, v: u64, k: Kind) -> u64;
+        extern fn obj_size(h: *Heap, v: u64) -> u64;
+        extern fn obj_get(h: *Heap, o: u64, j: u64) -> u64;
+        extern fn obj_put(h: *Heap, o: u64, j: u64, v: u64) -> i64;
+        extern fn alloc_obj(h: *Heap, kind: Kind, size: u64) -> u64;
+        extern fn big_same(h: *Heap, a: u64, b: u64) -> u64;
+        extern fn obj_big_new(h: *Heap, neg: u64, n: u64) -> u64;
+        extern fn obj_big_neg(h: *Heap, b: u64) -> u64;
+        extern fn obj_big_len(h: *Heap, b: u64) -> u64;
+        extern fn obj_big_digit(h: *Heap, b: u64, i: u64) -> u64;
+        extern fn obj_big_set_digit(h: *Heap, b: u64, i: u64, d: u64) -> i64;
+        extern fn value_equal(h: *Heap, a: u64, b: u64) -> u64;
+        extern fn value_hash(h: *Heap, v: u64) -> u64;
+        extern fn ps_sym(h: *Heap, m: [u8]) -> u64;
+        extern fn ps_is_num(h: *Heap, v: u64) -> u64;
+        extern fn ps_index(v: u64) -> i64;
+        extern fn fail_value(h: *Heap, msg: [u8], v: u64) -> i64;
+
+        fn pa_bool(h: *Heap, t: u64) -> u64 {
+            if t == 1 { return ps_sym(h, "true"); }
+            ps_sym(h, "false")
+        }
+
+        fn p_equal(h: *Heap, a: u64, b: u64) -> u64 { pa_bool(h, value_equal(h, a, b)) }
+
+        fn p_not_equal(h: *Heap, a: u64, b: u64) -> u64 { pa_bool(h, 1 - value_equal(h, a, b)) }
+
+        fn p_identical(h: *Heap, a: u64, b: u64) -> u64 {
+            if a == b { return pa_bool(h, 1); }
+            if (a & 1) == 1 || (b & 1) == 1 { return pa_bool(h, 0); }
+            let k = kind_of(h, a);
+            if k != kind_of(h, b) { return pa_bool(h, 0); }
+            if k == Kind::Big || k == Kind::Float { return pa_bool(h, big_same(h, a, b)); }
+            pa_bool(h, 0)
+        }
+
+        fn p_hash(h: *Heap, x: u64) -> u64 { mk_int((value_hash(h, x) & 268435455) as i64) }
+
+        fn p_array_new(h: *Heap, n: u64) -> u64 {
+            if ps_is_num(h, n) == 0 { return fail_value(h, "array_new: integer is expected: ", n) as u64; }
+            let len = ps_index(n);
+            if len < 0 || len > 134217727 { return fail_value(h, "array_new: bad length: ", n) as u64; }
+            let none = ps_sym(h, "none");
+            let a = alloc_obj(h, Kind::Array, 1 + (len as u64));
+            let mut i = 0 as u64;
+            while i < len as u64 {
+                obj_put(h, a, 2 + i, none);
+                i = i + 1;
+            }
+            a
+        }
+
+        fn p_array_get(h: *Heap, a: u64, i: u64) -> u64 {
+            if is_kind(h, a, Kind::Array) == 0 { return fail_value(h, "array_get: Array is expected: ", a) as u64; }
+            if ps_is_num(h, i) == 0 { return fail_value(h, "array_get: integer is expected: ", i) as u64; }
+            let n = ps_index(i);
+            if n < 0 || n >= (obj_size(h, a) - 1) as i64 { return fail_value(h, "array_get: index out of range: ", i) as u64; }
+            obj_get(h, a, 2 + (n as u64))
+        }
+
+        fn p_array_set(h: *Heap, a: u64, i: u64, v: u64) -> u64 {
+            if is_kind(h, a, Kind::Array) == 0 { return fail_value(h, "array_set: Array is expected: ", a) as u64; }
+            if ps_is_num(h, i) == 0 { return fail_value(h, "array_set: integer is expected: ", i) as u64; }
+            let n = ps_index(i);
+            if n < 0 || n >= (obj_size(h, a) - 1) as i64 { return fail_value(h, "array_set: index out of range: ", i) as u64; }
+            obj_put(h, a, 2 + (n as u64), v);
+            ps_sym(h, "none")
+        }
+
+        fn p_array_len(h: *Heap, a: u64) -> u64 {
+            if is_kind(h, a, Kind::Array) == 0 { return fail_value(h, "array_len: Array is expected: ", a) as u64; }
+            mk_int((obj_size(h, a) - 1) as i64)
+        }
+
+        fn p_array_copy(h: *Heap, dst: u64, di: u64, src: u64, si: u64, n: u64) -> u64 {
+            if is_kind(h, dst, Kind::Array) == 0 { return fail_value(h, "array_copy: Array is expected: ", dst) as u64; }
+            if is_kind(h, src, Kind::Array) == 0 { return fail_value(h, "array_copy: Array is expected: ", src) as u64; }
+            if ps_is_num(h, di) == 0 { return fail_value(h, "array_copy: integer is expected: ", di) as u64; }
+            if ps_is_num(h, si) == 0 { return fail_value(h, "array_copy: integer is expected: ", si) as u64; }
+            if ps_is_num(h, n) == 0 { return fail_value(h, "array_copy: integer is expected: ", n) as u64; }
+            let d = ps_index(di);
+            let s = ps_index(si);
+            let c = ps_index(n);
+            let dn = (obj_size(h, dst) - 1) as i64;
+            let sn = (obj_size(h, src) - 1) as i64;
+            if c < 0 || d < 0 || s < 0 || d + c > dn || s + c > sn { return fail_value(h, "array_copy: index out of range: ", n) as u64; }
+            if dst == src && d > s {
+                let mut k = c;
+                while k > 0 {
+                    k = k - 1;
+                    obj_put(h, dst, 2 + ((d + k) as u64), obj_get(h, src, 2 + ((s + k) as u64)));
+                }
+            } else {
+                let mut k = 0 as i64;
+                while k < c {
+                    obj_put(h, dst, 2 + ((d + k) as u64), obj_get(h, src, 2 + ((s + k) as u64)));
+                    k = k + 1;
+                }
+            }
+            ps_sym(h, "none")
+        }
+
+        fn pa_width(kind: u64) -> u64 {
+            if kind == 0 || kind == 3 { return 1; }
+            if kind == 1 || kind == 4 { return 2; }
+            if kind == 2 || kind == 5 { return 4; }
+            8
+        }
+
+        fn pa_kind(h: *Heap, a: u64) -> u64 { h.w[(a >> 3) + 1] }
+
+        fn pa_len(h: *Heap, a: u64) -> u64 { h.w[(a >> 3) + 2] }
+
+        fn pa_read(h: *Heap, a: u64, i: u64) -> u64 {
+            let w = pa_width(pa_kind(h, a));
+            let p = h.w as *u8;
+            let at = a + 24 + i * w;
+            let mut r = 0 as u64;
+            let mut k = w;
+            while k > 0 {
+                k = k - 1;
+                r = (r << 8) | (p[at + k] as u64);
+            }
+            r
+        }
+
+        fn pa_write(h: *Heap, a: u64, i: u64, x: u64) -> i64 {
+            let w = pa_width(pa_kind(h, a));
+            let p = h.w as *u8;
+            let at = a + 24 + i * w;
+            let mut k = 0 as u64;
+            while k < w {
+                p[at + k] = ((x >> (8 * k)) & 255) as u8;
+                k = k + 1;
+            }
+            0
+        }
+
+        fn pa_new(h: *Heap, n: u64, kind: u64, msg: [u8]) -> u64 {
+            if ps_is_num(h, n) == 0 { return fail_value(h, msg, n) as u64; }
+            let len = ps_index(n);
+            if len < 0 || len > 134217727 { return fail_value(h, "bad packedarray length: ", n) as u64; }
+            let a = alloc_obj(h, Kind::Plain, 2 + ((len as u64) * pa_width(kind) + 7) / 8);
+            h.w[(a >> 3) + 1] = kind;
+            h.w[(a >> 3) + 2] = len as u64;
+            a
+        }
+
+        fn p_packedarray_new_u8(h: *Heap, n: u64) -> u64 { pa_new(h, n, 0, "packedarray_new_u8: integer is expected: ") }
+
+        fn p_packedarray_new_u16(h: *Heap, n: u64) -> u64 { pa_new(h, n, 1, "packedarray_new_u16: integer is expected: ") }
+
+        fn p_packedarray_new_i32(h: *Heap, n: u64) -> u64 { pa_new(h, n, 2, "packedarray_new_i32: integer is expected: ") }
+
+        fn p_packedarray_new_i8(h: *Heap, n: u64) -> u64 { pa_new(h, n, 3, "packedarray_new_i8: integer is expected: ") }
+
+        fn p_packedarray_new_i16(h: *Heap, n: u64) -> u64 { pa_new(h, n, 4, "packedarray_new_i16: integer is expected: ") }
+
+        fn p_packedarray_new_u32(h: *Heap, n: u64) -> u64 { pa_new(h, n, 5, "packedarray_new_u32: integer is expected: ") }
+
+        fn p_packedarray_new_i64(h: *Heap, n: u64) -> u64 { pa_new(h, n, 6, "packedarray_new_i64: integer is expected: ") }
+
+        fn p_packedarray_new_u64(h: *Heap, n: u64) -> u64 { pa_new(h, n, 7, "packedarray_new_u64: integer is expected: ") }
+
+        fn p_packedarray_len(h: *Heap, a: u64) -> u64 {
+            if is_kind(h, a, Kind::Plain) == 0 { return fail_value(h, "packedarray_len: PackedArray is expected: ", a) as u64; }
+            mk_int(pa_len(h, a) as i64)
+        }
+
+        fn p_packedarray_kind(h: *Heap, a: u64) -> u64 {
+            if is_kind(h, a, Kind::Plain) == 0 { return fail_value(h, "packedarray_kind: PackedArray is expected: ", a) as u64; }
+            let k = pa_kind(h, a);
+            if k == 0 { return ps_sym(h, "u8"); }
+            if k == 1 { return ps_sym(h, "u16"); }
+            if k == 2 { return ps_sym(h, "i32"); }
+            if k == 3 { return ps_sym(h, "i8"); }
+            if k == 4 { return ps_sym(h, "i16"); }
+            if k == 5 { return ps_sym(h, "u32"); }
+            if k == 6 { return ps_sym(h, "i64"); }
+            ps_sym(h, "u64")
+        }
+
+        fn pa_big(h: *Heap, neg: u64, mag: u64) -> u64 {
+            let b = obj_big_new(h, neg, 2);
+            obj_big_set_digit(h, b, 0, mag & 4294967295);
+            obj_big_set_digit(h, b, 1, mag >> 32);
+            b
+        }
+
+        fn pa_unsigned(h: *Heap, x: u64) -> u64 {
+            if x <= 4611686018427387903 { return mk_int(x as i64); }
+            pa_big(h, 0, x)
+        }
+
+        fn pa_signed(h: *Heap, x: u64) -> u64 {
+            if (x >> 63) == 0 { return pa_unsigned(h, x); }
+            let mag = (0 as u64) - x;
+            if mag <= 4611686018427387904 { return mk_int(x as i64); }
+            pa_big(h, 1, mag)
+        }
+
+        fn p_packedarray_get(h: *Heap, a: u64, i: u64) -> u64 {
+            if is_kind(h, a, Kind::Plain) == 0 { return fail_value(h, "packedarray_get: PackedArray is expected: ", a) as u64; }
+            if ps_is_num(h, i) == 0 { return fail_value(h, "packedarray_get: integer is expected: ", i) as u64; }
+            let n = ps_index(i);
+            if n < 0 || n >= pa_len(h, a) as i64 { return fail_value(h, "packedarray_get: index out of range: ", i) as u64; }
+            let x = pa_read(h, a, n as u64);
+            let k = pa_kind(h, a);
+            if k == 3 && x >= 128 { return mk_int((x as i64) - 256); }
+            if k == 4 && x >= 32768 { return mk_int((x as i64) - 65536); }
+            if k == 2 && x >= 2147483648 { return mk_int((x as i64) - 4294967296); }
+            if k == 6 { return pa_signed(h, x); }
+            pa_unsigned(h, x)
+        }
+
+        fn pa_range_text(k: u64) -> [u8] {
+            if k == 0 { return "packedarray_set: not a u8: "; }
+            if k == 1 { return "packedarray_set: not a u16: "; }
+            if k == 2 { return "packedarray_set: not an i32: "; }
+            if k == 3 { return "packedarray_set: not an i8: "; }
+            if k == 4 { return "packedarray_set: not an i16: "; }
+            "packedarray_set: out of range: "
+        }
+
+        fn pa_fits(h: *Heap, k: u64, v: u64) -> u64 {
+            if (v & 1) == 1 {
+                if k == 6 { return 1; }
+                let x = int_of(v);
+                let mut lo = 0 as i64;
+                let mut hi = 4611686018427387903 as i64;
+                if k == 0 { hi = 255; }
+                if k == 1 { hi = 65535; }
+                if k == 2 {
+                    lo = 0 - 2147483648;
+                    hi = 2147483647;
+                }
+                if k == 3 {
+                    lo = 0 - 128;
+                    hi = 127;
+                }
+                if k == 4 {
+                    lo = 0 - 32768;
+                    hi = 32767;
+                }
+                if k == 5 { hi = 4294967295; }
+                if x >= lo && x <= hi { return 1; }
+                return 0;
+            }
+            if k < 6 || obj_big_len(h, v) > 2 { return 0; }
+            let neg = obj_big_neg(h, v);
+            let hi = obj_big_digit(h, v, 1);
+            if k == 7 { return 1 - neg; }
+            if hi < 2147483648 { return 1; }
+            if neg == 1 && hi == 2147483648 && obj_big_digit(h, v, 0) == 0 { return 1; }
+            0
+        }
+
+        fn pa_bits(h: *Heap, v: u64) -> u64 {
+            if (v & 1) == 1 { return int_of(v) as u64; }
+            let mag = obj_big_digit(h, v, 0) | (obj_big_digit(h, v, 1) << 32);
+            if obj_big_neg(h, v) == 1 { return (0 as u64) - mag; }
+            mag
+        }
+
+        fn p_packedarray_set(h: *Heap, a: u64, i: u64, v: u64) -> u64 {
+            if is_kind(h, a, Kind::Plain) == 0 { return fail_value(h, "packedarray_set: PackedArray is expected: ", a) as u64; }
+            if ps_is_num(h, i) == 0 { return fail_value(h, "packedarray_set: integer is expected: ", i) as u64; }
+            let n = ps_index(i);
+            if n < 0 || n >= pa_len(h, a) as i64 { return fail_value(h, "packedarray_set: index out of range: ", i) as u64; }
+            if ps_is_num(h, v) == 0 { return fail_value(h, "packedarray_set: integer is expected: ", v) as u64; }
+            let k = pa_kind(h, a);
+            if pa_fits(h, k, v) == 0 { return fail_value(h, pa_range_text(k), v) as u64; }
+            pa_write(h, a, n as u64, pa_bits(h, v));
+            ps_sym(h, "none")
+        }
+
+        fn p_packedarray_copy(h: *Heap, dst: u64, di: u64, src: u64, si: u64, n: u64) -> u64 {
+            if is_kind(h, dst, Kind::Plain) == 0 { return fail_value(h, "packedarray_copy: PackedArray is expected: ", dst) as u64; }
+            if is_kind(h, src, Kind::Plain) == 0 { return fail_value(h, "packedarray_copy: PackedArray is expected: ", src) as u64; }
+            if pa_kind(h, dst) != pa_kind(h, src) { return fail_value(h, "packedarray_copy: kinds differ: ", src) as u64; }
+            if ps_is_num(h, di) == 0 { return fail_value(h, "packedarray_copy: integer is expected: ", di) as u64; }
+            if ps_is_num(h, si) == 0 { return fail_value(h, "packedarray_copy: integer is expected: ", si) as u64; }
+            if ps_is_num(h, n) == 0 { return fail_value(h, "packedarray_copy: integer is expected: ", n) as u64; }
+            let d = ps_index(di);
+            let s = ps_index(si);
+            let c = ps_index(n);
+            if c < 0 || d < 0 || s < 0 || d + c > pa_len(h, dst) as i64 || s + c > pa_len(h, src) as i64 {
+                return fail_value(h, "packedarray_copy: index out of range: ", n) as u64;
+            }
+            let w = pa_width(pa_kind(h, dst));
+            let p = h.w as *u8;
+            let to = dst + 24 + (d as u64) * w;
+            let from = src + 24 + (s as u64) * w;
+            let bytes = (c as u64) * w;
+            if to > from {
+                let mut k = bytes;
+                while k > 0 {
+                    k = k - 1;
+                    p[to + k] = p[from + k];
+                }
+            } else {
+                let mut k = 0 as u64;
+                while k < bytes {
+                    p[to + k] = p[from + k];
+                    k = k + 1;
+                }
+            }
+            ps_sym(h, "none")
+        }
+    |}
+}

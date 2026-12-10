@@ -26,7 +26,19 @@ import native
 "   that is equal to a new one, so that equal ones are the same reference; "
 "   two floats in M-expressions are the same when their bits are. A Float "
 "   is one word, the bits of a binary64 of IEEE 754: fl_new(h, x) and "
-"   fl_new_bits(h, b) make one, fl_val and fl_bits read it. "
+"   fl_new_bits(h, b) make one, fl_val and fl_bits read it. A Plain is a "
+"   word of the kind of its elements, 0 to 7 for u8, u16, i32, i8, i16, "
+"   u32, i64 and u64 as in planck0, a word of the length, and the "
+"   elements, little-endian, from the byte 24 of the object. "
+"   value_equal(h, a, b) is 1 when a and b are equal and 0 otherwise: "
+"   numbers by their values, so 1 and 1.0 and 0.0 and -0.0 are equal and "
+"   nan is equal to nothing; strings by their bytes; M-expressions by the "
+"   heads and the arguments, arrays by the elements and data by the types "
+"   and the arguments, each with value_equal, and such an object is equal "
+"   to itself; plain arrays by the kinds, the lengths and the elements; "
+"   other values by the reference. value_hash(h, v) is a non-negative "
+"   number that is the same for two values that value_equal takes as "
+"   equal, and that a collection of the heap does not change. "
 "   heap_new(words, nursery, tab_cap, rem_cap, rec_cap) makes a heap; tab_cap "
 "   is a power of two and at most words. A program that uses it declares "
 "   the functions with extern fn and joins it with asm::link to obj::program "
@@ -302,6 +314,209 @@ module obj {
                 i = i + 1;
             }
             1
+        }
+
+        fn ve_mant(bits: u64) -> u64 {
+            let m = bits & 4503599627370495;
+            if ((bits >> 52) & 2047) == 0 { return m; }
+            m | 4503599627370496
+        }
+
+        fn ve_exp(bits: u64) -> i64 {
+            let ex = ((bits >> 52) & 2047) as i64;
+            if ex == 0 { return 0 - 1074; }
+            ex - 1075
+        }
+
+        fn ve_int_float(n: i64, bits: u64) -> u64 {
+            let m = ve_mant(bits);
+            let e = ve_exp(bits);
+            if m == 0 {
+                if n == 0 { return 1; }
+                return 0;
+            }
+            let mut mag = 0 as u64;
+            if e < 0 {
+                if e <= 0 - 53 { return 0; }
+                let k = (0 - e) as u64;
+                if (m & (((1 as u64) << k) - 1)) != 0 { return 0; }
+                mag = m >> k;
+            } else {
+                if e > 10 { return 0; }
+                mag = m << (e as u64);
+            }
+            if (bits >> 63) == 1 {
+                if mag > 4611686018427387904 { return 0; }
+                if n == 0 - (mag as i64) { return 1; }
+                return 0;
+            }
+            if mag > 4611686018427387903 { return 0; }
+            if n == mag as i64 { return 1; }
+            0
+        }
+
+        fn ve_big_float(h: *Heap, b: u64, bits: u64) -> u64 {
+            let m = ve_mant(bits);
+            let e = ve_exp(bits);
+            if m == 0 || e < 0 { return 0; }
+            if obj_big_neg(h, b) != (bits >> 63) { return 0; }
+            let nd = (84 + (e as u64)) / 32;
+            if obj_big_len(h, b) != nd { return 0; }
+            let mut i = 0 as u64;
+            while i < nd {
+                let o = ((32 * i) as i64) - e;
+                let mut d = 0 as u64;
+                if o >= 0 {
+                    if o < 64 { d = m >> (o as u64); }
+                } else {
+                    if 0 - o < 64 { d = m << ((0 - o) as u64); }
+                }
+                if (d & 4294967295) != obj_big_digit(h, b, i) { return 0; }
+                i = i + 1;
+            }
+            1
+        }
+
+        fn ve_num(h: *Heap, a: u64, b: u64) -> u64 {
+            let fa = is_kind(h, a, Kind::Float);
+            let fb = is_kind(h, b, Kind::Float);
+            if fa == 1 && fb == 1 {
+                if fl_val(h, a) == fl_val(h, b) { return 1; }
+                return 0;
+            }
+            let mut f = a;
+            let mut n = b;
+            if fb == 1 {
+                f = b;
+                n = a;
+            }
+            let bits = fl_bits(h, f);
+            if ((bits >> 52) & 2047) == 2047 { return 0; }
+            if (n & 1) == 1 { return ve_int_float(int_of(n), bits); }
+            if kind_of(h, n) == Kind::Big { return ve_big_float(h, n, bits); }
+            0
+        }
+
+        fn ve_slots(h: *Heap, a: u64, b: u64, from: u64) -> u64 {
+            let n = obj_size(h, a);
+            if n != obj_size(h, b) { return 0; }
+            let mut j = from;
+            while j <= n {
+                if value_equal(h, obj_get(h, a, j), obj_get(h, b, j)) == 0 { return 0; }
+                j = j + 1;
+            }
+            1
+        }
+
+        fn ve_words(h: *Heap, a: u64, b: u64) -> u64 {
+            let n = obj_size(h, a);
+            if n != obj_size(h, b) { return 0; }
+            let mut j = 1 as u64;
+            while j <= n {
+                if obj_get(h, a, j) != obj_get(h, b, j) { return 0; }
+                j = j + 1;
+            }
+            1
+        }
+
+        fn value_equal(h: *Heap, a: u64, b: u64) -> u64 {
+            if is_kind(h, a, Kind::Float) == 1 || is_kind(h, b, Kind::Float) == 1 { return ve_num(h, a, b); }
+            if a == b { return 1; }
+            if (a & 1) == 1 || (b & 1) == 1 { return 0; }
+            let k = kind_of(h, a);
+            if k != kind_of(h, b) { return 0; }
+            if k == Kind::Big { return big_same(h, a, b); }
+            if k == Kind::String { return str_eq(h, a, b); }
+            if k == Kind::MExpr { return ve_slots(h, a, b, 1); }
+            if k == Kind::Array { return ve_slots(h, a, b, 2); }
+            if k == Kind::Plain { return ve_words(h, a, b); }
+            if k == Kind::Data {
+                if data_type(h, a) != data_type(h, b) { return 0; }
+                return ve_slots(h, a, b, 3);
+            }
+            0
+        }
+
+        fn vh_mod(x: u64) -> u64 {
+            let r = (x & 2305843009213693951) + (x >> 61);
+            if r >= 2305843009213693951 { return r - 2305843009213693951; }
+            r
+        }
+
+        fn vh_rot(d: u64, k: u64) -> u64 {
+            if k == 0 { return vh_mod(d); }
+            vh_mod(((d << k) & 2305843009213693951) | (d >> (61 - k)))
+        }
+
+        fn vh_neg(x: u64) -> u64 {
+            if x == 0 { return 0; }
+            2305843009213693951 - x
+        }
+
+        fn vh_num(h: *Heap, v: u64) -> u64 {
+            if (v & 1) == 1 {
+                let n = int_of(v);
+                if n < 0 { return vh_neg(vh_mod((0 - n) as u64)); }
+                return vh_mod(n as u64);
+            }
+            if kind_of(h, v) == Kind::Big {
+                let mut s = 0 as u64;
+                let mut i = 0 as u64;
+                while i < obj_big_len(h, v) {
+                    s = vh_mod(s + vh_rot(obj_big_digit(h, v, i), (32 * i) % 61));
+                    i = i + 1;
+                }
+                if obj_big_neg(h, v) == 1 { return vh_neg(s); }
+                return s;
+            }
+            let bits = fl_bits(h, v);
+            let mut r = 314159 as u64;
+            if ((bits >> 52) & 2047) == 2047 {
+                if (bits & 4503599627370495) != 0 { return 0; }
+            } else {
+                r = vh_rot(ve_mant(bits), ((ve_exp(bits) + 1220) as u64) % 61);
+            }
+            if (bits >> 63) == 1 { return vh_neg(r); }
+            r
+        }
+
+        fn vh_slots(h: *Heap, acc: u64, v: u64, from: u64) -> u64 {
+            let mut r = acc;
+            let n = obj_size(h, v);
+            let mut j = from;
+            while j <= n {
+                r = mixh(r, value_hash(h, obj_get(h, v, j)));
+                j = j + 1;
+            }
+            r
+        }
+
+        fn value_hash(h: *Heap, v: u64) -> u64 {
+            if (v & 1) == 1 { return vh_num(h, v); }
+            let k = kind_of(h, v);
+            if k == Kind::Big || k == Kind::Float { return vh_num(h, v); }
+            if k == Kind::String { return key_hash(h, v); }
+            if k == Kind::Symbol { return mixh(4, key_hash(h, obj_get(h, v, 1))); }
+            if k == Kind::MExpr { return vh_slots(h, 5, v, 1); }
+            if k == Kind::Array { return vh_slots(h, 6, v, 2); }
+            if k == Kind::Plain {
+                let mut r = 7 as u64;
+                let n = obj_size(h, v);
+                let mut j = 1 as u64;
+                while j <= n {
+                    r = mixh(r, obj_get(h, v, j));
+                    j = j + 1;
+                }
+                return r;
+            }
+            if k == Kind::Type { return vh_type(h, v); }
+            if k == Kind::Data { return vh_slots(h, mixh(15, vh_type(h, data_type(h, v))), v, 3); }
+            k as u64
+        }
+
+        fn vh_type(h: *Heap, t: u64) -> u64 {
+            if is_kind(h, t, Kind::Type) == 0 { return 13; }
+            mixh(13, value_hash(h, type_name_of(h, t)))
         }
 
         fn it_slot(h: *Heap, v: u64) -> u64 {

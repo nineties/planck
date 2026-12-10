@@ -1,0 +1,374 @@
+# Copyright (C) 2026 nineties
+
+import test (*)
+import asm
+import asm::x86_64
+import asm::elf
+import native
+import native::heap
+import vm::obj
+import vm::prim_str
+import vm::prim_array
+import vm::builtin
+import os
+import string
+
+exe := "tmp-vm-prim-array.bin"
+prim_array_args := os::argv()
+prim_array_sharded := array_len(prim_array_args) > 2
+prim_array_shard := if (prim_array_sharded) string::parse_int(prim_array_args[1]) else 0
+prim_array_shards := if (prim_array_sharded) string::parse_int(prim_array_args[2]) else 1
+prim_array_selected(n) := n % prim_array_shards == prim_array_shard
+
+helpers := native{| import "planck/lib/vm/types.native";
+    extern fn alloc(n: u64) -> *u8;
+    extern fn new_string(h: *Heap, n: u64) -> u64;
+    extern fn set_byte(h: *Heap, s: u64, i: u64, b: u64) -> i64;
+    extern fn fin_string(h: *Heap, s: u64) -> u64;
+    extern fn intern_sym(h: *Heap, s: u64) -> u64;
+    extern fn new_mexpr(h: *Heap, head: u64, n: u64) -> u64;
+    extern fn set_arg(h: *Heap, m: u64, i: u64, v: u64) -> i64;
+    extern fn fin_mexpr(h: *Heap, m: u64) -> u64;
+    extern fn alloc_obj(h: *Heap, kind: Kind, size: u64) -> u64;
+    extern fn obj_put(h: *Heap, o: u64, j: u64, v: u64) -> i64;
+    extern fn obj_big_new(h: *Heap, neg: u64, n: u64) -> u64;
+    extern fn obj_big_set_digit(h: *Heap, b: u64, i: u64, d: u64) -> i64;
+
+    fn fail_value(h: *Heap, msg: [u8], v: u64) -> i64 {
+        let b = alloc(2);
+        b[0] = 73;
+        if (v & 1) == 0 { b[0] = (65 + ((h.w[v >> 3] >> 2) & 15)) as u8; }
+        b[1] = 10;
+        syscall(1, 2, msg.ptr as u64, msg.len);
+        syscall(1, 2, b as u64, 2);
+        12345
+    }
+
+    fn mk(h: *Heap, t: [u8]) -> u64 {
+        let p = t.ptr as *u8;
+        let s = new_string(h, t.len);
+        let mut i = 0 as u64;
+        while i < t.len {
+            set_byte(h, s, i, p[i] as u64);
+            i = i + 1;
+        }
+        fin_string(h, s)
+    }
+
+    fn sy(h: *Heap, t: [u8]) -> u64 { intern_sym(h, mk(h, t)) }
+
+    fn mx2(h: *Heap, head: u64, a: u64, b: u64) -> u64 {
+        let m = new_mexpr(h, head, 2);
+        set_arg(h, m, 0, a);
+        set_arg(h, m, 1, b);
+        fin_mexpr(h, m)
+    }
+
+    fn arr2(h: *Heap, a: u64, b: u64) -> u64 {
+        let r = alloc_obj(h, Kind::Array, 3);
+        obj_put(h, r, 2, a);
+        obj_put(h, r, 3, b);
+        r
+    }
+
+    fn big2(h: *Heap, neg: u64, d0: u64, d1: u64) -> u64 {
+        let b = obj_big_new(h, neg, 2);
+        obj_big_set_digit(h, b, 0, d0);
+        obj_big_set_digit(h, b, 1, d1);
+        b
+    }
+
+    fn big3(h: *Heap, neg: u64, d0: u64, d1: u64, d2: u64) -> u64 {
+        let b = obj_big_new(h, neg, 3);
+        obj_big_set_digit(h, b, 0, d0);
+        obj_big_set_digit(h, b, 1, d1);
+        obj_big_set_digit(h, b, 2, d2);
+        b
+    } |}
+
+run(prog) := {
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([prog, helpers, obj::program, builtin::program, prim_str::program, prim_array::program, heap::program])), "main"))
+    os::chmod(exe, 493)
+    r := unwrap(os::run(f"./{exe}", (), "", ""))
+    (r[0], r[2])
+}
+
+section("equal, identical and hash")
+if (prim_array_selected(0)) check(run(native{| import "planck/lib/vm/types.native";
+    extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
+    extern fn mk_int(n: i64) -> u64;
+    extern fn int_of(v: u64) -> i64;
+    extern fn fl_new_bits(h: *Heap, b: u64) -> u64;
+    extern fn mk(h: *Heap, t: [u8]) -> u64;
+    extern fn sy(h: *Heap, t: [u8]) -> u64;
+    extern fn mx2(h: *Heap, head: u64, a: u64, b: u64) -> u64;
+    extern fn arr2(h: *Heap, a: u64, b: u64) -> u64;
+    extern fn big3(h: *Heap, neg: u64, d0: u64, d1: u64, d2: u64) -> u64;
+    extern fn p_equal(h: *Heap, a: u64, b: u64) -> u64;
+    extern fn p_not_equal(h: *Heap, a: u64, b: u64) -> u64;
+    extern fn p_identical(h: *Heap, a: u64, b: u64) -> u64;
+    extern fn p_hash(h: *Heap, x: u64) -> u64;
+    extern fn p_packedarray_new_u8(h: *Heap, n: u64) -> u64;
+    extern fn p_packedarray_new_i8(h: *Heap, n: u64) -> u64;
+    extern fn p_packedarray_set(h: *Heap, a: u64, i: u64, v: u64) -> u64;
+    fn main() -> i64 {
+        let h = heap_new(65536, 16384, 1024, 256, 256);
+        let t = sy(h, "true");
+        let f = sy(h, "false");
+        let sign = (1 as u64) << 63;
+        let one = mk_int(1);
+        let onef = fl_new_bits(h, 4607182418800017408);
+        if p_equal(h, one, onef) != t || p_not_equal(h, one, onef) != f { return 1; }
+        if p_hash(h, one) != p_hash(h, onef) { return 2; }
+        let half = fl_new_bits(h, 4602678819172646912);
+        let half2 = fl_new_bits(h, 4602678819172646912);
+        if p_equal(h, half, mk_int(0)) != f || p_equal(h, mk_int(0), half) != f { return 3; }
+        if p_equal(h, half, half2) != t || p_hash(h, half) != p_hash(h, half2) { return 4; }
+        let nz = fl_new_bits(h, sign);
+        if p_equal(h, nz, mk_int(0)) != t || p_hash(h, nz) != p_hash(h, mk_int(0)) { return 5; }
+        let nan = fl_new_bits(h, 9221120237041090560);
+        if p_equal(h, nan, nan) != f || p_not_equal(h, nan, nan) != t { return 6; }
+        let b70 = big3(h, 0, 0, 0, 64);
+        let f70 = fl_new_bits(h, 4922434392715952128);
+        if p_equal(h, b70, f70) != t || p_equal(h, f70, b70) != t || p_hash(h, b70) != p_hash(h, f70) { return 7; }
+        if p_equal(h, big3(h, 0, 1, 0, 64), f70) != f || p_equal(h, b70, one) != f { return 8; }
+        let n62 = mk_int(0 - 4611686018427387904);
+        let fn62 = fl_new_bits(h, sign | 4886405595696988160);
+        if p_equal(h, n62, fn62) != t || p_hash(h, n62) != p_hash(h, fn62) { return 9; }
+        let f53 = fl_new_bits(h, 4845873199050653696);
+        if p_equal(h, mk_int(9007199254740993), f53) != f { return 10; }
+        if p_equal(h, mk_int(9007199254740992), f53) != t || p_hash(h, mk_int(9007199254740992)) != p_hash(h, f53) { return 11; }
+        let nb = big3(h, 1, 0, 0, 64);
+        let nf = fl_new_bits(h, sign | 4922434392715952128);
+        if p_equal(h, nb, nf) != t || p_hash(h, nb) != p_hash(h, nf) { return 12; }
+        if p_equal(h, b70, nf) != f || p_equal(h, nb, f70) != f { return 13; }
+        let m1 = mx2(h, sy(h, "F"), one, mk(h, "a"));
+        let m2 = mx2(h, sy(h, "F"), onef, mk(h, "a"));
+        if m1 == m2 { return 14; }
+        if p_equal(h, m1, m2) != t || p_hash(h, m1) != p_hash(h, m2) { return 15; }
+        let a1 = arr2(h, one, m1);
+        let a2 = arr2(h, onef, m2);
+        if p_equal(h, a1, a2) != t || p_hash(h, a1) != p_hash(h, a2) { return 16; }
+        if p_equal(h, a1, arr2(h, one, mk_int(2))) != f || p_equal(h, a1, m1) != f { return 17; }
+        if p_identical(h, a1, a1) != t || p_identical(h, a1, a2) != f { return 18; }
+        if p_identical(h, b70, big3(h, 0, 0, 0, 64)) != t || p_identical(h, one, onef) != f { return 19; }
+        if p_identical(h, half, half2) != t || p_identical(h, nan, nan) != t || p_identical(h, one, mk_int(1)) != t { return 20; }
+        let hv = p_hash(h, b70);
+        if (hv & 1) != 1 || int_of(hv) < 0 || int_of(hv) > 268435455 { return 21; }
+        let p1 = p_packedarray_new_u8(h, mk_int(3));
+        let p2 = p_packedarray_new_u8(h, mk_int(3));
+        let p3 = p_packedarray_new_i8(h, mk_int(3));
+        p_packedarray_set(h, p1, mk_int(1), mk_int(7));
+        p_packedarray_set(h, p2, mk_int(1), mk_int(7));
+        p_packedarray_set(h, p3, mk_int(1), mk_int(7));
+        if p_equal(h, p1, p2) != t || p_hash(h, p1) != p_hash(h, p2) { return 22; }
+        if p_equal(h, p1, p3) != f { return 23; }
+        p_packedarray_set(h, p2, mk_int(2), mk_int(1));
+        if p_equal(h, p1, p2) != f { return 24; }
+        if p_equal(h, sy(h, "a"), sy(h, "a")) != t || p_equal(h, sy(h, "a"), sy(h, "b")) != f || p_equal(h, sy(h, "a"), mk(h, "a")) != f { return 25; }
+        if p_hash(h, sy(h, "a")) != p_hash(h, sy(h, "a")) || p_hash(h, mk(h, "ab")) != p_hash(h, mk(h, "ab")) { return 26; }
+        0
+    } |}), (0, ""))
+
+section("arrays")
+if (prim_array_selected(1)) check(run(native{| import "planck/lib/vm/types.native";
+    extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
+    extern fn mk_int(n: i64) -> u64;
+    extern fn sy(h: *Heap, t: [u8]) -> u64;
+    extern fn is_kind(h: *Heap, v: u64, k: Kind) -> u64;
+    extern fn p_array_new(h: *Heap, n: u64) -> u64;
+    extern fn p_array_get(h: *Heap, a: u64, i: u64) -> u64;
+    extern fn p_array_set(h: *Heap, a: u64, i: u64, v: u64) -> u64;
+    extern fn p_array_len(h: *Heap, a: u64) -> u64;
+    extern fn p_array_copy(h: *Heap, dst: u64, di: u64, src: u64, si: u64, n: u64) -> u64;
+
+    fn fill(h: *Heap, a: u64) -> i64 {
+        let mut i = 0 as i64;
+        while i < 5 {
+            p_array_set(h, a, mk_int(i), mk_int(10 + i));
+            i = i + 1;
+        }
+        0
+    }
+
+    fn same(h: *Heap, a: u64, x0: i64, x1: i64, x2: i64, x3: i64, x4: i64) -> u64 {
+        if p_array_get(h, a, mk_int(0)) != mk_int(x0) || p_array_get(h, a, mk_int(1)) != mk_int(x1) { return 0; }
+        if p_array_get(h, a, mk_int(2)) != mk_int(x2) || p_array_get(h, a, mk_int(3)) != mk_int(x3) { return 0; }
+        if p_array_get(h, a, mk_int(4)) != mk_int(x4) { return 0; }
+        1
+    }
+
+    fn main() -> i64 {
+        let h = heap_new(65536, 16384, 1024, 256, 256);
+        let none = sy(h, "none");
+        let a = p_array_new(h, mk_int(3));
+        if is_kind(h, a, Kind::Array) != 1 || p_array_len(h, a) != mk_int(3) { return 1; }
+        if p_array_get(h, a, mk_int(0)) != none || p_array_get(h, a, mk_int(2)) != none { return 2; }
+        if p_array_set(h, a, mk_int(1), mk_int(5)) != none { return 3; }
+        if p_array_get(h, a, mk_int(1)) != mk_int(5) || p_array_get(h, a, mk_int(0)) != none { return 4; }
+        if p_array_len(h, p_array_new(h, mk_int(0))) != mk_int(0) { return 5; }
+        let b = p_array_new(h, mk_int(5));
+        fill(h, b);
+        if p_array_copy(h, b, mk_int(1), b, mk_int(0), mk_int(3)) != none { return 6; }
+        if same(h, b, 10, 10, 11, 12, 14) == 0 { return 7; }
+        fill(h, b);
+        p_array_copy(h, b, mk_int(0), b, mk_int(1), mk_int(3));
+        if same(h, b, 11, 12, 13, 13, 14) == 0 { return 8; }
+        fill(h, b);
+        p_array_copy(h, a, mk_int(1), b, mk_int(3), mk_int(2));
+        if p_array_get(h, a, mk_int(0)) != none || p_array_get(h, a, mk_int(1)) != mk_int(13) || p_array_get(h, a, mk_int(2)) != mk_int(14) { return 9; }
+        if p_array_copy(h, a, mk_int(3), b, mk_int(5), mk_int(0)) != none { return 10; }
+        0
+    } |}), (0, ""))
+
+section("packed arrays")
+if (prim_array_selected(2)) check(run(native{| import "planck/lib/vm/types.native";
+    extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
+    extern fn mk_int(n: i64) -> u64;
+    extern fn sy(h: *Heap, t: [u8]) -> u64;
+    extern fn is_kind(h: *Heap, v: u64, k: Kind) -> u64;
+    extern fn big2(h: *Heap, neg: u64, d0: u64, d1: u64) -> u64;
+    extern fn p_equal(h: *Heap, a: u64, b: u64) -> u64;
+    extern fn p_packedarray_new_u8(h: *Heap, n: u64) -> u64;
+    extern fn p_packedarray_new_u16(h: *Heap, n: u64) -> u64;
+    extern fn p_packedarray_new_i32(h: *Heap, n: u64) -> u64;
+    extern fn p_packedarray_new_i8(h: *Heap, n: u64) -> u64;
+    extern fn p_packedarray_new_i16(h: *Heap, n: u64) -> u64;
+    extern fn p_packedarray_new_u32(h: *Heap, n: u64) -> u64;
+    extern fn p_packedarray_new_i64(h: *Heap, n: u64) -> u64;
+    extern fn p_packedarray_new_u64(h: *Heap, n: u64) -> u64;
+    extern fn p_packedarray_len(h: *Heap, a: u64) -> u64;
+    extern fn p_packedarray_kind(h: *Heap, a: u64) -> u64;
+    extern fn p_packedarray_get(h: *Heap, a: u64, i: u64) -> u64;
+    extern fn p_packedarray_set(h: *Heap, a: u64, i: u64, v: u64) -> u64;
+    extern fn p_packedarray_copy(h: *Heap, dst: u64, di: u64, src: u64, si: u64, n: u64) -> u64;
+
+    fn back(h: *Heap, a: u64, v: u64) -> u64 {
+        p_packedarray_set(h, a, mk_int(1), v);
+        p_packedarray_get(h, a, mk_int(1))
+    }
+
+    fn main() -> i64 {
+        let h = heap_new(65536, 16384, 1024, 256, 256);
+        let none = sy(h, "none");
+        let t = sy(h, "true");
+        let u8a = p_packedarray_new_u8(h, mk_int(4));
+        if is_kind(h, u8a, Kind::Plain) != 1 || p_packedarray_len(h, u8a) != mk_int(4) { return 1; }
+        if p_packedarray_kind(h, u8a) != sy(h, "u8") || p_packedarray_get(h, u8a, mk_int(3)) != mk_int(0) { return 2; }
+        if p_packedarray_set(h, u8a, mk_int(1), mk_int(255)) != none || p_packedarray_get(h, u8a, mk_int(1)) != mk_int(255) { return 3; }
+        if p_packedarray_get(h, u8a, mk_int(0)) != mk_int(0) || p_packedarray_get(h, u8a, mk_int(2)) != mk_int(0) { return 4; }
+        let i8a = p_packedarray_new_i8(h, mk_int(3));
+        if back(h, i8a, mk_int(0 - 128)) != mk_int(0 - 128) || back(h, i8a, mk_int(0 - 1)) != mk_int(0 - 1) || back(h, i8a, mk_int(127)) != mk_int(127) { return 5; }
+        let u16a = p_packedarray_new_u16(h, mk_int(5));
+        if back(h, u16a, mk_int(65535)) != mk_int(65535) || p_packedarray_get(h, u16a, mk_int(2)) != mk_int(0) { return 6; }
+        let i16a = p_packedarray_new_i16(h, mk_int(3));
+        if back(h, i16a, mk_int(0 - 32768)) != mk_int(0 - 32768) || back(h, i16a, mk_int(32767)) != mk_int(32767) { return 7; }
+        let i32a = p_packedarray_new_i32(h, mk_int(3));
+        if back(h, i32a, mk_int(0 - 2147483648)) != mk_int(0 - 2147483648) || back(h, i32a, mk_int(2147483647)) != mk_int(2147483647) { return 8; }
+        let u32a = p_packedarray_new_u32(h, mk_int(3));
+        if back(h, u32a, mk_int(4294967295)) != mk_int(4294967295) { return 9; }
+        let i64a = p_packedarray_new_i64(h, mk_int(3));
+        let lo63 = big2(h, 1, 0, 2147483648);
+        let hi63 = big2(h, 0, 4294967295, 2147483647);
+        if p_equal(h, back(h, i64a, lo63), lo63) != t || p_equal(h, back(h, i64a, hi63), hi63) != t { return 10; }
+        if back(h, i64a, mk_int(0 - 5)) != mk_int(0 - 5) || back(h, i64a, mk_int(0 - 4611686018427387904)) != mk_int(0 - 4611686018427387904) { return 11; }
+        let u64a = p_packedarray_new_u64(h, mk_int(3));
+        let top = big2(h, 0, 4294967295, 4294967295);
+        let p62 = big2(h, 0, 0, 1073741824);
+        if p_equal(h, back(h, u64a, top), top) != t || p_equal(h, back(h, u64a, p62), p62) != t { return 12; }
+        if is_kind(h, p_packedarray_get(h, u64a, mk_int(1)), Kind::Big) != 1 { return 13; }
+        if back(h, u64a, mk_int(4611686018427387903)) != mk_int(4611686018427387903) { return 14; }
+        if p_packedarray_kind(h, u16a) != sy(h, "u16") || p_packedarray_kind(h, i32a) != sy(h, "i32") || p_packedarray_kind(h, i8a) != sy(h, "i8") { return 15; }
+        if p_packedarray_kind(h, i16a) != sy(h, "i16") || p_packedarray_kind(h, u32a) != sy(h, "u32") || p_packedarray_kind(h, i64a) != sy(h, "i64") || p_packedarray_kind(h, u64a) != sy(h, "u64") { return 16; }
+        let mut i = 0 as i64;
+        while i < 5 {
+            p_packedarray_set(h, u16a, mk_int(i), mk_int(1 + i));
+            i = i + 1;
+        }
+        if p_packedarray_copy(h, u16a, mk_int(1), u16a, mk_int(0), mk_int(3)) != none { return 17; }
+        if p_packedarray_get(h, u16a, mk_int(1)) != mk_int(1) || p_packedarray_get(h, u16a, mk_int(3)) != mk_int(3) || p_packedarray_get(h, u16a, mk_int(4)) != mk_int(5) { return 18; }
+        p_packedarray_copy(h, u16a, mk_int(0), u16a, mk_int(2), mk_int(3));
+        if p_packedarray_get(h, u16a, mk_int(0)) != mk_int(2) || p_packedarray_get(h, u16a, mk_int(2)) != mk_int(5) || p_packedarray_get(h, u16a, mk_int(4)) != mk_int(5) { return 19; }
+        let other = p_packedarray_new_i64(h, mk_int(2));
+        p_packedarray_copy(h, other, mk_int(0), i64a, mk_int(0), mk_int(2));
+        if p_packedarray_get(h, other, mk_int(1)) != mk_int(0 - 4611686018427387904) { return 20; }
+        if p_packedarray_len(h, p_packedarray_new_u64(h, mk_int(0))) != mk_int(0) { return 21; }
+        0
+    } |}), (0, ""))
+
+section("errors")
+if (prim_array_selected(3)) check(run(native{| import "planck/lib/vm/types.native";
+    extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
+    extern fn mk_int(n: i64) -> u64;
+    extern fn fl_new_bits(h: *Heap, b: u64) -> u64;
+    extern fn mk(h: *Heap, t: [u8]) -> u64;
+    extern fn sy(h: *Heap, t: [u8]) -> u64;
+    extern fn mx2(h: *Heap, head: u64, a: u64, b: u64) -> u64;
+    extern fn big2(h: *Heap, neg: u64, d0: u64, d1: u64) -> u64;
+    extern fn big3(h: *Heap, neg: u64, d0: u64, d1: u64, d2: u64) -> u64;
+    extern fn p_array_new(h: *Heap, n: u64) -> u64;
+    extern fn p_array_get(h: *Heap, a: u64, i: u64) -> u64;
+    extern fn p_array_set(h: *Heap, a: u64, i: u64, v: u64) -> u64;
+    extern fn p_array_len(h: *Heap, a: u64) -> u64;
+    extern fn p_array_copy(h: *Heap, dst: u64, di: u64, src: u64, si: u64, n: u64) -> u64;
+    extern fn p_packedarray_new_u8(h: *Heap, n: u64) -> u64;
+    extern fn p_packedarray_new_u16(h: *Heap, n: u64) -> u64;
+    extern fn p_packedarray_new_i32(h: *Heap, n: u64) -> u64;
+    extern fn p_packedarray_new_i8(h: *Heap, n: u64) -> u64;
+    extern fn p_packedarray_new_i16(h: *Heap, n: u64) -> u64;
+    extern fn p_packedarray_new_u32(h: *Heap, n: u64) -> u64;
+    extern fn p_packedarray_new_i64(h: *Heap, n: u64) -> u64;
+    extern fn p_packedarray_new_u64(h: *Heap, n: u64) -> u64;
+    extern fn p_packedarray_len(h: *Heap, a: u64) -> u64;
+    extern fn p_packedarray_kind(h: *Heap, a: u64) -> u64;
+    extern fn p_packedarray_get(h: *Heap, a: u64, i: u64) -> u64;
+    extern fn p_packedarray_set(h: *Heap, a: u64, i: u64, v: u64) -> u64;
+    extern fn p_packedarray_copy(h: *Heap, dst: u64, di: u64, src: u64, si: u64, n: u64) -> u64;
+    fn main() -> i64 {
+        let h = heap_new(65536, 16384, 1024, 256, 256);
+        let one = mk_int(1);
+        let s = mk(h, "x");
+        let sym = sy(h, "Apply");
+        let a = p_array_new(h, mk_int(2));
+        let p = p_packedarray_new_u8(h, mk_int(3));
+        if p_array_new(h, s) != 12345 { return 1; }
+        p_array_new(h, mk_int(0 - 1));
+        p_array_new(h, mk_int(134217728));
+        p_array_get(h, one, mk_int(0));
+        p_array_get(h, a, sym);
+        p_array_get(h, a, mk_int(2));
+        p_array_get(h, a, big3(h, 0, 0, 0, 1));
+        p_array_set(h, p, mk_int(0), one);
+        p_array_set(h, a, mk_int(0 - 1), one);
+        p_array_len(h, mx2(h, sym, one, one));
+        p_array_copy(h, a, mk_int(0), one, mk_int(0), one);
+        p_array_copy(h, a, fl_new_bits(h, 0), a, mk_int(0), one);
+        p_array_copy(h, a, one, a, mk_int(0), mk_int(2));
+        p_array_copy(h, a, mk_int(0), a, mk_int(0), mk_int(0 - 1));
+        p_packedarray_new_i16(h, sym);
+        p_packedarray_new_u64(h, mk_int(0 - 1));
+        p_packedarray_len(h, a);
+        p_packedarray_kind(h, one);
+        p_packedarray_get(h, p, mk_int(3));
+        p_packedarray_get(h, p, s);
+        p_packedarray_set(h, p, mk_int(3), one);
+        p_packedarray_set(h, p, mk_int(0), mk_int(256));
+        p_packedarray_set(h, p, mk_int(0), s);
+        p_packedarray_set(h, p_packedarray_new_i8(h, one), mk_int(0), mk_int(128));
+        p_packedarray_set(h, p_packedarray_new_i8(h, one), mk_int(0), big3(h, 1, 0, 0, 1));
+        p_packedarray_set(h, p_packedarray_new_i16(h, one), mk_int(0), mk_int(32768));
+        p_packedarray_set(h, p_packedarray_new_u16(h, one), mk_int(0), mk_int(0 - 1));
+        p_packedarray_set(h, p_packedarray_new_i32(h, one), mk_int(0), mk_int(2147483648));
+        p_packedarray_set(h, p_packedarray_new_u32(h, one), mk_int(0), mk_int(0 - 1));
+        p_packedarray_set(h, p_packedarray_new_u32(h, one), mk_int(0), mk_int(4294967296));
+        p_packedarray_set(h, p_packedarray_new_i64(h, one), mk_int(0), big2(h, 0, 0, 2147483648));
+        p_packedarray_set(h, p_packedarray_new_u64(h, one), mk_int(0), mk_int(0 - 1));
+        p_packedarray_set(h, p_packedarray_new_u64(h, one), mk_int(0), big2(h, 1, 0, 1073741824));
+        p_packedarray_set(h, p_packedarray_new_u64(h, one), mk_int(0), big3(h, 0, 0, 0, 1));
+        p_packedarray_copy(h, p, mk_int(0), p_packedarray_new_i8(h, mk_int(3)), mk_int(0), one);
+        p_packedarray_copy(h, a, mk_int(0), p, mk_int(0), one);
+        p_packedarray_copy(h, p, mk_int(0), p, one, mk_int(3));
+        0
+    } |}), (0, "array_new: integer is expected: D\narray_new: bad length: I\narray_new: bad length: I\narray_get: Array is expected: I\narray_get: integer is expected: E\narray_get: index out of range: I\narray_get: index out of range: A\narray_set: Array is expected: H\narray_set: index out of range: I\narray_len: Array is expected: F\narray_copy: Array is expected: I\narray_copy: integer is expected: B\narray_copy: index out of range: I\narray_copy: index out of range: I\npackedarray_new_i16: integer is expected: E\nbad packedarray length: I\npackedarray_len: PackedArray is expected: G\npackedarray_kind: PackedArray is expected: I\npackedarray_get: index out of range: I\npackedarray_get: integer is expected: D\npackedarray_set: index out of range: I\npackedarray_set: not a u8: I\npackedarray_set: integer is expected: D\npackedarray_set: not an i8: I\npackedarray_set: not an i8: A\npackedarray_set: not an i16: I\npackedarray_set: not a u16: I\npackedarray_set: not an i32: I\npackedarray_set: out of range: I\npackedarray_set: out of range: I\npackedarray_set: out of range: A\npackedarray_set: out of range: I\npackedarray_set: out of range: A\npackedarray_set: out of range: A\npackedarray_copy: kinds differ: H\npackedarray_copy: PackedArray is expected: G\npackedarray_copy: index out of range: I\n"))
+
+finish()

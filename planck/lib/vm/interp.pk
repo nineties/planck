@@ -40,12 +40,11 @@ import native
 "   matching failed: f <-> (a, b) and a newline to the "
 "   standard error, with the function and the arguments given by "
 "   show_value, and stops the program with the status 1. "
-"   The equality of TEQ, TNE, TEQK, TNEK, TEQI, MATCHEQ, EQ and NE, and of "
-"   the arguments of M-expressions, arrays and data in them, takes a Float "
-"   equal to a number of the same value, so 1 and 1.0 and 0.0 and -0.0 are "
-"   equal, and nan is equal to nothing. "
+"   The equality of TEQ, TNE, TEQK, TNEK, TEQI, MATCHEQ, EQ and NE is "
+"   value_equal of obj::program: 1 and 1.0 and 0.0 and -0.0 are equal, "
+"   and nan is equal to nothing. "
 "   A builtin other than the ones that wrap and unwrap "
-"   the values of a type, the equality of plain arrays and PUSH, AGET, "
+"   the values of a type and PUSH, AGET, "
 "   AGETI, ASET, ALEN, HASH, PLAINGET and PLAINSET stop the program with a "
 "   message that says that it is not supported yet. A program that uses "
 "   it declares vm_run with extern fn and joins it with asm::link to "
@@ -69,9 +68,7 @@ module interp {
         extern fn new_string(h: *Heap, n: u64) -> u64;
         extern fn set_byte(h: *Heap, s: u64, i: u64, b: u64) -> i64;
         extern fn intern_sym(h: *Heap, s: u64) -> u64;
-        extern fn str_eq(h: *Heap, x: u64, y: u64) -> u64;
         extern fn str_len(h: *Heap, s: u64) -> u64;
-        extern fn big_same(h: *Heap, a: u64, b: u64) -> u64;
         extern fn new_mexpr(h: *Heap, head: u64, n: u64) -> u64;
         extern fn set_arg(h: *Heap, m: u64, i: u64, v: u64) -> i64;
         extern fn fin_mexpr(h: *Heap, m: u64) -> u64;
@@ -79,7 +76,6 @@ module interp {
         extern fn mexpr_arity(h: *Heap, m: u64) -> u64;
         extern fn mexpr_arg(h: *Heap, m: u64, i: u64) -> u64;
         extern fn type_of(h: *Heap, v: u64) -> u64;
-        extern fn data_type(h: *Heap, d: u64) -> u64;
         extern fn code_nregs(h: *Heap, c: u64) -> u64;
         extern fn code_arity(h: *Heap, c: u64) -> u64;
         extern fn code_instrs(h: *Heap, c: u64) -> u64;
@@ -126,12 +122,12 @@ module interp {
         extern fn p_int_le(h: *Heap, a: u64, b: u64) -> u64;
         extern fn p_int_gt(h: *Heap, a: u64, b: u64) -> u64;
         extern fn p_int_ge(h: *Heap, a: u64, b: u64) -> u64;
-        extern fn nm_equal(h: *Heap, a: u64, b: u64) -> u64;
         extern fn p_mexpr_head(h: *Heap, m: u64) -> u64;
         extern fn p_mexpr_arity(h: *Heap, m: u64) -> u64;
         extern fn p_mexpr_arg(h: *Heap, m: u64, i: u64) -> u64;
         extern fn p_str_len(h: *Heap, s: u64) -> u64;
         extern fn p_str_ord(h: *Heap, s: u64, i: u64) -> u64;
+        extern fn value_equal(h: *Heap, a: u64, b: u64) -> u64;
         extern fn fail_value(h: *Heap, msg: [u8], v: u64) -> i64;
         extern fn show_value(h: *Heap, v: u64) -> u64;
 
@@ -274,35 +270,6 @@ module interp {
                 return 0;
             }
             if k == Kind::Cont && c == 1 { return 1; }
-            0
-        }
-
-        fn ip_equal_slots(h: *Heap, a: u64, b: u64, from: u64) -> u64 {
-            let n = obj_size(h, a);
-            if n != obj_size(h, b) { return 0; }
-            let mut j = from;
-            while j <= n {
-                if ip_equal(h, obj_get(h, a, j), obj_get(h, b, j)) == 0 { return 0; }
-                j = j + 1;
-            }
-            1
-        }
-
-        fn ip_equal(h: *Heap, a: u64, b: u64) -> u64 {
-            if is_kind(h, a, Kind::Float) == 1 || is_kind(h, b, Kind::Float) == 1 { return nm_equal(h, a, b); }
-            if a == b { return 1; }
-            if (a & 1) == 1 || (b & 1) == 1 { return 0; }
-            let k = kind_of(h, a);
-            if k != kind_of(h, b) { return 0; }
-            if k == Kind::Big { return big_same(h, a, b); }
-            if k == Kind::String { return str_eq(h, a, b); }
-            if k == Kind::MExpr { return ip_equal_slots(h, a, b, 1); }
-            if k == Kind::Array { return ip_equal_slots(h, a, b, 2); }
-            if k == Kind::Data {
-                if data_type(h, a) != data_type(h, b) { return 0; }
-                return ip_equal_slots(h, a, b, 3);
-            }
-            if k == Kind::Plain { ip_unsupported("the equality of plain arrays is not supported yet"); }
             0
         }
 
@@ -848,13 +815,13 @@ module interp {
                 Op::EnvSet => { obj_put(h, ip_env_at(vm, q, w), 2 + c, ip_reg(vm, q, a)); }
                 Op::Jmp => { vm.fs[q].pc = ((pc as i64) + 1 + ins_sj(w)) as u64; }
                 Op::Test => { ip_cond(vm, q, w, ip_truth(vm, ip_reg(vm, q, a))); }
-                Op::Teq => { ip_cond(vm, q, w, ip_equal(h, ip_reg(vm, q, a), ip_reg(vm, q, b))); }
-                Op::Tne => { ip_cond(vm, q, w, 1 - ip_equal(h, ip_reg(vm, q, a), ip_reg(vm, q, b))); }
+                Op::Teq => { ip_cond(vm, q, w, value_equal(h, ip_reg(vm, q, a), ip_reg(vm, q, b))); }
+                Op::Tne => { ip_cond(vm, q, w, 1 - value_equal(h, ip_reg(vm, q, a), ip_reg(vm, q, b))); }
                 Op::Tlt => { ip_compare(vm, q, w, p_int_lt(h, ip_reg(vm, q, a), ip_reg(vm, q, b))); }
                 Op::Tge => { ip_compare(vm, q, w, p_int_ge(h, ip_reg(vm, q, a), ip_reg(vm, q, b))); }
-                Op::TeqK => { ip_cond(vm, q, w, ip_equal(h, ip_reg(vm, q, a), ip_const(vm, q, b))); }
-                Op::TneK => { ip_cond(vm, q, w, 1 - ip_equal(h, ip_reg(vm, q, a), ip_const(vm, q, b))); }
-                Op::TeqI => { ip_cond(vm, q, w, ip_equal(h, ip_reg(vm, q, a), mk_int(ins_sb(w)))); }
+                Op::TeqK => { ip_cond(vm, q, w, value_equal(h, ip_reg(vm, q, a), ip_const(vm, q, b))); }
+                Op::TneK => { ip_cond(vm, q, w, 1 - value_equal(h, ip_reg(vm, q, a), ip_const(vm, q, b))); }
+                Op::TeqI => { ip_cond(vm, q, w, value_equal(h, ip_reg(vm, q, a), mk_int(ins_sb(w)))); }
                 Op::TltI => { ip_compare(vm, q, w, p_int_lt(h, ip_reg(vm, q, a), mk_int(ins_sb(w)))); }
                 Op::TgeI => { ip_compare(vm, q, w, p_int_ge(h, ip_reg(vm, q, a), mk_int(ins_sb(w)))); }
                 Op::Call => { ip_call(vm, q, w); }
@@ -871,7 +838,7 @@ module interp {
                 Op::Cons => { ip_cons(vm, q, w); }
                 Op::Build => { ip_build(vm, q, w); }
                 Op::Field => { ip_field(vm, q, w); }
-                Op::MatchEq => { ip_skip(vm, q, ip_equal(h, ip_reg(vm, q, a), ip_const(vm, q, ins_d(w)))); }
+                Op::MatchEq => { ip_skip(vm, q, value_equal(h, ip_reg(vm, q, a), ip_const(vm, q, ins_d(w)))); }
                 Op::MatchHead => { ip_skip(vm, q, ip_match_head(vm, q, w)); }
                 Op::MatchType => {
                     let t = type_of(h, ip_reg(vm, q, a));
@@ -889,8 +856,8 @@ module interp {
                 Op::AddI => { ip_set(vm, q, a, p_int_add(h, ip_reg(vm, q, b), mk_int(ins_sc(w)))); }
                 Op::Lt => { ip_set(vm, q, a, p_int_lt(h, ip_reg(vm, q, b), ip_reg(vm, q, c))); }
                 Op::Ge => { ip_set(vm, q, a, p_int_ge(h, ip_reg(vm, q, b), ip_reg(vm, q, c))); }
-                Op::Eq => { ip_set(vm, q, a, ip_bool(vm, ip_equal(h, ip_reg(vm, q, b), ip_reg(vm, q, c)))); }
-                Op::Ne => { ip_set(vm, q, a, ip_bool(vm, 1 - ip_equal(h, ip_reg(vm, q, b), ip_reg(vm, q, c)))); }
+                Op::Eq => { ip_set(vm, q, a, ip_bool(vm, value_equal(h, ip_reg(vm, q, b), ip_reg(vm, q, c)))); }
+                Op::Ne => { ip_set(vm, q, a, ip_bool(vm, 1 - value_equal(h, ip_reg(vm, q, b), ip_reg(vm, q, c)))); }
                 Op::Head => { ip_set(vm, q, a, p_mexpr_head(h, ip_reg(vm, q, b))); }
                 Op::Arity => { ip_set(vm, q, a, p_mexpr_arity(h, ip_reg(vm, q, b))); }
                 Op::Arg => { ip_set(vm, q, a, p_mexpr_arg(h, ip_reg(vm, q, b), ip_reg(vm, q, c))); }
