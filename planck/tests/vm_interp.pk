@@ -14,6 +14,8 @@ import vm::env
 import vm::verify
 import vm::builtin
 import vm::prim_str
+import vm::prim_array
+import vm::sys
 import vm::interp
 import vm::compile
 import vm::print
@@ -1510,12 +1512,17 @@ builtin_ops := native{| import "planck/lib/vm/types.native";
     extern fn top(h: *Heap, cty: u64, nregs: u64, p: *u32, n: u64, ks: *u64, nk: u64) -> u64;
     extern fn vm_run(h: *Heap, f: u64, rcap: u64, fcap: u64) -> u64;
     extern fn fl_new_bits(h: *Heap, b: u64) -> u64;
+    extern fn new_string(h: *Heap, n: u64) -> u64;
+    extern fn set_byte(h: *Heap, s: u64, i: u64, b: u64) -> i64;
+    extern fn fin_string(h: *Heap, s: u64) -> u64;
 
-    fn prim_global(h: *Heap, g: u64, name: [u8], id: BuiltinId) -> u64 {
+    fn prim_n(h: *Heap, g: u64, name: [u8], id: BuiltinId, arity: u64) -> u64 {
         let cell = etab_define(h, g, fresh_type(h), sym(h, name));
-        cell_set(h, cell, new_builtin(h, id as u64, 2, sym(h, name)));
+        cell_set(h, cell, new_builtin(h, id as u64, arity, sym(h, name)));
         cell
     }
+
+    fn prim_global(h: *Heap, g: u64, name: [u8], id: BuiltinId) -> u64 { prim_n(h, g, name, id, 2) }
 
     fn compiled_fn(h: *Heap, g: u64, cty: u64, body: u64) -> u64 {
         let e = pair(h, "Lambda", pair(h, "Tuple", sym(h, "x"), sym(h, "y")), body);
@@ -1615,6 +1622,71 @@ builtin_ops := native{| import "planck/lib/vm/types.native";
         0
     }
 
+    fn text(h: *Heap, t: [u8]) -> u64 {
+        let s = new_string(h, t.len);
+        let mut i = 0 as u64;
+        while i < t.len {
+            set_byte(h, s, i, t[i] as u64);
+            i = i + 1;
+        }
+        fin_string(h, s)
+    }
+
+    fn apply_of(h: *Heap, name: [u8], args: u64) -> u64 { pair(h, "Apply", sym(h, name), args) }
+
+    fn no_args(h: *Heap) -> u64 { fin_mexpr(h, new_mexpr(h, sym(h, "Tuple"), 0)) }
+
+    fn three(h: *Heap, a: u64, b: u64, c: u64) -> u64 {
+        let m = new_mexpr(h, sym(h, "Tuple"), 3);
+        set_arg(h, m, 0, a);
+        set_arg(h, m, 1, b);
+        set_arg(h, m, 2, c);
+        fin_mexpr(h, m)
+    }
+
+    fn builtin_globals(h: *Heap) -> u64 {
+        let g = etab_new(h, fresh_type(h), 64);
+        prim_n(h, g, "bit_xor", BuiltinId::BitXor, 2);
+        prim_n(h, g, "list_new", BuiltinId::ListNew, 0);
+        prim_n(h, g, "list_is_empty", BuiltinId::ListIsEmpty, 1);
+        prim_n(h, g, "str_sub", BuiltinId::StrSub, 3);
+        prim_n(h, g, "sym_intern", BuiltinId::SymIntern, 1);
+        prim_n(h, g, "eval", BuiltinId::Eval, 2);
+        g
+    }
+
+    fn runs_builtin_calls() -> i64 {
+        let h = new_heap();
+        let cty = fresh_type(h);
+        let g = builtin_globals(h);
+        let xor = compiled_fn(h, g, cty, call_of(h, "bit_xor"));
+        if apply2(h, cty, xor, mk_int(6), mk_int(3)) != mk_int(5) { return 1; }
+        let empty = compiled_fn(h, g, cty, apply_of(h, "list_is_empty", one(h, "Tuple", apply_of(h, "list_new", no_args(h)))));
+        if apply2(h, cty, empty, mk_int(0), mk_int(0)) != sym(h, "true") { return 2; }
+        let sub = apply_of(h, "str_sub", three(h, sym(h, "x"), sym(h, "y"), mk_int(4)));
+        let part = compiled_fn(h, g, cty, apply_of(h, "sym_intern", one(h, "Tuple", sub)));
+        if apply2(h, cty, part, text(h, "planck"), mk_int(1)) != sym(h, "lan") { return 3; }
+        0
+    }
+
+    fn fails_builtin_call() -> i64 {
+        let h = new_heap();
+        let cty = fresh_type(h);
+        let g = builtin_globals(h);
+        let xor = compiled_fn(h, g, cty, call_of(h, "bit_xor"));
+        apply2(h, cty, xor, mk_int(6), sym(h, "x"));
+        0
+    }
+
+    fn stops_builtin_eval() -> i64 {
+        let h = new_heap();
+        let cty = fresh_type(h);
+        let g = builtin_globals(h);
+        let ev = compiled_fn(h, g, cty, call_of(h, "eval"));
+        apply2(h, cty, ev, mk_int(6), mk_int(3));
+        0
+    }
+
     fn fails_compare(gt: u64) -> i64 {
         let h = new_heap();
         let cty = fresh_type(h);
@@ -1674,6 +1746,9 @@ sections := native{| import "planck/lib/vm/types.native";
     extern fn runs_builtin_ops() -> i64;
     extern fn fails_compare(gt: u64) -> i64;
     extern fn fails_typed_print() -> i64;
+    extern fn runs_builtin_calls() -> i64;
+    extern fn fails_builtin_call() -> i64;
+    extern fn stops_builtin_eval() -> i64;
     fn report(code: i64) -> i64 {
         let b = alloc(3);
         let c = code as u64;
@@ -1715,7 +1790,9 @@ sections := native{| import "planck/lib/vm/types.native";
             26 => stops_mismatch_not_taken(),
             27 => fails_compare(0),
             28 => fails_compare(1),
-            _ => fails_typed_print()
+            29 => fails_typed_print(),
+            30 => fails_builtin_call(),
+            _ => stops_builtin_eval()
         }
     }
     fn exit_code(i: u64) -> i64 {
@@ -1752,12 +1829,15 @@ sections := native{| import "planck/lib/vm/types.native";
         report(exit_code(27));
         report(exit_code(28));
         report(exit_code(29));
+        report(runs_builtin_calls());
+        report(exit_code(30));
+        report(exit_code(31));
         0
     }
 |}
 
 results := {
-    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([sections, effects, runs_arithmetic, runs_calls, runs_closures, runs_alternatives, runs_constructions, runs_collections, keeps_pending, runs_gc_in_calls, runs_builtins, runs_rest_next, overflows, stops, fails, builtin_ops, helpers, interp::program, compile::program, printer::program, verify::program, env::program, prim_str::program, builtin::program, num::program, gc::program, obj::program, bignum::program, heap::program, reporter])), "main"))
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([sections, effects, runs_arithmetic, runs_calls, runs_closures, runs_alternatives, runs_constructions, runs_collections, keeps_pending, runs_gc_in_calls, runs_builtins, runs_rest_next, overflows, stops, fails, builtin_ops, helpers, interp::program, compile::program, printer::program, verify::program, env::program, prim_str::program, prim_array::program, sys::program, builtin::program, num::program, gc::program, obj::program, bignum::program, heap::program, reporter])), "main"))
     os::chmod(exe, 493)
     unwrap(os::run(f"./{exe}", (), "", ""))
 }
@@ -1852,5 +1932,10 @@ check((string::parse_int(codes.nth(43)), errors.nth(28)), (1, "num_gt: number is
 
 section("functions with typed parameters in the errors")
 check((string::parse_int(codes.nth(44)), errors.nth(29)), (1, "matching failed: <lambda:(0)> <-> (<lambda:(TypeOf{x, Int})>)"))
+
+section("calls of the builtins")
+check(string::parse_int(codes.nth(45)), 0)
+check((string::parse_int(codes.nth(46)), errors.nth(30)), (1, "bit_xor: integer is expected: "))
+check((string::parse_int(codes.nth(47)), errors.nth(31)), (1, "a builtin is not supported yet"))
 
 finish()
