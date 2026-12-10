@@ -1685,6 +1685,7 @@ builtin_ops := native{| import "planck/lib/vm/types.native";
         prim_n(h, g, "sym_intern", BuiltinId::SymIntern, 1);
         prim_n(h, g, "eval", BuiltinId::Eval, 2);
         prim_n(h, g, "fsqrt", BuiltinId::Fsqrt, 1);
+        prim_n(h, g, "fpow", BuiltinId::Fpow, 2);
         g
     }
 
@@ -1703,6 +1704,11 @@ builtin_ops := native{| import "planck/lib/vm/types.native";
         if apply2(h, cty, part, text(h, "planck"), mk_int(1)) != sym(h, "lan") { return 3; }
         let root = apply2(h, cty, sqrt_of_x(h, g, cty), mk_int(9), mk_int(0));
         if is_kind(h, root, Kind::Float) == 0 || fl_bits(h, root) != 4613937818241073152 { return 4; }
+        let pow = compiled_fn(h, g, cty, call_of(h, "fpow"));
+        let eight = apply2(h, cty, pow, mk_int(2), mk_int(3));
+        if is_kind(h, eight, Kind::Float) == 0 || fl_bits(h, eight) != 4620693217682128896 { return 5; }
+        let nine = apply2(h, cty, pow, mk_int(3), mk_int(2));
+        if is_kind(h, nine, Kind::Float) == 0 || fl_bits(h, nine) != 4621256167635550208 { return 6; }
         0
     }
 
