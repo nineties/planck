@@ -1,0 +1,240 @@
+import asm
+import asm::x86_64
+import asm::elf
+import native
+import native::fm
+import native::heap
+import os
+
+aobench := native{|
+    extern fn alloc(n: u64) -> *u8;
+    extern fn fm_sin(x: f64) -> f64;
+    extern fn fm_cos(x: f64) -> f64;
+
+    struct Hit { t: f64, px: f64, py: f64, pz: f64, nx: f64, ny: f64, nz: f64, hit: i64 }
+    struct Ray { ox: f64, oy: f64, oz: f64, dx: f64, dy: f64, dz: f64 }
+    struct Basis { ax: f64, ay: f64, az: f64, bx: f64, by: f64, bz: f64, nx: f64, ny: f64, nz: f64 }
+
+    fn ray_sphere(h: *Hit, r: *Ray, cx: f64, cy: f64, cz: f64) -> i64 {
+        let rx = r.ox - cx;
+        let ry = r.oy - cy;
+        let rz = r.oz - cz;
+        let b = rx * r.dx + ry * r.dy + rz * r.dz;
+        let c = rx * rx + ry * ry + rz * rz - 0.5 * 0.5;
+        let d = b * b - c;
+        if d > 0.0 {
+            let t = -b - sqrt(d);
+            if t > 0.0 && t < h.t {
+                h.t = t;
+                h.hit = 1;
+                h.px = r.ox + r.dx * t;
+                h.py = r.oy + r.dy * t;
+                h.pz = r.oz + r.dz * t;
+                let nx = h.px - cx;
+                let ny = h.py - cy;
+                let nz = h.pz - cz;
+                let len = sqrt(nx * nx + ny * ny + nz * nz);
+                h.nx = nx / len;
+                h.ny = ny / len;
+                h.nz = nz / len;
+            }
+        }
+        0
+    }
+
+    fn ray_plane(h: *Hit, r: *Ray) -> i64 {
+        let v = r.dy;
+        if v >= 1.0e-17 || v <= -1.0e-17 {
+            let t = -(r.oy + 0.5) / v;
+            if t > 0.0 && t < h.t {
+                h.t = t;
+                h.hit = 1;
+                h.px = r.ox + r.dx * t;
+                h.py = r.oy + r.dy * t;
+                h.pz = r.oz + r.dz * t;
+                h.nx = 0.0;
+                h.ny = 1.0;
+                h.nz = 0.0;
+            }
+        }
+        0
+    }
+
+    fn intersect_all(h: *Hit, r: *Ray) -> i64 {
+        h.t = 1.0e17;
+        h.hit = 0;
+        ray_sphere(h, r, -2.0, 0.0, -3.5);
+        ray_sphere(h, r, -0.5, 0.0, -3.0);
+        ray_sphere(h, r, 1.0, 0.0, -2.2);
+        ray_plane(h, r);
+        0
+    }
+
+    fn ortho_basis(bs: *Basis, nx: f64, ny: f64, nz: f64) -> i64 {
+        let mut tx = 0.0;
+        let mut ty = 0.0;
+        let mut tz = 0.0;
+        if nx < 0.6 && nx > -0.6 {
+            tx = 1.0;
+        } else {
+            if ny < 0.6 && ny > -0.6 {
+                ty = 1.0;
+            } else {
+                if nz < 0.6 && nz > -0.6 {
+                    tz = 1.0;
+                } else {
+                    tx = 1.0;
+                }
+            }
+        }
+        let ax = ty * nz - tz * ny;
+        let ay = tz * nx - tx * nz;
+        let az = tx * ny - ty * nx;
+        let al = sqrt(ax * ax + ay * ay + az * az);
+        bs.ax = ax / al;
+        bs.ay = ay / al;
+        bs.az = az / al;
+        let bx = ny * bs.az - nz * bs.ay;
+        let by = nz * bs.ax - nx * bs.az;
+        let bz = nx * bs.ay - ny * bs.ax;
+        let bl = sqrt(bx * bx + by * by + bz * bz);
+        bs.bx = bx / bl;
+        bs.by = by / bl;
+        bs.bz = bz / bl;
+        bs.nx = nx;
+        bs.ny = ny;
+        bs.nz = nz;
+        0
+    }
+
+    fn drand48(seed: *i64) -> f64 {
+        seed[0] = (seed[0] * 25214903917 + 11) & 281474976710655;
+        (seed[0] as f64) / 281474976710656.0
+    }
+
+    fn ambient_occlusion(h: *Hit, r: *Ray, bs: *Basis, seed: *i64) -> f64 {
+        let nx = h.nx;
+        let ny = h.ny;
+        let nz = h.nz;
+        r.ox = h.px + 0.0001 * nx;
+        r.oy = h.py + 0.0001 * ny;
+        r.oz = h.pz + 0.0001 * nz;
+        ortho_basis(bs, nx, ny, nz);
+        let mut occluded = 0;
+        let mut j = 0;
+        while j < 8 {
+            let mut i = 0;
+            while i < 8 {
+                let theta = sqrt(drand48(seed));
+                let phi = 2.0 * 3.14159265358979323846 * drand48(seed);
+                let x = fm_cos(phi) * theta;
+                let y = fm_sin(phi) * theta;
+                let z = sqrt(1.0 - theta * theta);
+                r.dx = x * bs.ax + y * bs.bx + z * bs.nx;
+                r.dy = x * bs.ay + y * bs.by + z * bs.ny;
+                r.dz = x * bs.az + y * bs.bz + z * bs.nz;
+                intersect_all(h, r);
+                if h.hit == 1 {
+                    occluded = occluded + 1;
+                }
+                i = i + 1;
+            }
+            j = j + 1;
+        }
+        ((64 - occluded) as f64) / 64.0
+    }
+
+    fn put_num(buf: *u8, at: u64, n: i64) -> u64 {
+        let mut p = at;
+        if n >= 100 {
+            buf[p] = (48 + n / 100) as u8;
+            p = p + 1;
+        }
+        if n >= 10 {
+            buf[p] = (48 + n / 10 % 10) as u8;
+            p = p + 1;
+        }
+        buf[p] = (48 + n % 10) as u8;
+        p + 1
+    }
+
+    fn put_byte(buf: *u8, at: u64, b: u8) -> u64 {
+        buf[at] = b;
+        at + 1
+    }
+
+    fn main() -> i64 {
+        let width = 16;
+        let height = 16;
+        let h = alloc(size_of(Hit)) as *Hit;
+        let r = alloc(size_of(Ray)) as *Ray;
+        let bs = alloc(size_of(Basis)) as *Basis;
+        let seed = alloc(8) as *i64;
+        seed[0] = 20017429951246;
+        let buf = alloc((width * height * 12 + 32) as u64);
+        let mut n = put_byte(buf, 0, 80);
+        n = put_byte(buf, n, 51);
+        n = put_byte(buf, n, 10);
+        n = put_num(buf, n, width);
+        n = put_byte(buf, n, 32);
+        n = put_num(buf, n, height);
+        n = put_byte(buf, n, 10);
+        n = put_num(buf, n, 255);
+        n = put_byte(buf, n, 10);
+        let half_w = (width as f64) / 2.0;
+        let half_h = (height as f64) / 2.0;
+        let mut y = 0;
+        while y < height {
+            let mut x = 0;
+            while x < width {
+                let mut acc = 0.0;
+                let mut v = 0;
+                while v < 2 {
+                    let mut u = 0;
+                    while u < 2 {
+                        let px = ((x as f64) + (u as f64) / 2.0 - half_w) / half_w;
+                        let py = -((y as f64) + (v as f64) / 2.0 - half_h) / half_h;
+                        let len = sqrt(px * px + py * py + 1.0);
+                        r.ox = 0.0;
+                        r.oy = 0.0;
+                        r.oz = 0.0;
+                        r.dx = px / len;
+                        r.dy = py / len;
+                        r.dz = -1.0 / len;
+                        intersect_all(h, r);
+                        if h.hit == 1 {
+                            acc = acc + ambient_occlusion(h, r, bs, seed);
+                        }
+                        u = u + 1;
+                    }
+                    v = v + 1;
+                }
+                let mut c = (acc / 4.0 * 255.5) as i64;
+                if c < 0 {
+                    c = 0;
+                }
+                if c > 255 {
+                    c = 255;
+                }
+                n = put_num(buf, n, c);
+                n = put_byte(buf, n, 32);
+                n = put_num(buf, n, c);
+                n = put_byte(buf, n, 32);
+                n = put_num(buf, n, c);
+                n = put_byte(buf, n, 10);
+                x = x + 1;
+            }
+            y = y + 1;
+        }
+        let mut done = 0 as u64;
+        while done < n {
+            done = done + syscall(1, 1, (buf as u64) + done, n - done);
+        }
+        0
+    }
+|}
+
+exe := "tmp-aobench.bin"
+os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([aobench, fm::program, heap::program])), "main"))
+os::chmod(exe, 493)
+os::put(unwrap(os::run(f"./{exe}", (), "", ""))[1])
