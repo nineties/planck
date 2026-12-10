@@ -201,6 +201,32 @@ check(run(native{| extern fn alloc(n: u64) -> *u8; extern fn free(p: *u8) -> i64
         if w.x != 4.5 { return 6; }
         m.n
     } |}), 40)
+check(run(native{| extern fn alloc(n: u64) -> *u8; extern fn free(p: *u8) -> i64;
+    struct G { x: f32, y: f32 }
+    struct H { x: f32, n: i32 }
+    fn addg(a: G, b: G) -> G { G{x: a.x + b.x, y: a.y - b.y} }
+    fn flip(g: G) -> G { G{x: g.y, y: g.x} }
+    fn mix(h: H, g: G, k: i32) -> H { H{x: h.x * g.x + g.y, n: h.n * k} }
+    fn toh(g: G, n: i32) -> H { H{x: g.x + g.y, n: n + 1} }
+    fn main() -> i64 {
+        let g = addg(G{x: 1.5, y: 2.0}, G{y: 0.25, x: 0.5});
+        if g.x != 2.0 { return 1; }
+        if g.y != 1.75 { return 2; }
+        let f = flip(g);
+        if f.x != 1.75 { return 3; }
+        if f.y != 2.0 { return 4; }
+        let h = mix(H{x: 3.0, n: 5}, G{x: 0.5, y: 0.125}, 7);
+        if h.x != 1.625 { return 5; }
+        if h.n != 35 { return 6; }
+        let p = alloc(16) as *G;
+        p[0] = G{x: 4.0, y: 0.5};
+        let t = toh(p[0], h.n);
+        if t.x != 4.5 { return 7; }
+        if t.n != 36 { return 8; }
+        let r = mix(t, flip(p[0]), 2);
+        if r.x != 6.25 { return 9; }
+        r.n as i64
+    } |}), 72)
 section("bits")
 check(run(native{|
     fn bits(x: f64) -> u64 { f64_bits(x) }
