@@ -12,9 +12,10 @@ import native
 "   function holds for T, a Fusion as its functions joined by |, a "
 "   Builtin as <prim:r> with r the value that it refers to, a Cont as "
 "   <cont>, an Array as <array>, a Type by its name and a Data as #<name> "
-"   with the name of its type, and a Float as nm_show_float of num gives "
-"   it, such as 2.0, 1.0e16 or nan. A Plain, a Complex, an Env and a "
-"   Spare give <?>. The String is given by fin_string. The digits of a Big "
+"   with the name of its type, a List as [a, b] with its elements, and a "
+"   Float as nm_show_float of num gives it, such as 2.0, 1.0e16 or nan. A "
+"   Plain, a Complex and an Env give <?>. The String is given by "
+"   fin_string. The digits of a Big "
 "   are given by p_int_to_str. A program that uses show_value declares it "
 "   with extern fn and joins it with asm::link to printer::program, "
 "   obj::program, num::program and heap::program. "
@@ -165,6 +166,16 @@ module printer {
             if k == Kind::Builtin {
                 let pos = pr_text(h, out, at, "<prim:");
                 return pr_byte(h, out, pr_value(h, out, pos, builtin_ref(h, v)), 62);
+            }
+            if k == Kind::List {
+                let mut pos = pr_byte(h, out, at, 91);
+                let mut l = v;
+                while obj_size(h, l) == 2 {
+                    if l != v { pos = pr_text(h, out, pos, ", "); }
+                    pos = pr_value(h, out, pos, obj_get(h, l, 1));
+                    l = obj_get(h, l, 2);
+                }
+                return pr_byte(h, out, pos, 93);
             }
             if k == Kind::Cont { return pr_text(h, out, at, "<cont>"); }
             if k == Kind::Array { return pr_text(h, out, at, "<array>"); }

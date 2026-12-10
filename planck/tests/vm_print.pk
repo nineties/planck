@@ -232,7 +232,18 @@ prints_objects := native{| import "planck/lib/vm/types.native";
         if show_value(h, alloc_obj(h, Kind::Float, 1)) != mk(h, "0.0") { return 11; }
         if show_value(h, alloc_obj(h, Kind::Env, 2)) != mk(h, "<?>") { return 12; }
         if show_value(h, alloc_obj(h, Kind::Complex, 2)) != mk(h, "<?>") { return 17; }
-        if show_value(h, alloc_obj(h, Kind::Spare, 1)) != mk(h, "<?>") { return 18; }
+        let nil = alloc_obj(h, Kind::List, 0);
+        if show_value(h, nil) != mk(h, "[]") { return 18; }
+        let l2 = alloc_obj(h, Kind::List, 2);
+        obj_put(h, l2, 1, mk_int(2));
+        obj_put(h, l2, 2, nil);
+        let l1 = alloc_obj(h, Kind::List, 2);
+        obj_put(h, l1, 1, mk_int(1));
+        obj_put(h, l1, 2, l2);
+        let outer = alloc_obj(h, Kind::List, 2);
+        obj_put(h, outer, 1, l1);
+        obj_put(h, outer, 2, nil);
+        if show_value(h, outer) != mk(h, "[[1, 2]]") { return 24; }
         if show_value(h, mx1(h, tuple, f)) != mk(h, "Tuple{<lambda:(TypeOf{_, nomatch})>}") { return 13; }
         let tyof = sy(h, "TypeOf");
         let int_t = new_type(h, sy(h, "Int"), fin_mexpr(h, new_mexpr(h, tuple, 0)));
