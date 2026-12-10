@@ -10,8 +10,13 @@ import native::heap
 import vm::obj
 import vm::num
 import os
+import string
 
-exe := "tmp-vm-num.bin"
+num_args := os::argv()
+num_sharded := array_len(num_args) > 2
+num_shard := if (num_sharded) string::parse_int(num_args[1]) else 0
+num_shards := if (num_sharded) string::parse_int(num_args[2]) else 1
+num_selected(n) := n % num_shards == num_shard
 
 helpers := native{| import "planck/lib/vm/types.native";
     extern fn alloc(n: u64) -> *u8;
@@ -23,6 +28,8 @@ helpers := native{| import "planck/lib/vm/types.native";
     extern fn obj_big_new(h: *Heap, neg: u64, n: u64) -> u64;
     extern fn obj_big_set_digit(h: *Heap, b: u64, i: u64, d: u64) -> i64;
     extern fn big_same(h: *Heap, a: u64, b: u64) -> u64;
+    extern fn fl_new_bits(h: *Heap, b: u64) -> u64;
+    extern fn nm_read_float(h: *Heap, s: *u8, n: u64) -> u64;
 
     fn fail_value(h: *Heap, msg: [u8], v: u64) -> i64 {
         let b = alloc(2);
@@ -60,24 +67,31 @@ helpers := native{| import "planck/lib/vm/types.native";
         if is_kind(h, v, Kind::Big) == 0 { return 0; }
         if (w & 1) == 1 { return 0; }
         big_same(h, v, w)
-    } |}
+    }
 
-run(prog) := {
-    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([prog, helpers, obj::program, num::program, bignum::program, heap::program])), "main"))
-    os::chmod(exe, 493)
-    r := unwrap(os::run(f"./{exe}", (), "", ""))
-    (r[0], r[2])
-}
+    fn report(code: i64) -> i64 {
+        let b = alloc(3);
+        let c = code as u64;
+        let mut n = 0 as u64;
+        if c >= 10 { b[0] = (48 + c / 10) as u8; n = 1; }
+        b[n] = (48 + c % 10) as u8;
+        b[n + 1] = 10;
+        syscall(1, 1, b as u64, n + 2);
+        0
+    }
 
-section("addition and subtraction")
-check(run(native{| import "planck/lib/vm/types.native";
+    fn fl(h: *Heap, b: u64) -> u64 { fl_new_bits(h, b) }
+
+    fn rd(h: *Heap, t: [u8]) -> u64 { nm_read_float(h, t.ptr, t.len) } |}
+
+adds_and_subtracts := native{| import "planck/lib/vm/types.native";
     extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
     extern fn mk_int(n: i64) -> u64;
     extern fn bg(h: *Heap, neg: u64, n: u64, d0: u64, d1: u64, d2: u64) -> u64;
     extern fn same(h: *Heap, v: u64, w: u64) -> u64;
     extern fn p_int_add(h: *Heap, a: u64, b: u64) -> u64;
     extern fn p_int_sub(h: *Heap, a: u64, b: u64) -> u64;
-    fn main() -> i64 {
+    fn adds_and_subtracts() -> i64 {
         let h = heap_new(65536, 16384, 1024, 256, 256);
         let top = 4611686018427387903;
         let low = 0 - 4611686018427387904;
@@ -101,10 +115,9 @@ check(run(native{| import "planck/lib/vm/types.native";
         if same(h, p_int_sub(h, mk_int(low), mk_int(top)), bg(h, 1, 2, 4294967295, 2147483647, 0)) == 0 { return 14; }
         if p_int_sub(h, mk_int(low), mk_int(low)) != mk_int(0) { return 15; }
         0
-    } |}), (0, ""))
+    } |}
 
-section("comparison")
-check(run(native{| import "planck/lib/vm/types.native";
+compares := native{| import "planck/lib/vm/types.native";
     extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
     extern fn mk_int(n: i64) -> u64;
     extern fn sy(h: *Heap, t: [u8]) -> u64;
@@ -113,7 +126,7 @@ check(run(native{| import "planck/lib/vm/types.native";
     extern fn p_int_le(h: *Heap, a: u64, b: u64) -> u64;
     extern fn p_int_gt(h: *Heap, a: u64, b: u64) -> u64;
     extern fn p_int_ge(h: *Heap, a: u64, b: u64) -> u64;
-    fn main() -> i64 {
+    fn compares() -> i64 {
         let h = heap_new(65536, 16384, 1024, 256, 256);
         let t = sy(h, "true");
         let f = sy(h, "false");
@@ -136,10 +149,9 @@ check(run(native{| import "planck/lib/vm/types.native";
         if p_int_lt(h, n64, n62) != t || p_int_gt(h, n62, n64) != t || p_int_lt(h, n62, n64) != f { return 11; }
         if p_int_gt(h, n64, mk_int(0)) != f || p_int_lt(h, n64, mk_int(0)) != t { return 12; }
         0
-    } |}), (0, ""))
+    } |}
 
-section("multiplication, division and modulo")
-check(run(native{| import "planck/lib/vm/types.native";
+multiplies_and_divides := native{| import "planck/lib/vm/types.native";
     extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
     extern fn mk_int(n: i64) -> u64;
     extern fn bg(h: *Heap, neg: u64, n: u64, d0: u64, d1: u64, d2: u64) -> u64;
@@ -148,7 +160,7 @@ check(run(native{| import "planck/lib/vm/types.native";
     extern fn p_int_div(h: *Heap, a: u64, b: u64) -> u64;
     extern fn p_int_quo(h: *Heap, a: u64, b: u64) -> u64;
     extern fn p_int_mod(h: *Heap, a: u64, b: u64) -> u64;
-    fn main() -> i64 {
+    fn multiplies_and_divides() -> i64 {
         let h = heap_new(65536, 16384, 1024, 256, 256);
         let top = 4611686018427387903;
         let low = 0 - 4611686018427387904;
@@ -188,10 +200,9 @@ check(run(native{| import "planck/lib/vm/types.native";
         if p_int_div(h, n64, b62x) != mk_int(0 - 3) || p_int_quo(h, n64, b62x) != mk_int(0 - 4) || p_int_mod(h, n64, b62x) != mk_int(20) { return 30; }
         if p_int_div(h, mk_int(5), b62) != mk_int(0) || p_int_quo(h, mk_int(0 - 5), b62) != mk_int(0 - 1) || p_int_mod(h, mk_int(0 - 5), b62) != mk_int(4611686018427387899) { return 31; }
         0
-    } |}), (0, ""))
+    } |}
 
-section("conversion with strings")
-check(run(native{| import "planck/lib/vm/types.native";
+converts_strings := native{| import "planck/lib/vm/types.native";
     extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
     extern fn mk_int(n: i64) -> u64;
     extern fn mk(h: *Heap, t: [u8]) -> u64;
@@ -199,7 +210,7 @@ check(run(native{| import "planck/lib/vm/types.native";
     extern fn same(h: *Heap, v: u64, w: u64) -> u64;
     extern fn p_str_to_int(h: *Heap, s: u64) -> u64;
     extern fn p_int_to_str(h: *Heap, a: u64, base: u64) -> u64;
-    fn main() -> i64 {
+    fn converts_strings() -> i64 {
         let h = heap_new(65536, 16384, 1024, 256, 256);
         let low = 0 - 4611686018427387904;
         let b62 = bg(h, 0, 2, 0, 1073741824, 0);
@@ -229,10 +240,9 @@ check(run(native{| import "planck/lib/vm/types.native";
         if same(h, p_str_to_int(h, mk(h, "-0x10000000000000000")), n64) == 0 || same(h, p_str_to_int(h, mk(h, "0b10000000000000000000000000000000000000000000000000000000000000000")), b64) == 0 { return 21; }
         if same(h, p_str_to_int(h, p_int_to_str(h, b62x, mk_int(10))), b62x) == 0 { return 22; }
         0
-    } |}), (0, ""))
+    } |}
 
-section("bit operations")
-check(run(native{| import "planck/lib/vm/types.native";
+bit_ops := native{| import "planck/lib/vm/types.native";
     extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
     extern fn mk_int(n: i64) -> u64;
     extern fn bg(h: *Heap, neg: u64, n: u64, d0: u64, d1: u64, d2: u64) -> u64;
@@ -243,7 +253,7 @@ check(run(native{| import "planck/lib/vm/types.native";
     extern fn p_bit_not(h: *Heap, a: u64) -> u64;
     extern fn p_bit_shl(h: *Heap, a: u64, k: u64) -> u64;
     extern fn p_bit_sar(h: *Heap, a: u64, k: u64) -> u64;
-    fn main() -> i64 {
+    fn bit_ops() -> i64 {
         let h = heap_new(65536, 16384, 1024, 256, 256);
         let top = 4611686018427387903;
         let b62 = bg(h, 0, 2, 0, 1073741824, 0);
@@ -275,10 +285,9 @@ check(run(native{| import "planck/lib/vm/types.native";
         if p_bit_sar(h, b64, mk_int(1000)) != mk_int(0) || p_bit_sar(h, n64, mk_int(1000)) != mk_int(0 - 1) { return 23; }
         if p_bit_sar(h, b64, b64) != mk_int(0) || p_bit_sar(h, n64, b64) != mk_int(0 - 1) || p_bit_sar(h, mk_int(7), b64) != mk_int(0) || p_bit_sar(h, mk_int(0 - 7), b64) != mk_int(0 - 1) { return 24; }
         0
-    } |}), (0, ""))
+    } |}
 
-section("floats")
-check(run(native{| import "planck/lib/vm/types.native";
+floats := native{| import "planck/lib/vm/types.native";
     extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
     extern fn mk_int(n: i64) -> u64;
     extern fn mk(h: *Heap, t: [u8]) -> u64;
@@ -301,9 +310,8 @@ check(run(native{| import "planck/lib/vm/types.native";
     extern fn nm_read_float(h: *Heap, s: *u8, n: u64) -> u64;
     extern fn nm_show_float(h: *Heap, v: u64) -> u64;
 
-    fn fl(h: *Heap, b: u64) -> u64 { fl_new_bits(h, b) }
-
-    fn rd(h: *Heap, t: [u8]) -> u64 { nm_read_float(h, t.ptr, t.len) }
+    extern fn fl(h: *Heap, b: u64) -> u64;
+    extern fn rd(h: *Heap, t: [u8]) -> u64;
 
     fn is_nan(h: *Heap, v: u64) -> u64 {
         let b = fl_bits(h, v);
@@ -318,7 +326,7 @@ check(run(native{| import "planck/lib/vm/types.native";
 
     fn back(h: *Heap, t: [u8], u: [u8]) -> u64 { shows(h, rd(h, t), u) }
 
-    fn main() -> i64 {
+    fn floats() -> i64 {
         let h = heap_new(65536, 16384, 1024, 256, 256);
         let t = sy(h, "true");
         let f = sy(h, "false");
@@ -393,10 +401,9 @@ check(run(native{| import "planck/lib/vm/types.native";
         if back(h, "4.35", "4.35") == 0 { return 59; }
         p_int_quo(h, x15, mk_int(1));
         0
-    } |}), (0, "int_quo: integer is expected: B\n"))
+    } |}
 
-section("float builtins")
-check(run(native{| import "planck/lib/vm/types.native";
+float_builtins := native{| import "planck/lib/vm/types.native";
     extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
     extern fn mk_int(n: i64) -> u64;
     extern fn mk(h: *Heap, t: [u8]) -> u64;
@@ -414,9 +421,8 @@ check(run(native{| import "planck/lib/vm/types.native";
     extern fn p_ftos(h: *Heap, a: u64) -> u64;
     extern fn p_stof(h: *Heap, s: u64) -> u64;
 
-    fn fl(h: *Heap, b: u64) -> u64 { fl_new_bits(h, b) }
-
-    fn rd(h: *Heap, t: [u8]) -> u64 { nm_read_float(h, t.ptr, t.len) }
+    extern fn fl(h: *Heap, b: u64) -> u64;
+    extern fn rd(h: *Heap, t: [u8]) -> u64;
 
     fn floor_is(h: *Heap, v: u64, b: u64) -> u64 {
         if fl_bits(h, p_ffloor(h, v)) == b { return 1; }
@@ -428,7 +434,7 @@ check(run(native{| import "planck/lib/vm/types.native";
         0
     }
 
-    fn main() -> i64 {
+    fn float_builtins() -> i64 {
         let h = heap_new(65536, 16384, 1024, 256, 256);
         let nv = sy(h, "none");
         let x15 = fl(h, 4609434218613702656);
@@ -490,10 +496,9 @@ check(run(native{| import "planck/lib/vm/types.native";
         p_ftos(h, mk(h, "a"));
         p_stof(h, mk_int(1));
         0
-    } |}), (0, "ffloor: number is expected: D\nftoi: finite number is expected: B\nftoi: finite number is expected: B\nftoi: number is expected: E\nftobits: number is expected: D\nbitstof: integer is expected: B\nbitstof: unsigned 64-bit integer is expected: I\nbitstof: unsigned 64-bit integer is expected: A\nbitstof: unsigned 64-bit integer is expected: A\nftos: number is expected: D\nstof: String is expected: I\n"))
+    } |}
 
-section("errors")
-check(run(native{| import "planck/lib/vm/types.native";
+reports_errors := native{| import "planck/lib/vm/types.native";
     extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
     extern fn mk_int(n: i64) -> u64;
     extern fn mk(h: *Heap, t: [u8]) -> u64;
@@ -516,7 +521,7 @@ check(run(native{| import "planck/lib/vm/types.native";
     extern fn p_bit_not(h: *Heap, a: u64) -> u64;
     extern fn p_bit_shl(h: *Heap, a: u64, k: u64) -> u64;
     extern fn p_bit_sar(h: *Heap, a: u64, k: u64) -> u64;
-    fn main() -> i64 {
+    fn reports_errors() -> i64 {
         let h = heap_new(65536, 16384, 1024, 256, 256);
         let s = mk(h, "x");
         p_int_add(h, s, mk_int(1));
@@ -564,6 +569,78 @@ check(run(native{| import "planck/lib/vm/types.native";
         p_bit_sar(h, mk_int(1), s);
         p_bit_sar(h, mk_int(1), mk_int(0 - 1));
         0
-    } |}), (0, "num_add: number is expected: D\nnum_add: number is expected: D\nnum_sub: number is expected: D\nnum_sub: number is expected: D\nnum_lt: number is expected: D\nnum_le: number is expected: D\nnum_gt: number is expected: D\nnum_ge: number is expected: D\nnum_mul: number is expected: D\nnum_mul: number is expected: D\nnum_div: number is expected: D\nnum_div: number is expected: D\nint_quo: integer is expected: D\nint_quo: integer is expected: D\nnum_mod: number is expected: D\nnum_mod: number is expected: D\ndivision by zero: I\ndivision by zero: I\ndivision by zero: I\nstr_to_int: String is expected: I\nstr_to_int: invalid integer: D\nstr_to_int: invalid integer: D\nstr_to_int: invalid integer: D\nstr_to_int: invalid integer: D\nstr_to_int: invalid integer: D\nint_to_str: integer is expected: D\nint_to_str: integer is expected: D\nint_to_str: base out of range: I\nint_to_str: base out of range: I\nint_to_str: base out of range: I\nint_to_str: base out of range: A\nint_to_str: base out of range: A\nbit_and: integer is expected: D\nbit_or: integer is expected: D\nbit_xor: integer is expected: D\nbit_not: integer is expected: D\nbit_shl: integer is expected: D\nbit_shl: integer is expected: D\nshift count must not be negative: I\nshift count must not be negative: A\nbit_shl: out of memory: A\nbit_sar: integer is expected: D\nbit_sar: integer is expected: D\nshift count must not be negative: I\n"))
+    } |}
+
+integer_sections := native{| import "planck/lib/vm/types.native";
+    extern fn report(code: i64) -> i64;
+    extern fn adds_and_subtracts() -> i64;
+    extern fn compares() -> i64;
+    extern fn multiplies_and_divides() -> i64;
+    extern fn converts_strings() -> i64;
+    extern fn bit_ops() -> i64;
+    fn main() -> i64 {
+        report(adds_and_subtracts());
+        report(compares());
+        report(multiplies_and_divides());
+        report(converts_strings());
+        report(bit_ops());
+        0
+    }
+|}
+
+float_sections := native{| import "planck/lib/vm/types.native";
+    extern fn report(code: i64) -> i64;
+    extern fn floats() -> i64;
+    extern fn float_builtins() -> i64;
+    extern fn reports_errors() -> i64;
+    fn main() -> i64 {
+        report(floats());
+        report(float_builtins());
+        report(reports_errors());
+        0
+    }
+|}
+
+run_part(n, progs) := {
+    exe := f"tmp-vm-num-{n}.bin"
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link(progs)), "main"))
+    os::chmod(exe, 493)
+    unwrap(os::run(f"./{exe}", (), "", ""))
+}
+
+integers := if (num_selected(0)) run_part(0, [integer_sections, adds_and_subtracts, compares, multiplies_and_divides, converts_strings, bit_ops, helpers, obj::program, num::program, bignum::program, heap::program]) else none
+fractions := if (num_selected(1)) run_part(1, [float_sections, floats, float_builtins, reports_errors, helpers, obj::program, num::program, bignum::program, heap::program]) else none
+integer_codes := if (num_selected(0)) integers[1].split("\n") else []
+float_codes := if (num_selected(1)) fractions[1].split("\n") else []
+errors := if (num_selected(1)) fractions[2].split("\n") else []
+written(from, n) := [errors.drop(from).take(n).join("\n"), ""].join("\n")
+
+section("addition and subtraction")
+if (num_selected(0)) check(integer_codes.nth(0), "0")
+
+section("comparison")
+if (num_selected(0)) check(integer_codes.nth(1), "0")
+
+section("multiplication, division and modulo")
+if (num_selected(0)) check(integer_codes.nth(2), "0")
+
+section("conversion with strings")
+if (num_selected(0)) check(integer_codes.nth(3), "0")
+
+section("bit operations")
+if (num_selected(0)) check(integer_codes.nth(4), "0")
+
+section("floats")
+if (num_selected(1)) check((float_codes.nth(0), written(0, 1)), ("0", "int_quo: integer is expected: B\n"))
+
+section("float builtins")
+if (num_selected(1)) check((float_codes.nth(1), written(1, 11)), ("0", "ffloor: number is expected: D\nftoi: finite number is expected: B\nftoi: finite number is expected: B\nftoi: number is expected: E\nftobits: number is expected: D\nbitstof: integer is expected: B\nbitstof: unsigned 64-bit integer is expected: I\nbitstof: unsigned 64-bit integer is expected: A\nbitstof: unsigned 64-bit integer is expected: A\nftos: number is expected: D\nstof: String is expected: I\n"))
+
+section("errors")
+if (num_selected(1)) check((float_codes.nth(2), written(12, 44)), ("0", "num_add: number is expected: D\nnum_add: number is expected: D\nnum_sub: number is expected: D\nnum_sub: number is expected: D\nnum_lt: number is expected: D\nnum_le: number is expected: D\nnum_gt: number is expected: D\nnum_ge: number is expected: D\nnum_mul: number is expected: D\nnum_mul: number is expected: D\nnum_div: number is expected: D\nnum_div: number is expected: D\nint_quo: integer is expected: D\nint_quo: integer is expected: D\nnum_mod: number is expected: D\nnum_mod: number is expected: D\ndivision by zero: I\ndivision by zero: I\ndivision by zero: I\nstr_to_int: String is expected: I\nstr_to_int: invalid integer: D\nstr_to_int: invalid integer: D\nstr_to_int: invalid integer: D\nstr_to_int: invalid integer: D\nstr_to_int: invalid integer: D\nint_to_str: integer is expected: D\nint_to_str: integer is expected: D\nint_to_str: base out of range: I\nint_to_str: base out of range: I\nint_to_str: base out of range: I\nint_to_str: base out of range: A\nint_to_str: base out of range: A\nbit_and: integer is expected: D\nbit_or: integer is expected: D\nbit_xor: integer is expected: D\nbit_not: integer is expected: D\nbit_shl: integer is expected: D\nbit_shl: integer is expected: D\nshift count must not be negative: I\nshift count must not be negative: A\nbit_shl: out of memory: A\nbit_sar: integer is expected: D\nbit_sar: integer is expected: D\nshift count must not be negative: I\n"))
+
+section("exit status and nothing else written")
+if (num_selected(0)) check((integers[0], integers[2]), (0, ""))
+if (num_selected(1)) check((fractions[0], errors.length()), (0, 57))
 
 finish()
