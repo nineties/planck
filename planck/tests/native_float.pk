@@ -201,6 +201,27 @@ check(run(native{| extern fn alloc(n: u64) -> *u8; extern fn free(p: *u8) -> i64
         if w.x != 4.5 { return 6; }
         m.n
     } |}), 40)
+section("bits")
+check(run(native{|
+    fn bits(x: f64) -> u64 { f64_bits(x) }
+    fn from(b: u64) -> f64 { f64_from_bits(b) }
+    fn main() -> i64 {
+        if bits(1.0) != 4607182418800017408 { return 1; }
+        if f64_bits(-0.0) != (1 as u64) << 63 { return 2; }
+        if from(4611686018427387904) != 2.0 { return 3; }
+        let x = 0.1;
+        if f64_from_bits(f64_bits(x)) != x { return 4; }
+        if f64_bits(x) != 4591870180066957722 { return 5; }
+        let inf = f64_from_bits((2047 as u64) << 52);
+        if inf != inf * 2.0 { return 6; }
+        if inf == 1.0e300 { return 7; }
+        let n = f64_from_bits(((2047 as u64) << 52) | 1);
+        if n == n { return 8; }
+        if f64_bits(n) != ((2047 as u64) << 52) | 1 { return 9; }
+        if (f64_bits(-2.5) >> 52) & 2047 != 1024 { return 10; }
+        if f64_from_bits(1) * 4.0 != f64_from_bits(4) { return 11; }
+        ((f64_bits(x + 0.5) >> 63) + 20) as i64
+    } |}), 20)
 section("errors")
 check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn main() -> i64 { let x = 4 as i64; sqrt(x) as i64 }")), "main: sqrt takes a float, not i64, use as")
 check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn main() -> i64 { sqrt(1.0, 2.0) as i64 }")), "main: sqrt takes one float")
@@ -208,3 +229,6 @@ check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn main() -> i64 { 
 check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn main() -> i64 { let p = 0 as *f64; let r = 0 as *i64; r[0] = p[0]; 0 }")), "main: i64 is needed but the type is f64, use as")
 check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn main() -> i64 { let p = 0 as *f64; p[0] as i64 + p[0] }")), "main: the types i64 and f64 differ, use as")
 check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn f(p: *f16) -> i64 { 0 }")), "f: unknown type *f16")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn main() -> i64 { let x = 4 as i64; f64_bits(x) as i64 }")), "main: f64_bits takes a f64, not i64, use as")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn main() -> i64 { let x = 1.5; f64_from_bits(x) as i64 }")), "main: f64_from_bits takes a u64, not f64, use as")
+check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn main() -> i64 { f64_bits(1.0, 2.0) as i64 }")), "main: f64_bits takes one f64")

@@ -41,6 +41,8 @@ import string
 "   hides it. syscall(number, a, ...) calls the Linux system call with up to "
 "   6 arguments of type u64 and returns its result as u64. sqrt(x) is the "
 "   square root of the f64 or f32 x, rounded as IEEE 754 says, of the same type. "
+"   f64_bits(x) is the u64 of the 64 bits of the f64 x, and f64_from_bits(b) is "
+"   the f64 of the bits of the u64 b. "
 "   struct S { a: u8, b: *S, c: f64 }  declares a struct of integer, float and pointer fields, "
 "   placed in the order written, each at a multiple of its size; the size of S "
 "   is a multiple of the largest field. A struct is used through a pointer *S: "
@@ -579,6 +581,10 @@ end
               | CastE{_, t} -> t
               | CallE{"sqrt", [a]} -> type_of(a, env)
               | CallE{"sqrt", _} -> fail(f"{name}: sqrt takes one float")
+              | CallE{"f64_bits", [_]} -> "u64"
+              | CallE{"f64_bits", _} -> fail(f"{name}: f64_bits takes one f64")
+              | CallE{"f64_from_bits", [_]} -> "f64"
+              | CallE{"f64_from_bits", _} -> fail(f"{name}: f64_from_bits takes one u64")
               | CallE{g, _} -> if (g == "syscall" or g == "size_of") "u64" else arg(sig_of(g), 2)
               | IfE{_, t, u} -> join(type_of(t, env), type_of(u, env))
               | Block{[], v} -> type_of(v, env)
@@ -1022,6 +1028,22 @@ end
                     x := gen(a, env, t)
                     d := new_reg(t, "t")
                     emit(FUn{"fsqrt", float_width(t), d, x})
+                    d
+                }
+              | CallE{"f64_bits", [a]} -> {
+                    t := settle(type_of(a, env), "f64")
+                    if (t != "f64") fail(f"{name}: f64_bits takes a f64, not {t}, use as")
+                    x := gen(a, env, t)
+                    d := new_reg("u64", "t")
+                    emit(FBits{"d", d, x})
+                    d
+                }
+              | CallE{"f64_from_bits", [a]} -> {
+                    t := settle(type_of(a, env), "u64")
+                    if (t != "u64") fail(f"{name}: f64_from_bits takes a u64, not {t}, use as")
+                    x := gen(a, env, t)
+                    d := new_reg("f64", "t")
+                    emit(FFromBits{"d", d, x})
                     d
                 }
               | CallE{g, args} -> if (g == "syscall") {
