@@ -39,7 +39,8 @@ import string
 "   declares a global integer variable that every function of the same text "
 "   reads by its name and assigns with name = e;  a local of the same name "
 "   hides it. syscall(number, a, ...) calls the Linux system call with up to "
-"   6 arguments of type u64 and returns its result as u64. "
+"   6 arguments of type u64 and returns its result as u64. sqrt(x) is the "
+"   square root of the f64 or f32 x, rounded as IEEE 754 says, of the same type. "
 "   struct S { a: u8, b: *S }  declares a struct of integer and pointer fields, "
 "   placed in the order written, each at a multiple of its size; the size of S "
 "   is a multiple of the largest field. A struct is used through a pointer *S: "
@@ -575,6 +576,8 @@ end
                 }
               | BinE{_, a, b} -> join(type_of(a, env), type_of(b, env))
               | CastE{_, t} -> t
+              | CallE{"sqrt", [a]} -> type_of(a, env)
+              | CallE{"sqrt", _} -> fail(f"{name}: sqrt takes one float")
               | CallE{g, _} -> if (g == "syscall" or g == "size_of") "u64" else arg(sig_of(g), 2)
               | IfE{_, t, u} -> join(type_of(t, env), type_of(u, env))
               | Block{[], v} -> type_of(v, env)
@@ -1012,6 +1015,14 @@ end
                     Imm{arg(struct_of(sname), 2)}
                 }
               | CallE{"size_of", _} -> fail(f"{name}: size_of takes the name of a struct")
+              | CallE{"sqrt", [a]} -> {
+                    t := settle(type_of(a, env), want)
+                    if (not(is_float(t))) fail(f"{name}: sqrt takes a float, not {t}, use as")
+                    x := gen(a, env, t)
+                    d := new_reg(t, "t")
+                    emit(FUn{"fsqrt", float_width(t), d, x})
+                    d
+                }
               | CallE{g, args} -> if (g == "syscall") {
                     if (args.length() < 1 or args.length() > 7) fail(f"{name}: syscall takes a number and up to 6 arguments")
                     xs := args.map(a -> gen(a, env, "u64"))
