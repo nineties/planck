@@ -10,6 +10,7 @@ import vm::obj
 import vm::prim_str
 import vm::prim_array
 import vm::builtin
+import vm::gc
 import os
 import string
 
@@ -86,12 +87,16 @@ helpers := native{| import "planck/lib/vm/types.native";
         b
     } |}
 
-run(prog) := {
-    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([prog, helpers, obj::program, builtin::program, prim_str::program, prim_array::program, heap::program])), "main"))
+build(progs) := {
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link(progs)), "main"))
     os::chmod(exe, 493)
     r := unwrap(os::run(f"./{exe}", (), "", ""))
     (r[0], r[2])
 }
+
+run(prog) := build([prog, helpers, obj::program, builtin::program, prim_str::program, prim_array::program, heap::program])
+
+run_gc(prog) := build([prog, helpers, obj::program, builtin::program, prim_str::program, prim_array::program, gc::program, heap::program])
 
 section("equal, identical and hash")
 if (prim_array_selected(0)) check(run(native{| import "planck/lib/vm/types.native";
@@ -423,5 +428,96 @@ if (prim_array_selected(4)) check(run(native{| import "planck/lib/vm/types.nativ
         p_list_tail(h, mk_int(0));
         0
     } |}), (0, "list_cons: List is expected: I\nlist_cons: List is expected: G\nlist_is_empty: List is expected: E\nlist_head: the list is empty: O\nlist_tail: the list is empty: O\nlist_head: List is expected: D\nlist_tail: List is expected: I\n"))
+
+section("data, types and hash after a collection")
+if (prim_array_selected(5)) check(run_gc(native{| import "planck/lib/vm/types.native";
+    extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
+    extern fn alloc(n: u64) -> *u8;
+    extern fn mk_int(n: i64) -> u64;
+    extern fn fl_new_bits(h: *Heap, b: u64) -> u64;
+    extern fn mk(h: *Heap, t: [u8]) -> u64;
+    extern fn sy(h: *Heap, t: [u8]) -> u64;
+    extern fn mx2(h: *Heap, head: u64, a: u64, b: u64) -> u64;
+    extern fn arr2(h: *Heap, a: u64, b: u64) -> u64;
+    extern fn big3(h: *Heap, neg: u64, d0: u64, d1: u64, d2: u64) -> u64;
+    extern fn obj_put(h: *Heap, o: u64, j: u64, v: u64) -> i64;
+    extern fn new_type(h: *Heap, name: u64, fields: u64) -> u64;
+    extern fn new_data(h: *Heap, ty: u64, n: u64) -> u64;
+    extern fn gc_begin(h: *Heap) -> i64;
+    extern fn gc_root(h: *Heap, p: *u64, n: u64) -> i64;
+    extern fn gc_end(h: *Heap) -> i64;
+    extern fn p_equal(h: *Heap, a: u64, b: u64) -> u64;
+    extern fn p_hash(h: *Heap, x: u64) -> u64;
+    extern fn p_list_new(h: *Heap) -> u64;
+    extern fn p_list_cons(h: *Heap, x: u64, t: u64) -> u64;
+
+    fn point(h: *Heap, ty: u64, x: u64, y: u64) -> u64 {
+        let d = new_data(h, ty, 2);
+        obj_put(h, d, 3, x);
+        obj_put(h, d, 4, y);
+        d
+    }
+
+    fn collect(h: *Heap, roots: *u64, n: u64) -> i64 {
+        gc_begin(h);
+        gc_root(h, roots, n);
+        gc_end(h)
+    }
+
+    fn same_hashes(h: *Heap, roots: *u64, hashes: *u64, n: u64) -> u64 {
+        let mut i = 0 as u64;
+        while i < n {
+            if p_hash(h, roots[i]) != hashes[i] { return 0; }
+            i = i + 1;
+        }
+        1
+    }
+
+    fn main() -> i64 {
+        let h = heap_new(65536, 16384, 1024, 256, 256);
+        let t = sy(h, "true");
+        let f = sy(h, "false");
+        let fields = mx2(h, sy(h, "Tuple"), sy(h, "x"), sy(h, "y"));
+        let pt = new_type(h, sy(h, "Point"), fields);
+        let pt2 = new_type(h, sy(h, "Point"), fields);
+        let onef = fl_new_bits(h, 4607182418800017408);
+        let d1 = point(h, pt, mk_int(1), mk(h, "a"));
+        let d2 = point(h, pt, onef, mk(h, "a"));
+        if d1 == d2 { return 1; }
+        if p_equal(h, d1, d2) != t || p_hash(h, d1) != p_hash(h, d2) { return 2; }
+        if p_equal(h, d1, point(h, pt, mk_int(2), mk(h, "a"))) != f { return 3; }
+        if p_equal(h, d1, point(h, pt2, mk_int(1), mk(h, "a"))) != f { return 4; }
+        if p_equal(h, new_data(h, pt, 0), new_data(h, pt, 0)) != t || p_hash(h, new_data(h, pt, 0)) != p_hash(h, new_data(h, pt, 0)) { return 5; }
+        if p_equal(h, new_data(h, pt, 0), new_data(h, pt2, 0)) != f { return 6; }
+        if p_equal(h, pt, pt) != t || p_equal(h, pt, pt2) != f || p_equal(h, pt, d1) != f { return 7; }
+        let roots = alloc(80) as *u64;
+        let hashes = alloc(80) as *u64;
+        roots[0] = d1;
+        roots[1] = pt;
+        roots[2] = point(h, pt, arr2(h, big3(h, 0, 0, 0, 64), onef), p_list_cons(h, mk(h, "b"), p_list_new(h)));
+        roots[3] = mx2(h, sy(h, "F"), mk_int(3), mk(h, "c"));
+        roots[4] = p_list_cons(h, d2, p_list_cons(h, pt2, p_list_new(h)));
+        roots[5] = sy(h, "s");
+        roots[6] = mk(h, "str");
+        roots[7] = big3(h, 1, 5, 6, 7);
+        roots[8] = fl_new_bits(h, 4602678819172646912);
+        roots[9] = pt2;
+        let mut i = 0 as u64;
+        while i < 10 {
+            hashes[i] = p_hash(h, roots[i]);
+            i = i + 1;
+        }
+        collect(h, roots, 10);
+        if h.minors != 1 || h.majors != 0 { return 8; }
+        if same_hashes(h, roots, hashes, 10) == 0 { return 9; }
+        h.old_want = 0;
+        collect(h, roots, 10);
+        if h.majors != 1 { return 10; }
+        if same_hashes(h, roots, hashes, 10) == 0 { return 11; }
+        if p_equal(h, roots[0], point(h, roots[1], fl_new_bits(h, 4607182418800017408), mk(h, "a"))) != sy(h, "true") { return 12; }
+        if p_equal(h, roots[0], point(h, roots[9], mk_int(1), mk(h, "a"))) != sy(h, "false") { return 13; }
+        if p_hash(h, mk(h, "str")) != hashes[6] || p_hash(h, sy(h, "s")) != hashes[5] { return 14; }
+        0
+    } |}), (0, ""))
 
 finish()
