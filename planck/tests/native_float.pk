@@ -114,6 +114,44 @@ check(run(native{| extern fn alloc(n: u64) -> *u8; extern fn free(p: *u8) -> i64
         if q[1] != 1068827891 { return 1; }
         0
     } |}), 0)
+check(run(native{| extern fn alloc(n: u64) -> *u8; extern fn free(p: *u8) -> i64;
+    fn main() -> i64 {
+        let p = alloc(16) as *f64;
+        let q = p as *u64;
+        p[1] = sqrt(-4.0);
+        if (q[1] >> 52) & 2047 != 2047 { return 1; }
+        if q[1] << 12 == 0 { return 2; }
+        p[0] = -0.0;
+        p[1] = sqrt(p[0]);
+        if q[1] != (1 as u64) << 63 { return 3; }
+        q[0] = (2047 as u64) << 52;
+        p[1] = sqrt(p[0]);
+        if q[1] != q[0] { return 4; }
+        q[0] = ((2047 as u64) << 52) | 1;
+        p[1] = sqrt(p[0]);
+        if (q[1] >> 52) & 2047 != 2047 { return 5; }
+        if q[1] << 12 == 0 { return 6; }
+        q[0] = (4095 as u64) << 52;
+        p[1] = sqrt(p[0]);
+        if (q[1] >> 52) & 2047 != 2047 { return 7; }
+        if q[1] << 12 == 0 { return 8; }
+        0
+    } |}), 0)
+check(run(native{| extern fn alloc(n: u64) -> *u8; extern fn free(p: *u8) -> i64;
+    fn main() -> i64 {
+        let p = alloc(16) as *f32;
+        let q = p as *u32;
+        p[1] = sqrt(-1.0);
+        if (q[1] >> 23) & 255 != 255 { return 1; }
+        if q[1] << 9 == 0 { return 2; }
+        p[0] = -0.0;
+        p[1] = sqrt(p[0]);
+        if q[1] != (1 as u32) << 31 { return 3; }
+        q[0] = (255 as u32) << 23;
+        p[1] = sqrt(p[0]);
+        if q[1] != q[0] { return 4; }
+        0
+    } |}), 0)
 section("struct with float fields")
 check(run(native{| extern fn alloc(n: u64) -> *u8; extern fn free(p: *u8) -> i64;
     struct P { x: f64, n: i32, y: f32 }
