@@ -478,7 +478,10 @@ module x86_64 {
                 FReg{_} -> fdef(d, 0)
               | _ -> if (d != none) def(d, 0)
             }
-            if (e != none) def(e, 2)
+            match e {
+                FReg{_} -> fdef(e, if (is_float_operand(d)) 1 else 0)
+              | _ -> if (e != none) def(e, if (is_float_operand(d)) 0 else 2)
+            }
         }
 
         inst(i) := match i {
@@ -592,8 +595,19 @@ module x86_64 {
                 u8(5)
             }
           | Ret2{a, b} -> {
-                put(2, b)
-                put(0, a)
+                if (is_float_operand(a) and is_float_operand(b)) {
+                    fput(1, b)
+                    fput(0, a)
+                } else if (is_float_operand(a)) {
+                    put(0, b)
+                    fput(0, a)
+                } else if (is_float_operand(b)) {
+                    fput(0, b)
+                    put(0, a)
+                } else {
+                    put(2, b)
+                    put(0, a)
+                }
                 epilogue()
             }
           | Ret{a} -> {

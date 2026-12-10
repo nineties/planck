@@ -114,6 +114,55 @@ check(run(native{| extern fn alloc(n: u64) -> *u8; extern fn free(p: *u8) -> i64
         if q[1] != 1068827891 { return 1; }
         0
     } |}), 0)
+section("struct with float fields")
+check(run(native{| extern fn alloc(n: u64) -> *u8; extern fn free(p: *u8) -> i64;
+    struct P { x: f64, n: i32, y: f32 }
+    fn main() -> i64 {
+        if size_of(P) != 16 { return 1; }
+        let p = alloc(size_of(P) * 2) as *P;
+        p.x = 1.5;
+        p.n = 3;
+        p.y = 2.25;
+        p[1] = P{y: 0.5, n: 4, x: 8.0};
+        if p.x + p[1].x != 9.5 { return 2; }
+        if p.y != 2.25 { return 3; }
+        if p[1].y != 0.5 { return 4; }
+        (p.n + p[1].n) as i64
+    } |}), 7)
+check(run(native{| extern fn alloc(n: u64) -> *u8; extern fn free(p: *u8) -> i64;
+    struct B { x: f64, y: f64, z: f64 }
+    fn sum(b: B) -> f64 { b.x + b.y + b.z }
+    fn make(t: f64) -> B { B{x: t, y: t * 2.0, z: t * 4.0} }
+    fn main() -> i64 {
+        let p = alloc(size_of(B)) as *B;
+        p[0] = B{x: 1.0, y: 2.0, z: 3.0};
+        let b = make(1.0);
+        (sum(make(0.5)) * 2.0 + sum(p[0]) + b.z) as i64
+    } |}), 17)
+check(run(native{| extern fn alloc(n: u64) -> *u8; extern fn free(p: *u8) -> i64;
+    struct V { x: f64, y: f64 }
+    struct M { n: i64, x: f64 }
+    struct N { x: f64, n: i64 }
+    struct W { x: f32 }
+    fn add(a: V, b: V) -> V { V{x: a.x + b.x, y: a.y + b.y} }
+    fn swap(m: M) -> N { N{x: m.x * 2.0, n: m.n + 1} }
+    fn back(k: N) -> M { M{n: k.n * 10, x: k.x + 0.5} }
+    fn half(w: W) -> W { W{x: w.x / 2.0} }
+    fn main() -> i64 {
+        let v = add(V{x: 1.5, y: 2.0}, V{y: 0.25, x: 0.5});
+        if v.x != 2.0 { return 1; }
+        if v.y != 2.25 { return 2; }
+        let m = back(swap(M{n: 3, x: 1.25}));
+        if m.x != 3.0 { return 3; }
+        let p = alloc(16) as *V;
+        p[0] = V{x: 3.0, y: 5.0};
+        let u = add(p[0], v);
+        if u.x != 5.0 { return 4; }
+        if u.y != 7.25 { return 5; }
+        let w = half(W{x: 9.0});
+        if w.x != 4.5 { return 6; }
+        m.n
+    } |}), 40)
 section("errors")
 check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn main() -> i64 { let x = 4 as i64; sqrt(x) as i64 }")), "main: sqrt takes a float, not i64, use as")
 check(failure_of(() -> parser_parse(syntax_parser, 'native, "fn main() -> i64 { sqrt(1.0, 2.0) as i64 }")), "main: sqrt takes one float")

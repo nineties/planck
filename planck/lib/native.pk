@@ -41,13 +41,14 @@ import string
 "   hides it. syscall(number, a, ...) calls the Linux system call with up to "
 "   6 arguments of type u64 and returns its result as u64. sqrt(x) is the "
 "   square root of the f64 or f32 x, rounded as IEEE 754 says, of the same type. "
-"   struct S { a: u8, b: *S }  declares a struct of integer and pointer fields, "
+"   struct S { a: u8, b: *S, c: f64 }  declares a struct of integer, float and pointer fields, "
 "   placed in the order written, each at a multiple of its size; the size of S "
 "   is a multiple of the largest field. A struct is used through a pointer *S: "
 "   p.a reads the field, p.a = e; writes it, p[i].a and p[i].a = e; reach the "
 "   element i, and size_of(S) is the size as u64. A struct of at most two "
 "   fields is a value that a function takes and returns, and that let holds: "
-"   it is a struct variable, p[i] or a call, its fields go in registers, and "
+"   it is a struct variable, p[i] or a call, its fields go in registers, a float "
+"   field in a float register as the System V ABI does with two fields of 8 bytes, and "
 "   a struct variable is read with .field. S{a: 1, b: 2} makes a struct value: every field once, "
 "   in any order; it is held by let, passed, returned, or written whole by p[i] = S{...}; . "
 "   import \"path\";  takes the structs and enums of the file path, which is read "
@@ -488,8 +489,8 @@ end
             }
             copy_struct(st, m, dst) := arg(struct_of(st), 1).each(x -> {
                 v := new_reg(arg(x, 1), "t")
-                emit(Load{load_kind(arg(x, 1)), v, Mem{arg(m, 0), arg(m, 1), arg(m, 2), arg(m, 3) + arg(x, 2)}})
-                emit(Store{string::int_to_string(arg(info_of(types, name, arg(x, 1)), 1)), Mem{dst, none, 1, arg(x, 2)}, v})
+                load_value(arg(x, 1), v, Mem{arg(m, 0), arg(m, 1), arg(m, 2), arg(m, 3) + arg(x, 2)})
+                store_value(arg(x, 1), Mem{dst, none, 1, arg(x, 2)}, v)
             })
             float_const(w, text) := {
                 k := FReg{fresh("$k")}
@@ -712,13 +713,13 @@ end
                         fld := field_of(arg(held, 2), f)
                         if (fld == none) fail(f"{name}: the struct {arg(held, 2)} has no field {f}")
                         d := new_reg(arg(fld, 1), "t")
-                        emit(Load{load_kind(arg(fld, 1)), d, Mem{Reg{arg(held, 1)}, none, 1, arg(fld, 2)}})
+                        load_value(arg(fld, 1), d, Mem{Reg{arg(held, 1)}, none, 1, arg(fld, 2)})
                         d
                     } else if (held != none and struct_of(arg(held, 2)) != none) {
                         fld := arg(held, 1).find(x -> arg(x, 0) == f)
                         if (fld == none) fail(f"{name}: the struct {arg(held, 2)} has no field {f}")
                         d := new_reg(arg(fld, 2), "t")
-                        emit(Mov{d, Reg{arg(fld, 1)}})
+                        move(arg(fld, 2), d, reg_named(arg(fld, 2), arg(fld, 1)))
                         d
                     } else if (table_of(a, env) != none) {
                         t := arg(table_of(a, env), 1)
@@ -732,7 +733,7 @@ end
                     } else {
                         mem := gen(FieldMem{a, f}, env, none)
                         d := new_reg(arg(mem, 1), "t")
-                        emit(Load{load_kind(arg(mem, 1)), d, arg(mem, 0)})
+                        load_value(arg(mem, 1), d, arg(mem, 0))
                         d
                     }
                 }
@@ -784,7 +785,7 @@ end
                         } else {
                             held := env.find(o -> arg(o, 0) == n)
                             if (held == none or struct_of(arg(held, 2)) == none) fail(f"{name}: {n} is not a struct value")
-                            if (big_struct(st)) [Reg{arg(held, 1)}] else arg(held, 1).map(x -> Reg{arg(x, 1)})
+                            if (big_struct(st)) [Reg{arg(held, 1)}] else arg(held, 1).map(x -> reg_named(arg(x, 2), arg(x, 1)))
                         }
                       | IndexE{p, i} -> {
                             m := arg(gen(IndexMem{p, i}, env, none), 0)
@@ -794,7 +795,7 @@ end
                                 [buf]
                             } else arg(struct_of(st), 1).map(x -> {
                                 d := new_reg(arg(x, 1), "t")
-                                emit(Load{load_kind(arg(x, 1)), d, Mem{arg(m, 0), arg(m, 1), arg(m, 2), arg(m, 3) + arg(x, 2)}})
+                                load_value(arg(x, 1), d, Mem{arg(m, 0), arg(m, 1), arg(m, 2), arg(m, 3) + arg(x, 2)})
                                 d
                             })
                         }
@@ -828,7 +829,7 @@ end
                                 buf := alloca(arg(struct_of(st), 2))
                                 list::range(0, vals.length()).each(i -> {
                                     x := arg(struct_of(st), 1).nth(i)
-                                    emit(Store{string::int_to_string(arg(info_of(types, name, arg(x, 1)), 1)), Mem{buf, none, 1, arg(x, 2)}, vals.nth(i)})
+                                    store_value(arg(x, 1), Mem{buf, none, 1, arg(x, 2)}, vals.nth(i))
                                 })
                                 [buf]
                             } else vals
@@ -1100,7 +1101,7 @@ end
                                 vals := gen(LitVals{n, fs}, env, none)
                                 list::range(0, vals.length()).each(i -> {
                                     fld := arg(struct_of(n), 1).nth(i)
-                                    emit(Store{string::int_to_string(arg(info_of(types, name, arg(fld, 1)), 1)), Mem{arg(m, 0), arg(m, 1), arg(m, 2), arg(m, 3) + arg(fld, 2)}, vals.nth(i)})
+                                    store_value(arg(fld, 1), Mem{arg(m, 0), arg(m, 1), arg(m, 2), arg(m, 3) + arg(fld, 2)}, vals.nth(i))
                                 })
                             }
                           | _ -> fail(f"{name}: {arg(mem, 1)} is a struct, write a field with .name or the whole with a struct literal")
@@ -1115,7 +1116,7 @@ end
                 else {
                     mem := gen(FieldMem{a, f}, env, none)
                     value := gen(x, env, arg(mem, 1))
-                    emit(Store{string::int_to_string(arg(info_of(types, name, arg(mem, 1)), 1)), arg(mem, 0), value})
+                    store_value(arg(mem, 1), arg(mem, 0), value)
                     gen(Block{rest, v}, env, want)
                 }
               | Block{ExprS{e} :: rest, v} -> {
@@ -1181,10 +1182,9 @@ end
             placed := []
             fs.each(p -> {
                 t := arg(p, 1)
-                if (is_float(t)) fail(f"struct {owner}: the field {arg(p, 0)} must be an integer or a pointer, not {t}")
                 check_type(owner, t, structs, types)
                 if (placed.any(q -> arg(q, 0) == arg(p, 0))) fail(f"struct {owner}: the field {arg(p, 0)} is defined twice")
-                size := arg(info_of(types, owner, t), 1) / 8
+                size := if (t == "f32") 4 else if (t == "f64") 8 else arg(info_of(types, owner, t), 1) / 8
                 offset = (offset + size - 1) / size * size
                 placed = placed.append([(arg(p, 0), t, offset)])
                 offset = offset + size
