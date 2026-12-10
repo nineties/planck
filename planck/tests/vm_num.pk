@@ -6,6 +6,7 @@ import asm::x86_64
 import asm::elf
 import native
 import native::bignum
+import native::fm
 import native::heap
 import vm::obj
 import vm::num
@@ -420,6 +421,14 @@ float_builtins := native{| import "planck/lib/vm/types.native";
     extern fn p_bitstof(h: *Heap, a: u64) -> u64;
     extern fn p_ftos(h: *Heap, a: u64) -> u64;
     extern fn p_stof(h: *Heap, s: u64) -> u64;
+    extern fn p_fsqrt(h: *Heap, a: u64) -> u64;
+    extern fn is_kind(h: *Heap, v: u64, k: Kind) -> u64;
+    extern fn p_fexp(h: *Heap, a: u64) -> u64;
+    extern fn p_flog(h: *Heap, a: u64) -> u64;
+    extern fn p_fsin(h: *Heap, a: u64) -> u64;
+    extern fn p_fcos(h: *Heap, a: u64) -> u64;
+    extern fn p_fpow(h: *Heap, a: u64, b: u64) -> u64;
+    extern fn p_fatan2(h: *Heap, a: u64, b: u64) -> u64;
 
     extern fn fl(h: *Heap, b: u64) -> u64;
     extern fn rd(h: *Heap, t: [u8]) -> u64;
@@ -431,6 +440,13 @@ float_builtins := native{| import "planck/lib/vm/types.native";
 
     fn stof_is(h: *Heap, t: [u8], b: u64) -> u64 {
         if fl_bits(h, p_stof(h, mk(h, t))) == b { return 1; }
+        0
+    }
+
+    fn near_is(h: *Heap, v: u64, b: u64) -> u64 {
+        if is_kind(h, v, Kind::Float) == 0 { return 0; }
+        let w = fl_bits(h, v);
+        if w == b || w == b + 1 || w + 1 == b { return 1; }
         0
     }
 
@@ -484,6 +500,22 @@ float_builtins := native{| import "planck/lib/vm/types.native";
         if p_stof(h, mk(h, "1.5x")) != nv { return 36; }
         if p_stof(h, mk(h, "inf")) != nv { return 37; }
         if p_stof(h, mk(h, "-")) != nv { return 38; }
+        if fl_bits(h, p_fsqrt(h, fl(h, 4616189618054758400))) != 4611686018427387904 { return 39; }
+        if fl_bits(h, p_fsqrt(h, mk_int(9))) != 4613937818241073152 { return 40; }
+        if fl_bits(h, p_fsqrt(h, nzero)) != 9223372036854775808 { return 41; }
+        if fl_bits(h, p_fsqrt(h, fl(h, 4611686018427387904))) != 4609047870845172685 { return 42; }
+        if fl_bits(h, p_fexp(h, mk_int(0))) != 4607182418800017408 { return 43; }
+        if near_is(h, p_fexp(h, mk_int(1)), 4613303445314885481) == 0 { return 44; }
+        if fl_bits(h, p_flog(h, mk_int(1))) != 0 { return 45; }
+        if near_is(h, p_flog(h, mk_int(2)), 4604418534313441775) == 0 { return 46; }
+        if fl_bits(h, p_fsin(h, zero)) != 0 { return 47; }
+        if near_is(h, p_fsin(h, mk_int(1)), 4605754516372524270) == 0 { return 48; }
+        if fl_bits(h, p_fcos(h, zero)) != 4607182418800017408 { return 49; }
+        if near_is(h, p_fcos(h, mk_int(1)), 4603041830072026764) == 0 { return 50; }
+        if near_is(h, p_fpow(h, mk_int(2), mk_int(10)), 4652218415073722368) == 0 { return 51; }
+        if near_is(h, p_fpow(h, x15, x05), 4608194579719069998) == 0 { return 52; }
+        if fl_bits(h, p_fatan2(h, zero, mk_int(0 - 1))) != 4614256656552045848 { return 53; }
+        if near_is(h, p_fatan2(h, mk_int(1), mk_int(1)), 4605249457297304856) == 0 { return 54; }
         p_ffloor(h, mk(h, "a"));
         p_ftoi(h, nan);
         p_ftoi(h, ninf);
@@ -495,6 +527,15 @@ float_builtins := native{| import "planck/lib/vm/types.native";
         p_bitstof(h, bg(h, 1, 1, 5, 0, 0));
         p_ftos(h, mk(h, "a"));
         p_stof(h, mk_int(1));
+        p_fsqrt(h, mk(h, "a"));
+        p_fexp(h, mk(h, "a"));
+        p_flog(h, mk(h, "a"));
+        p_fsin(h, mk(h, "a"));
+        p_fcos(h, mk(h, "a"));
+        p_fpow(h, mk(h, "a"), x15);
+        p_fpow(h, x15, mk(h, "a"));
+        p_fatan2(h, mk(h, "a"), x15);
+        p_fatan2(h, x15, mk(h, "a"));
         0
     } |}
 
@@ -573,7 +614,7 @@ reports_errors := native{| import "planck/lib/vm/types.native";
 
 run(n, section_main, prog) := {
     exe := f"tmp-vm-num-{n}.bin"
-    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([section_main, prog, helpers, obj::program, num::program, bignum::program, heap::program])), "main"))
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([section_main, prog, helpers, obj::program, num::program, bignum::program, fm::program, heap::program])), "main"))
     os::chmod(exe, 493)
     r := unwrap(os::run(f"./{exe}", (), "", ""))
     (r[0], r[1], r[2])
@@ -598,7 +639,7 @@ section("floats")
 if (num_selected(5)) check(run(5, native{| extern fn report(code: i64) -> i64; extern fn floats() -> i64; fn main() -> i64 { report(floats()); 0 } |}, floats), (0, "0\n", "int_quo: integer is expected: B\n"))
 
 section("float builtins")
-if (num_selected(6)) check(run(6, native{| extern fn report(code: i64) -> i64; extern fn float_builtins() -> i64; fn main() -> i64 { report(float_builtins()); 0 } |}, float_builtins), (0, "0\n", "ffloor: number is expected: D\nftoi: finite number is expected: B\nftoi: finite number is expected: B\nftoi: number is expected: E\nftobits: number is expected: D\nbitstof: integer is expected: B\nbitstof: unsigned 64-bit integer is expected: I\nbitstof: unsigned 64-bit integer is expected: A\nbitstof: unsigned 64-bit integer is expected: A\nftos: number is expected: D\nstof: String is expected: I\n"))
+if (num_selected(6)) check(run(6, native{| extern fn report(code: i64) -> i64; extern fn float_builtins() -> i64; fn main() -> i64 { report(float_builtins()); 0 } |}, float_builtins), (0, "0\n", "ffloor: number is expected: D\nftoi: finite number is expected: B\nftoi: finite number is expected: B\nftoi: number is expected: E\nftobits: number is expected: D\nbitstof: integer is expected: B\nbitstof: unsigned 64-bit integer is expected: I\nbitstof: unsigned 64-bit integer is expected: A\nbitstof: unsigned 64-bit integer is expected: A\nftos: number is expected: D\nstof: String is expected: I\nfsqrt: number is expected: D\nfexp: number is expected: D\nflog: number is expected: D\nfsin: number is expected: D\nfcos: number is expected: D\nfpow: number is expected: D\nfpow: number is expected: D\nfatan2: number is expected: D\nfatan2: number is expected: D\n"))
 
 section("errors")
 if (num_selected(7)) check(run(7, native{| extern fn report(code: i64) -> i64; extern fn reports_errors() -> i64; fn main() -> i64 { report(reports_errors()); 0 } |}, reports_errors), (0, "0\n", "num_add: number is expected: D\nnum_add: number is expected: D\nnum_sub: number is expected: D\nnum_sub: number is expected: D\nnum_lt: number is expected: D\nnum_le: number is expected: D\nnum_gt: number is expected: D\nnum_ge: number is expected: D\nnum_mul: number is expected: D\nnum_mul: number is expected: D\nnum_div: number is expected: D\nnum_div: number is expected: D\nint_quo: integer is expected: D\nint_quo: integer is expected: D\nnum_mod: number is expected: D\nnum_mod: number is expected: D\ndivision by zero: I\ndivision by zero: I\ndivision by zero: I\nstr_to_int: String is expected: I\nstr_to_int: invalid integer: D\nstr_to_int: invalid integer: D\nstr_to_int: invalid integer: D\nstr_to_int: invalid integer: D\nstr_to_int: invalid integer: D\nint_to_str: integer is expected: D\nint_to_str: integer is expected: D\nint_to_str: base out of range: I\nint_to_str: base out of range: I\nint_to_str: base out of range: I\nint_to_str: base out of range: A\nint_to_str: base out of range: A\nbit_and: integer is expected: D\nbit_or: integer is expected: D\nbit_xor: integer is expected: D\nbit_not: integer is expected: D\nbit_shl: integer is expected: D\nbit_shl: integer is expected: D\nshift count must not be negative: I\nshift count must not be negative: A\nbit_shl: out of memory: A\nbit_sar: integer is expected: D\nbit_sar: integer is expected: D\nshift count must not be negative: I\n"))

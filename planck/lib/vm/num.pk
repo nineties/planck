@@ -34,6 +34,11 @@ import native
 "   the Float of such an integer below 2^64; ftos gives the String that "
 "   nm_show_float gives; stof reads a String such as 1.5, -2, .5, 1. or "
 "   +1e10 into the nearest Float, and gives none for any other String. "
+"   p_fsqrt, p_fexp, p_flog, p_fsin, p_fcos, p_fpow and p_fatan2 take the "
+"   arguments of fsqrt, fexp, flog, fsin, fcos, fpow and fatan2 of the VM "
+"   in the same way and give a Float: fsqrt the nearest square root, and "
+"   the others what fm_exp, fm_log, fm_sin, fm_cos, fm_pow and fm_atan2 "
+"   of fm::program give, within 1 ulp of the true value. "
 "   The arithmetic of a Big is done "
 "   by bignum::program; the digits are copied between the Big of the heap "
 "   and the *u32 of bignum, and the *u32 is given back with big_free. A "
@@ -43,7 +48,7 @@ import native
 "   asks, and the function returns what it returns. "
 "   A program that uses the functions declares them with extern fn and "
 "   joins it with asm::link to num::program, obj::program, "
-"   bignum::program and heap::program. "
+"   bignum::program, fm::program and heap::program. "
 module num {
     export program := native{|
         import "planck/lib/vm/types.native";
@@ -79,6 +84,12 @@ module num {
         extern fn fl_new_bits(h: *Heap, b: u64) -> u64;
         extern fn fl_bits(h: *Heap, v: u64) -> u64;
         extern fn fl_val(h: *Heap, v: u64) -> f64;
+        extern fn fm_exp(x: f64) -> f64;
+        extern fn fm_log(x: f64) -> f64;
+        extern fn fm_pow(x: f64, y: f64) -> f64;
+        extern fn fm_sin(x: f64) -> f64;
+        extern fn fm_cos(x: f64) -> f64;
+        extern fn fm_atan2(y: f64, x: f64) -> f64;
 
         fn nm_sym(h: *Heap, m: [u8]) -> u64 {
             let s = new_string(h, m.len);
@@ -1065,6 +1076,47 @@ module num {
             let r = nm_read_float(h, buf, len);
             free(buf);
             r
+        }
+
+        fn nm_real_f64(h: *Heap, a: u64) -> f64 {
+            nm_bits_f64(nm_real_bits(h, a))
+        }
+
+        fn p_fsqrt(h: *Heap, a: u64) -> u64 {
+            if nm_is_real(h, a) == 0 { return fail_value(h, "fsqrt: number is expected: ", a) as u64; }
+            fl_new(h, sqrt(nm_real_f64(h, a)))
+        }
+
+        fn p_fexp(h: *Heap, a: u64) -> u64 {
+            if nm_is_real(h, a) == 0 { return fail_value(h, "fexp: number is expected: ", a) as u64; }
+            fl_new(h, fm_exp(nm_real_f64(h, a)))
+        }
+
+        fn p_flog(h: *Heap, a: u64) -> u64 {
+            if nm_is_real(h, a) == 0 { return fail_value(h, "flog: number is expected: ", a) as u64; }
+            fl_new(h, fm_log(nm_real_f64(h, a)))
+        }
+
+        fn p_fsin(h: *Heap, a: u64) -> u64 {
+            if nm_is_real(h, a) == 0 { return fail_value(h, "fsin: number is expected: ", a) as u64; }
+            fl_new(h, fm_sin(nm_real_f64(h, a)))
+        }
+
+        fn p_fcos(h: *Heap, a: u64) -> u64 {
+            if nm_is_real(h, a) == 0 { return fail_value(h, "fcos: number is expected: ", a) as u64; }
+            fl_new(h, fm_cos(nm_real_f64(h, a)))
+        }
+
+        fn p_fpow(h: *Heap, a: u64, b: u64) -> u64 {
+            if nm_is_real(h, a) == 0 { return fail_value(h, "fpow: number is expected: ", a) as u64; }
+            if nm_is_real(h, b) == 0 { return fail_value(h, "fpow: number is expected: ", b) as u64; }
+            fl_new(h, fm_pow(nm_real_f64(h, a), nm_real_f64(h, b)))
+        }
+
+        fn p_fatan2(h: *Heap, a: u64, b: u64) -> u64 {
+            if nm_is_real(h, a) == 0 { return fail_value(h, "fatan2: number is expected: ", a) as u64; }
+            if nm_is_real(h, b) == 0 { return fail_value(h, "fatan2: number is expected: ", b) as u64; }
+            fl_new(h, fm_atan2(nm_real_f64(h, a), nm_real_f64(h, b)))
         }
 
         fn nm_twos(a: *u32, n: u64) -> *u32 {
