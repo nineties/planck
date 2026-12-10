@@ -1202,6 +1202,7 @@ effects := native{| import "planck/lib/vm/types.native";
     extern fn code_of(h: *Heap, cty: u64, nregs: u64, arity: u64, p: *u32, n: u64, ks: *u64, nk: u64) -> u64;
     extern fn top(h: *Heap, cty: u64, nregs: u64, p: *u32, n: u64, ks: *u64, nk: u64) -> u64;
     extern fn vm_run(h: *Heap, f: u64, rcap: u64, fcap: u64) -> u64;
+    extern fn seven_eight_nine(h: *Heap) -> u64;
 
     fn ks1(a: u64) -> *u64 {
         let k = alloc(8) as *u64;
@@ -1369,7 +1370,31 @@ effects := native{| import "planck/lib/vm/types.native";
         if is_kind(h, s, Kind::String) == 0 || str_len(h, s) != 29 { return 5; }
         let inner = handled_code(h, cty, adds_x(h, cty), answers(h, cty, "Ask", 0, 999));
         if handled(h, cty, inner, resumes_with(h, cty, "Error", 2, mk_int(1))) != mk_int(103) { return 6; }
+        if handled(h, cty, xors_x(h, cty), resumes_with(h, cty, "Error", 2, mk_int(40))) != mk_int(42) { return 7; }
+        if handled(h, cty, gets_out_of_range(h, cty), resumes_with(h, cty, "Error", 2, mk_int(40))) != mk_int(42) { return 8; }
         0
+    }
+
+    fn xors_x(h: *Heap, cty: u64) -> u64 {
+        let p = alloc(4 * 6) as *u32;
+        p[0] = ins_ad(Op::LoadK, 1, 0) as u32;
+        p[1] = ins_ad(Op::LoadI, 2, 6) as u32;
+        p[2] = ins_ad(Op::LoadK, 3, 1) as u32;
+        p[3] = ins_abc(Op::Call, 0, 1, 2) as u32;
+        p[4] = ins_abc(Op::AddI, 0, 0, 2) as u32;
+        p[5] = ins_abc(Op::Ret, 0, 0, 0) as u32;
+        let xor = new_builtin(h, BuiltinId::BitXor as u64, 2, sym(h, "bit_xor"));
+        code_of(h, cty, 4, 0, p, 6, ks2(xor, sym(h, "x")), 2)
+    }
+
+    fn gets_out_of_range(h: *Heap, cty: u64) -> u64 {
+        let p = alloc(4 * 5) as *u32;
+        p[0] = ins_ad(Op::LoadK, 1, 0) as u32;
+        p[1] = ins_ad(Op::LoadI, 2, 5) as u32;
+        p[2] = ins_abc(Op::AGet, 0, 1, 2) as u32;
+        p[3] = ins_abc(Op::AddI, 0, 0, 2) as u32;
+        p[4] = ins_abc(Op::Ret, 0, 0, 0) as u32;
+        code_of(h, cty, 3, 0, p, 5, ks1(seven_eight_nine(h)), 1)
     }
 
     fn takes_zero(h: *Heap, cty: u64) -> u64 {
@@ -1513,6 +1538,7 @@ builtin_ops := native{| import "planck/lib/vm/types.native";
     extern fn top(h: *Heap, cty: u64, nregs: u64, p: *u32, n: u64, ks: *u64, nk: u64) -> u64;
     extern fn vm_run(h: *Heap, f: u64, rcap: u64, fcap: u64) -> u64;
     extern fn fl_new_bits(h: *Heap, b: u64) -> u64;
+    extern fn fl_bits(h: *Heap, v: u64) -> u64;
     extern fn new_string(h: *Heap, n: u64) -> u64;
     extern fn set_byte(h: *Heap, s: u64, i: u64, b: u64) -> i64;
     extern fn fin_string(h: *Heap, s: u64) -> u64;
@@ -1658,8 +1684,11 @@ builtin_ops := native{| import "planck/lib/vm/types.native";
         prim_n(h, g, "str_sub", BuiltinId::StrSub, 3);
         prim_n(h, g, "sym_intern", BuiltinId::SymIntern, 1);
         prim_n(h, g, "eval", BuiltinId::Eval, 2);
+        prim_n(h, g, "fsqrt", BuiltinId::Fsqrt, 1);
         g
     }
+
+    fn sqrt_of_x(h: *Heap, g: u64, cty: u64) -> u64 { compiled_fn(h, g, cty, apply_of(h, "fsqrt", one(h, "Tuple", sym(h, "x")))) }
 
     fn runs_builtin_calls() -> i64 {
         let h = new_heap();
@@ -1672,6 +1701,16 @@ builtin_ops := native{| import "planck/lib/vm/types.native";
         let sub = apply_of(h, "str_sub", three(h, sym(h, "x"), sym(h, "y"), mk_int(4)));
         let part = compiled_fn(h, g, cty, apply_of(h, "sym_intern", one(h, "Tuple", sub)));
         if apply2(h, cty, part, text(h, "planck"), mk_int(1)) != sym(h, "lan") { return 3; }
+        let root = apply2(h, cty, sqrt_of_x(h, g, cty), mk_int(9), mk_int(0));
+        if is_kind(h, root, Kind::Float) == 0 || fl_bits(h, root) != 4613937818241073152 { return 4; }
+        0
+    }
+
+    fn fails_builtin_sqrt() -> i64 {
+        let h = new_heap();
+        let cty = fresh_type(h);
+        let g = builtin_globals(h);
+        apply2(h, cty, sqrt_of_x(h, g, cty), sym(h, "x"), mk_int(0));
         0
     }
 
@@ -1814,6 +1853,7 @@ sections := native{| import "planck/lib/vm/types.native";
     extern fn stops_builtin_eval() -> i64;
     extern fn runs_array_ops() -> i64;
     extern fn fails_array_get() -> i64;
+    extern fn fails_builtin_sqrt() -> i64;
     fn report(code: i64) -> i64 {
         let b = alloc(3);
         let c = code as u64;
@@ -1858,7 +1898,8 @@ sections := native{| import "planck/lib/vm/types.native";
             29 => fails_typed_print(),
             30 => fails_builtin_call(),
             31 => stops_builtin_eval(),
-            _ => fails_array_get()
+            32 => fails_array_get(),
+            _ => fails_builtin_sqrt()
         }
     }
     fn exit_code(i: u64) -> i64 {
@@ -1900,6 +1941,7 @@ sections := native{| import "planck/lib/vm/types.native";
         report(exit_code(31));
         report(runs_array_ops());
         report(exit_code(32));
+        report(exit_code(33));
         0
     }
 |}
@@ -2005,6 +2047,7 @@ section("calls of the builtins")
 check(string::parse_int(codes.nth(45)), 0)
 check((string::parse_int(codes.nth(46)), errors.nth(30)), (1, "bit_xor: integer is expected: "))
 check((string::parse_int(codes.nth(47)), errors.nth(31)), (1, "a builtin is not supported yet"))
+check((string::parse_int(codes.nth(50)), errors.nth(33)), (1, "fsqrt: number is expected: "))
 
 section("AGET, AGETI, ALEN, HASH and PLAINGET")
 check(string::parse_int(codes.nth(48)), 0)
