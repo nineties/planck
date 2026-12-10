@@ -44,10 +44,13 @@ import native
 "   value_equal of obj::program: 1 and 1.0 and 0.0 and -0.0 are equal, "
 "   and nan is equal to nothing. "
 "   A call of a builtin gives the value of the builtin of the same name of "
-"   planck0, or of the float builtin of the VM. The builtins eval, "
+"   planck0, or of the float builtin of the VM. AGET, AGETI, ALEN, HASH "
+"   and PLAINGET give the values of array_get, array_len, hash and "
+"   packedarray_get, with the immediate C as the index of AGETI. The "
+"   builtins eval, "
 "   env_global, env_new, parse, os_write_bytes, os_read_bytes, "
 "   gc_allocated_bytes, fsqrt, fexp, flog, fsin, fcos, fpow and fatan2, and "
-"   PUSH, AGET, AGETI, ASET, ALEN, HASH, PLAINGET and PLAINSET stop the "
+"   PUSH, ASET and PLAINSET stop the "
 "   program with a message that says that it is not supported yet. A "
 "   program that uses it declares vm_run with extern fn and joins it with "
 "   asm::link to interp::program, printer::program, env::program, "
@@ -1032,12 +1035,12 @@ module interp {
                 Op::TypeOf => { ip_set(vm, q, a, type_of(h, ip_reg(vm, q, b))); }
                 Op::StrLen => { ip_set(vm, q, a, p_str_len(h, ip_reg(vm, q, b))); }
                 Op::Ord => { ip_set(vm, q, a, p_str_ord(h, ip_reg(vm, q, b), ip_reg(vm, q, c))); }
-                Op::AGet => { ip_unsupported("AGET is not supported yet"); }
-                Op::AGetI => { ip_unsupported("AGETI is not supported yet"); }
+                Op::AGet => { ip_set(vm, q, a, p_array_get(h, ip_reg(vm, q, b), ip_reg(vm, q, c))); }
+                Op::AGetI => { ip_set(vm, q, a, p_array_get(h, ip_reg(vm, q, b), mk_int(c as i64))); }
                 Op::ASet => { ip_unsupported("ASET is not supported yet"); }
-                Op::ALen => { ip_unsupported("ALEN is not supported yet"); }
-                Op::Hash => { ip_unsupported("HASH is not supported yet"); }
-                Op::PlainGet => { ip_unsupported("PLAINGET is not supported yet"); }
+                Op::ALen => { ip_set(vm, q, a, p_array_len(h, ip_reg(vm, q, b))); }
+                Op::Hash => { ip_set(vm, q, a, p_hash(h, ip_reg(vm, q, b))); }
+                Op::PlainGet => { ip_set(vm, q, a, p_packedarray_get(h, ip_reg(vm, q, b), ip_reg(vm, q, c))); }
                 Op::PlainSet => { ip_unsupported("PLAINSET is not supported yet"); }
                 Op::FieldRest => { ip_field_rest(vm, q, w); }
                 Op::Le => { ip_set(vm, q, a, p_int_le(h, ip_reg(vm, q, b), ip_reg(vm, q, c))); }
