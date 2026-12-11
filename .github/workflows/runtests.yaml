@@ -136,6 +136,30 @@ jobs:
           name: planck-vm
           path: vm-exe/planck-vm
           if-no-files-found: error
+  vm-all:
+    needs: [plan, test]
+    if: always() && needs.plan.outputs.code == 'true'
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download planck0
+        run: |
+          gh release download "$(cat .github/planck0-version)" --repo nineties/hex-to-compiler --pattern "planck0*"
+          sha256sum -c planck0.sha256
+          chmod +x planck0
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Download the executable of the VM
+        uses: actions/download-artifact@v4
+        with:
+          name: planck-vm
+          path: vm-exe
+      - name: Run every test on the VM
+        run: |
+          chmod +x vm-exe/planck-vm
+          ./planck0 planck/tests/run_all.pk ./planck0 planck/tests vm-exe/planck-vm < /dev/null
   runtests:
     needs: [plan, test]
     if: always()

@@ -5,6 +5,7 @@ import os
 all_args := os::argv()
 all_planck0 := all_args[1]
 all_dir := if (array_len(all_args) > 2) all_args[2] else "planck/tests"
+all_runner := if (array_len(all_args) > 3) all_args[3] else all_planck0
 all_skipped := array_new(2)
 all_skipped[0] = "run_all.pk"
 all_skipped[1] = "define_load.pk"
@@ -34,7 +35,7 @@ all_program(name) := {
     if (name == "builtins.pk") {
         (path, "one", "two words")
     } else if (name == "run_errors.pk" or name == "run_examples.pk") {
-        (path, all_planck0)
+        (path, all_runner)
     } else {
         Tuple{path}
     }
@@ -42,7 +43,7 @@ all_program(name) := {
 
 all_run(name) := {
     all_total = all_total + 1
-    r := unwrap(os::run(all_planck0, all_program(name), "", all_stage))
+    r := unwrap(os::run(all_runner, all_program(name), "", all_stage))
     if (r[0] == 0) {
         all_passed = all_passed + 1
         print(f"PASS {name}")
