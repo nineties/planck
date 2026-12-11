@@ -1,0 +1,253 @@
+# Copyright (C) 2026 nineties
+
+import native
+
+" main::program is the value Prog{funcs, datas} of asm::ir for the start "
+"   of the VM, written in native. main() makes the heap, puts in its words "
+"   0 to 4 the global table and the types Cell, Table, Env and Code, and in "
+"   the words 7 to 16 the types Int, String, Symbol, MExpr, Function, "
+"   Array, PackedArray, Float, Complex and List, and defines as global "
+"   variables the types that planck0 defines (Int, String, Symbol, MExpr, "
+"   List, Function, Array, PackedArray and Type) and every builtin of "
+"   builtin_name of builtin::program under its name. Then it reads "
+"   planck/init.pk and, when it is given an argument, the file of the "
+"   first argument, as planck0 does: it calls the global variable parse "
+"   with the text that is left and, until parse gives Eof{}, the global "
+"   variable eval with each M-expression and env_global(). A file that "
+"   cannot be read stops the program with stage failed: path, a value of "
+"   parse that is not Tuple{m-expr, string} with path: read must return "
+"   Tuple{m-expr, string}, got v, and a SyntaxError with path: syntax "
+"   error: e, each with a newline on the standard error and the status 1. "
+"   fail_value(h, message, v) puts in h.pending Error{none, s}, s being "
+"   the message followed by show_value of v when the message ends with "
+"   a colon and a space, and the message alone otherwise. A program that "
+"   makes the executable joins main::program with asm::link to "
+"   interp::program, compile::program, reader::program, printer::program, "
+"   env::program, prim_str::program, prim_array::program, sys::program, "
+"   builtin::program, num::program, gc::program, obj::program, "
+"   bignum::program, fm::program and heap::program, with main as the "
+"   entry. "
+module main {
+    export program := native{|
+        import "planck/lib/vm/types.native";
+        extern fn alloc(n: u64) -> *u8;
+        extern fn free(p: *u8) -> i64;
+        extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
+        extern fn alloc_obj(h: *Heap, kind: Kind, size: u64) -> u64;
+        extern fn obj_put(h: *Heap, o: u64, j: u64, v: u64) -> i64;
+        extern fn obj_get(h: *Heap, o: u64, j: u64) -> u64;
+        extern fn new_string(h: *Heap, n: u64) -> u64;
+        extern fn set_byte(h: *Heap, s: u64, i: u64, b: u64) -> i64;
+        extern fn fin_string(h: *Heap, s: u64) -> u64;
+        extern fn str_len(h: *Heap, s: u64) -> u64;
+        extern fn intern_sym(h: *Heap, s: u64) -> u64;
+        extern fn new_mexpr(h: *Heap, head: u64, n: u64) -> u64;
+        extern fn set_arg(h: *Heap, m: u64, i: u64, v: u64) -> i64;
+        extern fn fin_mexpr(h: *Heap, m: u64) -> u64;
+        extern fn mexpr_head(h: *Heap, m: u64) -> u64;
+        extern fn mexpr_arity(h: *Heap, m: u64) -> u64;
+        extern fn mexpr_arg(h: *Heap, m: u64, i: u64) -> u64;
+        extern fn is_kind(h: *Heap, v: u64, k: Kind) -> u64;
+        extern fn new_type(h: *Heap, name: u64, fields: u64) -> u64;
+        extern fn new_builtin(h: *Heap, id: u64, arity: u64, ref: u64) -> u64;
+        extern fn etab_new(h: *Heap, tty: u64, cap: u64) -> u64;
+        extern fn etab_define(h: *Heap, t: u64, cty: u64, sym: u64) -> u64;
+        extern fn cell_set(h: *Heap, c: u64, v: u64) -> i64;
+        extern fn compile_expr(h: *Heap, scope: u64, global: u64, cty: u64, kty: u64, e: u64) -> u64;
+        extern fn vm_run(h: *Heap, f: u64, rcap: u64, fcap: u64) -> u64;
+        extern fn sys_argv(h: *Heap) -> u64;
+        extern fn sys_read_file(h: *Heap, path: u64) -> u64;
+        extern fn show_value(h: *Heap, v: u64) -> u64;
+        extern fn p_str_cat(h: *Heap, a: u64, b: u64) -> u64;
+        extern fn builtin_name(id: u64, arity: *u64) -> [u8];
+
+        fn mn_string(h: *Heap, t: [u8]) -> u64 {
+            let s = new_string(h, t.len);
+            let mut i = 0 as u64;
+            while i < t.len {
+                set_byte(h, s, i, t[i] as u64);
+                i = i + 1;
+            }
+            s
+        }
+
+        fn mn_text(h: *Heap, t: [u8]) -> u64 { fin_string(h, mn_string(h, t)) }
+
+        fn mn_sym(h: *Heap, t: [u8]) -> u64 { intern_sym(h, mn_string(h, t)) }
+
+        fn mn_expr1(h: *Heap, head: [u8], a: u64) -> u64 {
+            let m = new_mexpr(h, mn_sym(h, head), 1);
+            set_arg(h, m, 0, a);
+            fin_mexpr(h, m)
+        }
+
+        fn mn_expr2(h: *Heap, head: [u8], a: u64, b: u64) -> u64 {
+            let m = new_mexpr(h, mn_sym(h, head), 2);
+            set_arg(h, m, 0, a);
+            set_arg(h, m, 1, b);
+            fin_mexpr(h, m)
+        }
+
+        fn mn_none_args(h: *Heap) -> u64 { fin_mexpr(h, new_mexpr(h, mn_sym(h, "Tuple"), 0)) }
+
+        fn fail_value(h: *Heap, msg: [u8], v: u64) -> i64 {
+            let mut s = mn_text(h, msg);
+            if msg.len >= 2 && msg[msg.len - 2] == 58 && msg[msg.len - 1] == 32 { s = p_str_cat(h, s, show_value(h, v)); }
+            h.pending = mn_expr2(h, "Error", mn_sym(h, "none"), s);
+            0
+        }
+
+        fn mn_say(m: [u8]) -> i64 {
+            syscall(1, 2, m.ptr as u64, m.len);
+            0
+        }
+
+        fn mn_write(h: *Heap, s: u64) -> i64 {
+            syscall(1, 2, (h.w as u64) + s + 16, str_len(h, s));
+            0
+        }
+
+        fn mn_stop() -> i64 {
+            mn_say("\n");
+            syscall(231, 1);
+            0
+        }
+
+        fn mn_stop_pending(h: *Heap) -> i64 {
+            mn_write(h, mexpr_arg(h, h.pending, 1));
+            mn_stop()
+        }
+
+        fn mn_type(h: *Heap, name: [u8]) -> u64 { new_type(h, mn_sym(h, name), mn_none_args(h)) }
+
+        fn mn_define(h: *Heap, name: [u8], v: u64) -> i64 {
+            let c = etab_define(h, h.w[0], h.w[1], mn_sym(h, name));
+            cell_set(h, c, v)
+        }
+
+        fn mn_types(h: *Heap) -> i64 {
+            let tt = alloc_obj(h, Kind::Type, 4);
+            obj_put(h, tt, 2, mn_sym(h, "Type"));
+            obj_put(h, tt, 3, mn_none_args(h));
+            obj_put(h, tt, 4, tt);
+            let it = alloc_obj(h, Kind::Type, 4);
+            obj_put(h, it, 2, mn_sym(h, "Int"));
+            obj_put(h, it, 3, mn_none_args(h));
+            obj_put(h, it, 4, tt);
+            h.w[7] = it;
+            h.w[8] = mn_type(h, "String");
+            h.w[9] = mn_type(h, "Symbol");
+            h.w[10] = mn_type(h, "MExpr");
+            h.w[11] = mn_type(h, "Function");
+            h.w[12] = mn_type(h, "Array");
+            h.w[13] = mn_type(h, "PackedArray");
+            h.w[14] = mn_type(h, "Float");
+            h.w[15] = mn_type(h, "Complex");
+            h.w[16] = mn_type(h, "List");
+            h.w[1] = mn_type(h, "Cell");
+            h.w[2] = mn_type(h, "Table");
+            h.w[3] = mn_type(h, "Env");
+            h.w[4] = mn_type(h, "Code");
+            h.w[0] = etab_new(h, h.w[2], 4096);
+            mn_define(h, "Int", h.w[7]);
+            mn_define(h, "String", h.w[8]);
+            mn_define(h, "Symbol", h.w[9]);
+            mn_define(h, "MExpr", h.w[10]);
+            mn_define(h, "List", h.w[16]);
+            mn_define(h, "Function", h.w[11]);
+            mn_define(h, "Array", h.w[12]);
+            mn_define(h, "PackedArray", h.w[13]);
+            mn_define(h, "Type", tt)
+        }
+
+        fn mn_builtins(h: *Heap) -> i64 {
+            let arity = alloc(8) as *u64;
+            let mut id = 0 as u64;
+            while id < BuiltinId::Wrap as u64 {
+                let name = builtin_name(id, arity);
+                mn_define(h, name, new_builtin(h, id, arity[0], mn_sym(h, name)));
+                id = id + 1;
+            }
+            free(arity as *u8)
+        }
+
+        fn mn_run(h: *Heap, e: u64) -> u64 {
+            let code = compile_expr(h, 0, h.w[0], h.w[1], h.w[4], e);
+            if h.pending != 0 { mn_stop_pending(h); }
+            let l = alloc_obj(h, Kind::Lambda, 3);
+            obj_put(h, l, 2, code);
+            obj_put(h, l, 3, mn_sym(h, "none"));
+            vm_run(h, l, 2097152, 262144)
+        }
+
+        fn mn_path(h: *Heap, which: u64) -> u64 {
+            if which == 0 { return mn_text(h, "planck/init.pk"); }
+            obj_get(h, sys_argv(h), 2)
+        }
+
+        fn mn_read(h: *Heap, which: u64) -> u64 {
+            let r = sys_read_file(h, mn_path(h, which));
+            if h.pending != 0 { mn_stop_pending(h); }
+            if mexpr_head(h, r) != mn_sym(h, "Ok") {
+                let io = mexpr_arg(h, r, 0);
+                mn_write(h, show_value(h, mexpr_arg(h, io, 0)));
+                mn_say(" failed: ");
+                mn_write(h, mexpr_arg(h, io, 1));
+                mn_stop();
+            }
+            mexpr_arg(h, r, 0)
+        }
+
+        fn mn_is_tuple2(h: *Heap, r: u64) -> u64 {
+            if is_kind(h, r, Kind::MExpr) == 0 { return 0; }
+            if mexpr_head(h, r) != mn_sym(h, "Tuple") || mexpr_arity(h, r) != 2 { return 0; }
+            is_kind(h, mexpr_arg(h, r, 1), Kind::String)
+        }
+
+        fn mn_has_head(h: *Heap, e: u64, head: [u8]) -> u64 {
+            if is_kind(h, e, Kind::MExpr) == 0 { return 0; }
+            if mexpr_head(h, e) == mn_sym(h, head) { return 1; }
+            0
+        }
+
+        fn mn_file(h: *Heap, which: u64) -> i64 {
+            let mut text = mn_read(h, which);
+            let mut more = 1 as u64;
+            while more == 1 {
+                let r = mn_run(h, mn_expr2(h, "Apply", mn_sym(h, "parse"), mn_expr1(h, "Tuple", mn_expr1(h, "Quote", text))));
+                if mn_is_tuple2(h, r) == 0 {
+                    mn_write(h, mn_path(h, which));
+                    mn_say(": read must return Tuple{m-expr, string}, got ");
+                    mn_write(h, show_value(h, r));
+                    mn_stop();
+                }
+                let e = mexpr_arg(h, r, 0);
+                if mn_has_head(h, e, "Eof") == 1 {
+                    more = 0;
+                } else {
+                    if mn_has_head(h, e, "SyntaxError") == 1 {
+                        mn_write(h, mn_path(h, which));
+                        mn_say(": syntax error: ");
+                        mn_write(h, show_value(h, e));
+                        mn_stop();
+                    }
+                    let env = mn_expr2(h, "Apply", mn_sym(h, "env_global"), mn_none_args(h));
+                    let call = mn_expr2(h, "Apply", mn_sym(h, "eval"), mn_expr2(h, "Tuple", mn_expr1(h, "Quote", e), env));
+                    text = mn_run(h, mn_expr2(h, "Do", call, mn_expr1(h, "Quote", mexpr_arg(h, r, 1))));
+                }
+            }
+            0
+        }
+
+        fn main() -> i64 {
+            let h = heap_new(33554432, 2097152, 1048576, 1048576, 1048576);
+            mn_types(h);
+            mn_builtins(h);
+            mn_file(h, 0);
+            let args = sys_argv(h);
+            if h.pending != 0 { mn_stop_pending(h); }
+            if obj_get(h, args, 1) > 0 { mn_file(h, 1); }
+            0
+        }
+    |}
+}

@@ -10,7 +10,10 @@ import native
 "   ftobits, bitstof, ftos, stof, fexp, flog, fsin, fcos, fpow and fatan2. "
 "   wrap_id() and unwrap_id() are the "
 "   numbers of the builtins that wrap and unwrap the values of a type made "
-"   by type of planck0, 93 and 94. A program that uses them declares them "
+"   by type of planck0, 93 and 94. builtin_name(id, arity) gives the name "
+"   of the builtin of the number id below 93, the name that planck0 gives "
+"   it with defprim or the name of the float builtin, and puts its number "
+"   of arguments in arity[0]. A program that uses them declares them "
 "   with extern fn and joins it with asm::link to builtin::program. "
 module builtin {
     export program := native{|
@@ -19,5 +22,103 @@ module builtin {
         fn wrap_id() -> u64 { BuiltinId::Wrap as u64 }
 
         fn unwrap_id() -> u64 { BuiltinId::Unwrap as u64 }
+
+        fn builtin_name(id: u64, arity: *u64) -> [u8] {
+            if id == BuiltinId::OsPut as u64 { arity[0] = 1; return "os_put"; }
+            if id == BuiltinId::NumAdd as u64 { arity[0] = 2; return "int_add"; }
+            if id == BuiltinId::NumSub as u64 { arity[0] = 2; return "int_sub"; }
+            if id == BuiltinId::NumMul as u64 { arity[0] = 2; return "int_mul"; }
+            if id == BuiltinId::StrToInt as u64 { arity[0] = 1; return "str_to_int"; }
+            if id == BuiltinId::IntToStr as u64 { arity[0] = 2; return "int_to_str"; }
+            if id == BuiltinId::NumDiv as u64 { arity[0] = 2; return "int_div"; }
+            if id == BuiltinId::IntQuo as u64 { arity[0] = 2; return "int_quo"; }
+            if id == BuiltinId::NumMod as u64 { arity[0] = 2; return "int_mod"; }
+            if id == BuiltinId::NumLt as u64 { arity[0] = 2; return "int_lt"; }
+            if id == BuiltinId::NumLe as u64 { arity[0] = 2; return "int_le"; }
+            if id == BuiltinId::NumGt as u64 { arity[0] = 2; return "int_gt"; }
+            if id == BuiltinId::NumGe as u64 { arity[0] = 2; return "int_ge"; }
+            if id == BuiltinId::Equal as u64 { arity[0] = 2; return "equal"; }
+            if id == BuiltinId::NotEqual as u64 { arity[0] = 2; return "not_equal"; }
+            if id == BuiltinId::Identical as u64 { arity[0] = 2; return "identical"; }
+            if id == BuiltinId::MexprHead as u64 { arity[0] = 1; return "mexpr_head"; }
+            if id == BuiltinId::MexprArity as u64 { arity[0] = 1; return "mexpr_arity"; }
+            if id == BuiltinId::MexprArg as u64 { arity[0] = 2; return "mexpr_arg"; }
+            if id == BuiltinId::MexprNew as u64 { arity[0] = 2; return "mexpr_new"; }
+            if id == BuiltinId::MexprArgs as u64 { arity[0] = 1; return "mexpr_args"; }
+            if id == BuiltinId::Type as u64 { arity[0] = 1; return "type"; }
+            if id == BuiltinId::TypeName as u64 { arity[0] = 1; return "type_name"; }
+            if id == BuiltinId::TypeNew as u64 { arity[0] = 1; return "type_new"; }
+            if id == BuiltinId::Parse as u64 { arity[0] = 1; return "parse"; }
+            if id == BuiltinId::StrLen as u64 { arity[0] = 1; return "str_len"; }
+            if id == BuiltinId::StrOrd as u64 { arity[0] = 2; return "str_ord"; }
+            if id == BuiltinId::StrChr as u64 { arity[0] = 1; return "str_chr"; }
+            if id == BuiltinId::StrSub as u64 { arity[0] = 3; return "str_sub"; }
+            if id == BuiltinId::StrCat as u64 { arity[0] = 2; return "str_cat"; }
+            if id == BuiltinId::StrJoin as u64 { arity[0] = 1; return "str_join"; }
+            if id == BuiltinId::StrFind as u64 { arity[0] = 3; return "str_find"; }
+            if id == BuiltinId::StrCmp as u64 { arity[0] = 2; return "str_cmp"; }
+            if id == BuiltinId::SymIntern as u64 { arity[0] = 1; return "sym_intern"; }
+            if id == BuiltinId::SymName as u64 { arity[0] = 1; return "sym_name"; }
+            if id == BuiltinId::ArrayNew as u64 { arity[0] = 1; return "array_new"; }
+            if id == BuiltinId::ArrayGet as u64 { arity[0] = 2; return "array_get"; }
+            if id == BuiltinId::ArraySet as u64 { arity[0] = 3; return "array_set"; }
+            if id == BuiltinId::ArrayLen as u64 { arity[0] = 1; return "array_len"; }
+            if id == BuiltinId::ListNew as u64 { arity[0] = 0; return "list_new"; }
+            if id == BuiltinId::ListCons as u64 { arity[0] = 2; return "list_cons"; }
+            if id == BuiltinId::ListIsEmpty as u64 { arity[0] = 1; return "list_is_empty"; }
+            if id == BuiltinId::ListHead as u64 { arity[0] = 1; return "list_head"; }
+            if id == BuiltinId::ListTail as u64 { arity[0] = 1; return "list_tail"; }
+            if id == BuiltinId::ArrayCopy as u64 { arity[0] = 5; return "array_copy"; }
+            if id == BuiltinId::Hash as u64 { arity[0] = 1; return "hash"; }
+            if id == BuiltinId::OsReadFile as u64 { arity[0] = 1; return "os_read_file"; }
+            if id == BuiltinId::OsWriteFile as u64 { arity[0] = 2; return "os_write_file"; }
+            if id == BuiltinId::OsWriteBytes as u64 { arity[0] = 2; return "os_write_bytes"; }
+            if id == BuiltinId::OsReadBytes as u64 { arity[0] = 1; return "os_read_bytes"; }
+            if id == BuiltinId::OsChmod as u64 { arity[0] = 2; return "os_chmod"; }
+            if id == BuiltinId::PackedarrayNewU8 as u64 { arity[0] = 1; return "packedarray_new_u8"; }
+            if id == BuiltinId::PackedarrayNewU16 as u64 { arity[0] = 1; return "packedarray_new_u16"; }
+            if id == BuiltinId::PackedarrayNewI32 as u64 { arity[0] = 1; return "packedarray_new_i32"; }
+            if id == BuiltinId::PackedarrayNewI8 as u64 { arity[0] = 1; return "packedarray_new_i8"; }
+            if id == BuiltinId::PackedarrayNewI16 as u64 { arity[0] = 1; return "packedarray_new_i16"; }
+            if id == BuiltinId::PackedarrayNewU32 as u64 { arity[0] = 1; return "packedarray_new_u32"; }
+            if id == BuiltinId::PackedarrayNewI64 as u64 { arity[0] = 1; return "packedarray_new_i64"; }
+            if id == BuiltinId::PackedarrayNewU64 as u64 { arity[0] = 1; return "packedarray_new_u64"; }
+            if id == BuiltinId::PackedarrayLen as u64 { arity[0] = 1; return "packedarray_len"; }
+            if id == BuiltinId::PackedarrayKind as u64 { arity[0] = 1; return "packedarray_kind"; }
+            if id == BuiltinId::PackedarrayGet as u64 { arity[0] = 2; return "packedarray_get"; }
+            if id == BuiltinId::PackedarraySet as u64 { arity[0] = 3; return "packedarray_set"; }
+            if id == BuiltinId::PackedarrayCopy as u64 { arity[0] = 5; return "packedarray_copy"; }
+            if id == BuiltinId::BitAnd as u64 { arity[0] = 2; return "bit_and"; }
+            if id == BuiltinId::BitOr as u64 { arity[0] = 2; return "bit_or"; }
+            if id == BuiltinId::BitXor as u64 { arity[0] = 2; return "bit_xor"; }
+            if id == BuiltinId::BitNot as u64 { arity[0] = 1; return "bit_not"; }
+            if id == BuiltinId::BitShl as u64 { arity[0] = 2; return "bit_shl"; }
+            if id == BuiltinId::BitSar as u64 { arity[0] = 2; return "bit_sar"; }
+            if id == BuiltinId::OsArgv as u64 { arity[0] = 0; return "os_argv"; }
+            if id == BuiltinId::OsExit as u64 { arity[0] = 1; return "os_exit"; }
+            if id == BuiltinId::OsTimeNs as u64 { arity[0] = 0; return "os_time_ns"; }
+            if id == BuiltinId::GcAllocatedBytes as u64 { arity[0] = 0; return "gc_allocated_bytes"; }
+            if id == BuiltinId::GcCount as u64 { arity[0] = 0; return "gc_count"; }
+            if id == BuiltinId::OsRun as u64 { arity[0] = 4; return "os_run"; }
+            if id == BuiltinId::OsListDir as u64 { arity[0] = 1; return "os_list_dir"; }
+            if id == BuiltinId::Eval as u64 { arity[0] = 2; return "eval"; }
+            if id == BuiltinId::EnvGlobal as u64 { arity[0] = 0; return "env_global"; }
+            if id == BuiltinId::EnvNew as u64 { arity[0] = 0; return "env_new"; }
+            if id == BuiltinId::Fsqrt as u64 { arity[0] = 1; return "fsqrt"; }
+            if id == BuiltinId::Ffloor as u64 { arity[0] = 1; return "ffloor"; }
+            if id == BuiltinId::Ftoi as u64 { arity[0] = 1; return "ftoi"; }
+            if id == BuiltinId::Ftobits as u64 { arity[0] = 1; return "ftobits"; }
+            if id == BuiltinId::Bitstof as u64 { arity[0] = 1; return "bitstof"; }
+            if id == BuiltinId::Ftos as u64 { arity[0] = 1; return "ftos"; }
+            if id == BuiltinId::Stof as u64 { arity[0] = 1; return "stof"; }
+            if id == BuiltinId::Fexp as u64 { arity[0] = 1; return "fexp"; }
+            if id == BuiltinId::Flog as u64 { arity[0] = 1; return "flog"; }
+            if id == BuiltinId::Fsin as u64 { arity[0] = 1; return "fsin"; }
+            if id == BuiltinId::Fcos as u64 { arity[0] = 1; return "fcos"; }
+            if id == BuiltinId::Fpow as u64 { arity[0] = 2; return "fpow"; }
+            if id == BuiltinId::Fatan2 as u64 { arity[0] = 2; return "fatan2"; }
+            arity[0] = 0;
+            ""
+        }
     |}
 }

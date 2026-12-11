@@ -86,6 +86,12 @@ jobs:
         with:
           path: lib-objects
           key: lib-object-vm_num-${{ hashFiles('planck/lib/**', '.github/planck0-version') }}
+      - name: Restore the executable of the VM
+        if: contains(matrix.units, 'vm_main.pk')
+        uses: actions/cache@v4
+        with:
+          path: vm-exe
+          key: vm-main-${{ hashFiles('planck/lib/**', 'planck/tests/vm_main.pk', '.github/planck0-version') }}
       - name: Run tests
         env:
           UNITS: ${{ matrix.units }}
@@ -97,10 +103,11 @@ jobs:
               builtins.pk) set -- one "two words" ;;
               run_errors.pk|run_examples.pk) set -- ./planck0 "$@" ;;
               vm_num.pk) set -- "$@" lib-objects/vm_num.o ;;
+              vm_main.pk) set -- "$@" vm-exe/planck-vm ;;
             esac
             ./planck0 "planck/tests/$name" "$@" < /dev/null
           }
-          mkdir -p lib-objects
+          mkdir -p lib-objects vm-exe
           IFS=';' read -ra units <<< "$UNITS"
           for i in "${!units[@]}"; do
             (
@@ -122,6 +129,13 @@ jobs:
             fi
           done
           exit "$failed"
+      - name: Upload the executable of the VM
+        if: contains(matrix.units, 'vm_main.pk')
+        uses: actions/upload-artifact@v4
+        with:
+          name: planck-vm
+          path: vm-exe/planck-vm
+          if-no-files-found: error
   runtests:
     needs: [plan, test]
     if: always()

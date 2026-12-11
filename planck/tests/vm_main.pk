@@ -1,0 +1,55 @@
+# Copyright (C) 2026 nineties
+
+import test (*)
+import asm
+import asm::x86_64
+import asm::elf
+import native
+import native::bignum
+import native::fm
+import native::heap
+import vm::num
+import vm::obj
+import vm::gc
+import vm::env
+import vm::builtin
+import vm::prim_str
+import vm::prim_array
+import vm::sys
+import vm::interp
+import vm::compile
+import vm::reader
+import vm::print
+import vm::main
+import os
+
+main_args := os::argv()
+exe := if (array_len(main_args) > 1) main_args[1] else "tmp-vm-main.bin"
+
+build_main() := {
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([main::program, interp::program, compile::program, reader::program, printer::program, env::program, prim_str::program, prim_array::program, sys::program, builtin::program, num::program, gc::program, obj::program, bignum::program, fm::program, heap::program])), "main"))
+    os::chmod(exe, 493)
+}
+
+match os::read_bytes(exe) {
+    Ok{_} -> if (array_len(main_args) < 2) build_main()
+  | Err{_} -> build_main()
+}
+
+run_main(src) := {
+    unwrap(os::write_file("tmp-vm-main.pk", src))
+    r := unwrap(os::run(f"./{exe}", Tuple{"tmp-vm-main.pk"}, "", ""))
+    (r[0], r[1], r[2])
+}
+
+section("a program run after init.pk")
+check(run_main("double(x) := x * 2\nprint(double(21))\nprint(\"hello\")\nprint(1 + 2 * 3)\n"), (0, "42\nhello\n7\n", ""))
+
+section("a file that cannot be read")
+missing := unwrap(os::run(f"./{exe}", Tuple{"tmp-vm-main-missing.pk"}, "", ""))
+check((missing[0], missing[1], missing[2]), (1, "", "open failed: tmp-vm-main-missing.pk\n"))
+
+section("a syntax error")
+check(run_main("print(1 +)\n")[0], 1)
+
+finish()
