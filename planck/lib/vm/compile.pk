@@ -72,6 +72,7 @@ module compile {
             capscope: u64,
             nslots: u64,
             tbase: u64,
+            spill: u64,
             has_call: u64,
             npro: u64,
             npat: u64,
@@ -139,6 +140,7 @@ module compile {
             c.captv = 4;
             c.tvids = alloc(c.captv * 8) as *u64;
             c.params = mk_int(0 - 1);
+            c.spill = 64;
             c
         }
 
@@ -339,7 +341,7 @@ module compile {
         }
 
         fn cc_spill(c: *Cx, t: u64) -> u64 {
-            if t < 64 { return t; }
+            if t < c.spill { return t; }
             cc_t(c, t);
             cc_emit(c, ins_abc(Op::Tuple, 0, 0, t), 3);
             1
@@ -840,7 +842,7 @@ module compile {
             if hd == c.s_handle {
                 if n != 2 { return cc_malformed(c, e); }
                 let ch = cc_child(c, 0, 1);
-                cc_cxt(ch, mexpr_arg(h, e, 0), 0);
+                cc_body(ch, mexpr_arg(h, e, 0));
                 cc_emit(c, ins_ad(Op::Closure, cc_t(c, d), cc_kid(c, ch)), 1);
                 cc_into(c, mexpr_arg(h, e, 1), d + 1);
                 c.has_call = 1;
@@ -986,7 +988,7 @@ module compile {
                 i = i + 1;
             }
             ch.npro = ch.ncode;
-            cc_cxt(ch, mexpr_arg(h, e, 1), 0);
+            cc_body(ch, mexpr_arg(h, e, 1));
             let r = cc_t(c, d);
             cc_emit(c, ins_ad(Op::Closure, r, cc_kid(c, ch)), 1)
         }
@@ -1032,12 +1034,58 @@ module compile {
             cc_emit(c, ins_abc(Op::Ret, cc_t(c, d), 0, 0), 1)
         }
 
+        fn cc_env(c: *Cx, i: u64) -> u64 { (c.vars[i * 6] & c.has_call) | c.vars[i * 6 + 4] }
+
+        fn cc_regs(c: *Cx) -> u64 {
+            let mut next = c.arity + c.npat;
+            let mut i = 0 as u64;
+            while i < c.nvars {
+                if c.vars[i * 6 + 5] == 0 && cc_env(c, i) == 0 { next = next + 1; }
+                i = i + 1;
+            }
+            next + c.ntmp
+        }
+
+        fn cc_body(c: *Cx, e: u64) -> i64 {
+            let h = c.h;
+            let ncode = c.ncode;
+            let nk = c.nk;
+            let nkids = c.nkids;
+            let nvars = c.nvars;
+            let nscope = c.nscope;
+            let ntmp = c.ntmp;
+            let nlabel = c.nlabel;
+            let has_call = c.has_call;
+            cc_cxt(c, e, 0);
+            let mut need = cc_regs(c);
+            let mut last = need + 1;
+            while need > 256 && need < last && h.pending == 0 && c.spill > 2 {
+                let over = need - 256;
+                if c.spill > over + 2 { c.spill = c.spill - over; } else { c.spill = 2; }
+                while c.nkids > nkids {
+                    c.nkids = c.nkids - 1;
+                    cc_free(c.kids[c.nkids] as *Cx);
+                }
+                c.ncode = ncode;
+                c.nk = nk;
+                c.nvars = nvars;
+                c.nscope = nscope;
+                c.ntmp = ntmp;
+                c.nlabel = nlabel;
+                c.has_call = has_call;
+                cc_cxt(c, e, 0);
+                last = need;
+                need = cc_regs(c);
+            }
+            0
+        }
+
         fn cc_place(c: *Cx) -> i64 {
             let mut next = c.arity + c.npat;
             let mut slots = 0 as u64;
             let mut i = 0 as u64;
             while i < c.nvars {
-                let env = (c.vars[i * 6] & c.has_call) | c.vars[i * 6 + 4];
+                let env = cc_env(c, i);
                 let fix = c.vars[i * 6 + 5];
                 c.vars[i * 6 + 1] = env;
                 if fix != 0 { c.vars[i * 6 + 2] = fix - 1; }

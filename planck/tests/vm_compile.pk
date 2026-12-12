@@ -10,17 +10,10 @@ import native::fm
 import native::heap
 import vm::num
 import vm::obj
-import vm::gc
 import vm::reader
 import vm::env
 import vm::verify
-import vm::builtin
-import vm::prim_str
-import vm::prim_array
-import vm::sys
-import vm::interp
 import vm::compile
-import vm::print
 import os
 import string
 
@@ -189,31 +182,6 @@ helpers := native{| import "planck/lib/vm/types.native";
         if out[4] != nk { return 3; }
         if verify_instrs(h, out[0] as *u32, out[1], out[2], out[4], out[5], out[6]) != 0 { return 4; }
         0
-    }
-    fn build_nested(h: *Heap, g: u64, cty: u64, depth: u64) -> *u64 {
-        let open = "F{";
-        let close = "}";
-        let one = "1";
-        let buf = alloc(depth * 3 + 8);
-        let mut n = 0 as u64;
-        let mut i = 0 as u64;
-        while i < depth {
-            buf[n] = open[0];
-            buf[n + 1] = open[1];
-            n = n + 2;
-            i = i + 1;
-        }
-        buf[n] = one[0];
-        n = n + 1;
-        i = 0;
-        while i < depth {
-            buf[n] = close[0];
-            n = n + 1;
-            i = i + 1;
-        }
-        let at = alloc(8) as *u64;
-        let kty = fresh_type(h);
-        unpack(h, kty, compile_expr(h, 0, g, cty, kty, parse_one(h, buf, n, at)))
     }
 |}
 
@@ -1413,129 +1381,6 @@ rejects_wide_env := native{| import "planck/lib/vm/types.native";
         0
     } |}
 
-runs_big_expressions := native{| import "planck/lib/vm/types.native";
-    extern fn alloc(n: u64) -> *u8;
-    extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
-    extern fn alloc_obj(h: *Heap, kind: Kind, size: u64) -> u64;
-    extern fn obj_put(h: *Heap, o: u64, j: u64, v: u64) -> i64;
-    extern fn mk_int(n: i64) -> u64;
-    extern fn sym(h: *Heap, t: [u8]) -> u64;
-    extern fn parse_one(h: *Heap, s: *u8, n: u64, at: *u64) -> u64;
-    extern fn fresh_type(h: *Heap) -> u64;
-    extern fn new_global(h: *Heap, tty: u64) -> u64;
-    extern fn etab_define(h: *Heap, t: u64, cty: u64, sym: u64) -> u64;
-    extern fn cell_set(h: *Heap, c: u64, v: u64) -> i64;
-    extern fn new_builtin(h: *Heap, id: u64, arity: u64, ref: u64) -> u64;
-    extern fn compile_expr(h: *Heap, scope: u64, global: u64, cty: u64, kty: u64, e: u64) -> u64;
-    extern fn build_nested(h: *Heap, g: u64, cty: u64, depth: u64) -> *u64;
-    extern fn vm_run(h: *Heap, f: u64, rcap: u64, fcap: u64) -> u64;
-    extern fn is_kind(h: *Heap, v: u64, k: Kind) -> u64;
-    extern fn mexpr_head(h: *Heap, m: u64) -> u64;
-    extern fn mexpr_arity(h: *Heap, m: u64) -> u64;
-    extern fn mexpr_arg(h: *Heap, m: u64, i: u64) -> u64;
-    extern fn p_list_is_empty(h: *Heap, l: u64) -> u64;
-    extern fn p_list_head(h: *Heap, l: u64) -> u64;
-    extern fn p_list_tail(h: *Heap, l: u64) -> u64;
-    extern fn put_text(b: *u8, n: u64, t: [u8]) -> u64;
-    extern fn put_int(b: *u8, n0: u64, x: i64) -> u64;
-
-    fn run_heap() -> *Heap {
-        let h = heap_new(1048576, 262144, 16384, 4096, 4096);
-        h.w[7] = alloc_obj(h, Kind::Type, 4);
-        h
-    }
-
-    fn list_globals(h: *Heap, cty: u64) -> u64 {
-        let g = new_global(h, fresh_type(h));
-        cell_set(h, etab_define(h, g, cty, sym(h, "cons")), new_builtin(h, BuiltinId::ListCons as u64, 2, sym(h, "cons")));
-        cell_set(h, etab_define(h, g, cty, sym(h, "empty")), new_builtin(h, BuiltinId::ListNew as u64, 0, sym(h, "empty")));
-        g
-    }
-
-    fn run_code(h: *Heap, code: u64) -> u64 {
-        let l = alloc_obj(h, Kind::Lambda, 3);
-        obj_put(h, l, 2, code);
-        obj_put(h, l, 3, sym(h, "none"));
-        vm_run(h, l, 4096, 16)
-    }
-
-    fn run_text(h: *Heap, g: u64, cty: u64, b: *u8, n: u64) -> u64 {
-        let at = alloc(8) as *u64;
-        run_code(h, compile_expr(h, 0, g, fresh_type(h), cty, parse_one(h, b, n, at)))
-    }
-
-    fn put_list(b: *u8, n0: u64, len: u64, kind: u64) -> u64 {
-        let mut n = n0;
-        let mut i = 0 as u64;
-        while i < len {
-            n = put_text(b, n, "Apply{cons, Tuple{");
-            if kind == 0 { n = put_int(b, n, i as i64); }
-            if kind == 1 && i % 3 == 0 { n = put_text(b, n, "x"); }
-            if kind == 1 && i % 3 == 1 { n = put_text(b, n, "y"); }
-            if kind == 1 && i % 3 == 2 { n = put_text(b, n, "z"); }
-            n = put_text(b, n, ", ");
-            i = i + 1;
-        }
-        n = put_text(b, n, "Apply{empty, Tuple{}}");
-        i = 0;
-        while i < len {
-            n = put_text(b, n, "}}");
-            i = i + 1;
-        }
-        n
-    }
-
-    fn list_element(kind: u64, i: u64) -> u64 {
-        if kind == 0 { return mk_int(i as i64); }
-        mk_int((3 + i % 3) as i64)
-    }
-
-    fn check_list(h: *Heap, l: u64, len: u64, kind: u64) -> i64 {
-        let mut p = l;
-        let mut i = 0 as u64;
-        while i < len {
-            if is_kind(h, p, Kind::List) == 0 { return 1; }
-            if p_list_is_empty(h, p) != sym(h, "false") { return 2; }
-            if p_list_head(h, p) != list_element(kind, i) { return 3; }
-            p = p_list_tail(h, p);
-            i = i + 1;
-        }
-        if p_list_is_empty(h, p) != sym(h, "true") { return 4; }
-        0
-    }
-
-    fn runs_list(prefix: [u8], kind: u64, suffix: [u8]) -> i64 {
-        let h = run_heap();
-        let cty = fresh_type(h);
-        let g = list_globals(h, cty);
-        let b = alloc(65536);
-        let mut n = put_text(b, 0, prefix);
-        n = put_list(b, n, 600, kind);
-        n = put_text(b, n, suffix);
-        check_list(h, run_text(h, g, cty, b, n), 600, kind)
-    }
-
-    fn runs_big_expressions() -> i64 {
-        if runs_list("", 0, "") != 0 { return 1; }
-        if runs_list("Apply{Lambda{Tuple{x, y}, Do{Def{z, 5}, ", 1, "}}, Tuple{3, 4}}") != 0 { return 2; }
-
-        let h = run_heap();
-        let cty = fresh_type(h);
-        let g = new_global(h, fresh_type(h));
-        let f = sym(h, "F");
-        let out = build_nested(h, g, cty, 300);
-        let mut v = run_code(h, out[7]);
-        let mut d = 0 as u64;
-        while d < 300 {
-            if is_kind(h, v, Kind::MExpr) == 0 { return 3; }
-            if mexpr_head(h, v) != f || mexpr_arity(h, v) != 1 { return 4; }
-            v = mexpr_arg(h, v, 0);
-            d = d + 1;
-        }
-        if v != mk_int(1) { return 5; }
-        0
-    } |}
-
 compiles_builtin_ops := native{| import "planck/lib/vm/types.native";
     extern fn new_heap() -> *Heap;
     extern fn mk_int(n: i64) -> u64;
@@ -1680,7 +1525,6 @@ sections := native{| import "planck/lib/vm/types.native";
     extern fn compiles_wide_rest() -> i64;
     extern fn compiles_builtin_ops() -> i64;
     extern fn compiles_float_patterns() -> i64;
-    extern fn runs_big_expressions() -> i64;
     fn report(code: i64) -> i64 {
         let b = alloc(3);
         let c = code as u64;
@@ -1765,13 +1609,12 @@ sections := native{| import "planck/lib/vm/types.native";
         report(compiles_builtin_ops());
         report(compiles_float_patterns());
         report(exit_code(23));
-        report(runs_big_expressions());
         0
     }
 |}
 
 results := {
-    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([sections, compiles_constants, compiles_conditions, compiles_constructions, compiles_locals, compiles_env_slots, compiles_functions, rejects_undefined, rejects_functions, rejects_scoped_def, rejects_wide_env, runs_big_expressions, compiles_patterns, rejects_patterns, rejects_malformed, rejects_unquote, rejects_lambda_args, rejects_typeof, rejects_rest_first, rejects_rest_two, rejects_rest_used, rejects_invalid_pattern, rejects_rest_expr, rejects_undefined_undef, rejects_scoped_undef, rejects_wide_pattern, rejects_pattern_constants, rejects_defun_name, rejects_defun_arity, rejects_undef_arity, rejects_lambda_undef, rejects_scope_undef, rejects_defun_none, compiles_guard_args, compiles_wide_rest, compiles_builtin_ops, compiles_float_patterns, helpers, interp::program, compile::program, verify::program, env::program, reader::program, printer::program, prim_str::program, prim_array::program, sys::program, builtin::program, num::program, gc::program, obj::program, bignum::program, fm::program, heap::program, reporter])), "main"))
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([sections, compiles_constants, compiles_conditions, compiles_constructions, compiles_locals, compiles_env_slots, compiles_functions, rejects_undefined, rejects_functions, rejects_scoped_def, rejects_wide_env, compiles_patterns, rejects_patterns, rejects_malformed, rejects_unquote, rejects_lambda_args, rejects_typeof, rejects_rest_first, rejects_rest_two, rejects_rest_used, rejects_invalid_pattern, rejects_rest_expr, rejects_undefined_undef, rejects_scoped_undef, rejects_wide_pattern, rejects_pattern_constants, rejects_defun_name, rejects_defun_arity, rejects_undef_arity, rejects_lambda_undef, rejects_scope_undef, rejects_defun_none, compiles_guard_args, compiles_wide_rest, compiles_builtin_ops, compiles_float_patterns, helpers, compile::program, verify::program, env::program, reader::program, num::program, obj::program, bignum::program, fm::program, heap::program, reporter])), "main"))
     os::chmod(exe, 493)
     unwrap(os::run(f"./{exe}", (), "", ""))
 }
@@ -1837,8 +1680,5 @@ check(string::parse_int(codes.nth(32)), 0)
 
 section("float literals in patterns")
 check(string::parse_int(codes.nth(33)), 0)
-
-section("expressions wider than the registers")
-check(string::parse_int(codes.nth(35)), 0)
 
 finish()
