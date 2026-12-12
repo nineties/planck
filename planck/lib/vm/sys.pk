@@ -4,11 +4,12 @@ import native
 
 " sys::program is the value Prog{funcs, datas} of asm::ir for the operating "
 "   system functions of the VM, written in native with Linux system calls: "
-"   sys_put, sys_exit, sys_time_ns, sys_read_file, sys_write_file, sys_chmod, "
-"   sys_list_dir, sys_gc_count, sys_argv and sys_run. Each takes the heap h "
-"   and the values of the arguments of os_put, os_exit, os_time_ns, "
-"   os_read_file, os_write_file, os_chmod, os_list_dir, gc_count, os_argv and "
-"   os_run of planck0, and gives the same value or the same Ok{...} and "
+"   sys_put, sys_exit, sys_time_ns, sys_read_file, sys_write_file, "
+"   sys_read_bytes, sys_write_bytes, sys_chmod, sys_list_dir, sys_gc_count, "
+"   sys_argv and sys_run. Each takes the heap h and the values of the "
+"   arguments of os_put, os_exit, os_time_ns, os_read_file, os_write_file, "
+"   os_read_bytes, os_write_bytes, os_chmod, os_list_dir, gc_count, os_argv "
+"   and os_run of planck0, and gives the same value or the same Ok{...} and "
 "   Err{IoError{stage, path}}. sys_argv gives the strings of "
 "   /proc/self/cmdline after the first, and sys_run gives the program the "
 "   environment of /proc/self/environ. A wrong argument calls "
@@ -209,16 +210,56 @@ module sys {
             sys_ok(h, fin_string(h, s))
         }
 
+        fn sys_read_bytes(h: *Heap, path: u64) -> u64 {
+            if is_kind(h, path, Kind::String) == 0 { return fail_value(h, "os_read_bytes: String is expected: ", path) as u64; }
+            if sys_has_null(h, path) == 1 { return fail_value(h, "os_read_bytes: string contains NULL: ", path) as u64; }
+            let c = sys_cstr(h, path);
+            let fd = syscall(2, c as u64, 0, 0);
+            free(c);
+            if sys_failed(fd) == 1 { return sys_io_err(h, "open", path); }
+            let st = alloc(144) as *u64;
+            let r = syscall(5, fd, st as u64);
+            let size = st[6];
+            free(st as *u8);
+            if sys_failed(r) == 1 {
+                syscall(3, fd);
+                return sys_io_err(h, "fstat", path);
+            }
+            let a = alloc_obj(h, Kind::Plain, 2 + (size + 7) / 8);
+            h.w[(a >> 3) + 1] = 0;
+            h.w[(a >> 3) + 2] = size;
+            let base = (h.w as u64) + a + 24;
+            let mut got = 0 as u64;
+            while got < size {
+                let m = syscall(0, fd, base + got, size - got);
+                if sys_failed(m) == 1 || m == 0 { break; }
+                got = got + m;
+            }
+            syscall(3, fd);
+            if got < size { return sys_io_err(h, "read", path); }
+            sys_ok(h, a)
+        }
+
         fn sys_write_file(h: *Heap, path: u64, s: u64) -> u64 {
             if is_kind(h, path, Kind::String) == 0 { return fail_value(h, "os_write_file: String is expected: ", path) as u64; }
             if sys_has_null(h, path) == 1 { return fail_value(h, "os_write_file: string contains NULL: ", path) as u64; }
             if is_kind(h, s, Kind::String) == 0 { return fail_value(h, "os_write_file: String is expected: ", s) as u64; }
+            sys_write_all(h, path, sys_text(h, s), str_len(h, s))
+        }
+
+        fn sys_write_bytes(h: *Heap, path: u64, a: u64) -> u64 {
+            if is_kind(h, path, Kind::String) == 0 { return fail_value(h, "os_write_bytes: String is expected: ", path) as u64; }
+            if sys_has_null(h, path) == 1 { return fail_value(h, "os_write_bytes: string contains NULL: ", path) as u64; }
+            if is_kind(h, a, Kind::Plain) == 0 { return fail_value(h, "os_write_bytes: PackedArray is expected: ", a) as u64; }
+            if h.w[(a >> 3) + 1] != 0 { return fail_value(h, "os_write_bytes: u8 array is expected: ", a) as u64; }
+            sys_write_all(h, path, (h.w as u64) + a + 24, h.w[(a >> 3) + 2])
+        }
+
+        fn sys_write_all(h: *Heap, path: u64, p: u64, n: u64) -> u64 {
             let c = sys_cstr(h, path);
             let fd = syscall(2, c as u64, 577, 420);
             free(c);
             if sys_failed(fd) == 1 { return sys_io_err(h, "open", path); }
-            let n = str_len(h, s);
-            let p = sys_text(h, s);
             let mut done = 0 as u64;
             while done < n {
                 let r = syscall(1, fd, p + done, n - done);

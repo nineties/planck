@@ -1548,6 +1548,10 @@ builtin_ops := native{| import "planck/lib/vm/types.native";
     extern fn p_hash(h: *Heap, x: u64) -> u64;
     extern fn p_packedarray_new_i8(h: *Heap, n: u64) -> u64;
     extern fn p_packedarray_set(h: *Heap, a: u64, i: u64, v: u64) -> u64;
+    extern fn p_packedarray_new_u8(h: *Heap, n: u64) -> u64;
+    extern fn p_packedarray_len(h: *Heap, a: u64) -> u64;
+    extern fn p_packedarray_get(h: *Heap, a: u64, i: u64) -> u64;
+    extern fn mexpr_head(h: *Heap, m: u64) -> u64;
     extern fn p_equal(h: *Heap, a: u64, b: u64) -> u64;
 
     fn prim_n(h: *Heap, g: u64, name: [u8], id: BuiltinId, arity: u64) -> u64 {
@@ -1688,6 +1692,8 @@ builtin_ops := native{| import "planck/lib/vm/types.native";
         prim_n(h, g, "gc_allocated_bytes", BuiltinId::GcAllocatedBytes, 0);
         prim_n(h, g, "fsqrt", BuiltinId::Fsqrt, 1);
         prim_n(h, g, "fpow", BuiltinId::Fpow, 2);
+        prim_n(h, g, "os_write_bytes", BuiltinId::OsWriteBytes, 2);
+        prim_n(h, g, "os_read_bytes", BuiltinId::OsReadBytes, 1);
         g
     }
 
@@ -1711,6 +1717,20 @@ builtin_ops := native{| import "planck/lib/vm/types.native";
         if is_kind(h, eight, Kind::Float) == 0 || fl_bits(h, eight) != 4620693217682128896 { return 5; }
         let nine = apply2(h, cty, pow, mk_int(3), mk_int(2));
         if is_kind(h, nine, Kind::Float) == 0 || fl_bits(h, nine) != 4621256167635550208 { return 6; }
+        let bytes = p_packedarray_new_u8(h, mk_int(3));
+        p_packedarray_set(h, bytes, mk_int(0), mk_int(7));
+        p_packedarray_set(h, bytes, mk_int(1), mk_int(0));
+        p_packedarray_set(h, bytes, mk_int(2), mk_int(255));
+        let path = text(h, "/tmp/vm_interp_bytes.tmp");
+        let wrote = apply2(h, cty, compiled_fn(h, g, cty, call_of(h, "os_write_bytes")), path, bytes);
+        if mexpr_head(h, wrote) != sym(h, "Ok") || mexpr_arg(h, wrote, 0) != sym(h, "none") { return 7; }
+        let read = compiled_fn(h, g, cty, apply_of(h, "os_read_bytes", one(h, "Tuple", sym(h, "x"))));
+        let got = apply2(h, cty, read, path, mk_int(0));
+        if mexpr_head(h, got) != sym(h, "Ok") { return 8; }
+        let back = mexpr_arg(h, got, 0);
+        if p_packedarray_len(h, back) != mk_int(3) || p_packedarray_get(h, back, mk_int(2)) != mk_int(255) || p_packedarray_get(h, back, mk_int(1)) != mk_int(0) { return 9; }
+        let missing = apply2(h, cty, read, text(h, "/nonexistent/vm_interp_bytes"), mk_int(0));
+        if mexpr_head(h, missing) != sym(h, "Err") { return 10; }
         0
     }
 

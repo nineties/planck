@@ -57,9 +57,8 @@ import native
 "   environment: env. env_global() gives the environment of the global "
 "   table and env_new() a new environment, and parse(s) gives "
 "   Tuple{v, rest}, v being the M-expression that the reader reads from "
-"   the String s and rest the String after it. The builtins "
-"   os_write_bytes, os_read_bytes "
-"   and gc_allocated_bytes, and "
+"   the String s and rest the String after it. The builtin "
+"   gc_allocated_bytes and "
 "   PUSH, ASET and PLAINSET stop the "
 "   program with a message that says that it is not supported yet. A "
 "   program that uses it declares vm_run with extern fn and joins it with "
@@ -213,6 +212,8 @@ module interp {
         extern fn sys_gc_count(h: *Heap) -> u64;
         extern fn sys_read_file(h: *Heap, path: u64) -> u64;
         extern fn sys_write_file(h: *Heap, path: u64, s: u64) -> u64;
+        extern fn sys_read_bytes(h: *Heap, path: u64) -> u64;
+        extern fn sys_write_bytes(h: *Heap, path: u64, a: u64) -> u64;
         extern fn sys_chmod(h: *Heap, path: u64, mode: u64) -> u64;
         extern fn sys_list_dir(h: *Heap, path: u64) -> u64;
         extern fn sys_argv(h: *Heap) -> u64;
@@ -441,6 +442,7 @@ module interp {
             if id == BuiltinId::ListTail as u64 { return p_list_tail(h, x); }
             if id == BuiltinId::Hash as u64 { return p_hash(h, x); }
             if id == BuiltinId::OsReadFile as u64 { return sys_read_file(h, x); }
+            if id == BuiltinId::OsReadBytes as u64 { return sys_read_bytes(h, x); }
             if id == BuiltinId::PackedarrayNewU8 as u64 { return p_packedarray_new_u8(h, x); }
             if id == BuiltinId::PackedarrayNewU16 as u64 { return p_packedarray_new_u16(h, x); }
             if id == BuiltinId::PackedarrayNewI32 as u64 { return p_packedarray_new_i32(h, x); }
@@ -491,6 +493,7 @@ module interp {
             if id == BuiltinId::ArrayGet as u64 { return p_array_get(h, x, y); }
             if id == BuiltinId::ListCons as u64 { return p_list_cons(h, x, y); }
             if id == BuiltinId::OsWriteFile as u64 { return sys_write_file(h, x, y); }
+            if id == BuiltinId::OsWriteBytes as u64 { return sys_write_bytes(h, x, y); }
             if id == BuiltinId::OsChmod as u64 { return sys_chmod(h, x, y); }
             if id == BuiltinId::PackedarrayGet as u64 { return p_packedarray_get(h, x, y); }
             if id == BuiltinId::BitAnd as u64 { return p_bit_and(h, x, y); }
