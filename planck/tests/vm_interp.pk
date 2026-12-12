@@ -1721,7 +1721,7 @@ builtin_ops := native{| import "planck/lib/vm/types.native";
         p_packedarray_set(h, bytes, mk_int(0), mk_int(7));
         p_packedarray_set(h, bytes, mk_int(1), mk_int(0));
         p_packedarray_set(h, bytes, mk_int(2), mk_int(255));
-        let path = text(h, "/tmp/vm_interp_bytes.tmp");
+        let path = text(h, "tmp-vm-interp-bytes.tmp");
         let wrote = apply2(h, cty, compiled_fn(h, g, cty, call_of(h, "os_write_bytes")), path, bytes);
         if mexpr_head(h, wrote) != sym(h, "Ok") || mexpr_arg(h, wrote, 0) != sym(h, "none") { return 7; }
         let read = compiled_fn(h, g, cty, apply_of(h, "os_read_bytes", one(h, "Tuple", sym(h, "x"))));
@@ -2055,7 +2055,9 @@ sections := native{| import "planck/lib/vm/types.native";
 results := {
     os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([sections, effects, runs_arithmetic, runs_calls, runs_closures, runs_alternatives, runs_constructions, runs_collections, keeps_pending, runs_gc_in_calls, runs_builtins, runs_rest_next, overflows, stops, fails, builtin_ops, helpers, interp::program, compile::program, reader::program, printer::program, verify::program, env::program, prim_str::program, prim_array::program, sys::program, builtin::program, num::program, gc::program, obj::program, bignum::program, fm::program, heap::program, reporter])), "main"))
     os::chmod(exe, 493)
-    unwrap(os::run(f"./{exe}", (), "", ""))
+    out := unwrap(os::run(f"./{exe}", (), "", ""))
+    unwrap(os::run("/bin/rm", ("-f", "tmp-vm-interp-bytes.tmp"), "", ""))
+    out
 }
 codes := results[1].split("\n")
 errors := results[2].split("\n")

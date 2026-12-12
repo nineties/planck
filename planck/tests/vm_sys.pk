@@ -120,6 +120,9 @@ r := if (sys_selected(3)) run_returning(3, native{| import "planck/lib/vm/types.
     extern fn sys_write_file(h: *Heap, path: u64, s: u64) -> u64;
     extern fn sys_list_dir(h: *Heap, path: u64) -> u64;
     extern fn sys_run(h: *Heap, path: u64, args: u64, input: u64, dir: u64) -> u64;
+    extern fn sys_read_bytes(h: *Heap, path: u64) -> u64;
+    extern fn sys_write_bytes(h: *Heap, path: u64, a: u64) -> u64;
+    extern fn alloc_obj(h: *Heap, kind: Kind, size: u64) -> u64;
     extern fn new_string(h: *Heap, n: u64) -> u64;
     extern fn set_byte(h: *Heap, s: u64, i: u64, b: u64) -> i64;
     extern fn fin_string(h: *Heap, s: u64) -> u64;
@@ -180,10 +183,19 @@ r := if (sys_selected(3)) run_returning(3, native{| import "planck/lib/vm/types.
         if sys_run(h, file, tuple1(h, file), mk_int(1), empty) != 12345 { return 23; }
         if sys_run(h, file, tuple1(h, file), empty, mk_int(1)) != 12345 { return 24; }
         if sys_run(h, file, tuple1(h, file), empty, nul) != 12345 { return 25; }
+        let u16s = alloc_obj(h, Kind::Plain, 3);
+        h.w[(u16s >> 3) + 1] = 1;
+        h.w[(u16s >> 3) + 2] = 2;
+        if sys_read_bytes(h, mk_int(1)) != 12345 { return 26; }
+        if sys_read_bytes(h, nul) != 12345 { return 27; }
+        if sys_write_bytes(h, mk_int(1), u16s) != 12345 { return 28; }
+        if sys_write_bytes(h, nul, u16s) != 12345 { return 29; }
+        if sys_write_bytes(h, file, file) != 12345 { return 30; }
+        if sys_write_bytes(h, file, u16s) != 12345 { return 31; }
         10
     } |}) else none
 if (sys_selected(3)) check(r[0], 10)
-if (sys_selected(3)) check(r[2], "os_put: String is expected: os_exit: out of range: os_exit: out of range: os_chmod: String is expected: os_read_file: String is expected: os_write_file: String is expected: os_list_dir: String is expected: os_run: String is expected: os_exit: integer is expected: os_exit: out of range: os_chmod: integer is expected: os_chmod: out of range: os_chmod: string contains NULL: os_read_file: string contains NULL: os_write_file: string contains NULL: os_write_file: String is expected: os_list_dir: string contains NULL: os_run: string contains NULL: os_run: string contains NULL: os_run: String is expected: os_run: String is expected: os_run: String is expected: os_run: string contains NULL: ")
+if (sys_selected(3)) check(r[2], "os_put: String is expected: os_exit: out of range: os_exit: out of range: os_chmod: String is expected: os_read_file: String is expected: os_write_file: String is expected: os_list_dir: String is expected: os_run: String is expected: os_exit: integer is expected: os_exit: out of range: os_chmod: integer is expected: os_chmod: out of range: os_chmod: string contains NULL: os_read_file: string contains NULL: os_write_file: string contains NULL: os_write_file: String is expected: os_list_dir: string contains NULL: os_run: string contains NULL: os_run: string contains NULL: os_run: String is expected: os_run: String is expected: os_run: String is expected: os_run: string contains NULL: os_read_bytes: String is expected: os_read_bytes: string contains NULL: os_write_bytes: String is expected: os_write_bytes: string contains NULL: os_write_bytes: PackedArray is expected: os_write_bytes: u8 array is expected: ")
 
 section("files")
 os::write_file("tmp-vm-sys-in.txt", "abc\ndef")
