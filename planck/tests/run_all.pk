@@ -6,6 +6,9 @@ all_args := os::argv()
 all_planck0 := all_args[1]
 all_dir := if (array_len(all_args) > 2) all_args[2] else "planck/tests"
 all_runner := if (array_len(all_args) > 3) all_args[3] else all_planck0
+all_sharded := array_len(all_args) > 5
+all_shard := if (all_sharded) string::parse_int(all_args[4]) else 0
+all_shards := if (all_sharded) string::parse_int(all_args[5]) else 1
 all_skipped := array_new(2)
 all_skipped[0] = "run_all.pk"
 all_skipped[1] = "define_load.pk"
@@ -28,6 +31,16 @@ all_is_skipped(name) := {
 all_is_test(name) := {
     n := string::length(name)
     n > 3 and string::substring(name, n - 3, n) == ".pk" and not(all_is_skipped(name))
+}
+
+all_in_shard(name) := {
+    rank := 0
+    j := 0
+    while (j < array_len(all_names)) {
+        if (all_is_test(all_names[j]) and string::string_less(all_names[j], name)) rank = rank + 1
+        j = j + 1
+    }
+    rank % all_shards == all_shard
 }
 
 all_program(name) := {
@@ -56,7 +69,7 @@ all_run(name) := {
 
 i := 0
 while (i < array_len(all_names)) {
-    if (all_is_test(all_names[i])) all_run(all_names[i])
+    if (all_is_test(all_names[i]) and all_in_shard(all_names[i])) all_run(all_names[i])
     i = i + 1
 }
 stage::remove(all_stage)

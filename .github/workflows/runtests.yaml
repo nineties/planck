@@ -141,6 +141,11 @@ jobs:
     if: always() && needs.plan.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    name: vm-all ${{ matrix.shard }}/8
     steps:
       - uses: actions/checkout@v4
       - name: Download planck0
@@ -158,7 +163,7 @@ jobs:
       - name: Run every test on the VM
         run: |
           chmod +x vm-exe/planck-vm
-          ./planck0 planck/tests/run_all.pk ./planck0 planck/tests vm-exe/planck-vm < /dev/null
+          ./planck0 planck/tests/run_all.pk ./planck0 planck/tests vm-exe/planck-vm ${{ matrix.shard }} 8 < /dev/null
   runtests:
     needs: [plan, test, vm-all]
     if: always()
