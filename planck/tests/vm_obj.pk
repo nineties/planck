@@ -480,6 +480,7 @@ if (obj_selected(7)) check(run(native{| import "planck/lib/vm/types.native";
     extern fn obj_big_set_digit(h: *Heap, b: u64, i: u64, d: u64) -> i64;
     extern fn arg_key(h: *Heap, a: u64) -> u64;
     extern fn mixh(acc: u64, x: u64) -> u64;
+    extern fn fl_new_bits(h: *Heap, b: u64) -> u64;
     fn main() -> i64 {
         let h = heap_new(65536, 16384, 1024, 256, 256);
         let b = obj_big_new(h, 0, 3);
@@ -496,8 +497,9 @@ if (obj_selected(7)) check(run(native{| import "planck/lib/vm/types.native";
         let c = obj_big_new(h, 1, 2);
         if obj_big_neg(h, c) != 1 || obj_size(h, c) != 3 || obj_big_len(h, c) != 2 { return 7; }
         if obj_big_digit(h, b, 2) != 1 { return 8; }
-        let k = mixh(mixh(mixh(mixh(17, 0), 3), (2882400018 << 32) | 7), 1);
+        let k = mixh(mixh(mixh(mixh(mixh(mixh(mixh(mixh(17, 0), 0), 3), 0), 7), 2882400018), 1), 0);
         if arg_key(h, b) != k { return 9; }
+        if arg_key(h, fl_new_bits(h, 1023 << 52)) == arg_key(h, fl_new_bits(h, 1024 << 52)) { return 10; }
         0
     } |}), 0)
 if (obj_selected(8)) check(run(native{| import "planck/lib/vm/types.native";

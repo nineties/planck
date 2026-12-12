@@ -241,18 +241,19 @@ module obj {
         fn mixh(acc: u64, x: u64) -> u64 { (acc * 1000003 + x + 12345) & 4294967295 }
 
         fn arg_key(h: *Heap, a: u64) -> u64 {
-            if (a & 1) == 1 { return a; }
+            if (a & 1) == 1 { return mixh(a & 4294967295, a >> 32); }
             if kind_of(h, a) == Kind::Big || kind_of(h, a) == Kind::Float {
                 let mut acc = 17 as u64;
                 let n = obj_size(h, a);
                 let mut i = 0 as u64;
                 while i < n {
-                    acc = mixh(acc, h.w[(a >> 3) + 1 + i]);
+                    let w = h.w[(a >> 3) + 1 + i];
+                    acc = mixh(mixh(acc, w & 4294967295), w >> 32);
                     i = i + 1;
                 }
                 return acc;
             }
-            a
+            mixh(a & 4294967295, a >> 32)
         }
 
         fn key_hash(h: *Heap, v: u64) -> u64 {
@@ -531,7 +532,8 @@ module obj {
                 let n = obj_size(h, v);
                 let mut j = 1 as u64;
                 while j <= n {
-                    r = mixh(r, obj_get(h, v, j));
+                    let w = obj_get(h, v, j);
+                    r = mixh(mixh(r, w & 4294967295), w >> 32);
                     j = j + 1;
                 }
                 return r;
