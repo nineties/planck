@@ -1084,6 +1084,20 @@ rejects_rest_first := native{| import "planck/lib/vm/types.native";
         0
     } |}
 
+rejects_rest_used := native{| import "planck/lib/vm/types.native";
+    extern fn new_heap() -> *Heap;
+    extern fn fresh_type(h: *Heap) -> u64;
+    extern fn new_global(h: *Heap, tty: u64) -> u64;
+    extern fn build(h: *Heap, g: u64, cty: u64, src: [u8]) -> *u64;
+
+    fn rejects_rest_used() -> i64 {
+        let h = new_heap();
+        let cty = fresh_type(h);
+        let g = new_global(h, fresh_type(h));
+        build(h, g, cty, "Lambda{Tuple{Rest{a}, b}, a}");
+        0
+    } |}
+
 rejects_rest_two := native{| import "planck/lib/vm/types.native";
     extern fn new_heap() -> *Heap;
     extern fn fresh_type(h: *Heap) -> u64;
@@ -1509,6 +1523,7 @@ sections := native{| import "planck/lib/vm/types.native";
     extern fn rejects_lambda_undef() -> i64;
     extern fn rejects_scope_undef() -> i64;
     extern fn rejects_defun_none() -> i64;
+    extern fn rejects_rest_used() -> i64;
     extern fn compiles_guard_args() -> i64;
     extern fn compiles_wide_rest() -> i64;
     extern fn compiles_builtin_ops() -> i64;
@@ -1547,7 +1562,8 @@ sections := native{| import "planck/lib/vm/types.native";
             19 => rejects_undef_arity(),
             20 => rejects_lambda_undef(),
             21 => rejects_scope_undef(),
-            _ => rejects_defun_none()
+            22 => rejects_defun_none(),
+            _ => rejects_rest_used()
         }
     }
     fn exit_code(i: u64) -> i64 {
@@ -1595,12 +1611,13 @@ sections := native{| import "planck/lib/vm/types.native";
         report(compiles_wide_rest());
         report(compiles_builtin_ops());
         report(compiles_float_patterns());
+        report(exit_code(23));
         0
     }
 |}
 
 results := {
-    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([sections, compiles_constants, compiles_conditions, compiles_constructions, compiles_locals, compiles_env_slots, compiles_functions, rejects_undefined, rejects_functions, rejects_scoped_def, rejects_many_registers, compiles_patterns, rejects_patterns, rejects_malformed, rejects_unquote, rejects_lambda_args, rejects_typeof, rejects_rest_first, rejects_rest_two, rejects_invalid_pattern, rejects_rest_expr, rejects_undefined_undef, rejects_scoped_undef, rejects_wide_pattern, rejects_pattern_constants, rejects_defun_name, rejects_defun_arity, rejects_undef_arity, rejects_lambda_undef, rejects_scope_undef, rejects_defun_none, compiles_guard_args, compiles_wide_rest, compiles_builtin_ops, compiles_float_patterns, helpers, compile::program, verify::program, env::program, reader::program, num::program, obj::program, bignum::program, fm::program, heap::program, reporter])), "main"))
+    os::write_bytes(exe, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([sections, compiles_constants, compiles_conditions, compiles_constructions, compiles_locals, compiles_env_slots, compiles_functions, rejects_undefined, rejects_functions, rejects_scoped_def, rejects_many_registers, compiles_patterns, rejects_patterns, rejects_malformed, rejects_unquote, rejects_lambda_args, rejects_typeof, rejects_rest_first, rejects_rest_two, rejects_rest_used, rejects_invalid_pattern, rejects_rest_expr, rejects_undefined_undef, rejects_scoped_undef, rejects_wide_pattern, rejects_pattern_constants, rejects_defun_name, rejects_defun_arity, rejects_undef_arity, rejects_lambda_undef, rejects_scope_undef, rejects_defun_none, compiles_guard_args, compiles_wide_rest, compiles_builtin_ops, compiles_float_patterns, helpers, compile::program, verify::program, env::program, reader::program, num::program, obj::program, bignum::program, fm::program, heap::program, reporter])), "main"))
     os::chmod(exe, 493)
     unwrap(os::run(f"./{exe}", (), "", ""))
 }
@@ -1642,6 +1659,7 @@ check(rejected(11, 4), (1, "compile error: not implemented: duplicate parameter 
 check(rejected(15, 8), (1, "compile error: malformed TypeOf pattern: TypeOf{x}\n"))
 check(rejected(16, 9), (1, "compile error: a rest pattern x... must be the last argument: Rest{x}\n"))
 check(rejected(17, 10), (1, "compile error: a rest pattern x... must be the last argument: Rest{x, y}\n"))
+check(rejected(34, 23), (1, "compile error: a rest pattern x... must be the last argument: Rest{a}\n"))
 check(rejected(18, 11), (1, "compile error: invalid pattern: <type>\n"))
 check(rejected(22, 15), (1, f"compile error: a pattern has more than 255 arguments: F{{{"_, ".string_repeat(255)}_}}\n"))
 check(rejected(23, 16), (1, "compile error: a function has more than 255 constants before the head of a pattern: G{y}\n"))
