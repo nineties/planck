@@ -1379,6 +1379,32 @@ rejects_wide_env := native{| import "planck/lib/vm/types.native";
         let at = alloc(8) as *u64;
         compile_expr(h, 0, g, cty, fresh_type(h), parse_one(h, b, n, at));
         0
+    }
+
+    fn rejects_wide_call() -> i64 {
+        let h = new_heap();
+        let cty = fresh_type(h);
+        let g = new_global(h, fresh_type(h));
+        let b = alloc(16384);
+        let mut n = put_text(b, 0, "Lambda{Tuple{}, Do{");
+        let mut i = 0 as u64;
+        while i < 20 {
+            n = put_text(b, n, "Def{v");
+            n = put_int(b, n, i as i64);
+            n = put_text(b, n, ", 0}, ");
+            i = i + 1;
+        }
+        n = put_text(b, n, "Apply{v0, Tuple{");
+        i = 0;
+        while i < 240 {
+            if i > 0 { n = put_text(b, n, ", "); }
+            n = put_int(b, n, i as i64);
+            i = i + 1;
+        }
+        n = put_text(b, n, "}}}}");
+        let at = alloc(8) as *u64;
+        compile_expr(h, 0, g, cty, fresh_type(h), parse_one(h, b, n, at));
+        0
     } |}
 
 compiles_builtin_ops := native{| import "planck/lib/vm/types.native";
@@ -1500,6 +1526,7 @@ sections := native{| import "planck/lib/vm/types.native";
     extern fn rejects_functions() -> i64;
     extern fn rejects_scoped_def() -> i64;
     extern fn rejects_wide_env() -> i64;
+    extern fn rejects_wide_call() -> i64;
     extern fn rejects_undefined_undef() -> i64;
     extern fn rejects_scoped_undef() -> i64;
     extern fn rejects_wide_pattern() -> i64;
@@ -1560,7 +1587,8 @@ sections := native{| import "planck/lib/vm/types.native";
             20 => rejects_lambda_undef(),
             21 => rejects_scope_undef(),
             22 => rejects_defun_none(),
-            _ => rejects_rest_used()
+            23 => rejects_rest_used(),
+            _ => rejects_wide_call()
         }
     }
     fn exit_code(i: u64) -> i64 {
@@ -1609,6 +1637,7 @@ sections := native{| import "planck/lib/vm/types.native";
         report(compiles_builtin_ops());
         report(compiles_float_patterns());
         report(exit_code(23));
+        report(exit_code(24));
         0
     }
 |}
@@ -1657,6 +1686,7 @@ check(rejected(15, 8), (1, "compile error: malformed TypeOf pattern: TypeOf{x}\n
 check(rejected(16, 9), (1, "compile error: a rest pattern x... must be the last argument: Rest{x}\n"))
 check(rejected(17, 10), (1, "compile error: a rest pattern x... must be the last argument: Rest{x, y}\n"))
 check(rejected(34, 23), (1, "compile error: a rest pattern x... must be the last argument: Rest{a}\n"))
+check(rejected(35, 24), (1, "compile error: the expression needs more than 256 registers\n"))
 check(rejected(18, 11), (1, "compile error: invalid pattern: <type>\n"))
 check(rejected(22, 15), (1, f"compile error: a pattern has more than 255 arguments: F{{{"_, ".string_repeat(255)}_}}\n"))
 check(rejected(23, 16), (1, "compile error: a function has more than 255 constants before the head of a pattern: G{y}\n"))

@@ -1989,6 +1989,15 @@ runs_big_expressions := native{| import "planck/lib/vm/types.native";
                 n = big_text(b, n, "v");
                 n = big_int(b, n, i % nv);
             }
+            if kind == 3 {
+                if i % 4 == 1 { n = big_text(b, n, "If{t, "); }
+                if i % 4 == 2 { n = big_text(b, n, "Apply{g, Tuple{"); }
+                if i % 4 == 3 { n = big_text(b, n, "Apply{Lambda{Tuple{a}, If{t, a, w}}, Tuple{"); }
+                n = big_text(b, n, "v");
+                n = big_int(b, n, i % nv);
+                if i % 4 == 1 { n = big_text(b, n, ", w}"); }
+                if i % 4 >= 2 { n = big_text(b, n, "}}"); }
+            }
             n = big_text(b, n, ", ");
             i = i + 1;
         }
@@ -2024,7 +2033,8 @@ runs_big_expressions := native{| import "planck/lib/vm/types.native";
     fn big_runs_list(prefix: [u8], kind: u64, nv: u64, suffix: [u8]) -> i64 {
         let b = alloc(65536);
         let mut n = big_text(b, 0, prefix);
-        if kind == 2 {
+        if kind == 3 { n = big_text(b, n, "Def{t, true}, Def{w, 0}, Def{g, Lambda{Tuple{a}, If{t, a, w}}}, "); }
+        if kind >= 2 {
             let mut i = 0 as u64;
             while i < nv {
                 n = big_text(b, n, "Def{v");
@@ -2136,6 +2146,7 @@ runs_big_expressions := native{| import "planck/lib/vm/types.native";
         if big_runs_forms(3) != 0 { return 8; }
         if big_runs_list("Apply{Lambda{Tuple{}, Do{", 2, 190, "}}, Tuple{}}") != 0 { return 9; }
         if big_runs_list("Apply{Lambda{Tuple{}, Do{", 2, 240, "}}, Tuple{}}") != 0 { return 10; }
+        if big_runs_list("Apply{Lambda{Tuple{}, Do{", 3, 240, "}}, Tuple{}}") != 0 { return 11; }
         0
     } |}
 
