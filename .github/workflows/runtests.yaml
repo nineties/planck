@@ -139,7 +139,6 @@ jobs:
   vm-all:
     needs: [plan, test]
     if: always() && needs.plan.outputs.code == 'true'
-    continue-on-error: true
     runs-on: ubuntu-latest
     timeout-minutes: 360
     steps:
@@ -161,7 +160,7 @@ jobs:
           chmod +x vm-exe/planck-vm
           ./planck0 planck/tests/run_all.pk ./planck0 planck/tests vm-exe/planck-vm < /dev/null
   runtests:
-    needs: [plan, test]
+    needs: [plan, test, vm-all]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -169,5 +168,6 @@ jobs:
         env:
           PLAN: ${{ needs.plan.result }}
           TEST: ${{ needs.test.result }}
+          VM_ALL: ${{ needs.vm-all.result }}
         run: |
-          [ "$PLAN" = success ] && { [ "$TEST" = success ] || [ "$TEST" = skipped ]; }
+          [ "$PLAN" = success ] && { [ "$TEST" = success ] || [ "$TEST" = skipped ]; } && { [ "$VM_ALL" = success ] || [ "$VM_ALL" = skipped ]; }
