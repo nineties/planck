@@ -190,12 +190,24 @@ jobs:
         with:
           name: planck-vm
           path: vm-exe
+      - name: Restore the library object of vm_num.pk
+        uses: actions/cache@v4
+        with:
+          path: lib-objects/vm_num.o
+          key: lib-object-vm_num-${{ hashFiles('planck/lib/**', 'planck/init.pk', 'planck/syntax.pk', 'planck/peg.pk', 'planck/runtime.pk', '.github/planck0-version') }}
+      - name: Restore the library object of vm_interp.pk
+        uses: actions/cache@v4
+        with:
+          path: lib-objects/vm_interp.o
+          key: lib-object-vm_interp-${{ hashFiles('planck/lib/**', 'planck/tests/vm_interp.pk', 'planck/init.pk', 'planck/syntax.pk', 'planck/peg.pk', 'planck/runtime.pk', '.github/planck0-version') }}
       - name: Run every test on the VM
         env:
           HEAVY_TESTS: vm_interp.pk,vm_main.pk,vm_num.pk,run_errors.pk,vm_sys.pk,vm_gc.pk,vm_compile.pk,vm_prim_array.pk
         run: |
           chmod +x vm-exe/planck-vm
-          ./planck0 planck/tests/run_all.pk ./planck0 planck/tests vm-exe/planck-vm ${{ strategy.job-index }} ${{ strategy.job-total }} "$HEAVY_TESTS" < /dev/null
+          mkdir -p lib-objects
+          cp vm-exe/planck-vm lib-objects/vm-main.bin
+          ./planck0 planck/tests/run_all.pk ./planck0 planck/tests vm-exe/planck-vm ${{ strategy.job-index }} ${{ strategy.job-total }} "$HEAVY_TESTS" lib-objects < /dev/null
   runtests:
     needs: [plan, test, vm-all]
     if: always()

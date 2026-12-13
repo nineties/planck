@@ -14,6 +14,7 @@ all_skipped[0] = "run_all.pk"
 all_skipped[1] = "define_load.pk"
 all_names := unwrap(os::list_dir(all_dir))
 all_heavy := if (array_len(all_args) > 6) string::split(all_args[6], ",").list_to_array() else array_new(0)
+all_objects := if (array_len(all_args) > 7) all_args[7] else none
 load("planck/tests/support/stage.pk", env_global())
 all_stage := stage::prepare(all_planck0)
 all_total := 0
@@ -65,6 +66,12 @@ all_program(name) := {
         (path, "one", "two words")
     } else if (name == "run_errors.pk" or name == "run_examples.pk") {
         (path, all_runner)
+    } else if (all_objects != none and name == "vm_num.pk") {
+        (path, "0", "1", f"{all_objects}/vm_num.o")
+    } else if (all_objects != none and name == "vm_interp.pk") {
+        (path, f"{all_objects}/vm_interp.o")
+    } else if (all_objects != none and name == "vm_main.pk") {
+        (path, f"{all_objects}/vm-main.bin")
     } else {
         Tuple{path}
     }
