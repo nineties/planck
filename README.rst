@@ -1,7 +1,7 @@
 Planck
 ======
 
-.. image:: https://github.com/nineties/planck/actions/workflows/runtests.yaml/badge.svg?branch=main&event=push
+.. image:: https://github.com/nineties/planck/actions/workflows/runtests.yaml/badge.svg?branch=main
    :target: https://github.com/nineties/planck/actions/workflows/runtests.yaml
    :alt: runtests
 
