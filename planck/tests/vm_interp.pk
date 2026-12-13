@@ -1694,6 +1694,7 @@ builtin_ops := native{| import "planck/lib/vm/types.native";
         prim_n(h, g, "fpow", BuiltinId::Fpow, 2);
         prim_n(h, g, "os_write_bytes", BuiltinId::OsWriteBytes, 2);
         prim_n(h, g, "os_read_bytes", BuiltinId::OsReadBytes, 1);
+        prim_n(h, g, "list_new_of", BuiltinId::ListNew, 1);
         g
     }
 
@@ -1731,6 +1732,12 @@ builtin_ops := native{| import "planck/lib/vm/types.native";
         if p_packedarray_len(h, back) != mk_int(3) || p_packedarray_get(h, back, mk_int(2)) != mk_int(255) || p_packedarray_get(h, back, mk_int(1)) != mk_int(0) { return 9; }
         let missing = apply2(h, cty, read, text(h, "/nonexistent/vm_interp_bytes"), mk_int(0));
         if mexpr_head(h, missing) != sym(h, "Err") { return 10; }
+        let counted = compiled_fn(h, g, cty, apply_of(h, "gc_allocated_bytes", no_args(h)));
+        let before = apply2(h, cty, counted, mk_int(0), mk_int(0));
+        if (before & 1) != 1 || before <= mk_int(0) { return 11; }
+        alloc_obj(h, Kind::Plain, 10);
+        let after = apply2(h, cty, counted, mk_int(0), mk_int(0));
+        if (after & 1) != 1 || after < before + 176 { return 12; }
         0
     }
 
@@ -1755,7 +1762,7 @@ builtin_ops := native{| import "planck/lib/vm/types.native";
         let h = new_heap();
         let cty = fresh_type(h);
         let g = builtin_globals(h);
-        let un = compiled_fn(h, g, cty, apply_of(h, "gc_allocated_bytes", no_args(h)));
+        let un = compiled_fn(h, g, cty, apply_of(h, "list_new_of", one(h, "Tuple", sym(h, "x"))));
         apply2(h, cty, un, mk_int(6), mk_int(3));
         0
     }

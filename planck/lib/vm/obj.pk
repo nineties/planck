@@ -110,6 +110,7 @@ module obj {
             h.rem_cap = rem_cap;
             h.tab_cap = tab_cap;
             h.rec_cap = rec_cap;
+            h.allocated = 0;
             h
         }
 
@@ -138,6 +139,7 @@ module obj {
 
         fn alloc_obj(h: *Heap, kind: Kind, size: u64) -> u64 {
             let head = size * 64 + (kind as u64) * 4 + 1;
+            h.allocated = h.allocated + (1 + size) * 8;
             let at = h.free;
             if size < h.big_size && at + 1 + size <= h.ne {
                 h.w[at] = head;
