@@ -102,20 +102,23 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
       - name: Restore the library object of vm_num.pk
+        id: restore-num
         if: contains(matrix.units, 'vm_num.pk')
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: lib-objects/vm_num.o
           key: lib-object-vm_num-built-by-planck0-${{ hashFiles('planck/lib/**', 'planck/tests/vm_num.pk', 'planck/init.pk', 'planck/syntax.pk', 'planck/peg.pk', 'planck/runtime.pk', '.github/planck0-version') }}
       - name: Restore the library object of vm_interp.pk
+        id: restore-interp
         if: contains(matrix.units, 'vm_interp.pk')
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: lib-objects/vm_interp.o
           key: lib-object-vm_interp-built-by-planck0-${{ hashFiles('planck/lib/**', 'planck/tests/vm_interp.pk', 'planck/init.pk', 'planck/syntax.pk', 'planck/peg.pk', 'planck/runtime.pk', '.github/planck0-version') }}
       - name: Restore the executable of the VM
+        id: restore-main
         if: contains(matrix.units, 'vm_main.pk')
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: vm-exe
           key: vm-main-built-by-planck0-${{ hashFiles('planck/lib/**', 'planck/tests/vm_main.pk', 'planck/init.pk', 'planck/syntax.pk', 'planck/peg.pk', 'planck/runtime.pk', '.github/planck0-version') }}
@@ -159,6 +162,24 @@ jobs:
             fi
           done
           exit "$failed"
+      - name: Save the library object of vm_num.pk
+        if: (contains(format(';{0};', matrix.units), ';vm_num.pk;') || contains(format(';{0}', matrix.units), ';vm_num.pk 0 ')) && steps.restore-num.outputs.cache-hit != 'true' && hashFiles('lib-objects/vm_num.o') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: lib-objects/vm_num.o
+          key: ${{ steps.restore-num.outputs.cache-primary-key }}
+      - name: Save the library object of vm_interp.pk
+        if: contains(matrix.units, 'vm_interp.pk') && steps.restore-interp.outputs.cache-hit != 'true' && hashFiles('lib-objects/vm_interp.o') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: lib-objects/vm_interp.o
+          key: ${{ steps.restore-interp.outputs.cache-primary-key }}
+      - name: Save the executable of the VM
+        if: contains(matrix.units, 'vm_main.pk') && steps.restore-main.outputs.cache-hit != 'true' && hashFiles('vm-exe/planck-vm') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: vm-exe
+          key: ${{ steps.restore-main.outputs.cache-primary-key }}
       - name: Upload the executable of the VM
         if: contains(matrix.units, 'vm_main.pk')
         uses: actions/upload-artifact@v4
@@ -191,17 +212,20 @@ jobs:
           name: planck-vm
           path: vm-exe
       - name: Restore the library object of vm_num.pk
-        uses: actions/cache@v4
+        id: restore-vmnum
+        uses: actions/cache/restore@v4
         with:
           path: lib-objects/vm_num.o
           key: lib-object-vm_num-built-by-vm-${{ hashFiles('planck/lib/**', 'planck/tests/vm_num.pk', 'planck/tests/support/**', 'planck/init.pk', 'planck/syntax.pk', 'planck/peg.pk', 'planck/runtime.pk', '.github/planck0-version') }}
       - name: Restore the library object of vm_interp.pk
-        uses: actions/cache@v4
+        id: restore-vminterp
+        uses: actions/cache/restore@v4
         with:
           path: lib-objects/vm_interp.o
           key: lib-object-vm_interp-built-by-vm-${{ hashFiles('planck/lib/**', 'planck/tests/support/**', 'planck/tests/vm_interp.pk', 'planck/init.pk', 'planck/syntax.pk', 'planck/peg.pk', 'planck/runtime.pk', '.github/planck0-version') }}
       - name: Restore the executable of the VM built by the VM
-        uses: actions/cache@v4
+        id: restore-vmmain
+        uses: actions/cache/restore@v4
         with:
           path: lib-objects/vm-main.bin
           key: vm-main-built-by-vm-${{ hashFiles('planck/lib/**', 'planck/tests/support/**', 'planck/tests/vm_main.pk', 'planck/init.pk', 'planck/syntax.pk', 'planck/peg.pk', 'planck/runtime.pk', '.github/planck0-version') }}
@@ -212,6 +236,24 @@ jobs:
           chmod +x vm-exe/planck-vm
           mkdir -p lib-objects
           ./planck0 planck/tests/run_all.pk ./planck0 planck/tests vm-exe/planck-vm ${{ strategy.job-index }} ${{ strategy.job-total }} "$HEAVY_TESTS" lib-objects < /dev/null
+      - name: Save the library object of vm_num.pk
+        if: strategy.job-index == 2 && steps.restore-vmnum.outputs.cache-hit != 'true' && hashFiles('lib-objects/vm_num.o') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: lib-objects/vm_num.o
+          key: ${{ steps.restore-vmnum.outputs.cache-primary-key }}
+      - name: Save the library object of vm_interp.pk
+        if: strategy.job-index == 0 && steps.restore-vminterp.outputs.cache-hit != 'true' && hashFiles('lib-objects/vm_interp.o') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: lib-objects/vm_interp.o
+          key: ${{ steps.restore-vminterp.outputs.cache-primary-key }}
+      - name: Save the executable of the VM built by the VM
+        if: strategy.job-index == 1 && steps.restore-vmmain.outputs.cache-hit != 'true' && hashFiles('lib-objects/vm-main.bin') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: lib-objects/vm-main.bin
+          key: ${{ steps.restore-vmmain.outputs.cache-primary-key }}
   runtests:
     needs: [plan, test, vm-all]
     if: always()
