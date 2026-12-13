@@ -107,6 +107,12 @@ jobs:
         with:
           path: lib-objects
           key: lib-object-vm_num-${{ hashFiles('planck/lib/**', '.github/planck0-version') }}
+      - name: Restore the library object of vm_interp.pk
+        if: contains(matrix.units, 'vm_interp.pk')
+        uses: actions/cache@v4
+        with:
+          path: lib-objects/vm_interp.o
+          key: lib-object-vm_interp-${{ hashFiles('planck/lib/**', '.github/planck0-version') }}
       - name: Restore the executable of the VM
         if: contains(matrix.units, 'vm_main.pk')
         uses: actions/cache@v4
@@ -124,6 +130,7 @@ jobs:
               builtins.pk) set -- one "two words" ;;
               run_errors.pk|run_examples.pk) set -- ./planck0 "$@" ;;
               vm_num.pk) set -- "$@" lib-objects/vm_num.o ;;
+              vm_interp.pk) set -- lib-objects/vm_interp.o ;;
               vm_main.pk) set -- "$@" vm-exe/planck-vm ;;
             esac
             ./planck0 "planck/tests/$name" "$@" < /dev/null
