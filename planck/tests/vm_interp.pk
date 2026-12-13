@@ -1546,6 +1546,8 @@ builtin_ops := native{| import "planck/lib/vm/types.native";
     extern fn alloc_obj(h: *Heap, kind: Kind, size: u64) -> u64;
     extern fn obj_put(h: *Heap, o: u64, j: u64, v: u64) -> i64;
     extern fn p_hash(h: *Heap, x: u64) -> u64;
+    extern fn gc_begin(h: *Heap) -> i64;
+    extern fn gc_end(h: *Heap) -> i64;
     extern fn p_packedarray_new_i8(h: *Heap, n: u64) -> u64;
     extern fn p_packedarray_set(h: *Heap, a: u64, i: u64, v: u64) -> u64;
     extern fn p_packedarray_new_u8(h: *Heap, n: u64) -> u64;
@@ -1738,6 +1740,20 @@ builtin_ops := native{| import "planck/lib/vm/types.native";
         alloc_obj(h, Kind::Plain, 10);
         let after = apply2(h, cty, counted, mk_int(0), mk_int(0));
         if (after & 1) != 1 || after < before + 176 { return 12; }
+        let first = h.allocated;
+        let once = three(h, mk_int(101), mk_int(202), mk_int(303));
+        let second = h.allocated;
+        if second != first + 40 { return 13; }
+        if three(h, mk_int(101), mk_int(202), mk_int(303)) != once || h.allocated != second { return 14; }
+        let minors = h.minors;
+        gc_begin(h);
+        gc_end(h);
+        if h.minors == minors || mk_int(h.allocated as i64) < after { return 15; }
+        h.old_want = 0;
+        let majors = h.majors;
+        gc_begin(h);
+        gc_end(h);
+        if h.majors == majors || mk_int(h.allocated as i64) < after { return 16; }
         0
     }
 
@@ -2415,7 +2431,7 @@ check((string::parse_int(codes.nth(44)), errors.nth(29)), (1, "matching failed: 
 section("calls of the builtins")
 check(string::parse_int(codes.nth(45)), 0)
 check((string::parse_int(codes.nth(46)), errors.nth(30)), (1, "bit_xor: integer is expected: "))
-check((string::parse_int(codes.nth(47)), errors.nth(31)), (1, "a builtin is not supported yet"))
+check((string::parse_int(codes.nth(47)), errors.nth(31)), (1, "invalid builtin"))
 check((string::parse_int(codes.nth(50)), errors.nth(33)), (1, "fsqrt: number is expected: "))
 
 section("AGET, AGETI, ALEN, HASH and PLAINGET")

@@ -59,7 +59,8 @@ import native
 "   Tuple{v, rest}, v being the M-expression that the reader reads from "
 "   the String s and rest the String after it. gc_allocated_bytes() gives "
 "   the bytes of the objects that the program has made, with their "
-"   headers, which a collection does not reduce, as planck0 does. "
+"   headers. As in planck0, a collection does not reduce it, but the "
+"   bytes are not the same as those of planck0. "
 "   PUSH, ASET and PLAINSET stop the "
 "   program with a message that says that it is not supported yet. A "
 "   program that uses it declares vm_run with extern fn and joins it with "
@@ -410,7 +411,7 @@ module interp {
             ip_deliver(vm, q - 1, rt, v)
         }
 
-        fn ip_no_builtin() -> u64 { ip_unsupported("a builtin is not supported yet") as u64 }
+        fn ip_no_builtin() -> u64 { die("invalid builtin") as u64 }
 
         fn ip_builtin0(h: *Heap, id: u64) -> u64 {
             if id == BuiltinId::ListNew as u64 { return p_list_new(h); }
