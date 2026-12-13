@@ -60,7 +60,8 @@ table_lines(title, k, show, only_cases) := {
     header.append(body).append([""]).join("\n")
 }
 
-cases_without_startup := case_names.filter(name -> name != "startup")
+memory_cases := case_names.filter(name ->
+    name != "startup" and not(name.starts_with("build_")))
 
 run_line(label) := {
     r := ref_rows.get(label, none)
@@ -80,7 +81,7 @@ text := [
     "",
     table_lines("Time per benchmark (seconds, median)", 0, seconds, case_names),
     table_lines("Allocated memory per benchmark (MiB)", 1, mebibytes,
-        cases_without_startup),
+        memory_cases),
     ""
 ].join("\n")
 os::write_file(out_path, text)
