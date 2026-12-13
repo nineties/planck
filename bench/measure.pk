@@ -32,6 +32,14 @@ run_checked(program, args, dir) := {
     r
 }
 
+append_text(path, text) := {
+    old := match os::read_file(path) {
+        Ok{t} -> t
+      | Err{_} -> none
+    }
+    os::write_file(path, string::concat(if (old == none) "" else old, text))
+}
+
 measure_once(dir, samples) := {
     run_checked(measure_planck0,
         (f"{measure_cur}/bench/run.pk", samples, f"{os::time_ns()}"), dir)
@@ -42,6 +50,26 @@ r := 0
 while (r < rounds) {
     measure_once(measure_cur, measure_samples_cur)
     r = r + 1
+}
+
+build_entry := f"{measure_cur}/planck/tests/support/vm_build.pk"
+build_vm := f"{measure_out}/planck"
+build_vm_rebuilt := f"{measure_out}/planck-rebuilt"
+
+measure_build(name, runner, output) := {
+    t0 := os::time_ns()
+    run_checked(runner, (build_entry, output), measure_cur)
+    t1 := os::time_ns()
+    append_text(measure_samples_cur, f"sample(\"{name}\", {t1 - t0}, 0, 0)\n")
+}
+
+if (option("build") == "true") {
+    r = 0
+    while (r < rounds) {
+        measure_build("build_by_planck0", measure_planck0, build_vm)
+        measure_build("build_by_planck", build_vm, build_vm_rebuilt)
+        r = r + 1
+    }
 }
 
 cpuinfo := (run_checked("/bin/cat", Tuple{"/proc/cpuinfo"}, "")[1]).split("\n")
@@ -86,14 +114,6 @@ run_checked(measure_planck0,
 
 run_checked(measure_planck0,
     (f"{measure_cur}/bench/report.pk", this_run, this_run_md), measure_cur)
-
-append_text(path, text) := {
-    old := match os::read_file(path) {
-        Ok{t} -> t
-      | Err{_} -> none
-    }
-    os::write_file(path, string::concat(if (old == none) "" else old, text))
-}
 
 if (option("summary") != "") {
     append_text(option("summary"),

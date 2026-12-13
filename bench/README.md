@@ -23,6 +23,15 @@ The measuring programs need the builtins `os_time_ns`, `gc_allocated_bytes`, `gc
 
 `planck0` reads `planck/init.pk`, `planck/peg.pk` and `planck/syntax.pk` before it runs a program, which takes about 9 to 19 s (see the `startup` row of `results.md`). A process runs all the cases, so this cost is paid once per process instead of once per benchmark. `startup` is recorded for every release in rows of its own.
 
+## Build time
+
+When `measure.pk` is given `build=true`, it also measures the time to build the VM, in two rows after the cases:
+
+* `build_by_planck0` is the time `planck0` takes to build the VM of the measured version.
+* `build_by_planck` is the time the VM built by `planck0` takes to build the same VM again.
+
+Both run `planck/tests/support/vm_build.pk OUTPUT`, which writes the executable of the VM to `OUTPUT` and stops. The tests of `planck/tests/vm_main.pk` are not run. Each round runs the two builds one after the other, and every row is the median of the rounds, like the cases. The time is taken outside the process, so the bytes allocated and the garbage collections of these rows are 0. One build takes from about 30 minutes to more than an hour, so the rows are measured only when they are asked for.
+
 ## Coverage
 
 | benchmark | feature | existing test or example with the same feature |
@@ -50,7 +59,7 @@ The measuring programs need the builtins `os_time_ns`, `gc_allocated_bytes`, `gc
 
 ## Files
 
-* `measure.pk KEY=VALUE...` runs `run.pk` on the checkout of the measured version for the given number of rounds, then runs `record.pk` and `report.pk`. The keys are `planck0_bin`, `cur`, `out`, `ref`, `commit`, `planck0`, `rounds`, `summary` and, to record the result, `results` and `results_md`.
+* `measure.pk KEY=VALUE...` runs `run.pk` on the checkout of the measured version for the given number of rounds, then runs `record.pk` and `report.pk`. The keys are `planck0_bin`, `cur`, `out`, `ref`, `commit`, `planck0`, `rounds`, `build`, `summary` and, to record the result, `results` and `results_md`.
 * `run.pk SAMPLES [START]` measures every case once and appends the samples to `SAMPLES`.
 * `record.pk OUT CUR_SAMPLES META` takes the median of the samples of each case and appends one `machine(...)` line and one `result(...)` line per case to `OUT`. `META` is a file of `key=value` lines: `ref`, `commit`, `planck0`, `nproc`, `os`, `cpu`, `date`, `rounds`.
 * `report.pk RESULTS OUT` writes the tables in Markdown from a file of `result(...)` lines.
@@ -64,5 +73,5 @@ Memory is recorded as the bytes allocated and the garbage collections of each ca
 
 The workflow `.github/workflows/bench.yml` runs on GitHub Actions. The job runs on the dedicated VM `benchmark` (runner label `planck-bench`), which is started for the run and stopped after it. Every version is measured on this one machine, so the record keeps the OS, the CPU name and the number of cores once, in the `machine` line, and the commit of the measured version next to every column.
 
-* The workflow starts only by a manual run (`workflow_dispatch`). It takes the version to measure (`ref`: branch, tag or commit) and the number of runs (`rounds`, default 5). It always opens a pull request that adds the lines to `results.pk` and regenerates `results.md`. Merging the pull request is a human decision. The tables also appear in the summary of the run.
+* The workflow starts only by a manual run (`workflow_dispatch`). It takes the version to measure (`ref`: branch, tag or commit), the number of runs (`rounds`, default 5) and whether to measure the build time (`build`, default off). It always opens a pull request that adds the lines to `results.pk` and regenerates `results.md`. Merging the pull request is a human decision. The tables also appear in the summary of the run.
 * The repository setting "Allow GitHub Actions to create and approve pull requests" has to be on for the pull request.

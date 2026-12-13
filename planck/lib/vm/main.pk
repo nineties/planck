@@ -1,6 +1,25 @@
 # Copyright (C) 2026 nineties
 
+import asm
+import asm::x86_64
+import asm::elf
 import native
+import native::bignum
+import native::fm
+import native::heap
+import vm::num
+import vm::obj
+import vm::gc
+import vm::env
+import vm::builtin
+import vm::prim_str
+import vm::prim_array
+import vm::sys
+import vm::interp
+import vm::compile
+import vm::reader
+import vm::print
+import os
 
 " main::program is the value Prog{funcs, datas} of asm::ir for the start "
 "   of the VM, written in native. main() makes the heap, puts in its words "
@@ -20,13 +39,13 @@ import native
 "   error: e, each with a newline on the standard error and the status 1. "
 "   fail_value(h, message, v) puts in h.pending Error{none, s}, s being "
 "   the message followed by show_value of v when the message ends with "
-"   a colon and a space, and the message alone otherwise. A program that "
-"   makes the executable joins main::program with asm::link to "
+"   a colon and a space, and the message alone otherwise. "
+"   main::write_executable(path) joins main::program with asm::link to "
 "   interp::program, compile::program, reader::program, printer::program, "
 "   env::program, prim_str::program, prim_array::program, sys::program, "
 "   builtin::program, num::program, gc::program, obj::program, "
 "   bignum::program, fm::program and heap::program, with main as the "
-"   entry. "
+"   entry, and writes the executable to path with the mode 0755. "
 module main {
     export program := native{|
         import "planck/lib/vm/types.native";
@@ -252,4 +271,9 @@ module main {
             0
         }
     |}
+
+    export write_executable(path) := {
+        os::write_bytes(path, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([program, interp::program, compile::program, reader::program, printer::program, env::program, prim_str::program, prim_array::program, sys::program, builtin::program, num::program, gc::program, obj::program, bignum::program, fm::program, heap::program])), "main"))
+        os::chmod(path, 493)
+    }
 }
