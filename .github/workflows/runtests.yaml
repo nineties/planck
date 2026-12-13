@@ -26,7 +26,9 @@ jobs:
         run: |
           if [ -n "$TEST" ]; then
             echo "code=true" >> "$GITHUB_OUTPUT"
-          elif [ "$GITHUB_REF_NAME" = main ] || [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+          elif [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          elif [ "$GITHUB_REF_NAME" = main ]; then
             files=$(git diff --name-only HEAD^ HEAD)
             if [ -n "$files" ] && ! echo "$files" | grep -qvE '^bench/results\.(pk|md)$'; then
               echo "code=false" >> "$GITHUB_OUTPUT"
