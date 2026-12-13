@@ -145,7 +145,7 @@ jobs:
       fail-fast: false
       matrix:
         shard: [0, 1, 2, 3, 4, 5, 6, 7]
-    name: vm-all ${{ matrix.shard }}/8
+    name: vm-all ${{ strategy.job-index }}/${{ strategy.job-total }}
     steps:
       - uses: actions/checkout@v4
       - name: Download planck0
@@ -161,9 +161,11 @@ jobs:
           name: planck-vm
           path: vm-exe
       - name: Run every test on the VM
+        env:
+          HEAVY_TESTS: vm_interp.pk,vm_main.pk,vm_num.pk,run_errors.pk,vm_sys.pk,vm_gc.pk,vm_compile.pk,vm_prim_array.pk
         run: |
           chmod +x vm-exe/planck-vm
-          ./planck0 planck/tests/run_all.pk ./planck0 planck/tests vm-exe/planck-vm ${{ matrix.shard }} 8 < /dev/null
+          ./planck0 planck/tests/run_all.pk ./planck0 planck/tests vm-exe/planck-vm ${{ strategy.job-index }} ${{ strategy.job-total }} "$HEAVY_TESTS" < /dev/null
   runtests:
     needs: [plan, test, vm-all]
     if: always()
