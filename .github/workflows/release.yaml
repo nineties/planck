@@ -24,9 +24,11 @@ jobs:
           mkdir out
           ./planck-bin/planck planck/tests/vm_main.pk out/stage1 < /dev/null
       - name: Build the VM with the VM it built
+        run: out/stage1 planck/tests/vm_main.pk out/planck < /dev/null
+      - name: Check that the rebuilt VM builds itself to the same bytes
         run: |
-          out/stage1 planck/tests/vm_main.pk out/planck < /dev/null
-          cmp out/stage1 out/planck
+          out/planck planck/tests/vm_main.pk out/stage3 < /dev/null
+          cmp out/planck out/stage3
           cd out && sha256sum planck > planck.sha256
       - name: Create the release
         run: gh release create "$GITHUB_REF_NAME" out/planck out/planck.sha256 --title "$GITHUB_REF_NAME" --generate-notes
