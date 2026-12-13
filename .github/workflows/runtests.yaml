@@ -35,7 +35,7 @@ jobs:
             else
               echo "code=true" >> "$GITHUB_OUTPUT"
             fi
-          elif ! git diff --name-only origin/main...HEAD | grep -qE '^(planck/|\.github/workflows/runtests\.yaml$|\.github/planck0-version$)'; then
+          elif ! git diff --name-only origin/main...HEAD | grep -qE '^(planck/|\.github/workflows/runtests\.yaml$|\.github/planck0?-version$)'; then
             echo "code=false" >> "$GITHUB_OUTPUT"
           else
             echo "code=true" >> "$GITHUB_OUTPUT"
@@ -96,11 +96,11 @@ jobs:
     name: ${{ matrix.title }}
     steps:
       - uses: actions/checkout@v4
-      - name: Download planck0
+      - name: Download Planck
         run: |
-          gh release download "$(cat .github/planck0-version)" --repo nineties/hex-to-compiler --pattern "planck0*"
-          sha256sum -c planck0.sha256
-          chmod +x planck0
+          gh release download "$(cat .github/planck-version)" --repo nineties/planck --pattern "planck*" --dir planck-bin
+          (cd planck-bin && sha256sum -c planck.sha256)
+          chmod +x planck-bin/planck
         env:
           GH_TOKEN: ${{ github.token }}
       - name: Restore the library object of vm_num.pk
@@ -109,21 +109,21 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: lib-objects/vm_num.o
-          key: lib-object-vm_num-built-by-planck0-${{ hashFiles('planck/lib/**', 'planck/tests/vm_num.pk', 'planck/init.pk', 'planck/syntax.pk', 'planck/peg.pk', 'planck/runtime.pk', '.github/planck0-version') }}
+          key: lib-object-vm_num-built-by-planck-${{ hashFiles('planck/lib/**', 'planck/tests/vm_num.pk', 'planck/init.pk', 'planck/syntax.pk', 'planck/peg.pk', 'planck/runtime.pk', '.github/planck-version') }}
       - name: Restore the library object of vm_interp.pk
         id: restore-interp
         if: contains(matrix.units, 'vm_interp.pk')
         uses: actions/cache/restore@v4
         with:
           path: lib-objects/vm_interp.o
-          key: lib-object-vm_interp-built-by-planck0-${{ hashFiles('planck/lib/**', 'planck/tests/vm_interp.pk', 'planck/init.pk', 'planck/syntax.pk', 'planck/peg.pk', 'planck/runtime.pk', '.github/planck0-version') }}
+          key: lib-object-vm_interp-built-by-planck-${{ hashFiles('planck/lib/**', 'planck/tests/vm_interp.pk', 'planck/init.pk', 'planck/syntax.pk', 'planck/peg.pk', 'planck/runtime.pk', '.github/planck-version') }}
       - name: Restore the executable of the VM
         id: restore-main
         if: contains(matrix.units, 'vm_main.pk')
         uses: actions/cache/restore@v4
         with:
           path: vm-exe
-          key: vm-main-built-by-planck0-${{ hashFiles('planck/lib/**', 'planck/tests/vm_main.pk', 'planck/init.pk', 'planck/syntax.pk', 'planck/peg.pk', 'planck/runtime.pk', '.github/planck0-version') }}
+          key: vm-main-built-by-planck-${{ hashFiles('planck/lib/**', 'planck/tests/vm_main.pk', 'planck/init.pk', 'planck/syntax.pk', 'planck/peg.pk', 'planck/runtime.pk', '.github/planck-version') }}
       - name: Run tests
         env:
           UNITS: ${{ matrix.units }}
@@ -133,14 +133,14 @@ jobs:
             shift
             case "$name" in
               builtins.pk) set -- one "two words" ;;
-              run_errors.pk|run_examples.pk) set -- ./planck0 "$@" ;;
+              run_errors.pk|run_examples.pk) set -- ./planck-bin/planck "$@" ;;
               vm_num.pk)
                 if [ $# = 0 ]; then set -- 0 1; fi
                 set -- "$@" lib-objects/vm_num.o ;;
               vm_interp.pk) set -- "$@" lib-objects/vm_interp.o ;;
               vm_main.pk) set -- "$@" vm-exe/planck-vm ;;
             esac
-            ./planck0 "planck/tests/$name" "$@" < /dev/null
+            ./planck-bin/planck "planck/tests/$name" "$@" < /dev/null
           }
           mkdir -p lib-objects vm-exe
           IFS=';' read -ra units <<< "$UNITS"
@@ -201,11 +201,11 @@ jobs:
     name: vm-all ${{ strategy.job-index }}/${{ strategy.job-total }}
     steps:
       - uses: actions/checkout@v4
-      - name: Download planck0
+      - name: Download Planck
         run: |
-          gh release download "$(cat .github/planck0-version)" --repo nineties/hex-to-compiler --pattern "planck0*"
-          sha256sum -c planck0.sha256
-          chmod +x planck0
+          gh release download "$(cat .github/planck-version)" --repo nineties/planck --pattern "planck*" --dir planck-bin
+          (cd planck-bin && sha256sum -c planck.sha256)
+          chmod +x planck-bin/planck
         env:
           GH_TOKEN: ${{ github.token }}
       - name: Download the executable of the VM
@@ -218,26 +218,26 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: lib-objects/vm_num.o
-          key: lib-object-vm_num-built-by-vm-${{ hashFiles('planck/lib/**', 'planck/tests/vm_num.pk', 'planck/tests/support/**', 'planck/init.pk', 'planck/syntax.pk', 'planck/peg.pk', 'planck/runtime.pk', '.github/planck0-version') }}
+          key: lib-object-vm_num-built-by-vm-${{ hashFiles('planck/lib/**', 'planck/tests/vm_num.pk', 'planck/tests/support/**', 'planck/init.pk', 'planck/syntax.pk', 'planck/peg.pk', 'planck/runtime.pk', '.github/planck-version') }}
       - name: Restore the library object of vm_interp.pk
         id: restore-vminterp
         uses: actions/cache/restore@v4
         with:
           path: lib-objects/vm_interp.o
-          key: lib-object-vm_interp-built-by-vm-${{ hashFiles('planck/lib/**', 'planck/tests/support/**', 'planck/tests/vm_interp.pk', 'planck/init.pk', 'planck/syntax.pk', 'planck/peg.pk', 'planck/runtime.pk', '.github/planck0-version') }}
+          key: lib-object-vm_interp-built-by-vm-${{ hashFiles('planck/lib/**', 'planck/tests/support/**', 'planck/tests/vm_interp.pk', 'planck/init.pk', 'planck/syntax.pk', 'planck/peg.pk', 'planck/runtime.pk', '.github/planck-version') }}
       - name: Restore the executable of the VM built by the VM
         id: restore-vmmain
         uses: actions/cache/restore@v4
         with:
           path: lib-objects/vm-main.bin
-          key: vm-main-built-by-vm-${{ hashFiles('planck/lib/**', 'planck/tests/support/**', 'planck/tests/vm_main.pk', 'planck/init.pk', 'planck/syntax.pk', 'planck/peg.pk', 'planck/runtime.pk', '.github/planck0-version') }}
+          key: vm-main-built-by-vm-${{ hashFiles('planck/lib/**', 'planck/tests/support/**', 'planck/tests/vm_main.pk', 'planck/init.pk', 'planck/syntax.pk', 'planck/peg.pk', 'planck/runtime.pk', '.github/planck-version') }}
       - name: Run every test on the VM
         env:
           HEAVY_TESTS: vm_interp.pk,vm_main.pk,vm_num.pk,run_errors.pk,vm_sys.pk,vm_gc.pk,vm_compile.pk,vm_prim_array.pk
         run: |
           chmod +x vm-exe/planck-vm
           mkdir -p lib-objects
-          ./planck0 planck/tests/run_all.pk ./planck0 planck/tests vm-exe/planck-vm ${{ strategy.job-index }} ${{ strategy.job-total }} "$HEAVY_TESTS" lib-objects < /dev/null
+          ./planck-bin/planck planck/tests/run_all.pk ./planck-bin/planck planck/tests vm-exe/planck-vm ${{ strategy.job-index }} ${{ strategy.job-total }} "$HEAVY_TESTS" lib-objects < /dev/null
       - name: Save the library object of vm_num.pk
         if: steps.restore-vmnum.outputs.cache-hit != 'true' && hashFiles('lib-objects/vm_num.o') != ''
         uses: actions/cache/save@v4
@@ -256,8 +256,26 @@ jobs:
         with:
           path: lib-objects/vm-main.bin
           key: ${{ steps.restore-vmmain.outputs.cache-primary-key }}
+  seed:
+    needs: plan
+    if: needs.plan.outputs.code == 'true' && !inputs.test
+    runs-on: ubuntu-latest
+    name: vm_main.pk on planck0
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download planck0
+        run: |
+          gh release download "$(cat .github/planck0-version)" --repo nineties/hex-to-compiler --pattern "planck0*"
+          sha256sum -c planck0.sha256
+          chmod +x planck0
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Build the VM with planck0
+        run: |
+          mkdir -p seed
+          ./planck0 planck/tests/vm_main.pk seed/planck-vm < /dev/null
   runtests:
-    needs: [plan, test, vm-all]
+    needs: [plan, test, vm-all, seed]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -266,5 +284,6 @@ jobs:
           PLAN: ${{ needs.plan.result }}
           TEST: ${{ needs.test.result }}
           VM_ALL: ${{ needs.vm-all.result }}
+          SEED: ${{ needs.seed.result }}
         run: |
-          [ "$PLAN" = success ] && { [ "$TEST" = success ] || [ "$TEST" = skipped ]; } && { [ "$VM_ALL" = success ] || [ "$VM_ALL" = skipped ]; }
+          [ "$PLAN" = success ] && { [ "$TEST" = success ] || [ "$TEST" = skipped ]; } && { [ "$VM_ALL" = success ] || [ "$VM_ALL" = skipped ]; } && { [ "$SEED" = success ] || [ "$SEED" = skipped ]; }
