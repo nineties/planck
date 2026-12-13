@@ -1,7 +1,13 @@
 name: runtests
+run-name: ${{ inputs.test && format('runtests {0}', inputs.test) || github.event.pull_request.title || 'runtests' }}
 on:
   pull_request:
   workflow_dispatch:
+    inputs:
+      test:
+        description: Run only this test, e.g. planck/tests/vm_interp.pk. Empty runs everything.
+        required: false
+        default: ''
   workflow_call:
 jobs:
   plan:
@@ -15,8 +21,12 @@ jobs:
           fetch-depth: 0
       - name: Check whether the code changed
         id: changes
+        env:
+          TEST: ${{ inputs.test }}
         run: |
-          if [ "$GITHUB_REF_NAME" = main ]; then
+          if [ -n "$TEST" ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          elif [ "$GITHUB_REF_NAME" = main ]; then
             files=$(git diff --name-only HEAD^ HEAD)
             if [ -n "$files" ] && ! echo "$files" | grep -qvE '^bench/results\.(pk|md)$'; then
               echo "code=false" >> "$GITHUB_OUTPUT"
@@ -31,7 +41,18 @@ jobs:
       - name: List the tests
         id: matrix
         if: steps.changes.outputs.code == 'true'
+        env:
+          TEST: ${{ inputs.test }}
         run: |
+          if [ -n "$TEST" ]; then
+            name=${TEST#planck/tests/}
+            if [ "planck/tests/$name" != "$TEST" ] || [ "${name%.pk}" = "$name" ] || [ "${name#*/}" != "$name" ] || [ ! -f "$TEST" ]; then
+              echo "::error::$TEST is not a test in planck/tests"
+              exit 1
+            fi
+            echo "matrix=$(jq -nc --arg name "$name" '{include: [{title: $name, units: $name}]}')" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           sharded="vm_gc.pk:9 vm_obj.pk:5 vm_prim_str.pk:5 vm_prim_array.pk:4 run_errors.pk:8 run_examples.pk:5 native.pk:3 vm_num.pk:8 vm_sys.pk:9"
           skipped="run_all.pk define_load.pk vm_reader.pk vm_compile.pk vm_interp.pk"
           units_per_job=2
@@ -138,7 +159,7 @@ jobs:
           if-no-files-found: error
   vm-all:
     needs: [plan, test]
-    if: always() && needs.plan.outputs.code == 'true'
+    if: always() && needs.plan.outputs.code == 'true' && !inputs.test
     runs-on: ubuntu-latest
     timeout-minutes: 360
     strategy:
