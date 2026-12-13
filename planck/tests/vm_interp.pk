@@ -2331,20 +2331,19 @@ sections := native{| import "planck/lib/vm/types.native";
     }
 |}
 
-interp_lib_object(args) := {
-    build := () -> asm::assemble_object(x86_64::machine, asm::link([interp::program, compile::program, reader::program, printer::program, verify::program, env::program, prim_str::program, prim_array::program, sys::program, builtin::program, num::program, gc::program, obj::program, bignum::program, fm::program, heap::program]))
-    if (array_len(args) < 2) return build()
-    match os::read_bytes(args[1]) {
-        Ok{data} -> object::read(data)
-      | Err{_} -> {
-            o := build()
-            unwrap(os::write_bytes(args[1], object::write(o)))
-            o
+results := (() -> {
+    interp_lib_object(args) := {
+        build := () -> asm::assemble_object(x86_64::machine, asm::link([interp::program, compile::program, reader::program, printer::program, verify::program, env::program, prim_str::program, prim_array::program, sys::program, builtin::program, num::program, gc::program, obj::program, bignum::program, fm::program, heap::program]))
+        if (array_len(args) < 2) return build()
+        match os::read_bytes(args[1]) {
+            Ok{data} -> object::read(data)
+          | Err{_} -> {
+                o := build()
+                unwrap(os::write_bytes(args[1], object::write(o)))
+                o
+            }
         }
     }
-}
-
-results := {
     lib_object := interp_lib_object(os::argv())
     tests_object := asm::assemble_object(x86_64::machine, asm::link([sections, effects, runs_arithmetic, runs_calls, runs_closures, runs_alternatives, runs_constructions, runs_collections, keeps_pending, runs_gc_in_calls, runs_builtins, runs_rest_next, overflows, stops, fails, builtin_ops, runs_big_expressions, helpers, reporter]))
     os::write_bytes(exe, elf::x86_64_executable(linker::link([tests_object, lib_object], [], "main", elf::code_address), "main"))
@@ -2352,7 +2351,7 @@ results := {
     out := unwrap(os::run(f"./{exe}", (), "", ""))
     unwrap(os::run("/bin/rm", ("-f", "tmp-vm-interp-bytes.tmp"), "", ""))
     out
-}
+})()
 codes := results[1].split("\n")
 errors := results[2].split("\n")
 
