@@ -12,17 +12,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Download planck0
+      - name: Download Planck
         run: |
-          gh release download "$(cat .github/planck0-version)" --repo nineties/hex-to-compiler --pattern "planck0*"
-          sha256sum -c planck0.sha256
-          chmod +x planck0
+          gh release download "$(cat .github/planck-version)" --repo nineties/planck --pattern "planck*" --dir planck-bin
+          (cd planck-bin && sha256sum -c planck.sha256)
+          chmod +x planck-bin/planck
         env:
           GH_TOKEN: ${{ github.token }}
-      - name: Build the VM
+      - name: Build the VM with the previous Planck
         run: |
           mkdir out
-          ./planck0 planck/tests/vm_main.pk out/planck < /dev/null
+          ./planck-bin/planck planck/tests/vm_main.pk out/stage1 < /dev/null
+      - name: Build the VM with the VM it built
+        run: |
+          out/stage1 planck/tests/vm_main.pk out/planck < /dev/null
+          cmp out/stage1 out/planck
           cd out && sha256sum planck > planck.sha256
       - name: Create the release
         run: gh release create "$GITHUB_REF_NAME" out/planck out/planck.sha256 --title "$GITHUB_REF_NAME" --generate-notes
