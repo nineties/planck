@@ -3,6 +3,8 @@
 import test (*)
 import vm::main
 import os
+import packedarray
+import string
 
 main_args := os::argv()
 exe := if (array_len(main_args) > 1) main_args[1] else "tmp-vm-main.bin"
@@ -29,6 +31,48 @@ check(run_main("print(Float)\nprint(Complex)\nif (identical(type(stof(\"1.5\")),
 section("a file that cannot be read")
 missing := unwrap(os::run(f"./{exe}", Tuple{"tmp-vm-main-missing.pk"}, "", ""))
 check((missing[0], missing[1], missing[2]), (1, "", "open failed: tmp-vm-main-missing.pk\n"))
+
+section("a program in UTF-8")
+e_acute := (195, 169)
+euro := (226, 130, 172)
+smile := (240, 159, 152, 128)
+utf8_source(parts) := {
+    n := 0
+    for (i in 0..arity(parts) - 1) {
+        x := arg(parts, i)
+        m := if (identical(type(x), String)) string::length(x) else arity(x)
+        n = n + m
+    }
+    a := packedarray::new_u8(n)
+    k := 0
+    for (i in 0..arity(parts) - 1) {
+        x := arg(parts, i)
+        m := if (identical(type(x), String)) string::length(x) else arity(x)
+        for (j in 0..m - 1) {
+            b := if (identical(type(x), String)) string::char_code(x, j) else arg(x, j)
+            packedarray::set(a, k, b)
+            k = k + 1
+        }
+    }
+    a
+}
+run_main_utf8(parts) := {
+    os::write_bytes("tmp-vm-main.pk", utf8_source(parts))
+    r := unwrap(os::run(f"./{exe}", Tuple{"tmp-vm-main.pk"}, "", ""))
+    (r[0], r[1], r[2])
+}
+check(run_main_utf8((
+    "import string\n",
+    "one ::= c:. { c }\n",
+    "notx ::= c:[^x] { c }\n",
+    "inset ::= c:[a", e_acute, "] { c }\n",
+    "# ", smile, "\n",
+    "print(string::length(arg(parser_parse(syntax_parser, 'one, \"", e_acute, "x\"), 0)))\n",
+    "print(string::length(arg(parser_parse(syntax_parser, 'notx, \"", euro, "\"), 0)))\n",
+    "print(string::length(arg(parser_parse(syntax_parser, 'inset, \"", e_acute, "\"), 0)))\n",
+    "print(head(arg(parser_parse(syntax_parser, 'inset, \"", euro, "\"), 0)))\n",
+    "print(string::length(\"", smile, "\"))\n"),
+    (0, "2\n3\n2\nSyntaxError\n4\n", ""))
 
 section("a syntax error")
 check(run_main("print(1 +)\n")[0], 1)

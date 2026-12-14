@@ -20,8 +20,8 @@
 "   Prev{}          the previous definition of the rule (only as an "
 "     alternative of parser_define_rule) "
 "   Fail{}          never matches "
-"   Any{}           any one character, after blanks and comments. The value is "
-"     the character as a string "
+"   Any{}           any one character of UTF-8, after blanks and comments. The "
+"     value is the character as a string "
 "   OneOf{\"set\"}, NoneOf{\"set\"}  one character that is in the set, or is "
 "     not in it, after blanks and comments "
 "                   A set is characters, ranges of letters or digits (a-z) and "
@@ -87,6 +87,33 @@ Def{peg_ord, Lambda{Tuple{s, i},
     If{Apply{int_lt, Tuple{i, 0}}, none,
     If{Apply{int_lt, Tuple{i, Apply{str_len, Tuple{s}}}},
         Apply{str_ord, Tuple{s, i}}, none}}}},
+Def{peg_char_end, Lambda{Tuple{s, i}, Do{
+    Def{c, Apply{peg_ord, Tuple{s, i}}},
+    Def{n, Apply{str_len, Tuple{s}}},
+    Def{e,
+        If{Apply{equal, Tuple{c, none}}, i,
+        If{Apply{int_lt, Tuple{c, 192}}, Apply{peg_inc, Tuple{i}},
+        If{Apply{int_lt, Tuple{c, 224}}, Apply{int_add, Tuple{i, 2}},
+        If{Apply{int_lt, Tuple{c, 240}}, Apply{int_add, Tuple{i, 3}},
+            Apply{int_add, Tuple{i, 4}}}}}}},
+    If{Apply{int_lt, Tuple{n, e}}, n, e}}}},
+Def{peg_code, Lambda{Tuple{s, i}, Do{
+    Def{c, Apply{peg_ord, Tuple{s, i}}},
+    Def{e, Apply{peg_char_end, Tuple{s, i}}},
+    Def{v,
+        If{Apply{equal, Tuple{c, none}}, none,
+        If{Apply{int_lt, Tuple{c, 192}}, c,
+        If{Apply{int_lt, Tuple{c, 224}}, Apply{int_sub, Tuple{c, 192}},
+        If{Apply{int_lt, Tuple{c, 240}}, Apply{int_sub, Tuple{c, 224}},
+            Apply{int_sub, Tuple{c, 240}}}}}}},
+    Def{j, Apply{peg_inc, Tuple{i}}},
+    While{Apply{int_lt, Tuple{j, e}}, Do{
+        Set{v,
+            Apply{int_add,
+                Tuple{Apply{int_mul, Tuple{v, 64}},
+                    Apply{int_sub, Tuple{Apply{peg_ord, Tuple{s, j}}, 128}}}}},
+        Set{j, Apply{peg_inc, Tuple{j}}}}},
+    v}}},
 Def{peg_space, Apply{ord, Tuple{" "}}},
 Def{peg_newline, Apply{ord, Tuple{"\n"}}},
 Def{peg_tab, Apply{ord, Tuple{"\t"}}},
@@ -145,7 +172,7 @@ Def{peg_charset, Lambda{Tuple{s}, Do{
     Def{d, 0},
     Def{ok, true},
     While{If{ok, Apply{int_lt, Tuple{i, n}}, false}, Do{
-        Set{c, Apply{peg_ord, Tuple{s, i}}},
+        Set{c, Apply{peg_code, Tuple{s, i}}},
         If{Apply{equal, Tuple{c, peg_backslash}},
             If{Apply{equal, Tuple{Apply{peg_inc, Tuple{i}}, n}},
                 Set{ok, false}, Do{
@@ -153,10 +180,10 @@ Def{peg_charset, Lambda{Tuple{s}, Do{
                     Tuple{t,
                         Apply{peg_escape_code,
                             Tuple{
-                                Apply{peg_ord,
+                                Apply{peg_code,
                                     Tuple{s,
                                         Apply{peg_inc, Tuple{i}}}}}}, true}},
-                Set{i, Apply{int_add, Tuple{i, 2}}}}},
+                Set{i, Apply{peg_char_end, Tuple{s, Apply{peg_inc, Tuple{i}}}}}}},
         If{
             If{Apply{peg_is_alnum, Tuple{c}},
                 Apply{equal,
@@ -164,15 +191,17 @@ Def{peg_charset, Lambda{Tuple{s}, Do{
                         peg_hyphen}}, false},
             If{Apply{int_ge, Tuple{Apply{int_add, Tuple{i, 2}}, n}},
                 Set{ok, false}, Do{
-                Set{d, Apply{peg_ord, Tuple{s, Apply{int_add, Tuple{i, 2}}}}},
+                Set{d, Apply{peg_code, Tuple{s, Apply{int_add, Tuple{i, 2}}}}},
                 If{Apply{int_gt, Tuple{c, d}}, Set{ok, false}, Do{
                     While{Apply{int_le, Tuple{c, d}}, Do{
                         Apply{table_set, Tuple{t, c, true}},
                         Set{c, Apply{peg_inc, Tuple{c}}}}},
-                    Set{i, Apply{int_add, Tuple{i, 3}}}}}}},
+                    Set{i,
+                        Apply{peg_char_end,
+                            Tuple{s, Apply{int_add, Tuple{i, 2}}}}}}}}},
             Do{
                 Apply{table_set, Tuple{t, c, true}},
-                Set{i, Apply{peg_inc, Tuple{i}}}}}}}},
+                Set{i, Apply{peg_char_end, Tuple{s, i}}}}}}}},
     If{ok, t, none}}}},
 " evaluate the actions of a parsing expression ",
 " OneOf{\"set\"} and NoneOf{\"set\"} hold the table of the set when they are ",
@@ -369,18 +398,19 @@ Def{peg_same_line, Lambda{Tuple{ps, p}, Do{
 Def{peg_px_char, Lambda{Tuple{ps, t, want, p}, Do{
     Def{table_get, table_get},
     Def{q, Apply{peg_skip_ws, Tuple{ps, p}}},
-    Def{c, Apply{peg_char_at, Tuple{ps, q}}},
+    Def{s, Apply{peg_src, Tuple{ps}}},
+    Def{b, Apply{peg_ord, Tuple{s, q}}},
+    Def{ascii,
+        If{Apply{equal, Tuple{b, none}}, true, Apply{int_lt, Tuple{b, 128}}}},
+    Def{c, If{ascii, b, Apply{peg_code, Tuple{s, q}}}},
+    Def{r, If{ascii, Apply{peg_inc, Tuple{q}}, Apply{peg_char_end, Tuple{s, q}}}},
     If{Apply{equal, Tuple{c, none}}, Apply{peg_fail, Tuple{ps, q}},
     If{
         If{want, Apply{table_get, Tuple{t, c, false}},
             If{Apply{table_get, Tuple{t, c, false}}, false, true}},
         Do{
-            Apply{peg_set_pv,
-                Tuple{ps,
-                    Apply{str_sub,
-                        Tuple{Apply{peg_src, Tuple{ps}}, q,
-                            Apply{peg_inc, Tuple{q}}}}}},
-            Apply{peg_inc, Tuple{q}}},
+            Apply{peg_set_pv, Tuple{ps, Apply{str_sub, Tuple{s, q, r}}}},
+            r},
         Apply{peg_fail, Tuple{ps, q}}}}}}},
 " === Interpreter of parsing expressions === ",
 " peg_px(ps, e, p) returns the new position or none, and sets the value of the ",
@@ -603,14 +633,12 @@ Apply{table_set,
 Apply{table_set,
     Tuple{peg_handlers, Quote{Any}, Lambda{Tuple{ps, e, p}, Do{
         Def{q, Apply{peg_skip_ws, Tuple{ps, p}}},
-        If{Apply{equal, Tuple{Apply{peg_char_at, Tuple{ps, q}}, none}},
+        Def{r, Apply{peg_char_end, Tuple{Apply{peg_src, Tuple{ps}}, q}}},
+        If{Apply{equal, Tuple{r, q}},
             Apply{peg_fail, Tuple{ps, q}}, Do{
             Apply{peg_set_pv,
-                Tuple{ps,
-                    Apply{str_sub,
-                        Tuple{Apply{peg_src, Tuple{ps}}, q,
-                            Apply{peg_inc, Tuple{q}}}}}},
-            Apply{peg_inc, Tuple{q}}}}}}}},
+                Tuple{ps, Apply{str_sub, Tuple{Apply{peg_src, Tuple{ps}}, q, r}}}},
+            r}}}}}},
 Apply{table_set,
     Tuple{peg_handlers, Quote{OneOf},
         Lambda{Tuple{ps, e, p},
