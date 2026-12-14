@@ -46,7 +46,7 @@ heads(e, h) := if (type(e) != MExpr) 0 else {
     }
     n
 }
-failure_of(thunk) := handle { thunk(); "no error" } with (Error{_, msg}, k) -> msg
+mismatch_of(thunk) := handle { thunk(); "no error" } with (MatchingFailed{_, xs, _}, k) -> xs
 
 section("power")
 r := pe::specialize(prog, 'power, [('n, 3)])
@@ -104,17 +104,17 @@ check(log, expected)
 section("wrong number of arguments")
 r = pe::specialize(prog, 'extra, [])
 log = []
-m := failure_of(() -> extra(3))
+m := mismatch_of(() -> extra(3))
 expected = log
 log = []
-check(failure_of(() -> run(r)(3)), m)
+check(mismatch_of(() -> run(r)(3)), m)
 check(log, expected)
 r = pe::specialize(prog, 'fewer, [])
 log = []
-m = failure_of(() -> fewer(3))
+m = mismatch_of(() -> fewer(3))
 expected = log
 log = []
-check(failure_of(() -> run(r)(3)), m)
+check(mismatch_of(() -> run(r)(3)), m)
 check(log, expected)
 
 section("dynamic branch")
