@@ -8,6 +8,9 @@ import prove::prove_syntax
 import prove::smt
 
 module prove_check {
+    record Sig{binders, result}
+    record Binder{name, ty, pred}
+
     reserved := ["eval", "print", "head", "arg", "arity", "type", "length", "reverse", "range", "load", "panic", "apply", "main"]
 
     show_ty(t) := match t {
@@ -344,10 +347,10 @@ module prove_check {
           | ECall{f, as} -> {
                 sg := sigs.get(f, none)
                 if (sg == none) prove_error::fail(f"unknown function {f}")
-                bs := arg(sg, 0)
+                bs := Sig::binders(sg)
                 if (bs.length() != as.length()) prove_error::fail(f"{f} takes {bs.length()} arguments")
-                as.zip(bs).each(((a, b)) -> want(a, env, arg(b, 1)))
-                arg(arg(sg, 1), 1)
+                as.zip(bs).each(((a, b)) -> want(a, env, Binder::ty(b)))
+                Binder::ty(Sig::result(sg))
             }
           | EBin{_, a, b} -> {
                 want(a, env, TyInt{})
@@ -447,11 +450,11 @@ module prove_check {
 
         fn_order.each(f -> {
             sg := sigs.get(f, none)
-            bs := arg(sg, 0)
-            rb := arg(sg, 1)
-            rn := arg(rb, 0)
-            rty := arg(rb, 1)
-            rp := arg(rb, 2)
+            bs := Sig::binders(sg)
+            rb := Sig::result(sg)
+            rn := Binder::name(rb)
+            rty := Binder::ty(rb)
+            rp := Binder::pred(rb)
             check_type(rty)
             env0 := binder_env(bs)
             env0.set(rn, rty)
@@ -462,13 +465,13 @@ module prove_check {
             cs.each((DClause{_, ps, body}) -> {
                 if (ps.length() != bs.length()) prove_error::fail(f"a clause of {f} takes {ps.length()} arguments but val says {bs.length()}")
                 env := table::new()
-                ps.zip(bs).each(((p, b)) -> chk_pat(p, arg(b, 1), env))
+                ps.zip(bs).each(((p, b)) -> chk_pat(p, Binder::ty(b), env))
                 want(body, env, rty)
             })
         })
 
         fn_order.each(f -> {
-            bs := arg(sigs.get(f, none), 0)
+            bs := Sig::binders(sigs.get(f, none))
             cs := clauses.get(f, [])
             rows := cs.map((DClause{_, ps, _}) -> ps)
             if (not(covers(rows, bs.map((Binder{_, t, _}) -> t)))) prove_error::fail(f"the clauses of {f} do not cover every case")
@@ -530,7 +533,7 @@ module prove_check {
 
         fn_order.each(f -> {
             if (reach(f).has(f)) prove_error::fail(f"{f} is mutually recursive, which is not supported")
-            bs := arg(sigs.get(f, none), 0)
+            bs := Sig::binders(sigs.get(f, none))
             clauses.get(f, []).each((DClause{_, ps, body}) -> split(body, ps, [], []).each((Variant{ps2, _, conds, leaf}) -> {
                 rec := calls_in(leaf).append(conds.concat_map(c -> calls_in(c))).filter((ECall{g, _}) -> g == f)
                 if (rec != []) {
@@ -616,14 +619,14 @@ module prove_check {
 
         fn_order.each(f -> {
             sg := sigs.get(f, none)
-            bs := arg(sg, 0)
-            rb := arg(sg, 1)
-            rn := arg(rb, 0)
-            rty := arg(rb, 1)
-            rp := arg(rb, 2)
+            bs := Sig::binders(sg)
+            rb := Sig::result(sg)
+            rn := Binder::name(rb)
+            rty := Binder::ty(rb)
+            rp := Binder::pred(rb)
             clauses.get(f, []).each((DClause{_, ps, body}) -> split(body, ps, [], []).each((Variant{ps2, sub, conds, leaf}) -> {
                 pts := ps2.map(p -> pat_to(p, x -> TApp{x, []}))
-                m := tbl(bs.zip(pts).map(((b, t)) -> (arg(b, 0), t)))
+                m := tbl(bs.zip(pts).map(((b, t)) -> (Binder::name(b), t)))
                 sub.each(((x, q)) -> m.set(x, pat_to(q, y -> TApp{y, []})))
                 pre := bs.filter((Binder{_, _, p}) -> p != ETrue{}).map((Binder{_, _, p}) -> to_form(p, m))
                 path := conds.map(c -> to_form(c, m))
@@ -636,12 +639,12 @@ module prove_check {
                 })
                 callhyps := sites.concat_map(((ECall{g, as}, _, guard)) -> {
                     gs := sigs.get(g, none)
-                    gbs := arg(gs, 0)
-                    grb := arg(gs, 1)
-                    grn := arg(grb, 0)
-                    grp := arg(grb, 2)
+                    gbs := Sig::binders(gs)
+                    grb := Sig::result(gs)
+                    grn := Binder::name(grb)
+                    grp := Binder::pred(grb)
                     if (grp == ETrue{}) [] else {
-                        m2 := tbl(gbs.zip(as).map(((b, a)) -> (arg(b, 0), to_term(a, m))))
+                        m2 := tbl(gbs.zip(as).map(((b, a)) -> (Binder::name(b), to_term(a, m))))
                         m2.set(grn, TApp{g, as.map(a -> to_term(a, m))})
                         h := to_form(grp, m2)
                         [if (guard == []) h else FImp{conj(guard), h}]
@@ -649,14 +652,14 @@ module prove_check {
                 })
                 sites.each(((ECall{g, as}, hold, _)) -> {
                     gs := sigs.get(g, none)
-                    gbs := arg(gs, 0)
-                    m2 := tbl(gbs.zip(as).map(((b, a)) -> (arg(b, 0), to_term(a, m))))
+                    gbs := Sig::binders(gs)
+                    m2 := tbl(gbs.zip(as).map(((b, a)) -> (Binder::name(b), to_term(a, m))))
                     gbs.each((Binder{gx, _, gp}) -> if (gp != ETrue{}) {
                         prove(def_ctx, pre.append(hold).append(callhyps), to_form(gp, m2), f"the argument condition of {g} in a clause of {f}")
                     })
                 })
                 if (rp != ETrue{}) {
-                    m3 := tbl(bs.zip(pts).map(((b, t)) -> (arg(b, 0), t)))
+                    m3 := tbl(bs.zip(pts).map(((b, t)) -> (Binder::name(b), t)))
                     sub.each(((x, q)) -> m3.set(x, pat_to(q, y -> TApp{y, []})))
                     m3.set(rn, to_term(leaf, m))
                     prove(def_ctx, pre.append(path).append(callhyps), to_form(rp, m3), f"the result type of {f}")
@@ -673,8 +676,8 @@ module prove_check {
         lemma_facts := []
 
         lemmas.each((DLemma{name, sg, proof}) -> {
-            bs := arg(sg, 0)
-            f := match arg(sg, 1) {
+            bs := Sig::binders(sg)
+            f := match Sig::result(sg) {
                 Prop{f} -> f
               | _ -> prove_error::fail(f"lemma {name} must end with {{formula}}")
             }
@@ -689,7 +692,7 @@ module prove_check {
               | Induction{v} -> {
                     vb := bs.find((Binder{x, _, _}) -> x == v)
                     if (vb == none) prove_error::fail(f"lemma {name}: no parameter {v} to induct on")
-                    vty := arg(vb, 1)
+                    vty := Binder::ty(vb)
                     cases := ctors_of(vty)
                     if (cases == []) prove_error::fail(f"lemma {name}: cannot induct on {show_ty(vty)}")
                     others := bs.filter((Binder{x, _, _}) -> x != v)

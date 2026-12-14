@@ -12,6 +12,8 @@ module prove_error {
 }
 
 module prove_syntax {
+    record Tok{kind, text, pos}
+
     keywords := ["datatype", "val", "lemma", "decreasing", "by", "induction", "smt", "and", "or", "not", "true", "false", "if", "else", "match"]
 
     is_ident_start(c) := c == 95 or string::is_alpha(c)
@@ -72,22 +74,20 @@ module prove_syntax {
             pos = pos + 1
             t
         }
-        kind(t) := arg(t, 0)
-        text(t) := arg(t, 1)
-        at(k, v) := kind(peek()) == k and text(peek()) == v
+        at(k, v) := Tok::kind(peek()) == k and Tok::text(peek()) == v
         at_op(v) := at('op, v)
         at_kw(v) := at('id, v)
         fail_here(msg) := {
-            lc := error::line_col(src, arg(peek(), 2))
+            lc := error::line_col(src, Tok::pos(peek()))
             prove_error::fail(f"{arg(lc, 0)}:{arg(lc, 1)}: {msg}")
         }
         expect_op(v) := if (at_op(v)) advance() else fail_here(f"expected \"{v}\"")
         expect_kw(v) := if (at_kw(v)) advance() else fail_here(f"expected \"{v}\"")
         ident() := {
             t := peek()
-            if (kind(t) != 'id or keywords.member(text(t))) fail_here("expected a name")
+            if (Tok::kind(t) != 'id or keywords.member(Tok::text(t))) fail_here("expected a name")
             advance()
-            text(t)
+            Tok::text(t)
         }
         is_upper_name(s) := string::is_upper(string::char_code(s, 0))
 
@@ -109,9 +109,9 @@ module prove_syntax {
 
         atom() := {
             t := peek()
-            if (kind(t) == 'num) {
+            if (Tok::kind(t) == 'num) {
                 advance()
-                EInt{text(t)}
+                EInt{Tok::text(t)}
             } else if (at_op("(")) {
                 advance()
                 e := expr()
@@ -149,7 +149,7 @@ module prove_syntax {
             } else if (at_kw("false")) {
                 advance()
                 EFalse{}
-            } else if (kind(t) == 'id and not(keywords.member(text(t)))) {
+            } else if (Tok::kind(t) == 'id and not(keywords.member(Tok::text(t)))) {
                 name := ident()
                 if (at_op("{") and is_upper_name(name)) {
                     advance()
@@ -171,8 +171,8 @@ module prove_syntax {
 
         chain(next, ops) := {
             l := next()
-            while (kind(peek()) == 'op and ops.member(text(peek()))) {
-                op := text(advance())
+            while (Tok::kind(peek()) == 'op and ops.member(Tok::text(peek()))) {
+                op := Tok::text(advance())
                 l = EBin{op, l, next()}
             }
             l
@@ -189,8 +189,8 @@ module prove_syntax {
         }
         cmp() := {
             l := cons()
-            if (kind(peek()) == 'op and ["==", "!=", "<", "<=", ">", ">="].member(text(peek()))) {
-                op := text(advance())
+            if (Tok::kind(peek()) == 'op and ["==", "!=", "<", "<=", ">", ">="].member(Tok::text(peek()))) {
+                op := Tok::text(advance())
                 ECmp{op, l, cons()}
             } else l
         }
@@ -224,12 +224,12 @@ module prove_syntax {
 
         pat_atom() := {
             t := peek()
-            if (kind(t) == 'num) {
+            if (Tok::kind(t) == 'num) {
                 advance()
-                PInt{text(t)}
+                PInt{Tok::text(t)}
             } else if (at_op("-")) {
                 advance()
-                n := text(advance())
+                n := Tok::text(advance())
                 PInt{0 - n}
             } else if (at_op("(")) {
                 advance()
@@ -282,7 +282,7 @@ module prove_syntax {
             Binder{name, t, refinement()}
         }
 
-        is_binder_next() := kind(peek()) == 'id and kind(peek2()) == 'op and text(peek2()) == ":"
+        is_binder_next() := Tok::kind(peek()) == 'id and Tok::kind(peek2()) == 'op and Tok::text(peek2()) == ":"
 
         signature() := {
             bs := []
@@ -355,7 +355,7 @@ module prove_syntax {
         }
 
         ds := []
-        while (kind(peek()) != 'eof) ds = decl() :: ds
+        while (Tok::kind(peek()) != 'eof) ds = decl() :: ds
         reverse(ds)
     }
 }

@@ -232,6 +232,8 @@ module egraph {
 }
 
 module lia {
+    record Lin{k, terms}
+
     gcd(a, b) := if (b == 0) a else gcd(b, a % b)
 
     iabs(a) := if (a < 0) 0 - a else a
@@ -272,8 +274,8 @@ module lia {
       | TApp{"*", [a, b]} -> {
             la := lin(g, a)
             lb := lin(g, b)
-            if (arg(la, 1) == []) scale(arg(la, 0), lb)
-            else if (arg(lb, 1) == []) scale(arg(lb, 0), la)
+            if (Lin::terms(la) == []) scale(Lin::k(la), lb)
+            else if (Lin::terms(lb) == []) scale(Lin::k(lb), la)
             else atom(g, t)
         }
       | _ -> atom(g, t)
@@ -385,6 +387,9 @@ module lia {
 }
 
 module smt {
+    record Ctx{facts, ctors, rounds, limit}
+    record Fact{trigger, body}
+
     fun pos
     fun neg
 
@@ -426,7 +431,7 @@ module smt {
     fun any_sat
 
     solve(ctx, lits0, ors0, seen0) := {
-        g := egraph::new(arg(ctx, 1))
+        g := egraph::new(Ctx::ctors(ctx))
         lits := []
         ors := ors0
         bad := false
@@ -466,9 +471,9 @@ module smt {
                 if (g.failed()) bad = true
                 else {
                     fresh := []
-                    for (fact in arg(ctx, 0)) {
-                        for (sub in g.match_top(arg(fact, 0))) {
-                            inst := g.subst_f(arg(fact, 1), sub)
+                    for (fact in Ctx::facts(ctx)) {
+                        for (sub in g.match_top(Fact::trigger(fact))) {
+                            inst := g.subst_f(Fact::body(fact), sub)
                             if (not(seen.has(inst))) {
                                 seen.set(inst, true)
                                 fresh = inst :: fresh
@@ -476,7 +481,7 @@ module smt {
                         }
                     }
                     round = round + 1
-                    if (fresh == [] or round >= arg(ctx, 2) or seen.len() > arg(ctx, 3)) go = false
+                    if (fresh == [] or round >= Ctx::rounds(ctx) or seen.len() > Ctx::limit(ctx)) go = false
                     else fresh.each(i -> ingest(nnf(i)))
                 }
             }

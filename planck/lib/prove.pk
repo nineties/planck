@@ -7,9 +7,11 @@ import prove::prove_interp
 import prove::prove_emit
 
 module prove {
+    record Checked{report, fns, sigs}
+
     export compile(src) := prove_error::catch(() -> {
         ds := prove_syntax::parse(src)
         c := prove_check::run(ds)
-        Compiled{arg(c, 0), prove_emit::program(arg(c, 1)), ds}
+        Compiled{Checked::report(c), prove_emit::program(Checked::fns(c)), ds}
     })
 }
