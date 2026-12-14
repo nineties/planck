@@ -33,6 +33,9 @@ long_loop(x) := { i := 0; while (i < 150000) { i = i + 1 }; x + i }
 many(x) := { i := 0; s := 0; while (i < 300) { y := x + i; s = y; i = i + 1 }; s }
 wcnt(x, n) := { while (x > 0) { x = wcnt(x - 1, n - 1) }; n }
 joined(x) := { a := 1; b := 2; if (x > 0) { a = a + 10 } else { b = 20 }; a * 100 + b }
+g2(p, q) := p
+argset4(x) := { a := x; g2(a, if (x > 0) { a = 5 } else 0) }
+argset5(x) := { a := x; g2(a, while (a < 3) { a = a + 1 }) }
 pa(x, n) := { i := 0; while (i < 20) { y1 := x + i; y2 := x + i; y3 := x + i; y4 := x + i; y5 := x + i; y6 := x + i; y7 := x + i; y8 := x + i; i = i + 1 }; if (n == 0) 0 else if (x > 0) pb(x - 1, n - 1) else n }
 pb(x, n) := { i := 0; while (i < 20) { y1 := x + i; y2 := x + i; y3 := x + i; y4 := x + i; y5 := x + i; y6 := x + i; y7 := x + i; y8 := x + i; i = i + 1 }; if (n == 0) 0 else if (x > 0) pa(x - 1, n - 1) else n }
 |}
@@ -169,5 +172,13 @@ check(run(p20)(3), pa(3, 20))
 check(run(p60)(100), pa(100, 60))
 check(run(p1000)(3), pa(3, 1000))
 check(run(p1000)(100), pa(100, 1000))
+
+section("a later argument assigns to an earlier one")
+r = pe::specialize(prog, 'argset4, [])
+check(run(r)(1), argset4(1))
+check(run(r)(-1), argset4(-1))
+r = pe::specialize(prog, 'argset5, [])
+check(run(r)(0), argset5(0))
+check(run(r)(7), argset5(7))
 
 finish()
