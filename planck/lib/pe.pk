@@ -234,7 +234,7 @@ module pe {
         fun residual
 
         ev_do(es, env, hist) := {
-            stmts := []
+            acc := []
             val := Static{none}
             cur := env
             n := es.length()
@@ -242,12 +242,12 @@ module pe {
             for (e in es) {
                 r := ev(e, cur, hist)
                 i = i + 1
-                stmts = stmts.append(arg(r, 0))
+                acc = push_all(acc, arg(r, 0))
                 if (i == n) val = arg(r, 1)
-                else stmts = stmts.append(dropped(arg(r, 1)))
+                else acc = push_all(acc, dropped(arg(r, 1)))
                 cur = arg(r, 2)
             }
-            Res{stmts, val, cur}
+            Res{reverse(acc), val, cur}
         }
 
         ev_if(e, env, hist) := {
