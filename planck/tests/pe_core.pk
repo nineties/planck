@@ -28,6 +28,8 @@ ident1(a) := a
 extra(x) := ident1(x, emit(7))
 fewer(x) := sub3(emit(x), x)
 countdown(x, n) := if (x > 0) x else countdown(x, n - 1)
+sum5(x) := { i := 0; s := 0; while (i < 5) { s = s + i; i = i + 1 }; x + s }
+long_loop(x) := { i := 0; while (i < 150000) { i = i + 1 }; x + i }
 |}
 
 eval(prog, env_global())
@@ -124,5 +126,15 @@ check(run(c60)(7), countdown(7, 60))
 cb := pe::specialize(prog, 'countdown, [('n, 1000000000)])
 check(heads(cb, 'If), heads(c20, 'If))
 check(run(cb)(3), 3)
+
+section("static loop")
+r = pe::specialize(prog, 'sum5, [])
+check(heads(r, 'While), 0)
+check(run(r)(1), sum5(1))
+c = pe::specialize(prog, 'count3, [])
+check(heads(c, 'While), 0)
+r = pe::specialize(prog, 'long_loop, [])
+check(heads(r, 'While), 1)
+check(run(r)(1), long_loop(1))
 
 finish()

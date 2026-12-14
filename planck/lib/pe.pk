@@ -158,6 +158,12 @@ module pe {
 
     under_branch(hist) := hist.any(x -> is_head(x, 'Branch))
 
+    push_all(acc, xs) := {
+        r := acc
+        for (x in xs) r = x :: r
+        r
+    }
+
     shape(v) := if (is_static(v)) v else Rt{}
 
     generalize(a, b) := Cfg{arg(b, 0),
@@ -261,7 +267,7 @@ module pe {
             }
         }
 
-        ev_while(e, env, hist) := {
+        residual_while(e, env, hist) := {
             m := materialize(env, assigned(e))
             env2 := arg(m, 1)
             c := ev(arg(e, 0), [] :: env2, hist)
@@ -271,6 +277,27 @@ module pe {
                 Dyn{term('While, [block(arg(c, 0), expr(arg(c, 1))),
                     if (body == []) none else term('Do, body)])},
                 env2}
+        }
+
+        ev_while(e, env, hist) := {
+            acc := []
+            cur := env
+            out := none
+            while (out == none) {
+                c := if (steps < max_steps) ev(arg(e, 0), [] :: cur, hist) else none
+                if (c != none and arg(c, 1) == Static{true}) {
+                    steps = steps + 1
+                    b := ev(arg(e, 1), [] :: arg(c, 2).rest(), hist)
+                    acc = push_all(push_all(acc, arg(c, 0)), arg(b, 0).append(dropped(arg(b, 1))))
+                    cur = arg(b, 2).rest()
+                } else if (c != none and arg(c, 1) == Static{false})
+                    out = Res{reverse(push_all(acc, arg(c, 0))), Static{none}, arg(c, 2).rest()}
+                else {
+                    r := residual_while(e, cur, hist)
+                    out = Res{reverse(push_all(acc, arg(r, 0))), arg(r, 1), arg(r, 2)}
+                }
+            }
+            out
         }
 
         ev_def(e, env, hist) := {
@@ -291,6 +318,7 @@ module pe {
             cur := arg(r, 2)
             b := lookup(cur, x)
             if (b == none) Res{arg(r, 0), Dyn{term('Set, [x, expr(v)])}, cur}
+            else if (is_static(b) and is_static(v)) Res{arg(r, 0), v, rebind(cur, x, v)}
             else if (is_static(b)) {
                 n := fresh(x)
                 Res{arg(r, 0).append([term('Def, [n, expr(v)])]), Loc{n},
