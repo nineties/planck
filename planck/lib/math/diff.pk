@@ -3,9 +3,10 @@
 import math::term
 
 " diff: the derivative of a term of math::term with respect to a symbol. "
-" diff::diff(t, x) knows sums, negation, products, powers whose exponent "
-"   does not contain x, Sqrt{a}, Call{sin, a} and Call{cos, a}. Any other "
-"   part that contains x stays as Diff{part, x}. "
+" diff::of(t, x) knows sums, negation, products, powers, Sqrt{a}, "
+"   Call{sin, a} and Call{cos, a}. A power with x in the exponent gives "
+"   log as the function Call{log, a}. Any other part that contains x stays "
+"   as Diff{part, x}. "
 " The result is built with the term constructors, so only numbers are folded "
 "   and the units 0 and 1 are dropped; term::simplify gives a canonical form. "
 module diff {
@@ -13,26 +14,24 @@ module diff {
 
     is_call(t, f) := is_head(t, 'Call, 2) and arg(t, 0) == f
 
-    export diff(t, x) := {
-        fun go
-        go = e -> if (e == x) 1
-            else if (term::is_free(e, x)) 0
-            else if (is_head(e, 'Add, 2)) term::add(go(arg(e, 0)), go(arg(e, 1)))
-            else if (is_head(e, 'Neg, 1)) term::neg(go(arg(e, 0)))
-            else if (is_head(e, 'Mul, 2)) {
-                a := arg(e, 0)
-                b := arg(e, 1)
-                term::add(term::mul(go(a), b), term::mul(a, go(b)))
-            }
-            else if (is_head(e, 'Pow, 2) and term::is_free(arg(e, 1), x)) {
-                a := arg(e, 0)
-                n := arg(e, 1)
-                term::mul(term::mul(n, term::pow(a, term::sub(n, 1))), go(a))
-            }
-            else if (is_head(e, 'Sqrt, 1)) term::div(go(arg(e, 0)), term::mul(2, e))
-            else if (is_call(e, 'sin)) term::mul(Call{'cos, arg(e, 1)}, go(arg(e, 1)))
-            else if (is_call(e, 'cos)) term::mul(term::neg(Call{'sin, arg(e, 1)}), go(arg(e, 1)))
-            else Diff{e, x}
-        go(t)
-    }
+    export of(e, x) := if (e == x) 1
+        else if (term::is_free(e, x)) 0
+        else if (is_head(e, 'Add, 2)) term::add(of(arg(e, 0), x), of(arg(e, 1), x))
+        else if (is_head(e, 'Neg, 1)) term::neg(of(arg(e, 0), x))
+        else if (is_head(e, 'Mul, 2)) {
+            a := arg(e, 0)
+            b := arg(e, 1)
+            term::add(term::mul(of(a, x), b), term::mul(a, of(b, x)))
+        }
+        else if (is_head(e, 'Pow, 2)) {
+            a := arg(e, 0)
+            n := arg(e, 1)
+            if (term::is_free(n, x)) term::mul(term::mul(n, term::pow(a, term::sub(n, 1))), of(a, x))
+            else if (term::is_free(a, x)) term::mul(term::mul(e, Call{'log, a}), of(n, x))
+            else term::mul(e, term::add(term::mul(of(n, x), Call{'log, a}), term::mul(n, term::div(of(a, x), a))))
+        }
+        else if (is_head(e, 'Sqrt, 1)) term::div(of(arg(e, 0), x), term::mul(2, e))
+        else if (is_call(e, 'sin)) term::mul(Call{'cos, arg(e, 1)}, of(arg(e, 1), x))
+        else if (is_call(e, 'cos)) term::mul(term::neg(Call{'sin, arg(e, 1)}), of(arg(e, 1), x))
+        else Diff{e, x}
 }
