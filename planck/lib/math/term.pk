@@ -439,7 +439,10 @@ module term {
         fun step
         step = e -> {
             inner := if (is_compound(e)) map_args(e, step) else e
-            r := rules.foldl((acc, f) -> if (acc != planck_skip) acc else f(inner), planck_skip)
+            r := rules.foldl((acc, f) -> if (acc != planck_skip) acc else {
+                x := f(inner)
+                if (x == inner) planck_skip else x
+            }, planck_skip)
             if (r == planck_skip) inner else step(r)
         }
         step(t)
