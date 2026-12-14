@@ -1,6 +1,8 @@
 # Copyright (C) 2026 nineties
 
 import list
+import string
+import symbol
 import math::rat
 
 " term: mathematical expressions as M-expressions over integers, Rat{p, q} "
@@ -98,13 +100,7 @@ module term {
 
     sign(n) := if (n < 0) -1 else if (n > 0) 1 else 0
 
-    text_order(s, t) := {
-        n := str_len(s)
-        m := str_len(t)
-        i := 0
-        while (i < n and i < m and str_ord(s, i) == str_ord(t, i)) i = i + 1
-        if (i < n and i < m) sign(str_ord(s, i) - str_ord(t, i)) else sign(n - m)
-    }
+    text_order(s, t) := sign(string::string_cmp(s, t))
 
     rank(t) := if (is_rat(t)) 0
         else if (type(t) == Symbol) 1
@@ -116,9 +112,9 @@ module term {
         rb := rank(b)
         if (ra != rb) sign(ra - rb)
         else if (ra == 0) rat::compare(a, b)
-        else if (ra == 1) text_order(sym_name(a), sym_name(b))
+        else if (ra == 1) text_order(symbol::name(a), symbol::name(b))
         else if (ra == 2) {
-            c := text_order(sym_name(head(a)), sym_name(head(b)))
+            c := text_order(symbol::name(head(a)), symbol::name(head(b)))
             if (c != 0) c
             else if (arity(a) != arity(b)) sign(arity(a) - arity(b))
             else {
@@ -174,15 +170,15 @@ module term {
         arg(f, 1) % 2 == 0
 
     product(c, parts) := if (parts == []) c
-        else if (c == 1) list_tail(parts).foldl((a, b) -> Mul{a, b}, list_head(parts))
-        else if (c == -1) Neg{list_tail(parts).foldl((a, b) -> Mul{a, b}, list_head(parts))}
+        else if (c == 1) list::rest(parts).foldl((a, b) -> Mul{a, b}, list::first(parts))
+        else if (c == -1) Neg{list::rest(parts).foldl((a, b) -> Mul{a, b}, list::first(parts))}
         else parts.foldl((a, b) -> Mul{a, b}, c)
 
     mk_prod = (c0, fs0) -> {
         merged := fs0.foldl((acc, f) -> put(acc, arg(f, 0), arg(f, 1)), [])
         roots := merged.filter(even_root)
         if (roots != []) {
-            f := list_head(roots)
+            f := list::first(roots)
             r := factors(pow_s(arg(arg(f, 0), 0), arg(f, 1) / 2))
             mk_prod(rat::mul(c0, arg(r, 0)), merged.filter(g -> g != f).append(arg(r, 1)))
         } else {
@@ -207,7 +203,7 @@ module term {
         sorted := kept.sort((g, h) -> before(arg(g, 0), arg(h, 0)))
         ts := sorted.map(g -> mul_s(arg(g, 1), arg(g, 0)))
         if (ts == []) 0
-        else list_tail(ts).foldl((a, b) -> Add{a, b}, list_head(ts))
+        else list::rest(ts).foldl((a, b) -> Add{a, b}, list::first(ts))
     }
 
     add_s = (a, b) -> mk_sum(terms(a).append(terms(b)))
@@ -258,7 +254,7 @@ module term {
         groups := terms(expand(t)).foldl((acc, m) -> {
             r := factors(m)
             hit := arg(r, 1).filter(f -> arg(f, 0) == x)
-            k := if (hit == []) 0 else arg(list_head(hit), 1)
+            k := if (hit == []) 0 else arg(list::first(hit), 1)
             rest := mk_prod(arg(r, 0), arg(r, 1).filter(f -> arg(f, 0) != x))
             if (acc.any(g -> arg(g, 0) == k))
                 acc.map(g -> if (arg(g, 0) == k) Grp{k, arg(g, 1).append([rest])} else g)

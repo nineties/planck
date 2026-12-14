@@ -1,5 +1,7 @@
 # Copyright (C) 2026 nineties
 
+import string
+
 " rat: exact rational numbers. A rational number is an integer, or Rat{p, q} "
 "   with q > 1, p and q coprime and the sign on p. Every function returns a "
 "   number in this form, so a value that is a whole number is an integer. "
@@ -50,11 +52,11 @@ module rat {
     }
 
     export from_decimal(text) := {
-        n := str_len(text)
+        n := string::length(text)
         bad() := panic(f"rat::from_decimal: not a decimal number: {text}")
-        is_digit(k) := k < n and str_ord(text, k) >= ord("0") and
-            str_ord(text, k) <= ord("9")
-        is_char(k, c) := k < n and str_ord(text, k) == ord(c)
+        is_digit(k) := k < n and string::char_code(text, k) >= ord("0") and
+            string::char_code(text, k) <= ord("9")
+        is_char(k, c) := k < n and string::char_code(text, k) == ord(c)
         i := 0
         negative := is_char(0, "-")
         if (negative) i = 1
@@ -62,7 +64,7 @@ module rat {
         scale := 0
         start := i
         while (is_digit(i)) {
-            v = v * 10 + str_ord(text, i) - ord("0")
+            v = v * 10 + string::char_code(text, i) - ord("0")
             i = i + 1
         }
         if (i == start) bad()
@@ -70,7 +72,7 @@ module rat {
             i = i + 1
             start = i
             while (is_digit(i)) {
-                v = v * 10 + str_ord(text, i) - ord("0")
+                v = v * 10 + string::char_code(text, i) - ord("0")
                 scale = scale + 1
                 i = i + 1
             }
@@ -87,7 +89,7 @@ module rat {
             e := 0
             start = i
             while (is_digit(i)) {
-                e = e * 10 + str_ord(text, i) - ord("0")
+                e = e * 10 + string::char_code(text, i) - ord("0")
                 i = i + 1
             }
             if (i == start) bad()
