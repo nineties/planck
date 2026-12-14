@@ -100,6 +100,17 @@ check(run_main_utf8((
     "print(list::is_nil(string::chars(\"\")))\n"),
     (0, "2\n3\n2\nSyntaxError\n2\n2\n123\nSyntaxError\n4\n233\n8364\n128512\n97\ntrue\ntrue\ntrue\n127\n2\n169\n4\n0\n233\n8364\n120\n128512\ntrue\ntrue\n", ""))
 
+section("a string that is not UTF-8")
+broken := ("str_sub(e, 0, 1)", "str_sub(e, 1, 2)", "str_cat(str_sub(e, 0, 1), \"a\")")
+for (i in 0..arity(broken) - 1) {
+    fs := (("ord", ""), ("string::char_count", "char_count: invalid UTF-8\n"), ("string::chars", "chars: invalid UTF-8\n"))
+    for (j in 0..arity(fs) - 1) {
+        f := arg(fs, j)
+        r := run_main_utf8(("import string\ne := \"", e_acute, "\"\n", arg(f, 0), "(", arg(broken, i), ")\nprint(1)\n"))
+        check((r[0], r[1]), (1, arg(f, 1)))
+    }
+}
+
 section("a syntax error")
 check(run_main("print(1 +)\n")[0], 1)
 

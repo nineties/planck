@@ -28,6 +28,8 @@ Def{arg, mexpr_arg}
 Def{typename, type_name}
 Def{ord, Apply{Lambda{Tuple{}, Do{
     Def{str_ord, str_ord},
+    Def{str_len, str_len},
+    Def{equal, equal},
     Def{int_lt, int_lt},
     Def{int_add, int_add},
     Def{int_sub, int_sub},
@@ -36,20 +38,40 @@ Def{ord, Apply{Lambda{Tuple{}, Do{
         Def{c, Apply{str_ord, Tuple{s, 0}}},
         If{Apply{int_lt, Tuple{c, 128}}, c, Do{
             Def{k,
+                If{Apply{int_lt, Tuple{c, 194}}, 0,
                 If{Apply{int_lt, Tuple{c, 224}}, 2,
-                If{Apply{int_lt, Tuple{c, 240}}, 3, 4}}},
+                If{Apply{int_lt, Tuple{c, 240}}, 3,
+                If{Apply{int_lt, Tuple{c, 245}}, 4, 0}}}}},
+            Def{lo,
+                If{Apply{equal, Tuple{c, 224}}, 160,
+                If{Apply{equal, Tuple{c, 240}}, 144, 128}}},
+            Def{hi,
+                If{Apply{equal, Tuple{c, 237}}, 160,
+                If{Apply{equal, Tuple{c, 244}}, 144, 192}}},
             Def{v,
                 If{Apply{int_lt, Tuple{c, 224}}, Apply{int_sub, Tuple{c, 192}},
                 If{Apply{int_lt, Tuple{c, 240}}, Apply{int_sub, Tuple{c, 224}},
                     Apply{int_sub, Tuple{c, 240}}}}},
+            Def{ok,
+                If{Apply{equal, Tuple{k, 0}}, false,
+                    Apply{int_lt,
+                        Tuple{Apply{int_sub, Tuple{k, 1}}, Apply{str_len, Tuple{s}}}}}},
+            Def{d, 0},
             Def{i, 1},
-            While{Apply{int_lt, Tuple{i, k}}, Do{
-                Set{v,
-                    Apply{int_add,
-                        Tuple{Apply{int_mul, Tuple{v, 64}},
-                            Apply{int_sub, Tuple{Apply{str_ord, Tuple{s, i}}, 128}}}}},
-                Set{i, Apply{int_add, Tuple{i, 1}}}}},
-            v}}}}}}, Tuple{}}}
+            While{If{ok, Apply{int_lt, Tuple{i, k}}, false}, Do{
+                Set{d, Apply{str_ord, Tuple{s, i}}},
+                If{If{Apply{int_lt, Tuple{d, lo}}, true,
+                        If{Apply{int_lt, Tuple{d, hi}}, false, true}},
+                    Set{ok, false},
+                    Do{
+                        Set{v,
+                            Apply{int_add,
+                                Tuple{Apply{int_mul, Tuple{v, 64}},
+                                    Apply{int_sub, Tuple{d, 128}}}}},
+                        Set{lo, 128},
+                        Set{hi, 192},
+                        Set{i, Apply{int_add, Tuple{i, 1}}}}}}},
+            If{ok, v, Perform{Error{none, "ord: invalid UTF-8"}}}}}}}}}, Tuple{}}}
 
 " === Basic Functions === "
 " text(x) is the text of x on one line. A string is its characters, an integer "
