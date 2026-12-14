@@ -63,9 +63,11 @@ module term {
         else if (b == 1) a
         else Mul{a, b}
 
+    zero_power(a, b) := a == 0 and type(b) == Int and b < 0
+
     export pow(a, b) := if (b == 0) 1
         else if (b == 1) a
-        else if (is_rat(a) and type(b) == Int) rat::pow(a, b)
+        else if (is_rat(a) and type(b) == Int and not(zero_power(a, b))) rat::pow(a, b)
         else Pow{a, b}
 
     export div(a, b) := mul(a, pow(b, -1))
@@ -168,7 +170,8 @@ module term {
             fs.map(f -> if (arg(f, 0) == b) Fac{b, add_s(arg(f, 1), e)} else f)
         else Fac{b, e} :: fs
 
-    folds(f) := is_rat(arg(f, 0)) and type(arg(f, 1)) == Int
+    folds(f) := is_rat(arg(f, 0)) and type(arg(f, 1)) == Int and
+        not(zero_power(arg(f, 0), arg(f, 1)))
 
     even_root(f) := is_head(arg(f, 0), 'Sqrt, 1) and type(arg(f, 1)) == Int and
         arg(f, 1) % 2 == 0
@@ -214,7 +217,7 @@ module term {
 
     pow_s = (b, e) -> if (e == 0) 1
         else if (e == 1) b
-        else if (type(e) == Int) {
+        else if (type(e) == Int and not(zero_power(b, e))) {
             r := factors(b)
             mk_prod(rat::pow(arg(r, 0), e),
                 arg(r, 1).map(f -> Fac{arg(f, 0), mul_s(arg(f, 1), e)}))
