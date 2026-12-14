@@ -118,9 +118,22 @@ module prim_str {
             if ps_is_num(h, c) == 0 { return fail_value(h, "str_chr: integer is expected: ", c) as u64; }
             let n = ps_index(c);
             if n < 0 || n > 1114111 { return fail_value(h, "str_chr: out of range: ", c) as u64; }
-            if n > 127 { return fail_value(h, "str_chr: not implemented for a multibyte character: ", c) as u64; }
-            let s = new_string(h, 1);
-            set_byte(h, s, 0, n as u64);
+            if n >= 55296 && n <= 57343 { return fail_value(h, "str_chr: out of range: ", c) as u64; }
+            let u = n as u64;
+            let mut len = 1 as u64;
+            if u > 127 { len = 2; }
+            if u > 2047 { len = 3; }
+            if u > 65535 { len = 4; }
+            let s = new_string(h, len);
+            if len == 1 { set_byte(h, s, 0, u); }
+            if len == 2 { set_byte(h, s, 0, 192 | (u >> 6)); }
+            if len == 3 { set_byte(h, s, 0, 224 | (u >> 12)); }
+            if len == 4 { set_byte(h, s, 0, 240 | (u >> 18)); }
+            let mut i = 1 as u64;
+            while i < len {
+                set_byte(h, s, i, 128 | ((u >> (6 * (len - 1 - i))) & 63));
+                i = i + 1;
+            }
             fin_string(h, s)
         }
 

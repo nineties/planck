@@ -28,7 +28,28 @@ Def{arg, mexpr_arg}
 Def{typename, type_name}
 Def{ord, Apply{Lambda{Tuple{}, Do{
     Def{str_ord, str_ord},
-    Lambda{Tuple{s}, Apply{str_ord, Tuple{s, 0}}}}}, Tuple{}}}
+    Def{int_lt, int_lt},
+    Def{int_add, int_add},
+    Def{int_sub, int_sub},
+    Def{int_mul, int_mul},
+    Lambda{Tuple{s}, Do{
+        Def{c, Apply{str_ord, Tuple{s, 0}}},
+        If{Apply{int_lt, Tuple{c, 128}}, c, Do{
+            Def{k,
+                If{Apply{int_lt, Tuple{c, 224}}, 2,
+                If{Apply{int_lt, Tuple{c, 240}}, 3, 4}}},
+            Def{v,
+                If{Apply{int_lt, Tuple{c, 224}}, Apply{int_sub, Tuple{c, 192}},
+                If{Apply{int_lt, Tuple{c, 240}}, Apply{int_sub, Tuple{c, 224}},
+                    Apply{int_sub, Tuple{c, 240}}}}},
+            Def{i, 1},
+            While{Apply{int_lt, Tuple{i, k}}, Do{
+                Set{v,
+                    Apply{int_add,
+                        Tuple{Apply{int_mul, Tuple{v, 64}},
+                            Apply{int_sub, Tuple{Apply{str_ord, Tuple{s, i}}, 128}}}}},
+                Set{i, Apply{int_add, Tuple{i, 1}}}}},
+            v}}}}}}, Tuple{}}}
 
 " === Basic Functions === "
 " text(x) is the text of x on one line. A string is its characters, an integer "
