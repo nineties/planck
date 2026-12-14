@@ -362,7 +362,10 @@ module term {
             if (v == u) [u] else spread(v)
         }
 
-    expand_all = t -> mk_sum(spread(t).concat_map(m -> terms(simplify(m))))
+    expand_all = t -> {
+        r := mk_sum(spread(t).concat_map(m -> terms(simplify(m))))
+        if (is_vec(r)) map_args(r, expand_all) else r
+    }
 
     export expand(t) := expand_all(t)
 
