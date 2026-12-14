@@ -187,6 +187,7 @@ module pe {
         count := 0
         size := 0
         limit := 64
+        max_funs := 200
         steps := 0
         max_steps := 100000
         memo := []
@@ -382,7 +383,9 @@ module pe {
 
         residual_call(fn, cfg, vals, hist) := {
             g := settle(cfg)
-            Dyn{call(residual(fn, g, hist), runtime_args(arg(g, 1), vals))}
+            if (memo_of(g) == none and memo.length() >= max_funs)
+                Dyn{call(arg(fn, 0), vals.map(expr))}
+            else Dyn{call(residual(fn, g, hist), runtime_args(arg(g, 1), vals))}
         }
 
         call_user(fn, vals, hist) := {

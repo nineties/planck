@@ -2,6 +2,7 @@
 
 import test (*)
 import pe
+import symbol
 
 log := []
 emit(v) := {
@@ -180,5 +181,35 @@ check(run(r)(-1), argset4(-1))
 r = pe::specialize(prog, 'argset5, [])
 check(run(r)(0), argset5(0))
 check(run(r)(7), argset5(7))
+
+section("many residual functions")
+hop(i) := symbol::intern(f"hop{i}")
+hop_prog(n) := {
+    decls := []
+    defs := []
+    i := n - 1
+    while (i >= 0) {
+        name := hop(i)
+        next := hop(i + 1)
+        last := if (i == n - 1) 'y else `Apply{!next, Tuple{y}}
+        stmts := [last]
+        j := 0
+        while (j < 63) {
+            stmts = `Def{y, y} :: stmts
+            j = j + 1
+        }
+        body := mexpr_new('Do, (`Def{y, Apply{int_add, Tuple{x, 1}}} :: stmts).list_to_array())
+        defs = `Defun{!name, Lambda{Tuple{x}, !body}} :: defs
+        decls = `Def{!name, none} :: decls
+        i = i - 1
+    }
+    mexpr_new('Do, decls.append(defs).list_to_array())
+}
+hops := hop_prog(210)
+eval(hops, env_global())
+r = pe::specialize(hops, 'hop0, [])
+check(arity(functions(r)), 401)
+check(run(r)(1), hop0(1))
+check(run(r)(1), 211)
 
 finish()
