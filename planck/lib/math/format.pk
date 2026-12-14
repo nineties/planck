@@ -6,8 +6,8 @@ import math::rat
 
 " format: the text of a term of math::term, written with the characters of "
 "   the math{| |} block: a + b, a - b, -a, a * b, 3x, a / b, a^b, a², √a, "
-"   a·b, a×b, |v|, [a, b], f(a, b), a_ and l -> r. A rational number is "
-"   written p/q. Parentheses are put only where the precedence (lowest "
+"   a·b, a×b, |v|, [a, b], f(a, b), diff(e, x), a_ and l -> r. A rational "
+"   number is written p/q. Parentheses are put only where the precedence (lowest "
 "   first: ->, then + and -, then *, /, · and ×, then - and √ in front, then "
 "   ^ and ²) and the left grouping of the operators need them. "
 module format {
@@ -90,6 +90,7 @@ module format {
         else if (type(t) == MExpr and head(t) == 'Vec) Txt{f"[{joined(t, 0, whole)}]", atom_level}
         else if (type(t) == MExpr and head(t) == 'Call and arity(t) >= 1)
             Txt{f"{at(arg(t, 0), atom_level)}({joined(t, 1, whole)})", atom_level}
+        else if (is_head(t, 'Diff, 2)) Txt{f"diff({whole(arg(t, 0))}, {whole(arg(t, 1))})", atom_level}
         else if (is_head(t, 'PatVar, 1) and type(arg(t, 0)) == Symbol) Txt{f"{symbol::name(arg(t, 0))}_", atom_level}
         else if (is_head(t, 'Rule, 2)) Txt{f"{at(arg(t, 0), sum_level)} -> {at(arg(t, 1), sum_level)}", rule_level}
         else Txt{f"{t}", atom_level}
