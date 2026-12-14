@@ -2,12 +2,13 @@
 
 import string
 import symbol
+import pretty
 import math::rat
 
 " format: the text of a term of math::term, written with the characters of "
 "   the math{| |} block: a + b, a - b, -a, a * b, 3x, a / b, a^b, a², √a, "
 "   a·b, a×b, |v|, [a, b], f(a, b), diff(e, x), a_ and l -> r. A rational "
-"   number is written p/q. Parentheses are put where the precedence (lowest "
+"   number is written p/q and a string as a planck string \"...\". Parentheses are put where the precedence (lowest "
 "   first: ->, then + and -, then *, /, · and ×, then - and √ in front, then "
 "   ^ and ²) and the grouping of the operators, ^ to the right and the others "
 "   to the left, need them. "
@@ -73,6 +74,7 @@ module format {
         else if (type(t) == Int) Txt{f"{t}", atom_level}
         else if (is_head(t, 'Rat, 2)) Txt{f"{rat::num(t)}/{rat::den(t)}", product_level}
         else if (type(t) == Symbol) Txt{symbol::name(t), atom_level}
+        else if (type(t) == String) Txt{pretty::quote_string(t), atom_level}
         else if (is_head(t, 'Add, 2)) {
             m := negated(arg(t, 1))
             if (m == none) binary(t, " + ", sum_level)

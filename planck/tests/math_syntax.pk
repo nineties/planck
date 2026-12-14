@@ -3,6 +3,7 @@
 import test (*)
 import math::term
 import math::syntax
+import math
 
 section("numbers and names")
 check(math{| 3 |}, 3)
@@ -63,6 +64,11 @@ check(math{| sin(x) * 2 |}, 'Mul{Call{sin, x}, 2})
 check(math{| f(x)(y) |}, 'Call{Call{f, x}, y})
 check(math{| f_(x) |}, 'Call{PatVar{f}, x})
 check(math{| (f + g)(x) |}, 'Call{Add{f, g}, x})
+check(math{| 2(x) |}, 'Mul{2, x})
+check(math{| 2(x + 1) |}, 'Mul{2, Add{x, 1}})
+check(math{| -2(x + 1) |}, 'Mul{-2, Add{x, 1}})
+check(math{| 0.5(x) |}, Mul{Rat{1, 2}, 'x})
+check(math{| 2(x)(y) |}, 'Mul{2, Call{x, y}})
 
 section("pattern variables")
 check(math{| a_ |}, 'PatVar{a})
@@ -108,5 +114,20 @@ check(math{| !e * y |}, 'Mul{Add{x, 1}, y})
 twice(t) := math{| 2 * !t |}
 check(twice('y), 'Mul{2, y})
 check(math{| !(c + 1) * x |}, 'Mul{4, x})
+
+section("the library math")
+check(math::simplify(math{| x + 2 * x |}), 'Mul{3, x})
+check(math::expand(math{| (x + 1)² |}), math{| 1 + 2x + x² |})
+check(math::collect(math{| x * y + x |}, 'x), math{| (1 + y) * x |})
+check(math::subst(math{| x + y |}, 'y, 2), 'Add{x, 2})
+check(math::diff(math{| x² |}, 'x), 'Mul{2, x})
+check(math::rewrite(math{| f(f(y)) |}, [math{| f(a_) -> a_ |}]), 'y)
+check(math::rule('Rule{Call{g, PatVar{a}}, PatVar{a}})('Call{g, z}), 'z)
+check(math::show(math{| 2(x + 1) |}), "2 * (x + 1)")
+check(math::show("a"), "\"a\"")
+check(math::show(Call{'f, "a\"b"}), "f(\"a\\\"b\")")
+check(math::show(math::expand(math{| (x + 1)² |})), "1 + 2x + x²")
+check(math::show(math::collect(math{| x * y + x |}, 'x)), "(1 + y) * x")
+check(math::show(math{| -b - √(b² - 4a * k) |}), "-b - √(b² - 4a * k)")
 
 finish()
