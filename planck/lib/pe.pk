@@ -369,6 +369,22 @@ module pe {
             Unfolded{pre.append(arg(r, 0)), arg(r, 1)}
         }
 
+        settle(cfg) := {
+            g := cfg
+            again := true
+            while (again) {
+                m := if (memo_of(g) == none) memo.find(c -> cfg_embeds(arg(c, 0), g, true))
+                    else none
+                if (m == none) again = false else g = generalize(arg(m, 0), g)
+            }
+            g
+        }
+
+        residual_call(fn, cfg, vals, hist) := {
+            g := settle(cfg)
+            Dyn{call(residual(fn, g, hist), runtime_args(arg(g, 1), vals))}
+        }
+
         call_user(fn, vals, hist) := {
             name := arg(fn, 0)
             cfg := Cfg{name, vals.map(shape)}
@@ -376,21 +392,18 @@ module pe {
             if (not(arg(fn, 3)) or arg(fn, 1).length() != vals.length())
                 Dyn{call(name, vals.map(expr))}
             else if (hit != none) Dyn{call(arg(hit, 1), runtime_args(arg(cfg, 1), vals))}
-            else if (steps >= max_steps) {
-                g := all_runtime(cfg)
-                Dyn{call(residual(fn, g, hist), runtime_args(arg(g, 1), vals))}
-            } else {
+            else if (steps >= max_steps) residual_call(fn, all_runtime(cfg), vals, hist)
+            else {
                 loose := arg(hist, 2)
                 h := arg(hist, 0).find(c -> cfg_embeds(c, cfg, loose))
-                if (h == none and size >= limit)
-                    Dyn{call(residual(fn, cfg, hist), runtime_args(arg(cfg, 1), vals))}
+                if (h == none and size >= limit) residual_call(fn, cfg, vals, hist)
                 else if (h == none) inline(fn, vals, into_call(hist, cfg))
                 else {
                     g := generalize(h, cfg)
                     last := arg(hist, 1).find(c -> arg(c, 0) == name)
                     g2 := if (last != none and static_count(g) >= static_count(last))
                         all_runtime(g) else g
-                    Dyn{call(residual(fn, g2, hist), runtime_args(arg(g2, 1), vals))}
+                    residual_call(fn, g2, vals, hist)
                 }
             }
         }
