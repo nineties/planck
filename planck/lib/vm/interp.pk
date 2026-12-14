@@ -61,6 +61,16 @@ import native
 "   the bytes of the objects that the program has made, with their "
 "   headers. As in planck0, a collection does not reduce it, but the "
 "   bytes are not the same as those of planck0. "
+"   call_residual(key, args) calls call_residual(h, key, args, 0, 0) of "
+"   the program, which gives Tuple{v} or Tuple{f, a, s}. Tuple{v} makes "
+"   v the value of the call. Tuple{f, a, s} calls f with the arguments "
+"   of the Tuple a in a new frame on the same stacks and, when f gives "
+"   r, calls call_residual(h, key, args, s, r) again, until it gives "
+"   Tuple{v}. key, args and s stay in the registers of the frame of the "
+"   call, so that a collection moves them and a continuation that holds "
+"   the frame copies them. Another value fails with call_residual: "
+"   Tuple{v} or Tuple{f, args, state} is expected: v, and an Error that "
+"   call_residual puts in h.pending is performed as that of a builtin. "
 "   PUSH, ASET and PLAINSET stop the "
 "   program with a message that says that it is not supported yet. A "
 "   program that uses it declares vm_run with extern fn and joins it with "
@@ -69,7 +79,7 @@ import native
 "   prim_str::program, prim_array::program, sys::program, "
 "   builtin::program, num::program, gc::program, obj::program, "
 "   bignum::program, fm::program and heap::program, and defines "
-"   fail_value. "
+"   fail_value and call_residual. "
 module interp {
     export program := native{|
         import "planck/lib/vm/types.native";
@@ -222,6 +232,7 @@ module interp {
         extern fn sys_run(h: *Heap, path: u64, args: u64, input: u64, dir: u64) -> u64;
         extern fn value_equal(h: *Heap, a: u64, b: u64) -> u64;
         extern fn fail_value(h: *Heap, msg: [u8], v: u64) -> i64;
+        extern fn call_residual(h: *Heap, key: u64, args: u64, s: u64, r: u64) -> u64;
         extern fn show_value(h: *Heap, v: u64) -> u64;
         extern fn envv_is(h: *Heap, v: u64, ety: u64) -> u64;
         extern fn scope_of(h: *Heap, e: u64, global: u64) -> u64;
@@ -403,6 +414,11 @@ module interp {
             let q = vm.fp - 1;
             let rt = vm.fs[q].ret;
             vm.fp = q;
+            if ret_kind(rt) == 3 {
+                let pb = vm.fs[q].base;
+                ip_residual(vm, q, rt, pb, vm.fs[q].fun, vm.regs[pb + 2], v, 1);
+                return 0;
+            }
             if q == 0 {
                 vm.val = v;
                 vm.done = 1;
@@ -606,6 +622,90 @@ module interp {
             ip_enter(vm, q, l, 0, nb, rt, 0, sl)
         }
 
+        fn ip_is_tuple(vm: *Vm, v: u64) -> u64 {
+            let h = vm.h;
+            if is_kind(h, v, Kind::MExpr) == 0 { return 0; }
+            if mexpr_head(h, v) == vm.syms[3] { return 1; }
+            0
+        }
+
+        fn ip_bounce_form(vm: *Vm, out: u64) -> u64 {
+            if ip_is_tuple(vm, out) == 0 { return 0; }
+            let n = mexpr_arity(vm.h, out);
+            if n == 1 { return 1; }
+            if n == 3 { return ip_is_tuple(vm, mexpr_arg(vm.h, out, 1)); }
+            0
+        }
+
+        fn ip_residual(vm: *Vm, p: u64, pret: u64, pb: u64, f: u64, s: u64, r: u64, pushed: u64) -> u64 {
+            let h = vm.h;
+            let mut st = s;
+            let mut v = r;
+            let mut on = pushed;
+            while 1 == 1 {
+                let mut out = call_residual(h, vm.regs[pb], vm.regs[pb + 1], st, v);
+                if h.pending == 0 && ip_bounce_form(vm, out) == 0 { out = fail_value(h, "call_residual: Tuple{v} or Tuple{f, args, state} is expected: ", out) as u64; }
+                let mut x = out;
+                let mut fin = 1 as u64;
+                if h.pending == 0 {
+                    if mexpr_arity(h, out) == 3 { fin = 0; } else { x = mexpr_arg(h, out, 0); }
+                }
+                if fin == 1 {
+                    if on == 0 {
+                        vm.val = x;
+                        return 1;
+                    }
+                    vm.fp = p;
+                    if h.pending != 0 {
+                        vm.rw = ret_make(ret_reg(pret), ret_mode(pret), 0);
+                        return 0;
+                    }
+                    if p == 0 {
+                        vm.val = x;
+                        vm.done = 1;
+                        return 0;
+                    }
+                    ip_deliver(vm, p - 1, pret, x);
+                    return 0;
+                }
+                let g = mexpr_arg(h, out, 0);
+                let a = mexpr_arg(h, out, 1);
+                let c = mexpr_arity(h, a);
+                st = mexpr_arg(h, out, 2);
+                if p + 1 >= vm.fcap { die("stack overflow"); }
+                ip_window(vm, pb, 3 + c);
+                vm.regs[pb + 2] = st;
+                let mut i = 0 as u64;
+                while i < c {
+                    vm.regs[pb + 3 + i] = mexpr_arg(h, a, i);
+                    i = i + 1;
+                }
+                vm.fs[p].fun = f;
+                vm.fs[p].env = ip_none(vm);
+                vm.fs[p].alts = ip_none(vm);
+                vm.fs[p].next = 0;
+                vm.fs[p].base = pb;
+                vm.fs[p].pc = 0;
+                vm.fs[p].ret = pret;
+                vm.fp = p + 1;
+                on = 1;
+                let e = ip_enter(vm, p + 1, g, c, pb + 3, ret_make(0, 3, 0), 0, pb + 3);
+                if e == 0 { return 0; }
+                if e == 2 { ip_no_match(vm, g, pb + 3, c); }
+                if h.pending != 0 {
+                    vm.rw = ret_make(0, 3, 0);
+                    return 0;
+                }
+                v = vm.val;
+            }
+            0
+        }
+
+        fn ip_call_residual(vm: *Vm, q: u64, f: u64, nb: u64, rt: u64) -> u64 {
+            if ret_kind(rt) == 0 { return ip_residual(vm, q, ret_make(ret_reg(rt), ret_mode(rt), 3), nb, f, 0, 0, 0); }
+            ip_residual(vm, q + 1, ret_make(0, 3, 3), nb, f, 0, 0, 0)
+        }
+
         fn ip_enter(vm: *Vm, q: u64, f: u64, c: u64, nb: u64, rt: u64, start: u64, sl: u64) -> u64 {
             let h = vm.h;
             if ip_is_func(h, f) == 0 {
@@ -622,7 +722,9 @@ module interp {
             let alt = ip_alt_at(h, f, sel);
             let ak = kind_of(h, alt);
             if ak == Kind::Builtin {
-                if int_of(obj_get(h, alt, 2)) as u64 == BuiltinId::Eval as u64 { return ip_eval(vm, q, nb, rt, sl); }
+                let bid = int_of(obj_get(h, alt, 2)) as u64;
+                if bid == BuiltinId::Eval as u64 { return ip_eval(vm, q, nb, rt, sl); }
+                if bid == BuiltinId::CallResidual as u64 { return ip_call_residual(vm, q, alt, nb, rt); }
                 vm.val = ip_builtin(vm, alt, nb);
                 return 1;
             }
@@ -758,7 +860,10 @@ module interp {
             vm.fcap
         }
 
-        fn ip_end(vm: *Vm, q: u64) -> u64 { vm.fs[q].base + ip_nregs(vm.h, ip_code(vm.h, vm.fs[q].fun)) }
+        fn ip_end(vm: *Vm, q: u64) -> u64 {
+            if ret_kind(vm.fs[q].ret) == 3 { return vm.fs[q].base + 3; }
+            vm.fs[q].base + ip_nregs(vm.h, ip_code(vm.h, vm.fs[q].fun))
+        }
 
         fn ip_capture(vm: *Vm, b: u64, last: u64, s0: u64, rend: u64, reg: u64, prior: u64) -> u64 {
             let h = vm.h;

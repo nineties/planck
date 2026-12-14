@@ -28,7 +28,8 @@ import os
 "   Array, PackedArray, Float, Complex and List, and defines as global "
 "   variables the types Int, String, Symbol, MExpr, List, Function, Array, "
 "   PackedArray, Float, Complex and Type and every builtin of "
-"   builtin_name of builtin::program under its name. Then it reads "
+"   builtin_name of builtin::program under its name, and call_residual. "
+"   Then it reads "
 "   planck/init.pk and, when it is given an argument, the file of the "
 "   first argument, as planck0 does: it calls the global variable parse "
 "   with the text that is left and, until parse gives Eof{}, the global "
@@ -40,6 +41,8 @@ import os
 "   fail_value(h, message, v) puts in h.pending Error{none, s}, s being "
 "   the message followed by show_value of v when the message ends with "
 "   a colon and a space, and the message alone otherwise. "
+"   call_residual(h, key, args, s, r) fails with call_residual: no "
+"   residual program: key, as the VM has no residual program. "
 "   main::write_executable(path) joins main::program with asm::link to "
 "   interp::program, compile::program, reader::program, printer::program, "
 "   env::program, prim_str::program, prim_array::program, sys::program, "
@@ -116,6 +119,8 @@ module main {
             0
         }
 
+        fn call_residual(h: *Heap, key: u64, args: u64, s: u64, r: u64) -> u64 { fail_value(h, "call_residual: no residual program: ", key) as u64 }
+
         fn mn_say(m: [u8]) -> i64 {
             syscall(1, 2, m.ptr as u64, m.len);
             0
@@ -189,6 +194,7 @@ module main {
                 mn_define(h, name, new_builtin(h, id, arity[0], mn_sym(h, name)));
                 id = id + 1;
             }
+            mn_define(h, "call_residual", new_builtin(h, BuiltinId::CallResidual as u64, 2, mn_sym(h, "call_residual")));
             free(arity as *u8)
         }
 
