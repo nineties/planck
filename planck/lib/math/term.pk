@@ -7,7 +7,7 @@ import math::rat
 
 " term: mathematical expressions as M-expressions over integers, Rat{p, q} "
 "   and symbols: Add{a, b}, Neg{a}, Mul{a, b}, Pow{a, b}, Sqrt{a}, Dot{a, b}, "
-"   Cross{a, b}, Norm{a} and Call{f, a, ...}. "
+"   Cross{a, b}, Norm{a}, Vec{a, ...} and Call{f, a, ...}. "
 " The constructors and auto fold only numbers and drop the units 0 and 1; "
 "   they keep the order and the nesting of the operands. simplify gives the "
 "   sums and the products in one canonical order with like terms joined, "
@@ -83,6 +83,55 @@ module term {
     export cross(a, b) := Cross{a, b}
 
     export norm(a) := Norm{a}
+
+    export vec(xs) := {
+        n := arity(xs)
+        if (n == 0) panic("term::vec: a vector needs a component")
+        a := array_new(n)
+        i := 0
+        while (i < n) {
+            array_set(a, i, arg(xs, i))
+            i = i + 1
+        }
+        mexpr_new('Vec, a)
+    }
+
+    is_vec(t) := type(t) == MExpr and head(t) == 'Vec
+
+    same_vec(a, b) := is_vec(a) and is_vec(b) and arity(a) == arity(b)
+
+    zip_vec(a, b, f) := {
+        n := arity(a)
+        r := array_new(n)
+        i := 0
+        while (i < n) {
+            array_set(r, i, f(arg(a, i), arg(b, i)))
+            i = i + 1
+        }
+        mexpr_new('Vec, r)
+    }
+
+    dot_sum(a, b) := {
+        acc := Mul{arg(a, 0), arg(b, 0)}
+        i := 1
+        while (i < arity(a)) {
+            acc = Add{acc, Mul{arg(a, i), arg(b, i)}}
+            i = i + 1
+        }
+        acc
+    }
+
+    cross_part(a, b, i, j) := Add{Mul{arg(a, i), arg(b, j)}, Neg{Mul{arg(a, j), arg(b, i)}}}
+
+    vec_op(t) := if (is_head(t, 'Dot, 2) and same_vec(arg(t, 0), arg(t, 1)))
+            dot_sum(arg(t, 0), arg(t, 1))
+        else if (is_head(t, 'Cross, 2) and same_vec(arg(t, 0), arg(t, 1)) and arity(arg(t, 0)) == 3) {
+            a := arg(t, 0)
+            b := arg(t, 1)
+            Vec{cross_part(a, b, 1, 2), cross_part(a, b, 2, 0), cross_part(a, b, 0, 1)}
+        }
+        else if (is_head(t, 'Norm, 1) and is_vec(arg(t, 0))) Sqrt{dot_sum(arg(t, 0), arg(t, 0))}
+        else t
 
     export call(f, xs) := {
         n := arity(xs)
@@ -198,7 +247,16 @@ module term {
             c := merged.foldl((k, f) -> if (folds(f)) rat::mul(k, rat::pow(arg(f, 0), arg(f, 1))) else k, c0)
             rest := merged.filter(f -> arg(f, 1) != 0 and not(folds(f)))
             sorted := rest.sort((f, g) -> before(arg(f, 0), arg(g, 0)))
-            if (c == 0) 0
+            vs := rest.filter(f -> is_vec(arg(f, 0)) and arg(f, 1) == 1)
+            if (vs != [] and list::rest(vs) == []) {
+                v := list::first(vs)
+                others := rest.filter(f -> f != v)
+                map_args(arg(v, 0), x -> {
+                    r := factors(x)
+                    mk_prod(rat::mul(c, arg(r, 0)), others.append(arg(r, 1)))
+                })
+            }
+            else if (c == 0) 0
             else product(c, sorted.map(f -> if (arg(f, 1) == 1) arg(f, 0) else Pow{arg(f, 0), arg(f, 1)}))
         }
     }
@@ -221,8 +279,15 @@ module term {
 
     term_before(a, b) := powers_order(powers_down(a), powers_down(b)) < 0
 
+    join_vecs(ms) := {
+        vs := ms.filter(is_vec)
+        if (vs == [] or list::rest(vs) == [] or not(vs.all(v -> same_vec(v, list::first(vs))))) ms
+        else ms.filter(m -> not(is_vec(m))).append(
+            [list::rest(vs).foldl((a, b) -> zip_vec(a, b, add_s), list::first(vs))])
+    }
+
     mk_sum(ms) := {
-        groups := ms.foldl((acc, m) -> {
+        groups := join_vecs(ms).foldl((acc, m) -> {
             r := factors(m)
             k := mk_prod(1, arg(r, 1))
             c := arg(r, 0)
@@ -254,7 +319,11 @@ module term {
         else if (is_head(t, 'Mul, 2)) mul_s(simplify(arg(t, 0)), simplify(arg(t, 1)))
         else if (is_head(t, 'Pow, 2)) pow_s(simplify(arg(t, 0)), simplify(arg(t, 1)))
         else if (is_head(t, 'Sqrt, 1)) sqrt(simplify(arg(t, 0)))
-        else map_args(t, simplify)
+        else {
+            u := map_args(t, simplify)
+            v := vec_op(u)
+            if (v == u) u else simplify(v)
+        }
 
     cross_terms(xs, ys) := xs.concat_map(x -> ys.map(y -> Mul{x, y}))
 
@@ -275,7 +344,11 @@ module term {
             }
             acc
         }
-        else [map_args(t, expand_all)]
+        else {
+            u := map_args(t, expand_all)
+            v := vec_op(u)
+            if (v == u) [u] else spread(v)
+        }
 
     expand_all = t -> mk_sum(spread(t).concat_map(m -> terms(simplify(m))))
 
