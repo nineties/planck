@@ -14,3 +14,21 @@ Planck is a programming language for symbolic processing and language processing
   other language implementation.
 
 Benchmarks and their results for each release are in ``bench/``.
+
+Records
+-------
+
+``record`` adds field readers to an M-expression. Write the name on the same
+line as ``record``, with no space between the name and ``{``. From
+``planck/examples/calc.pk``:
+
+.. code-block:: text
+
+   record Token{kind, value, pos}
+
+   toks.push(Token{'op, string::char(c), i})
+
+   at(kind, v) := Token::kind(peek()) == kind and Token::value(peek()) == v
+
+``Token{...}`` makes a token and ``Token::kind(t)`` reads its field.
+Equality, printing and ``match`` work on it as on any M-expression.
