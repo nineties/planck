@@ -1,0 +1,98 @@
+# Copyright (C) 2026 nineties
+
+import string
+import symbol
+import math::rat
+
+" format: the text of a term of math::term, written with the characters of "
+"   the math{| |} block: a + b, a - b, -a, a * b, 3x, a / b, a^b, a², √a, "
+"   a·b, a×b, |v|, [a, b], f(a, b), a_ and l -> r. A rational number is "
+"   written p/q. Parentheses are put only where the precedence (lowest "
+"   first: ->, then + and -, then *, /, · and ×, then - and √ in front, then "
+"   ^ and ²) and the left grouping of the operators need them. "
+module format {
+    is_head(t, h, n) := type(t) == MExpr and head(t) == h and arity(t) == n
+
+    rule_level := 0
+    sum_level := 1
+    product_level := 2
+    unary_level := 3
+    power_level := 4
+    atom_level := 5
+
+    is_negative(c) := rat::is_rat(c) and rat::compare(c, 0) < 0
+
+    negated(t) := if (is_negative(t)) rat::neg(t)
+        else if (is_head(t, 'Neg, 1)) arg(t, 0)
+        else if (is_head(t, 'Mul, 2) and is_negative(arg(t, 0))) {
+            c := rat::neg(arg(t, 0))
+            if (c == 1) arg(t, 1) else Mul{c, arg(t, 1)}
+        }
+        else none
+
+    starts_with_name(t) := type(t) == Symbol or
+        (is_head(t, 'Pow, 2) and type(arg(t, 0)) == Symbol)
+
+    joined(t, k, f) := {
+        s := ""
+        i := k
+        while (i < arity(t)) {
+            s = if (i == k) f(arg(t, i)) else f"{s}, {f(arg(t, i))}"
+            i = i + 1
+        }
+        s
+    }
+
+    fun text
+
+    at(t, level) := {
+        r := text(t)
+        if (arg(r, 1) >= level) arg(r, 0) else f"({arg(r, 0)})"
+    }
+
+    whole(t) := at(t, rule_level)
+
+    binary(t, op, level) := Txt{f"{at(arg(t, 0), level)}{op}{at(arg(t, 1), level + 1)}", level}
+
+    text = t -> if (type(t) == Int and t < 0) Txt{f"{t}", unary_level}
+        else if (type(t) == Int) Txt{f"{t}", atom_level}
+        else if (is_head(t, 'Rat, 2)) Txt{f"{rat::num(t)}/{rat::den(t)}", product_level}
+        else if (type(t) == Symbol) Txt{symbol::name(t), atom_level}
+        else if (is_head(t, 'Add, 2)) {
+            m := negated(arg(t, 1))
+            if (m == none) binary(t, " + ", sum_level)
+            else Txt{f"{at(arg(t, 0), sum_level)} - {at(m, product_level)}", sum_level}
+        }
+        else if (is_head(t, 'Neg, 1)) {
+            a := at(arg(t, 0), unary_level)
+            Txt{if (string::char_code(a, 0) == ord("-")) f"-({a})" else f"-{a}", unary_level}
+        }
+        else if (is_head(t, 'Mul, 2)) {
+            a := arg(t, 0)
+            b := arg(t, 1)
+            if (is_head(b, 'Pow, 2) and arg(b, 1) == -1)
+                Txt{f"{at(a, product_level)} / {at(arg(b, 0), unary_level)}", product_level}
+            else if (type(a) == Int and a != 1 and a != -1 and starts_with_name(b))
+                Txt{f"{a}{at(b, power_level)}", product_level}
+            else binary(t, " * ", product_level)
+        }
+        else if (is_head(t, 'Pow, 2)) {
+            a := at(arg(t, 0), atom_level)
+            b := arg(t, 1)
+            if (b == 2) Txt{f"{a}²", power_level}
+            else if (b == -1) Txt{f"1/{at(arg(t, 0), unary_level)}", product_level}
+            else Txt{f"{a}^{at(b, unary_level)}", power_level}
+        }
+        else if (is_head(t, 'Sqrt, 1)) Txt{f"√{at(arg(t, 0), power_level)}", unary_level}
+        else if (is_head(t, 'Dot, 2)) binary(t, "·", product_level)
+        else if (is_head(t, 'Cross, 2)) binary(t, "×", product_level)
+        else if (is_head(t, 'Norm, 1)) Txt{f"|{whole(arg(t, 0))}|", atom_level}
+        else if (type(t) == MExpr and head(t) == 'Vec) Txt{f"[{joined(t, 0, whole)}]", atom_level}
+        else if (type(t) == MExpr and head(t) == 'Call and arity(t) >= 1)
+            Txt{f"{at(arg(t, 0), atom_level)}({joined(t, 1, whole)})", atom_level}
+        else if (is_head(t, 'PatVar, 1) and type(arg(t, 0)) == Symbol) Txt{f"{symbol::name(arg(t, 0))}_", atom_level}
+        else if (is_head(t, 'Rule, 2)) Txt{f"{at(arg(t, 0), sum_level)} -> {at(arg(t, 1), sum_level)}", rule_level}
+        else Txt{f"{t}", atom_level}
+
+    export show(t) := whole(t)
+}
