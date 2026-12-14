@@ -1,4 +1,423 @@
 # Copyright (C) 2026 nineties
 
+import list
+import string
+import symbol
+
+" Online partial evaluation of the functions written in a pe{| |} section. "
+" pe{| ... |} gives the section as the term Do{Defun{f, Lambda{...}}, ...}. "
+" pe::specialize(prog, f, statics) takes that term, the name of the entry "
+"   function and a list of pairs (parameter, value) of its static "
+"   parameters, and returns the residual program as a term. "
+" Evaluating the residual term gives a function of the other parameters of "
+"   f, in their order. The residual calls the functions of the section by "
+"   their names where it does not unfold them, so the section must be "
+"   evaluated before the residual is called. "
+
+module pe {
+    parts(e) := {
+        r := []
+        i := arity(e) - 1
+        while (i >= 0) {
+            r = arg(e, i) :: r
+            i = i - 1
+        }
+        r
+    }
+
+    term(h, xs) := mexpr_new(h, xs.list_to_array())
+
+    is_head(e, h) := type(e) == MExpr and head(e) == h
+
+    plain_arg(a) := not(is_head(a, '_Kw) or is_head(a, 'Rest))
+
+    supported(e) := if (type(e) != MExpr) true else {
+        h := head(e)
+        if (h == 'Quote) arity(e) == 1
+        else if (h == 'Apply) arity(e) == 2 and type(arg(e, 0)) == Symbol and
+            is_head(arg(e, 1), 'Tuple) and
+            parts(arg(e, 1)).all(a -> plain_arg(a) and supported(a))
+        else if (h == 'If) arity(e) == 3 and parts(e).all(supported)
+        else if (h == 'While) arity(e) == 2 and parts(e).all(supported)
+        else if (h == 'Do) parts(e).all(supported)
+        else if (h == 'Def or h == 'Set) arity(e) == 2 and
+            type(arg(e, 0)) == Symbol and supported(arg(e, 1))
+        else false
+    }
+
+    assigned(e) := if (type(e) != MExpr or head(e) == 'Quote) []
+        else if (head(e) == 'Set) arg(e, 0) :: assigned(arg(e, 1))
+        else parts(e).concat_map(assigned)
+
+    fn_of(e) := if (is_head(e, 'Defun) and arity(e) == 2 and
+            is_head(arg(e, 1), 'Lambda) and arity(arg(e, 1)) == 2 and
+            is_head(arg(arg(e, 1), 0), 'Tuple) and
+            parts(arg(arg(e, 1), 0)).all(p -> type(p) == Symbol)) {
+        body := arg(arg(e, 1), 1)
+        Fn{arg(e, 0), parts(arg(arg(e, 1), 0)), body, supported(body)}
+    } else none
+
+    lift(v) := if (type(v) == Int or type(v) == String) v
+        else if (v == true or v == false or v == none) v
+        else term('Quote, [v])
+
+    expr(Static{v}) := lift(v)
+    expr(Dyn{e}) := e
+    expr(Loc{n}) := n
+
+    dropped(v) := if (is_head(v, 'Dyn)) [arg(v, 0)] else []
+
+    block(stmts, e) := if (stmts == []) e else term('Do, stmts.append([e]))
+
+    find_bind(f, x) := f.find(e -> arg(e, 0) == x)
+
+    lookup([], x) := none
+    lookup(f :: fs, x) := {
+        b := find_bind(f, x)
+        if (b == none) lookup(fs, x) else arg(b, 1)
+    }
+
+    rebind([], x, b) := []
+    rebind(f :: fs, x, b) := if (find_bind(f, x) != none)
+            f.map(e -> if (arg(e, 0) == x) Bind{x, b} else e) :: fs
+        else f :: rebind(fs, x, b)
+
+    define(f :: fs, x, b) := (Bind{x, b} :: f) :: fs
+
+    read(env, x) := {
+        b := lookup(env, x)
+        if (b == none) {
+            if (x == true or x == false or x == none) Static{x} else Dyn{x}
+        } else if (is_head(b, 'Static)) b
+        else Loc{arg(b, 0)}
+    }
+
+    is_static(v) := is_head(v, 'Static)
+
+    magnitude(n) := if (n < 0) 0 - n else n
+
+    fold_int(f, a, b) := if (f == 'int_add) Folded{a + b}
+        else if (f == 'int_sub) Folded{a - b}
+        else if (f == 'int_mul) Folded{a * b}
+        else if (f == 'int_lt) Folded{a < b}
+        else if (f == 'int_le) Folded{a <= b}
+        else if (f == 'int_gt) Folded{a > b}
+        else if (f == 'int_ge) Folded{a >= b}
+        else if (b == 0) none
+        else if (f == 'int_quo) Folded{a // b}
+        else if (f == 'int_div) Folded{a / b}
+        else if (f == 'int_mod) Folded{a % b}
+        else none
+
+    fold2(f, a, b) := if (f == 'equal) Folded{a == b}
+        else if (f == 'not_equal) Folded{a != b}
+        else if (type(a) == Int and type(b) == Int) fold_int(f, a, b)
+        else none
+
+    fold1(f, a) := if (f == 'not and a == true) Folded{false}
+        else if (f == 'not and a == false) Folded{true}
+        else none
+
+    fold_values(f, xs) := if (xs.length() == 2) fold2(f, xs.first(), xs.rest().first())
+        else if (xs.length() == 1) fold1(f, xs.first())
+        else none
+
+    fold(f, vs) := if (vs.all(is_static)) fold_values(f, vs.map(v -> arg(v, 0)))
+        else none
+
+    children(x) := if (type(x) == List) x else parts(x)
+
+    compound(x) := type(x) == MExpr or type(x) == List
+
+    fun embeds
+
+    subseq([], _) := true
+    subseq(_ :: _, []) := false
+    subseq(x :: xs, y :: ys) := if (embeds(x, y)) subseq(xs, ys)
+        else subseq(x :: xs, ys)
+
+    embeds = (a, b) -> if (type(a) == Int and type(b) == Int)
+            magnitude(a) <= magnitude(b)
+        else if (type(a) == String and type(b) == String)
+            string::length(a) <= string::length(b)
+        else if (type(a) == Symbol and type(b) == Symbol) true
+        else if (compound(b) and children(b).any(c -> embeds(a, c))) true
+        else if (compound(a) and type(a) == type(b))
+            subseq(children(a), children(b))
+        else type(a) == type(b)
+
+    shape_embeds(a, b) := if (is_head(a, 'Rt) or is_head(b, 'Rt)) a == b
+        else embeds(arg(a, 0), arg(b, 0))
+
+    cfg_embeds(a, b) := arg(a, 0) == arg(b, 0) and
+        arg(a, 1).zip(arg(b, 1)).all(p -> shape_embeds(arg(p, 0), arg(p, 1)))
+
+    shape(v) := if (is_static(v)) v else Rt{}
+
+    generalize(a, b) := Cfg{arg(b, 0),
+        arg(a, 1).zip(arg(b, 1)).map(p -> if (arg(p, 0) == arg(p, 1)) arg(p, 1) else Rt{})}
+
+    static_count(c) := arg(c, 1).filter(is_static).length()
+
+    all_runtime(c) := Cfg{arg(c, 0), arg(c, 1).map(_ -> Rt{})}
+
+    runtime_args(shapes, vals) := {
+        ps := shapes.zip(vals).filter(p -> is_head(arg(p, 0), 'Rt))
+        ps.map(p -> expr(arg(p, 1)))
+    }
+
+    call(f, xs) := term('Apply, [f, term('Tuple, xs)])
+
+    export specialize(prog, entry, statics) := {
+        fns := parts(prog).map(fn_of).filter(f -> f != none)
+        count := 0
+        memo := []
+        funs := []
+
+        fresh(base) := {
+            count = count + 1
+            symbol::intern(f"{symbol::name(base)}%{count}")
+        }
+
+        fn_named(name) := fns.find(f -> arg(f, 0) == name)
+
+        memo_of(cfg) := memo.find(m -> arg(m, 0) == cfg)
+
+        bind_pending(vals) := {
+            stmts := []
+            out := []
+            for (v in reverse(vals)) {
+                if (is_static(v)) out = v :: out else {
+                    t := fresh('t)
+                    stmts = stmts.append([term('Def, [t, expr(v)])])
+                    out = Loc{t} :: out
+                }
+            }
+            Pending{stmts, out}
+        }
+
+        materialize(env, xs) := {
+            stmts := []
+            cur := env
+            for (x in xs) {
+                b := lookup(cur, x)
+                if (b != none and is_static(b)) {
+                    n := fresh(x)
+                    stmts = stmts.append([term('Def, [n, lift(arg(b, 0))])])
+                    cur = rebind(cur, x, Var{n})
+                }
+            }
+            Pending{stmts, cur}
+        }
+
+        fun ev
+        fun residual
+
+        ev_do(es, env, hist) := {
+            stmts := []
+            val := Static{none}
+            cur := env
+            n := es.length()
+            i := 0
+            for (e in es) {
+                r := ev(e, cur, hist)
+                i = i + 1
+                stmts = stmts.append(arg(r, 0))
+                if (i == n) val = arg(r, 1)
+                else stmts = stmts.append(dropped(arg(r, 1)))
+                cur = arg(r, 2)
+            }
+            Res{stmts, val, cur}
+        }
+
+        ev_if(e, env, hist) := {
+            c := ev(arg(e, 0), env, hist)
+            cv := arg(c, 1)
+            if (cv == Static{true} or cv == Static{false}) {
+                a := if (cv == Static{true}) arg(e, 1) else arg(e, 2)
+                r := ev(a, [] :: arg(c, 2), hist)
+                Res{arg(c, 0).append(arg(r, 0)), arg(r, 1), arg(r, 2).rest()}
+            } else {
+                m := materialize(arg(c, 2), assigned(arg(e, 1)).append(assigned(arg(e, 2))))
+                env2 := arg(m, 1)
+                t := ev(arg(e, 1), [] :: env2, hist)
+                u := ev(arg(e, 2), [] :: env2, hist)
+                Res{arg(c, 0).append(arg(m, 0)),
+                    Dyn{term('If, [expr(cv), block(arg(t, 0), expr(arg(t, 1))),
+                        block(arg(u, 0), expr(arg(u, 1)))])},
+                    env2}
+            }
+        }
+
+        ev_while(e, env, hist) := {
+            m := materialize(env, assigned(e))
+            env2 := arg(m, 1)
+            c := ev(arg(e, 0), [] :: env2, hist)
+            b := ev(arg(e, 1), [] :: env2, hist)
+            body := arg(b, 0).append(dropped(arg(b, 1)))
+            Res{arg(m, 0),
+                Dyn{term('While, [block(arg(c, 0), expr(arg(c, 1))),
+                    if (body == []) none else term('Do, body)])},
+                env2}
+        }
+
+        ev_def(e, env, hist) := {
+            x := arg(e, 0)
+            r := ev(arg(e, 1), env, hist)
+            v := arg(r, 1)
+            if (is_static(v)) Res{arg(r, 0), v, define(arg(r, 2), x, v)} else {
+                n := fresh(x)
+                Res{arg(r, 0).append([term('Def, [n, expr(v)])]), Loc{n},
+                    define(arg(r, 2), x, Var{n})}
+            }
+        }
+
+        ev_set(e, env, hist) := {
+            x := arg(e, 0)
+            r := ev(arg(e, 1), env, hist)
+            v := arg(r, 1)
+            cur := arg(r, 2)
+            b := lookup(cur, x)
+            if (b == none) Res{arg(r, 0), Dyn{term('Set, [x, expr(v)])}, cur}
+            else if (is_static(b)) {
+                n := fresh(x)
+                Res{arg(r, 0).append([term('Def, [n, expr(v)])]), Loc{n},
+                    rebind(cur, x, Var{n})}
+            } else Res{arg(r, 0), Dyn{term('Set, [arg(b, 0), expr(v)])}, cur}
+        }
+
+        ev_args(xs, env, hist) := {
+            stmts := []
+            vals := []
+            cur := env
+            for (a in xs) {
+                r := ev(a, cur, hist)
+                if (arg(r, 0) != []) {
+                    p := bind_pending(vals)
+                    stmts = stmts.append(arg(p, 0)).append(arg(r, 0))
+                    vals = reverse(arg(p, 1))
+                }
+                vals = arg(r, 1) :: vals
+                cur = arg(r, 2)
+            }
+            Res{stmts, reverse(vals), cur}
+        }
+
+        inline(fn, vals, hist) := {
+            sets := assigned(arg(fn, 2))
+            pre := []
+            frame := []
+            for (pv in arg(fn, 1).zip(vals)) {
+                p := arg(pv, 0)
+                v := arg(pv, 1)
+                if (is_static(v)) frame = Bind{p, v} :: frame
+                else if (is_head(v, 'Loc) and not(sets.member(p)))
+                    frame = Bind{p, Var{arg(v, 0)}} :: frame
+                else {
+                    n := fresh(p)
+                    pre = pre.append([term('Def, [n, expr(v)])])
+                    frame = Bind{p, Var{n}} :: frame
+                }
+            }
+            r := ev(arg(fn, 2), [frame], hist)
+            Unfolded{pre.append(arg(r, 0)), arg(r, 1)}
+        }
+
+        call_user(fn, vals, hist) := {
+            name := arg(fn, 0)
+            cfg := Cfg{name, vals.map(shape)}
+            hit := memo_of(cfg)
+            if (not(arg(fn, 3))) Dyn{call(name, vals.map(expr))}
+            else if (hit != none) Dyn{call(arg(hit, 1), runtime_args(arg(cfg, 1), vals))}
+            else {
+                h := hist.find(x -> cfg_embeds(arg(x, 0), cfg))
+                if (h == none) inline(fn, vals, H{cfg, false} :: hist)
+                else {
+                    g := generalize(arg(h, 0), cfg)
+                    last := hist.find(x -> arg(x, 1) and arg(arg(x, 0), 0) == name)
+                    g2 := if (last != none and static_count(g) >= static_count(arg(last, 0)))
+                        all_runtime(g) else g
+                    Dyn{call(residual(fn, g2, hist), runtime_args(arg(g2, 1), vals))}
+                }
+            }
+        }
+
+        ev_apply(f, xs, env, hist) := {
+            a := ev_args(xs, env, hist)
+            vals := arg(a, 1)
+            cur := arg(a, 2)
+            local := lookup(cur, f)
+            fn := if (local == none) fn_named(f) else none
+            if (fn != none) {
+                r := call_user(fn, vals, hist)
+                if (is_head(r, 'Unfolded)) Res{arg(a, 0).append(arg(r, 0)), arg(r, 1), cur}
+                else Res{arg(a, 0), r, cur}
+            } else {
+                k := if (local == none) fold(f, vals) else none
+                if (k != none) Res{arg(a, 0), Static{arg(k, 0)}, cur}
+                else Res{arg(a, 0), Dyn{call(expr(read(cur, f)), vals.map(expr))}, cur}
+            }
+        }
+
+        ev = (e, env, hist) -> {
+            if (type(e) == Symbol) Res{[], read(env, e), env}
+            else if (type(e) != MExpr) Res{[], Static{e}, env}
+            else {
+                h := head(e)
+                if (h == 'Quote) Res{[], Static{arg(e, 0)}, env}
+                else if (h == 'Do) ev_do(parts(e), env, hist)
+                else if (h == 'If) ev_if(e, env, hist)
+                else if (h == 'While) ev_while(e, env, hist)
+                else if (h == 'Def) ev_def(e, env, hist)
+                else if (h == 'Set) ev_set(e, env, hist)
+                else ev_apply(arg(e, 0), parts(arg(e, 1)), env, hist)
+            }
+        }
+
+        residual = (fn, cfg, hist) -> {
+            hit := memo_of(cfg)
+            if (hit != none) arg(hit, 1) else {
+                n := fresh(arg(fn, 0))
+                memo = Memo{cfg, n} :: memo
+                params := []
+                frame := []
+                vals := []
+                for (ps in arg(fn, 1).zip(arg(cfg, 1))) {
+                    p := arg(ps, 0)
+                    s := arg(ps, 1)
+                    if (is_head(s, 'Rt)) {
+                        q := fresh(p)
+                        params = params.append([q])
+                        frame = Bind{p, Var{q}} :: frame
+                        vals = vals.append([Loc{q}])
+                    } else {
+                        frame = Bind{p, s} :: frame
+                        vals = vals.append([s])
+                    }
+                }
+                body := if (arg(fn, 3)) {
+                    r := ev(arg(fn, 2), [frame], H{cfg, true} :: hist)
+                    block(arg(r, 0), expr(arg(r, 1)))
+                } else call(arg(fn, 0), vals.map(expr))
+                funs = Fun{n, params, body} :: funs
+                n
+            }
+        }
+
+        fn := fn_named(entry)
+        if (fn == none) panic(f"pe::specialize: no function {entry} in the section")
+        shapes := arg(fn, 1).map(p -> {
+            kv := statics.find(kv -> arg(kv, 0) == p)
+            if (kv == none) Rt{} else Static{arg(kv, 1)}
+        })
+        root := residual(fn, Cfg{entry, shapes}, [])
+        made := reverse(funs)
+        decls := made.map(d -> term('Def, [arg(d, 0), none]))
+        sets := made.map(d -> term('Set, [arg(d, 0),
+            term('Lambda, [term('Tuple, arg(d, 1)), arg(d, 2)])]))
+        call(term('Lambda, [term('Tuple, []),
+            term('Do, decls.append(sets).append([root]))]), [])
+    }
+}
 
 pe ::= ds:toplevel* { mexpr_new('Do, ds) }
