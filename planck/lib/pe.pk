@@ -133,26 +133,30 @@ module pe {
 
     fun embeds
 
-    subseq([], _) := true
-    subseq(_ :: _, []) := false
-    subseq(x :: xs, y :: ys) := if (embeds(x, y)) subseq(xs, ys)
-        else subseq(x :: xs, ys)
+    subseq([], _, _) := true
+    subseq(_ :: _, [], _) := false
+    subseq(x :: xs, y :: ys, loose) := if (embeds(x, y, loose)) subseq(xs, ys, loose)
+        else subseq(x :: xs, ys, loose)
 
-    embeds = (a, b) -> if (type(a) == Int and type(b) == Int)
-            magnitude(a) <= magnitude(b)
+    embeds = (a, b, loose) -> if (type(a) == Int and type(b) == Int)
+            loose or magnitude(a) <= magnitude(b)
         else if (type(a) == String and type(b) == String)
             string::length(a) <= string::length(b)
         else if (type(a) == Symbol and type(b) == Symbol) true
-        else if (compound(b) and children(b).any(c -> embeds(a, c))) true
+        else if (compound(b) and children(b).any(c -> embeds(a, c, loose))) true
         else if (compound(a) and type(a) == type(b))
-            subseq(children(a), children(b))
+            subseq(children(a), children(b), loose)
         else type(a) == type(b)
 
-    shape_embeds(a, b) := if (is_head(a, 'Rt) or is_head(b, 'Rt)) a == b
-        else embeds(arg(a, 0), arg(b, 0))
+    shape_embeds(a, b, loose) := if (is_head(a, 'Rt) or is_head(b, 'Rt)) a == b
+        else embeds(arg(a, 0), arg(b, 0), loose)
 
-    cfg_embeds(a, b) := arg(a, 0) == arg(b, 0) and
-        arg(a, 1).zip(arg(b, 1)).all(p -> shape_embeds(arg(p, 0), arg(p, 1)))
+    cfg_embeds(a, b, loose) := arg(a, 0) == arg(b, 0) and
+        arg(a, 1).zip(arg(b, 1)).all(p -> shape_embeds(arg(p, 0), arg(p, 1), loose))
+
+    calls(hist) := hist.filter(x -> is_head(x, 'H))
+
+    under_branch(hist) := hist.any(x -> is_head(x, 'Branch))
 
     shape(v) := if (is_static(v)) v else Rt{}
 
@@ -175,6 +179,8 @@ module pe {
         count := 0
         size := 0
         limit := 64
+        steps := 0
+        max_steps := 100000
         memo := []
         funs := []
 
@@ -245,8 +251,9 @@ module pe {
             } else {
                 m := materialize(arg(c, 2), assigned(arg(e, 1)).append(assigned(arg(e, 2))))
                 env2 := arg(m, 1)
-                t := ev(arg(e, 1), [] :: env2, hist)
-                u := ev(arg(e, 2), [] :: env2, hist)
+                inner := Branch{} :: hist
+                t := ev(arg(e, 1), [] :: env2, inner)
+                u := ev(arg(e, 2), [] :: env2, inner)
                 Res{arg(c, 0).append(arg(m, 0)),
                     Dyn{term('If, [expr(cv), block(arg(t, 0), expr(arg(t, 1))),
                         block(arg(u, 0), expr(arg(u, 1)))])},
@@ -310,6 +317,7 @@ module pe {
 
         inline(fn, vals, hist) := {
             size = size + 1
+            steps = steps + 1
             sets := assigned(arg(fn, 2))
             pre := []
             frame := []
@@ -336,14 +344,18 @@ module pe {
             if (not(arg(fn, 3)) or arg(fn, 1).length() != vals.length())
                 Dyn{call(name, vals.map(expr))}
             else if (hit != none) Dyn{call(arg(hit, 1), runtime_args(arg(cfg, 1), vals))}
-            else {
-                h := hist.find(x -> cfg_embeds(arg(x, 0), cfg))
+            else if (steps >= max_steps) {
+                g := all_runtime(cfg)
+                Dyn{call(residual(fn, g, hist), runtime_args(arg(g, 1), vals))}
+            } else {
+                loose := under_branch(hist)
+                h := calls(hist).find(x -> cfg_embeds(arg(x, 0), cfg, loose))
                 if (h == none and size >= limit)
                     Dyn{call(residual(fn, cfg, hist), runtime_args(arg(cfg, 1), vals))}
                 else if (h == none) inline(fn, vals, H{cfg, false} :: hist)
                 else {
                     g := generalize(arg(h, 0), cfg)
-                    last := hist.find(x -> arg(x, 1) and arg(arg(x, 0), 0) == name)
+                    last := calls(hist).find(x -> arg(x, 1) and arg(arg(x, 0), 0) == name)
                     g2 := if (last != none and static_count(g) >= static_count(arg(last, 0)))
                         all_runtime(g) else g
                     Dyn{call(residual(fn, g2, hist), runtime_args(arg(g2, 1), vals))}
@@ -388,6 +400,7 @@ module pe {
             if (hit != none) arg(hit, 1) else {
                 outer := size
                 size = 0
+                steps = steps + 1
                 n := fresh(arg(fn, 0))
                 memo = Memo{cfg, n} :: memo
                 params := []

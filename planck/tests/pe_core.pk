@@ -27,6 +27,7 @@ order3(x, y, z) := sub4(x, y, z, { emit(0); 0 })
 ident1(a) := a
 extra(x) := ident1(x, emit(7))
 fewer(x) := sub3(emit(x), x)
+countdown(x, n) := if (x > 0) x else countdown(x, n - 1)
 |}
 
 eval(prog, env_global())
@@ -34,6 +35,15 @@ eval(prog, env_global())
 functions(r) := arg(arg(r, 0), 1)
 only_function(r) := arg(arg(functions(r), 1), 1)
 run(r) := eval(r, env_global())
+heads(e, h) := if (type(e) != MExpr) 0 else {
+    n := if (head(e) == h) 1 else 0
+    i := 0
+    while (i < arity(e)) {
+        n = n + heads(arg(e, i), h)
+        i = i + 1
+    }
+    n
+}
 failure_of(thunk) := handle { thunk(); "no error" } with (Error{_, msg}, k) -> msg
 
 section("power")
@@ -104,5 +114,15 @@ expected = log
 log = []
 check(failure_of(() -> run(r)(3)), m)
 check(log, expected)
+
+section("dynamic branch")
+c20 := pe::specialize(prog, 'countdown, [('n, 20)])
+c60 := pe::specialize(prog, 'countdown, [('n, 60)])
+check(heads(c20, 'If), heads(c60, 'If))
+check(run(c20)(1), countdown(1, 20))
+check(run(c60)(7), countdown(7, 60))
+cb := pe::specialize(prog, 'countdown, [('n, 1000000000)])
+check(heads(cb, 'If), heads(c20, 'If))
+check(run(cb)(3), 3)
 
 finish()
