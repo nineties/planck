@@ -20,6 +20,10 @@ forever(x) := { while (true) { x = x + 1 }; x }
 divz(x) := x + 1 / 0
 show(a, n) := if (n == 0) emit(a) else { emit(n); show(a + emit(n * 10), n - 1) }
 count3(x) := { i := 0; while (i < 3) { emit(i); i = i + 1 }; if (x > 0) { i = i + x }; x + i }
+sub3(a, b, c) := a - b
+sub4(a, b, c, d) := a - b - c
+order2(x, y) := sub3(x, y, { emit(0); 0 })
+order3(x, y, z) := sub4(x, y, z, { emit(0); 0 })
 |}
 
 eval(prog, env_global())
@@ -63,6 +67,22 @@ check(count3(4), 11)
 expected = log
 log = []
 check(run(c)(4), 11)
+check(log, expected)
+
+section("argument order")
+r = pe::specialize(prog, 'order2, [])
+log = []
+check(order2(5, 2), 3)
+expected = log
+log = []
+check(run(r)(5, 2), 3)
+check(log, expected)
+r = pe::specialize(prog, 'order3, [])
+log = []
+check(order3(10, 3, 2), 5)
+expected = log
+log = []
+check(run(r)(10, 3, 2), 5)
 check(log, expected)
 
 finish()
