@@ -37,6 +37,8 @@ churn(x, n) := { i := 0; while (i < n) { x = x * 4611686018427387904 - x * 46116
 big(x) := x + 100000000000000000000
 depth(n) := if (n == 0) 0 else 1 + depth(n - 1)
 ask(x) := x + limit
+send(f, xs) := f(xs)
+both(f, a, b) := f(a, b)
 |}
 
 residuals := [
@@ -46,7 +48,9 @@ residuals := [
     pe::specialize(prog, 'churn, []),
     pe::specialize(prog, 'big, []),
     pe::specialize(prog, 'depth, []),
-    pe::specialize(prog, 'ask, [])
+    pe::specialize(prog, 'ask, []),
+    pe::specialize(prog, 'send, [('xs, [1, [2, 3], 100000000000000000000, stof("2.5"), stof("0.0")])]),
+    pe::specialize(prog, 'both, [('a, stof("1.5")), ('b, stof("0.0") * (0 - 1))])
 ]
 
 entry := native{| import "planck/lib/vm/types.native";
@@ -128,6 +132,9 @@ entry := native{| import "planck/lib/vm/types.native";
         define(h, "int_mul", BuiltinId::NumMul as u64, 2);
         define(h, "int_lt", BuiltinId::NumLt as u64, 2);
         define(h, "equal", BuiltinId::Equal as u64, 2);
+        define(h, "list_new", BuiltinId::ListNew as u64, 0);
+        define(h, "list_cons", BuiltinId::ListCons as u64, 2);
+        define(h, "ftobits", BuiltinId::Ftobits as u64, 1);
         run_text(h, "Do{Def{power, none}, Set{power, Lambda{Tuple{x, n}, If{Apply{equal, Tuple{n, 0}}, 1, Apply{int_mul, Tuple{x, Apply{power, Tuple{x, Apply{int_sub, Tuple{n, 1}}}}}}}}}}");
         run_text(h, "Do{Def{twice, none}, Set{twice, Lambda{Tuple{f, x, n}, If{Apply{equal, Tuple{n, 0}}, x, Apply{f, Tuple{Apply{twice, Tuple{f, x, Apply{int_sub, Tuple{n, 1}}}}}}}}}}");
         run_text(h, "Do{Def{walk, none}, Set{walk, Lambda{Tuple{f, x, n}, If{Apply{equal, Tuple{n, 0}}, x, Apply{walk, Tuple{f, Apply{f, Tuple{x}}, Apply{int_sub, Tuple{n, 1}}}}}}}}");
@@ -136,6 +143,8 @@ entry := native{| import "planck/lib/vm/types.native";
         run_text(h, "Do{Def{depth, none}, Set{depth, Lambda{Tuple{n}, If{Apply{equal, Tuple{n, 0}}, 0, Apply{int_add, Tuple{1, Apply{depth, Tuple{Apply{int_sub, Tuple{n, 1}}}}}}}}}}");
         etab_define(h, h.w[0], h.w[1], sym(h, "limit"));
         run_text(h, "Do{Def{ask, none}, Set{ask, Lambda{Tuple{x}, Apply{int_add, Tuple{x, limit}}}}}");
+        run_text(h, "Do{Def{send, none}, Set{send, Lambda{Tuple{f, xs}, Apply{f, Tuple{xs}}}}}");
+        run_text(h, "Do{Def{both, none}, Set{both, Lambda{Tuple{f, a, b}, Apply{f, Tuple{a, b}}}}}");
         h
     }
 
@@ -210,7 +219,7 @@ entry := native{| import "planck/lib/vm/types.native";
 
     fn wrong_calls() -> i64 {
         let h = new_vm(1048576, 262144);
-        let mut e = caught(h, "Handle{Apply{call_residual, Tuple{7, Tuple{1}}}, Lambda{Tuple{e, k}, e}}", "call_residual: no residual program: ");
+        let mut e = caught(h, "Handle{Apply{call_residual, Tuple{9, Tuple{1}}}, Lambda{Tuple{e, k}, e}}", "call_residual: no residual program: ");
         if e != 0 { return e; }
         e = caught(h, "Handle{Apply{call_residual, Tuple{0, Tuple{1, 2}}}, Lambda{Tuple{e, k}, e}}", "call_residual: wrong arguments: ");
         if e != 0 { return 10 + e; }
@@ -280,6 +289,20 @@ entry := native{| import "planck/lib/vm/types.native";
         0
     }
 
+    fn list_values() -> i64 {
+        let h = new_vm(1048576, 262144);
+        if holds(h, "Apply{equal, Tuple{Apply{send, Tuple{Lambda{Tuple{y}, y}, Apply{list_cons, Tuple{1, Apply{list_cons, Tuple{Apply{list_cons, Tuple{2, Apply{list_cons, Tuple{3, Apply{list_new, Tuple{}}}}}}, Apply{list_cons, Tuple{100000000000000000000, Apply{list_cons, Tuple{2.5, Apply{list_cons, Tuple{0.0, Apply{list_new, Tuple{}}}}}}}}}}}}}}, Apply{call_residual, Tuple{7, Tuple{Lambda{Tuple{y}, y}}}}}}") == 0 { return 1; }
+        if holds(h, "Apply{equal, Tuple{Apply{send, Tuple{Lambda{Tuple{y}, Tuple{y}}, Apply{list_new, Tuple{}}}}, Apply{call_residual, Tuple{7, Tuple{Lambda{Tuple{y}, Tuple{y}}}}}}}") == 1 { return 2; }
+        0
+    }
+
+    fn float_values() -> i64 {
+        let h = new_vm(1048576, 262144);
+        if holds(h, "Apply{equal, Tuple{Apply{call_residual, Tuple{8, Tuple{Lambda{Tuple{p, q}, Tuple{Apply{ftobits, Tuple{p}}, Apply{ftobits, Tuple{q}}}}}}}, Tuple{4609434218613702656, 9223372036854775808}}}") == 0 { return 1; }
+        if holds(h, "Apply{equal, Tuple{Apply{both, Tuple{Lambda{Tuple{p, q}, Tuple{p, q}}, 1.5, Apply{int_mul, Tuple{Apply{int_sub, Tuple{0, 1}}, 0.0}}}}, Apply{call_residual, Tuple{8, Tuple{Lambda{Tuple{p, q}, Tuple{p, q}}}}}}}") == 0 { return 2; }
+        0
+    }
+
     fn report(code: i64) -> i64 {
         let b = alloc(3);
         let c = code as u64;
@@ -306,6 +329,8 @@ entry := native{| import "planck/lib/vm/types.native";
         report(ask_resumes());
         report(deep_values());
         report(deep_stops());
+        report(list_values());
+        report(float_values());
         0
     }
 |}
@@ -361,3 +386,9 @@ check(string::parse_int(codes.nth(12)), 0)
 
 section("depth with n = 10000 stops with stack overflow in 4096 frames, as depth does")
 check(string::parse_int(codes.nth(13)), 0)
+
+section("send with a list constant gives the list of send")
+check(string::parse_int(codes.nth(14)), 0)
+
+section("both with the float constants 1.5 and -0.0 gives the floats of both")
+check(string::parse_int(codes.nth(15)), 0)

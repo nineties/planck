@@ -28,7 +28,7 @@ import symbol
 "   negative key k of the function, so that the native stack stays small. "
 "   The calls under it count in h.room of the new frame, so that the "
 "   residual stops with stack overflow at the depth where the VM does. A quoted constant must be an integer, "
-"   a string, a symbol, true, false, none or an M-expression of them. "
+"   a float, a string, a symbol, true, false, none, or a list or an M-expression of them. "
 " A program that uses the value links it with asm::link to interp::program "
 "   and the programs it needs, and defines fail_value(h, message, value), "
 "   declared with extern fn, as for prim_array::program. "
@@ -68,6 +68,9 @@ module emit {
         extern fn p_equal(h: *Heap, a: u64, b: u64) -> u64;
         extern fn p_not_equal(h: *Heap, a: u64, b: u64) -> u64;
         extern fn p_identical(h: *Heap, a: u64, b: u64) -> u64;
+        extern fn fl_new_bits(h: *Heap, b: u64) -> u64;
+        extern fn p_list_new(h: *Heap) -> u64;
+        extern fn p_list_cons(h: *Heap, x: u64, t: u64) -> u64;
         extern fn pe_ctx_size() -> u64;
         extern fn pe_consts(h: *Heap, x: *u64) -> u64;
         extern fn pe_run(h: *Heap, x: *u64, key: u64, args: u64, s: u64, r: u64) -> u64;
@@ -180,6 +183,12 @@ module emit {
 
         fn pe_new(h: *Heap, head: u64, n: u64) -> u64 { new_mexpr(h, head, n) }
 
+        fn pe_float(h: *Heap, hi: u64, lo: u64) -> u64 { fl_new_bits(h, (hi << 32) | lo) }
+
+        fn pe_nil(h: *Heap) -> u64 { p_list_new(h) }
+
+        fn pe_cons(h: *Heap, x: u64, t: u64) -> u64 { p_list_cons(h, x, t) }
+
         fn pe_push(h: *Heap, x: *u64, frame: u64) -> u64 {
             let t = new_mexpr(h, x[3], 2);
             set_arg(h, t, 0, frame);
@@ -270,6 +279,30 @@ module emit {
         found
     }
 
+    const_position(xs, v) := {
+        fun same_const
+        same_const = (a, b) -> if (type(a) != type(b)) false
+            else if (type(a) == Float) ftobits(a) == ftobits(b)
+            else if (type(a) == List) {
+                ok := a.length() == b.length()
+                ys := b
+                for (x in a) if (ok) {
+                    ok = same_const(x, ys.first())
+                    ys = ys.rest()
+                }
+                ok
+            }
+            else if (type(a) == MExpr) same_const(head(a), head(b)) and same_const(term_parts(a), term_parts(b))
+            else a == b
+        i := 0
+        found := -1
+        for (x in xs) {
+            if (found < 0 and same_const(x, v)) found = i
+            i = i + 1
+        }
+        found
+    }
+
     upto(n) := {
         r := []
         i := n - 1
@@ -282,7 +315,8 @@ module emit {
 
     is_form(e, h, n) := type(e) == MExpr and head(e) == h and arity(e) == n
 
-    quotable(v) := v == true or v == false or v == none or type(v) == Int or type(v) == Symbol or type(v) == String
+    quotable(v) := v == true or v == false or v == none or type(v) == Int or type(v) == Float or type(v) == Symbol or type(v) == String
+        or (type(v) == List and not(v.any(p -> not(quotable(p)))))
         or (type(v) == MExpr and quotable(head(v)) and not(term_parts(v).any(p -> not(quotable(p)))))
 
     zero := word(0)
@@ -324,6 +358,9 @@ module emit {
         ExternDef{"pe_takes", word_params.append(u64_params(["args", "n"])), "u64"},
         ExternDef{"pe_no_key", heap_params(["key"]), "u64"},
         ExternDef{"pe_new", heap_params(["head", "n"]), "u64"},
+        ExternDef{"pe_float", heap_params(["hi", "lo"]), "u64"},
+        ExternDef{"pe_nil", heap_params([]), "u64"},
+        ExternDef{"pe_cons", heap_params(["x", "t"]), "u64"},
         ExternDef{"pe_sym", [("h", "*Heap"), ("t", "[u8]")], "u64"},
         ExternDef{"pe_str", [("h", "*Heap"), ("t", "[u8]")], "u64"},
         ExternDef{"pe_int", [("h", "*Heap"), ("t", "[u8]")], "u64"}
@@ -406,7 +443,7 @@ module emit {
             else if (v == none) none_word
             else if (type(v) == Int) integer(v)
             else if (quotable(v)) konst_word(v)
-            else panic(f"pe::emit: the constant {v} of the residual is not an integer, a string, a symbol or an M-expression of them")
+            else panic(f"pe::emit: the constant {v} of the residual is not an integer, a float, a string, a symbol, or a list or an M-expression of them")
 
         fun gx
 
@@ -481,7 +518,7 @@ module emit {
         }
 
         gx = e -> if (type(e) == Int) integer(e)
-            else if (type(e) == String) konst_word(e)
+            else if (type(e) == String or type(e) == Float) konst_word(e)
             else if (e == true) true_word
             else if (e == false) false_word
             else if (e == none) none_word
@@ -617,11 +654,14 @@ module emit {
         consts := []
         fun konst
         konst = v -> {
-            i := position(consts, v)
+            i := const_position(consts, v)
             if (i >= 0) i else {
                 if (type(v) == MExpr) {
                     konst(head(v))
                     for (q in term_parts(v)) konst(q)
+                }
+                if (type(v) == List) {
+                    for (q in v) konst(q)
                 }
                 consts = consts.append([v])
                 consts.length() - 1
@@ -656,7 +696,7 @@ module emit {
                 when(same(CallE{"pe_takes", [heap_var, ctx_var, VarE{"args"}, word(arg(t, 2))]}, zero), [ReturnS{zero}]),
                 ReturnS{CallE{arg(t, 1), [heap_var, ctx_var, VarE{"s"}, VarE{"r"}].append(upto(arg(t, 2)).map(i -> CallE{"pe_arg", [heap_var, VarE{"args"}, word(i)]}))}}
             ])), CallE{"pe_no_key", [heap_var, VarE{"key"}]}}}
-        const_at(c) := ctx_at(const_base + position(consts, c))
+        const_at(c) := ctx_at(const_base + const_position(consts, c))
         fills := upto(consts.length()).concat_map(i -> {
             c := consts.nth(i)
             store(e) := [StoreS{ctx_var, IntE{const_base + i}, e}]
@@ -666,7 +706,13 @@ module emit {
             else if (type(c) == Int) store(if (small_int(c)) int_word(c) else CallE{"pe_int", [heap_var, StrE{text_bytes(f"{c}")}]})
             else if (type(c) == Symbol) store(CallE{"pe_sym", [heap_var, StrE{text_bytes(symbol::name(c))}]})
             else if (type(c) == String) store(CallE{"pe_str", [heap_var, StrE{text_bytes(c)}]})
-            else {
+            else if (type(c) == Float) {
+                bits := ftobits(c)
+                store(CallE{"pe_float", [heap_var, word(bits // 4294967296), word(bits % 4294967296)]})
+            } else if (type(c) == List) {
+                conses := reverse(c).map(q -> AssignS{"t", CallE{"pe_cons", [heap_var, const_at(q), VarE{"t"}]}})
+                [AssignS{"t", CallE{"pe_nil", [heap_var]}}].append(conses).append(store(VarE{"t"}))
+            } else {
                 xs := term_parts(c)
                 puts := upto(xs.length()).map(j -> ExprS{CallE{"pe_put", [heap_var, VarE{"t"}, word(j), const_at(xs.nth(j))]}})
                 [AssignS{"t", CallE{"pe_new", [heap_var, const_at(head(c)), word(xs.length())]}}].append(puts).append(store(CallE{"pe_fin", [heap_var, VarE{"t"}]}))
