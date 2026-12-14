@@ -396,7 +396,7 @@ module term {
 
     lookup(env, name) := env.find(b -> arg(b, 0) == name)
 
-    match(p, t, env) := if (env == none) none
+    fit(p, t, env) := if (env == none) none
         else if (is_head(p, 'PatVar, 1)) {
             hit := lookup(env, arg(p, 0))
             if (hit == none) Bind{arg(p, 0), t} :: env
@@ -409,7 +409,7 @@ module term {
                 e := env
                 i := 0
                 while (e != none and i < arity(p)) {
-                    e = match(arg(p, i), arg(t, i), e)
+                    e = fit(arg(p, i), arg(t, i), e)
                     i = i + 1
                 }
                 e
@@ -430,7 +430,7 @@ module term {
         lhs := arg(r, 0)
         rhs := arg(r, 1)
         t -> {
-            env := match(lhs, t, [])
+            env := fit(lhs, t, [])
             if (env == none) planck_skip else auto(instantiate(rhs, env))
         }
     }
