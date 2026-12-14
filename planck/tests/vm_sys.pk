@@ -265,12 +265,16 @@ write_byte_file(path, bytes) := {
     os::write_bytes(path, a)
 }
 write_byte_file("tmp-vm-sys-utf8.txt", (195, 169, 226, 130, 172, 240, 159, 152, 128))
-write_byte_file("tmp-vm-sys-bad-0.txt", (97, 255))
-write_byte_file("tmp-vm-sys-bad-1.txt", (192, 175))
-write_byte_file("tmp-vm-sys-bad-2.txt", (237, 160, 128))
-write_byte_file("tmp-vm-sys-bad-3.txt", (244, 144, 128, 128))
-write_byte_file("tmp-vm-sys-bad-4.txt", (97, 226, 130))
-write_byte_file("tmp-vm-sys-bad-5.txt", Tuple{128})
+bad_utf8 := (
+    (97, 255), (192, 175), (237, 160, 128), (244, 144, 128, 128), (97, 226, 130), Tuple{128},
+    (224, 159, 191), (240, 143, 191, 191),
+    (245, 128, 128, 128), (246, 128, 128, 128), (247, 128, 128, 128), (248, 128, 128, 128),
+    (249, 128, 128, 128), (250, 128, 128, 128), (251, 128, 128, 128), (252, 128, 128, 128),
+    (253, 128, 128, 128), (254, 128, 128, 128))
+for (k in 0..arity(bad_utf8) - 1) {
+    c := string::char(48 + k)
+    write_byte_file(f"tmp-vm-sys-bad-{c}.txt", arg(bad_utf8, k))
+}
 unwrap(os::run("/bin/sh", ("-c", "rm -rf tmp-vm-sys-utf8-dir tmp-vm-sys-bad-dir && mkdir tmp-vm-sys-utf8-dir tmp-vm-sys-bad-dir && cp tmp-vm-sys-utf8.txt tmp-vm-sys-utf8-dir/$(cat tmp-vm-sys-utf8.txt) && cp tmp-vm-sys-bad-0.txt tmp-vm-sys-bad-dir/$(cat tmp-vm-sys-bad-0.txt)"), "", ""))
 r := if (sys_selected(5)) run(5, native{| import "planck/lib/vm/types.native";
     extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
@@ -283,6 +287,10 @@ r := if (sys_selected(5)) run(5, native{| import "planck/lib/vm/types.native";
     extern fn obj_get(h: *Heap, o: u64, j: u64) -> u64;
     extern fn sys_read_file(h: *Heap, path: u64) -> u64;
     extern fn sys_list_dir(h: *Heap, path: u64) -> u64;
+    extern fn sys_run(h: *Heap, path: u64, args: u64, input: u64, dir: u64) -> u64;
+    extern fn new_mexpr(h: *Heap, head: u64, n: u64) -> u64;
+    extern fn set_arg(h: *Heap, m: u64, i: u64, v: u64) -> i64;
+    extern fn fin_mexpr(h: *Heap, m: u64) -> u64;
     fn bad_name(h: *Heap, m: [u8], k: u64) -> u64 {
         let s = new_string(h, m.len);
         let p = m.ptr;
@@ -312,6 +320,11 @@ r := if (sys_selected(5)) run(5, native{| import "planck/lib/vm/types.native";
         if mexpr_arg(h, io, 1) != path { return 0; }
         1
     }
+    fn tuple1(h: *Heap, x: u64) -> u64 {
+        let t = new_mexpr(h, intern_sym(h, mkstr(h, "Tuple")), 1);
+        set_arg(h, t, 0, x);
+        fin_mexpr(h, t)
+    }
     fn main() -> i64 {
         let h = heap_new(65536, 16384, 1024, 256, 256);
         let text = new_string(h, 9);
@@ -335,7 +348,7 @@ r := if (sys_selected(5)) run(5, native{| import "planck/lib/vm/types.native";
         if obj_get(h, names, 1) != 1 { return 5; }
         if obj_get(h, names, 2) != good { return 6; }
         let mut k = 0 as u64;
-        while k < 6 {
+        while k < 18 {
             let bad = bad_name(h, "tmp-vm-sys-bad-0.txt", k);
             if is_decode_err(h, sys_read_file(h, bad), bad) == 0 { return 10 + (k as i64); }
             if h.pending != 0 { return 30 + (k as i64); }
@@ -344,6 +357,19 @@ r := if (sys_selected(5)) run(5, native{| import "planck/lib/vm/types.native";
         let dir = mkstr(h, "tmp-vm-sys-bad-dir");
         if is_decode_err(h, sys_list_dir(h, dir), dir) == 0 { return 60; }
         if h.pending != 0 { return 61; }
+        let empty = mkstr(h, "");
+        let cat = mkstr(h, "/bin/cat");
+        let ok = sys_run(h, cat, tuple1(h, mkstr(h, "tmp-vm-sys-utf8.txt")), empty, empty);
+        if mexpr_head(h, ok) != intern_sym(h, mkstr(h, "Ok")) { return 70; }
+        let v = mexpr_arg(h, ok, 0);
+        if obj_get(h, v, 3) != good || obj_get(h, v, 4) != empty { return 71; }
+        if is_decode_err(h, sys_run(h, cat, tuple1(h, mkstr(h, "tmp-vm-sys-bad-0.txt")), empty, empty), cat) == 0 { return 72; }
+        let sh = mkstr(h, "/bin/sh");
+        let t = new_mexpr(h, intern_sym(h, mkstr(h, "Tuple")), 2);
+        set_arg(h, t, 0, mkstr(h, "-c"));
+        set_arg(h, t, 1, mkstr(h, "cat tmp-vm-sys-bad-0.txt >&2"));
+        if is_decode_err(h, sys_run(h, sh, fin_mexpr(h, t), empty, empty), sh) == 0 { return 73; }
+        if h.pending != 0 { return 74; }
         0
     } |}) else none
 if (sys_selected(5)) check(r[0], 0)
@@ -522,3 +548,49 @@ r := if (sys_selected(8)) run_args(8, native{| import "planck/lib/vm/types.nativ
 if (sys_selected(8)) check(r[0], 7)
 if (sys_selected(8)) check(r[1], "")
 if (sys_selected(8)) check(r[2], "os_run: Array or Tuple is expected: ")
+
+section("the arguments in UTF-8")
+r := if (sys_selected(9)) run_args(9, native{| import "planck/lib/vm/types.native";
+    extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
+    extern fn new_string(h: *Heap, n: u64) -> u64;
+    extern fn set_byte(h: *Heap, s: u64, i: u64, b: u64) -> i64;
+    extern fn fin_string(h: *Heap, s: u64) -> u64;
+    extern fn mexpr_arg(h: *Heap, m: u64, i: u64) -> u64;
+    extern fn obj_get(h: *Heap, o: u64, j: u64) -> u64;
+    extern fn sys_argv(h: *Heap) -> u64;
+    fn mkstr(h: *Heap, m: [u8]) -> u64 {
+        let s = new_string(h, m.len);
+        let p = m.ptr;
+        let mut i = 0 as u64;
+        while i < m.len {
+            set_byte(h, s, i, p[i] as u64);
+            i = i + 1;
+        }
+        fin_string(h, s)
+    }
+    fn main() -> i64 {
+        let h = heap_new(65536, 16384, 1024, 256, 256);
+        let text = new_string(h, 9);
+        set_byte(h, text, 0, 195);
+        set_byte(h, text, 1, 169);
+        set_byte(h, text, 2, 226);
+        set_byte(h, text, 3, 130);
+        set_byte(h, text, 4, 172);
+        set_byte(h, text, 5, 240);
+        set_byte(h, text, 6, 159);
+        set_byte(h, text, 7, 152);
+        set_byte(h, text, 8, 128);
+        let good = fin_string(h, text);
+        let a = sys_argv(h);
+        let e = h.pending;
+        if e != 0 {
+            if mexpr_arg(h, e, 1) != mkstr(h, "os_argv: invalid UTF-8") { return 4; }
+            return 3;
+        }
+        if obj_get(h, a, 1) != 1 { return 1; }
+        if obj_get(h, a, 2) != good { return 2; }
+        0
+    } |}, Tuple{"x"}) else none
+if (sys_selected(9)) check(r[0], 2)
+if (sys_selected(9)) check(unwrap(os::run("/bin/sh", ("-c", "./tmp-vm-sys-9.bin \"$(cat tmp-vm-sys-utf8.txt)\""), "", ""))[0], 0)
+if (sys_selected(9)) check(unwrap(os::run("/bin/sh", ("-c", "./tmp-vm-sys-9.bin \"$(cat tmp-vm-sys-bad-0.txt)\""), "", ""))[0], 3)
