@@ -108,10 +108,14 @@ module term {
 
     text_order(s, t) := sign(string::string_cmp(s, t))
 
-    rank(t) := if (is_rat(t)) 0
+    value_order(a, b) := if (a < b) -1 else if (b < a) 1 else 0
+
+    rank(t) :=if (is_rat(t)) 0
         else if (type(t) == Symbol) 1
         else if (type(t) == MExpr) 2
-        else 3
+        else if (type(t) == String) 3
+        else if (type(t) == Float) 4
+        else 5
 
     order(a, b) := {
         ra := rank(a)
@@ -133,6 +137,8 @@ module term {
                 r
             }
         }
+        else if (ra == 3) text_order(a, b)
+        else if (ra == 4) value_order(a, b)
         else if (a == b) 0
         else text_order(f"{a}", f"{b}")
     }
