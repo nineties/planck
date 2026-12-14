@@ -113,6 +113,17 @@ for (i in 0..arity(broken) - 1) {
     }
 }
 
+broken_tail := ("string::concat(string::substring(u, 0, 2), \"A\")", "string::concat(string::substring(w, 0, 3), \"A\")")
+for (i in 0..arity(broken_tail) - 1) {
+    fs := (("string::char_count", "0\nchar_count: invalid UTF-8\n", ""),
+        ("string::chars", "0\nchars: invalid UTF-8\n", ""))
+    for (j in 0..arity(fs) - 1) {
+        f := arg(fs, j)
+        r := run_main_utf8(("import string\nu := \"", euro, "\"\nw := \"", smile, "\"\nprint(0)\n", arg(f, 0), "(", arg(broken_tail, i), ")\nprint(1)\n"))
+        check(r, (1, arg(f, 1), arg(f, 2)))
+    }
+}
+
 section("a syntax error")
 check(run_main("print(1 +)\n")[0], 1)
 
