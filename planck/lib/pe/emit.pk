@@ -16,9 +16,14 @@ import symbol
 "   closures, functions of the VM and builtins through the VM, with the "
 "   protocol of call_residual of vm::interp, so a Perform and a failure of a "
 "   builtin happen where they happen in the VM. A key that is not a number "
-"   of a residual, or a wrong number of arguments, fails. An integer "
-"   constant of a residual must be an integer of obj::program, and a "
-"   quoted constant must be an integer, a string or a symbol. "
+"   of a residual, or a wrong number of arguments, fails. A global "
+"   variable that is not defined is read by the VM, so that its failure "
+"   is performed there and the value that resumes it is the value of the "
+"   read. The heap is collected at the head of each function and loop of "
+"   the residual when it wants a collection, and a call of a function of "
+"   the residual with no frame left in h.room stops the program with "
+"   stack overflow, as the VM does. A quoted constant must be an integer, "
+"   a string, a symbol, true, false, none or an M-expression of them. "
 " A program that uses the value links it with asm::link to interp::program "
 "   and the programs it needs, and defines fail_value(h, message, value), "
 "   declared with extern fn, as for prim_array::program. "
@@ -43,6 +48,8 @@ module emit {
         extern fn cell_value(h: *Heap, c: u64) -> u64;
         extern fn cell_set(h: *Heap, c: u64, v: u64) -> i64;
         extern fn fail_value(h: *Heap, msg: [u8], v: u64) -> i64;
+        extern fn die(m: [u8]) -> i64;
+        extern fn p_str_to_int(h: *Heap, s: u64) -> u64;
         extern fn p_int_add(h: *Heap, a: u64, b: u64) -> u64;
         extern fn p_int_sub(h: *Heap, a: u64, b: u64) -> u64;
         extern fn p_int_mul(h: *Heap, a: u64, b: u64) -> u64;
@@ -79,10 +86,8 @@ module emit {
 
         fn pe_global(h: *Heap, s: u64) -> u64 {
             let c = etab_find(h, h.w[0], s);
-            if c <= 1 { return fail_value(h, "undefined variable: ", s) as u64; }
-            let v = cell_value(h, c);
-            if v == 0 { return fail_value(h, "variable used before definition: ", s) as u64; }
-            v
+            if c <= 1 { return 0; }
+            cell_value(h, c)
         }
 
         fn pe_set_global(h: *Heap, s: u64, v: u64) -> u64 {
@@ -134,6 +139,18 @@ module emit {
             0
         }
 
+        fn pe_ask(h: *Heap, x: *u64, s: u64) -> u64 {
+            x[0] = s;
+            x[1] = 0;
+            0
+        }
+
+        fn pe_deep(h: *Heap) -> u64 { die("stack overflow") as u64 }
+
+        fn pe_int(h: *Heap, t: [u8]) -> u64 { p_str_to_int(h, pe_str(h, t)) }
+
+        fn pe_new(h: *Heap, head: u64, n: u64) -> u64 { new_mexpr(h, head, n) }
+
         fn pe_push(h: *Heap, x: *u64, frame: u64) -> u64 {
             let t = new_mexpr(h, x[3], 2);
             set_arg(h, t, 0, frame);
@@ -170,10 +187,16 @@ module emit {
                 out = fin_mexpr(h, out);
             }
             if y == 0 && h.pending == 0 {
-                out = new_mexpr(h, x[3], 3);
-                set_arg(h, out, 0, x[0]);
-                set_arg(h, out, 1, x[1]);
-                set_arg(h, out, 2, x[2]);
+                if x[1] == 0 {
+                    out = new_mexpr(h, x[3], 2);
+                    set_arg(h, out, 0, x[0]);
+                    set_arg(h, out, 1, x[2]);
+                } else {
+                    out = new_mexpr(h, x[3], 3);
+                    set_arg(h, out, 0, x[0]);
+                    set_arg(h, out, 1, x[1]);
+                    set_arg(h, out, 2, x[2]);
+                }
                 out = fin_mexpr(h, out);
             }
             free(x as *u8);
@@ -185,8 +208,7 @@ module emit {
 
     small_int(n) := n >= 0 - 4611686018427387904 and n <= 4611686018427387903
 
-    int_word(n) := if (small_int(n)) word(2 * n + 1)
-        else panic(f"pe::emit: the integer {n} of the residual is not an integer of obj::program")
+    int_word(n) := word(2 * n + 1)
 
     text_bytes(s) := {
         r := []
@@ -230,6 +252,9 @@ module emit {
 
     is_form(e, h, n) := type(e) == MExpr and head(e) == h and arity(e) == n
 
+    quotable(v) := v == true or v == false or v == none or type(v) == Int or type(v) == Symbol or type(v) == String
+        or (type(v) == MExpr and quotable(head(v)) and not(term_parts(v).any(p -> not(quotable(p)))))
+
     zero := word(0)
     one := word(1)
     heap_var := VarE{"h"}
@@ -245,23 +270,30 @@ module emit {
     same(a, b) := CmpE{"eq", a, b}
     differ(a, b) := CmpE{"ne", a, b}
     u64_params(names) := names.map(n -> (n, "u64"))
-    word_params := u64_params(["h"]).append([("x", "*u64")])
+    heap_params(names) := [("h", "*Heap")].append(u64_params(names))
+    word_params := [("h", "*Heap"), ("x", "*u64")]
+    room := FieldE{heap_var, "room"}
 
     externs := [
-        ExternDef{"pe_global", u64_params(["h", "s"]), "u64"},
-        ExternDef{"pe_set_global", u64_params(["h", "s", "v"]), "u64"},
-        ExternDef{"pe_fast2", u64_params(["h", "f", "a", "b"]), "u64"},
+        ImportDef{"planck/lib/vm/types.native"},
+        ExternDef{"pe_global", heap_params(["s"]), "u64"},
+        ExternDef{"pe_set_global", heap_params(["s", "v"]), "u64"},
+        ExternDef{"pe_fast2", heap_params(["f", "a", "b"]), "u64"},
         ExternDef{"pe_tuple", word_params.append(u64_params(["n"])), "u64"},
-        ExternDef{"pe_put", u64_params(["h", "t", "i", "v"]), "u64"},
-        ExternDef{"pe_fin", u64_params(["h", "t"]), "u64"},
-        ExternDef{"pe_arg", u64_params(["h", "t", "i"]), "u64"},
+        ExternDef{"pe_put", heap_params(["t", "i", "v"]), "u64"},
+        ExternDef{"pe_fin", heap_params(["t"]), "u64"},
+        ExternDef{"pe_arg", heap_params(["t", "i"]), "u64"},
         ExternDef{"pe_bounce", word_params.append(u64_params(["f", "a"])), "u64"},
+        ExternDef{"pe_ask", word_params.append(u64_params(["s"])), "u64"},
         ExternDef{"pe_push", word_params.append(u64_params(["frame"])), "u64"},
-        ExternDef{"pe_failed", u64_params(["h"]), "u64"},
+        ExternDef{"pe_failed", heap_params([]), "u64"},
+        ExternDef{"pe_deep", heap_params([]), "u64"},
         ExternDef{"pe_takes", word_params.append(u64_params(["args", "n"])), "u64"},
-        ExternDef{"pe_no_key", u64_params(["h", "key"]), "u64"},
-        ExternDef{"pe_sym", u64_params(["h"]).append([("t", "[u8]")]), "u64"},
-        ExternDef{"pe_str", u64_params(["h"]).append([("t", "[u8]")]), "u64"}
+        ExternDef{"pe_no_key", heap_params(["key"]), "u64"},
+        ExternDef{"pe_new", heap_params(["head", "n"]), "u64"},
+        ExternDef{"pe_sym", [("h", "*Heap"), ("t", "[u8]")], "u64"},
+        ExternDef{"pe_str", [("h", "*Heap"), ("t", "[u8]")], "u64"},
+        ExternDef{"pe_int", [("h", "*Heap"), ("t", "[u8]")], "u64"}
     ]
 
     shape_error() := panic("pe::emit: a residual is Apply{Lambda{Tuple{}, Do{Def{f, none}, ..., Set{f, Lambda{Tuple{x, ...}, e}}, ..., f}}, Tuple{}}")
@@ -311,18 +343,37 @@ module emit {
         }
         bail(d) := put(when(same(slot_var(d), zero), [ReturnS{zero}]))
         konst_word(v) := ctx_at(const_base + konst(v))
+        integer(n) := if (small_int(n)) int_word(n) else konst_word(n)
+        collect_point() := {
+            p := label()
+            go(p)
+            put(either(same(VarE{"back"}, one), [AssignS{"back", zero}],
+                [when(same(FieldE{heap_var, "want"}, one), [
+                    ExprS{CallE{"pe_ask", [heap_var, ctx_var, one]}},
+                    Save{p},
+                    ReturnS{zero}
+                ])]))
+        }
         global(s) := {
             d := temp()
-            put(AssignS{slot_name(d), CallE{"pe_global", [heap_var, konst_word(s)]}})
-            bail(d)
+            p := label()
+            go(p)
+            put(either(same(VarE{"back"}, one),
+                [AssignS{"back", zero}, AssignS{slot_name(d), VarE{"r"}}],
+                [AssignS{"y", CallE{"pe_global", [heap_var, konst_word(s)]}},
+                    either(differ(VarE{"y"}, zero), [AssignS{slot_name(d), VarE{"y"}}], [
+                        ExprS{CallE{"pe_ask", [heap_var, ctx_var, konst_word(s)]}},
+                        Save{p},
+                        ReturnS{zero}
+                    ])]))
             slot_var(d)
         }
         quoted(v) := if (v == true) true_word
             else if (v == false) false_word
             else if (v == none) none_word
-            else if (type(v) == Int) int_word(v)
-            else if (type(v) == Symbol or type(v) == String) konst_word(v)
-            else panic(f"pe::emit: the constant {v} of the residual is not an integer, a string or a symbol")
+            else if (type(v) == Int) integer(v)
+            else if (quotable(v)) konst_word(v)
+            else panic(f"pe::emit: the constant {v} of the residual is not an integer, a string, a symbol or an M-expression of them")
 
         fun gx
 
@@ -383,7 +434,7 @@ module emit {
             slot_var(d)
         }
 
-        gx = e -> if (type(e) == Int) int_word(e)
+        gx = e -> if (type(e) == Int) integer(e)
             else if (type(e) == String) konst_word(e)
             else if (e == true) true_word
             else if (e == false) false_word
@@ -443,6 +494,7 @@ module emit {
                     lb := label()
                     lx := label()
                     go(lh)
+                    collect_point()
                     c := gx(arg(e, 0))
                     put(either(same(c, false_word), [jump(lx)], [jump(lb)]))
                     start(lb)
@@ -464,7 +516,10 @@ module emit {
                 } else panic(f"pe::emit: {e} of the residual cannot be emitted")
             }
 
-        put(ReturnS{gx(fbody)})
+        collect_point()
+        put(AssignS{"y", gx(fbody)})
+        put(StoreF{heap_var, "room", BinE{"add", room, one}})
+        put(ReturnS{VarE{"y"}})
         start(0 - 1)
         n := slots.length()
         np := params.length()
@@ -494,6 +549,8 @@ module emit {
             word_params.append(u64_params(["rc", "r"])).append(u64_params(upto(np).map(i -> f"a{i}"))),
             "u64",
             Block{locals.append(decls).append([
+                when(same(room, zero), [ExprS{CallE{"pe_deep", [heap_var]}}]),
+                StoreF{heap_var, "room", BinE{"sub", room, one}},
                 when(differ(VarE{"rc"}, zero), restore),
                 WhileS{same(one, one), stmt_block(chain)}
             ]), zero}}
@@ -510,9 +567,14 @@ module emit {
 
     export program(residuals) := {
         consts := []
-        konst(v) := {
+        fun konst
+        konst = v -> {
             i := position(consts, v)
             if (i >= 0) i else {
+                if (type(v) == MExpr) {
+                    konst(head(v))
+                    for (q in term_parts(v)) konst(q)
+                }
                 consts = consts.append([v])
                 consts.length() - 1
             }
@@ -543,16 +605,25 @@ module emit {
                 when(same(CallE{"pe_takes", [heap_var, ctx_var, VarE{"args"}, word(arg(t, 2))]}, zero), [ReturnS{zero}]),
                 ReturnS{CallE{arg(t, 1), [heap_var, ctx_var, VarE{"s"}, VarE{"r"}].append(upto(arg(t, 2)).map(i -> CallE{"pe_arg", [heap_var, VarE{"args"}, word(i)]}))}}
             ])), CallE{"pe_no_key", [heap_var, VarE{"key"}]}}}
-        fills := upto(consts.length()).map(i -> {
+        const_at(c) := ctx_at(const_base + position(consts, c))
+        fills := upto(consts.length()).concat_map(i -> {
             c := consts.nth(i)
-            StoreS{ctx_var, IntE{const_base + i},
-                if (type(c) == Symbol) CallE{"pe_sym", [heap_var, StrE{text_bytes(symbol::name(c))}]}
-                else CallE{"pe_str", [heap_var, StrE{text_bytes(c)}]}}
+            store(e) := [StoreS{ctx_var, IntE{const_base + i}, e}]
+            if (c == true) store(true_word)
+            else if (c == false) store(false_word)
+            else if (c == none) store(none_word)
+            else if (type(c) == Int) store(if (small_int(c)) int_word(c) else CallE{"pe_int", [heap_var, StrE{text_bytes(f"{c}")}]})
+            else if (type(c) == Symbol) store(CallE{"pe_sym", [heap_var, StrE{text_bytes(symbol::name(c))}]})
+            else if (type(c) == String) store(CallE{"pe_str", [heap_var, StrE{text_bytes(c)}]})
+            else {
+                xs := term_parts(c)
+                puts := upto(xs.length()).map(j -> ExprS{CallE{"pe_put", [heap_var, VarE{"t"}, word(j), const_at(xs.nth(j))]}})
+                [AssignS{"t", CallE{"pe_new", [heap_var, const_at(head(c)), word(xs.length())]}}].append(puts).append(store(CallE{"pe_fin", [heap_var, VarE{"t"}]}))
+            }
         })
-        fill := FnDef{"pe_consts", word_params, "u64", Block{fills, zero}}
+        fill := FnDef{"pe_consts", word_params, "u64", Block{[MutS{"t", zero}].append(fills), zero}}
         size := FnDef{"pe_ctx_size", [], "u64", Block{[], word(const_base + consts.length())}}
-        generated := native::compile(externs.append(items).append([run, fill, size]),
-            text -> panic("pe::emit: the emitted program imports nothing"))
+        generated := native::compile(externs.append(items).append([run, fill, size]), none)
         asm::link([runtime, generated])
     }
 }
