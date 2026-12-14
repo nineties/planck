@@ -1,0 +1,55 @@
+# Copyright (C) 2026 nineties
+
+import test (*)
+import pe
+
+log := []
+emit(v) := {
+    log = v :: log
+    v
+}
+
+prog := pe{|
+three(a, b, c) := a * 100 + b * 10 + c
+calls(x) := three(emit(x), emit(x + 1), emit(x + 2))
+nested(x) := three(x, three(emit(1), x, emit(2)), emit(3))
+once(x) := { y := emit(x * 2); y + y }
+drain(x) := { while (x > 0) { emit(x); x = x - 3 }; x }
+ticks(x, n) := { i := 0; while (i < n) { emit(i + x); i = i + 1 }; i }
+pow_emit(x, n) := if (n == 0) emit(1) else emit(x) * pow_emit(x, n - 1)
+|}
+
+eval(prog, env_global())
+
+run(r) := eval(r, env_global())
+
+observe(thunk) := {
+    log = []
+    v := thunk()
+    (v, reverse(log))
+}
+
+section("side effects in the arguments, in their order")
+r := pe::specialize(prog, 'calls, [])
+check(observe(() -> run(r)(4)), observe(() -> calls(4)))
+r = pe::specialize(prog, 'nested, [])
+check(observe(() -> run(r)(5)), observe(() -> nested(5)))
+
+section("a side effect bound once")
+r = pe::specialize(prog, 'once, [])
+check(observe(() -> run(r)(3)), observe(() -> once(3)))
+
+section("side effects in a dynamic loop")
+r = pe::specialize(prog, 'drain, [])
+check(observe(() -> run(r)(10)), observe(() -> drain(10)))
+check(observe(() -> run(r)(0)), observe(() -> drain(0)))
+
+section("side effects in a static loop")
+r = pe::specialize(prog, 'ticks, [('n, 3)])
+check(observe(() -> run(r)(5)), observe(() -> ticks(5, 3)))
+
+section("side effects in an unfolded recursion")
+r = pe::specialize(prog, 'pow_emit, [('n, 4)])
+check(observe(() -> run(r)(2)), observe(() -> pow_emit(2, 4)))
+
+finish()
