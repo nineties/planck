@@ -42,7 +42,8 @@ import os
 "   left, the column counted in bytes, and for SyntaxFault{text} "
 "   performed by parse it writes text with a newline on the standard "
 "   output and stops with the status 1, so that a syntax error is "
-"   printed as file:line:column: syntax error: message. A file that "
+"   printed as file:line:column: syntax error: message. Other effects "
+"   of parse are not taken there. A file that "
 "   cannot be read stops the program with stage failed: path, arguments "
 "   that are not valid UTF-8 with decode failed: /proc/self/cmdline, a value of "
 "   parse that is not Tuple{m-expr, string} with path: read must return "
@@ -132,7 +133,9 @@ module main {
             fin_mexpr(h, m)
         }
 
-        fn mn_none_args(h: *Heap) -> u64 { fin_mexpr(h, new_mexpr(h, mn_sym(h, "Tuple"), 0)) }
+        fn mn_none_mexpr(h: *Heap, head: [u8]) -> u64 { fin_mexpr(h, new_mexpr(h, mn_sym(h, head), 0)) }
+
+        fn mn_none_args(h: *Heap) -> u64 { mn_none_mexpr(h, "Tuple") }
 
         fn fail_value(h: *Heap, msg: [u8], v: u64) -> i64 {
             let mut s = mn_text(h, msg);
@@ -273,18 +276,13 @@ module main {
             0
         }
 
-        fn mn_is_effect(h: *Heap, x: u64, name: [u8]) -> u64 {
-            let hd = mn_expr2(h, "Apply", mn_sym(h, "mexpr_head"), mn_expr1(h, "Tuple", x));
-            mn_expr2(h, "Apply", mn_sym(h, "equal"), mn_expr2(h, "Tuple", hd, mn_expr1(h, "Quote", mn_sym(h, name))))
-        }
-
         fn mn_parse(h: *Heap, text: u64, origin: u64) -> u64 {
-            let x = mn_sym(h, "x");
             let k = mn_sym(h, "k");
-            let answer = mn_expr2(h, "Apply", k, mn_expr1(h, "Tuple", mn_expr1(h, "Quote", origin)));
-            let pass = mn_expr2(h, "Apply", k, mn_expr1(h, "Tuple", mn_expr1(h, "Perform", x)));
-            let body = mn_expr3(h, "If", mn_is_effect(h, x, "Origin"), answer, mn_expr3(h, "If", mn_is_effect(h, x, "SyntaxFault"), x, pass));
-            let handler = mn_expr2(h, "Lambda", mn_expr2(h, "Tuple", x, k), body);
+            let t = mn_sym(h, "t");
+            let fault = mn_expr1(h, "SyntaxFault", t);
+            let on_origin = mn_expr2(h, "Lambda", mn_expr2(h, "Tuple", mn_none_mexpr(h, "Origin"), k), mn_expr2(h, "Apply", k, mn_expr1(h, "Tuple", mn_expr1(h, "Quote", origin))));
+            let on_fault = mn_expr2(h, "Lambda", mn_expr2(h, "Tuple", fault, k), mn_expr1(h, "SyntaxFault", t));
+            let handler = mn_expr2(h, "Fusion", on_origin, on_fault);
             mn_expr2(h, "Handle", mn_expr2(h, "Apply", mn_sym(h, "parse"), mn_expr1(h, "Tuple", mn_expr1(h, "Quote", text))), handler)
         }
 
@@ -308,7 +306,8 @@ module main {
             let mut col = 1 as u64;
             let mut more = 1 as u64;
             while more == 1 {
-                let to = str_len(h, source) - str_len(h, text);
+                let mut to = at;
+                if str_len(h, text) <= str_len(h, source) { to = str_len(h, source) - str_len(h, text); }
                 while at < to {
                     if str_byte(h, source, at) == 10 {
                         line = line + 1;
