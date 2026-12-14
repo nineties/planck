@@ -16,7 +16,7 @@ import native
 "   fail_value(h, message, value), which a program that uses sys::program "
 "   defines, declared with extern fn; fail_value puts in h.pending the Error "
 "   of the message as interp::program asks, and the function returns what it "
-"   returns. A string with multibyte characters read from a file, a "
+"   returns. A string that is not valid UTF-8 read from a file, a "
 "   directory, the arguments or the output of a program, and a file of /proc "
 "   that cannot be read, put in h.pending Error{none, message} with the "
 "   message of planck0 and return 0. A program that uses the functions "
@@ -135,12 +135,33 @@ module sys {
             c
         }
 
-        fn sys_is_ascii(h: *Heap, s: u64) -> u64 {
+        fn sys_is_utf8(h: *Heap, s: u64) -> u64 {
             let n = str_len(h, s);
             let mut i = 0 as u64;
             while i < n {
-                if str_byte(h, s, i) >= 128 { return 0; }
-                i = i + 1;
+                let b = str_byte(h, s, i);
+                let mut k = 0 as u64;
+                if b >= 128 {
+                    let mut lo = 128 as u64;
+                    let mut hi = 191 as u64;
+                    if b >= 194 && b <= 223 { k = 1; }
+                    if b >= 224 && b <= 239 { k = 2; }
+                    if b >= 240 && b <= 244 { k = 3; }
+                    if b == 224 { lo = 160; }
+                    if b == 237 { hi = 159; }
+                    if b == 240 { lo = 144; }
+                    if b == 244 { hi = 143; }
+                    if k == 0 || i + k >= n { return 0; }
+                    let c = str_byte(h, s, i + 1);
+                    if c < lo || c > hi { return 0; }
+                    let mut j = 2 as u64;
+                    while j <= k {
+                        let d = str_byte(h, s, i + j);
+                        if d < 128 || d > 191 { return 0; }
+                        j = j + 1;
+                    }
+                }
+                i = i + k + 1;
             }
             1
         }
@@ -206,7 +227,7 @@ module sys {
             }
             syscall(3, fd);
             if got < size { return sys_io_err(h, "read", path); }
-            if sys_is_ascii(h, s) == 0 { return sys_fail(h, "os_read_file: not implemented for a string with multibyte characters"); }
+            if sys_is_utf8(h, s) == 0 { return sys_fail(h, "os_read_file: invalid UTF-8"); }
             sys_ok(h, fin_string(h, s))
         }
 
@@ -321,11 +342,11 @@ module sys {
             let mut names = alloc(512) as *u64;
             let mut cap = 64 as u64;
             let mut count = 0 as u64;
-            let mut multibyte = 0 as u64;
+            let mut invalid = 0 as u64;
             let mut n = syscall(217, fd, buf as u64, 4096);
-            while multibyte == 0 && n > 0 && n <= 4096 {
+            while invalid == 0 && n > 0 && n <= 4096 {
                 let mut off = 0 as u64;
-                while multibyte == 0 && off < n {
+                while invalid == 0 && off < n {
                     let reclen = (buf[off + 16] as u64) | ((buf[off + 17] as u64) << 8);
                     let mut len = 0 as u64;
                     while buf[off + 19 + len] != 0 { len = len + 1; }
@@ -336,8 +357,8 @@ module sys {
                             set_byte(h, s, j, buf[off + 19 + j] as u64);
                             j = j + 1;
                         }
-                        if sys_is_ascii(h, s) == 0 { multibyte = 1; }
-                        if multibyte == 0 && count == cap {
+                        if sys_is_utf8(h, s) == 0 { invalid = 1; }
+                        if invalid == 0 && count == cap {
                             let bigger = alloc(cap * 16) as *u64;
                             let mut q = 0 as u64;
                             while q < count {
@@ -348,20 +369,20 @@ module sys {
                             names = bigger;
                             cap = cap * 2;
                         }
-                        if multibyte == 0 {
+                        if invalid == 0 {
                             names[count] = fin_string(h, s);
                             count = count + 1;
                         }
                     }
                     off = off + reclen;
                 }
-                if multibyte == 0 { n = syscall(217, fd, buf as u64, 4096); }
+                if invalid == 0 { n = syscall(217, fd, buf as u64, 4096); }
             }
             syscall(3, fd);
             free(buf);
-            if multibyte == 1 {
+            if invalid == 1 {
                 free(names as *u8);
-                return sys_fail(h, "os_list_dir: not implemented for a string with multibyte characters");
+                return sys_fail(h, "os_list_dir: invalid UTF-8");
             }
             if sys_failed(n) == 1 {
                 free(names as *u8);
@@ -477,11 +498,11 @@ module sys {
                     set_byte(h, s, j, p[j] as u64);
                     j = j + 1;
                 }
-                if sys_is_ascii(h, s) == 0 {
+                if sys_is_utf8(h, s) == 0 {
                     free(names as *u8);
                     free(v as *u8);
                     free(buf);
-                    return sys_fail(h, "string: not implemented for a string with multibyte characters");
+                    return sys_fail(h, "os_argv: invalid UTF-8");
                 }
                 names[i] = fin_string(h, s);
                 i = i + 1;
@@ -743,18 +764,18 @@ module sys {
             if (st & 127) == 0 { rv = ((st >> 8) & 255) as i64; }
             let out = sys_bytes(h, ob, olen);
             free(ob);
-            if sys_is_ascii(h, out) == 0 {
+            if sys_is_utf8(h, out) == 0 {
                 free(eb);
                 free(ocap as *u8);
                 free(ecap as *u8);
-                return sys_fail(h, "os_run: not implemented for a string with multibyte characters");
+                return sys_fail(h, "os_run: invalid UTF-8");
             }
             let outs = fin_string(h, out);
             let err = sys_bytes(h, eb, elen2);
             free(eb);
             free(ocap as *u8);
             free(ecap as *u8);
-            if sys_is_ascii(h, err) == 0 { return sys_fail(h, "os_run: not implemented for a string with multibyte characters"); }
+            if sys_is_utf8(h, err) == 0 { return sys_fail(h, "os_run: invalid UTF-8"); }
             let errs = fin_string(h, err);
             let res = alloc_obj(h, Kind::Array, 4);
             h.w[(res >> 3) + 1] = 3;
