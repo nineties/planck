@@ -171,11 +171,14 @@ module pe {
     export specialize(prog, entry, statics) := {
         fns := parts(prog).map(fn_of).filter(f -> f != none)
         count := 0
+        size := 0
+        limit := 64
         memo := []
         funs := []
 
         fresh(base) := {
             count = count + 1
+            size = size + 1
             symbol::intern(f"{symbol::name(base)}%{count}")
         }
 
@@ -304,6 +307,7 @@ module pe {
         }
 
         inline(fn, vals, hist) := {
+            size = size + 1
             sets := assigned(arg(fn, 2))
             pre := []
             frame := []
@@ -331,7 +335,9 @@ module pe {
             else if (hit != none) Dyn{call(arg(hit, 1), runtime_args(arg(cfg, 1), vals))}
             else {
                 h := hist.find(x -> cfg_embeds(arg(x, 0), cfg))
-                if (h == none) inline(fn, vals, H{cfg, false} :: hist)
+                if (h == none and size >= limit)
+                    Dyn{call(residual(fn, cfg, hist), runtime_args(arg(cfg, 1), vals))}
+                else if (h == none) inline(fn, vals, H{cfg, false} :: hist)
                 else {
                     g := generalize(arg(h, 0), cfg)
                     last := hist.find(x -> arg(x, 1) and arg(arg(x, 0), 0) == name)
@@ -377,6 +383,8 @@ module pe {
         residual = (fn, cfg, hist) -> {
             hit := memo_of(cfg)
             if (hit != none) arg(hit, 1) else {
+                outer := size
+                size = 0
                 n := fresh(arg(fn, 0))
                 memo = Memo{cfg, n} :: memo
                 params := []
@@ -400,6 +408,7 @@ module pe {
                     block(arg(r, 0), expr(arg(r, 1)))
                 } else call(arg(fn, 0), vals.map(expr))
                 funs = Fun{n, params, body} :: funs
+                size = outer
                 n
             }
         }
