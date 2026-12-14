@@ -4,7 +4,7 @@ import math::term
 
 " diff: the derivative of a term of math::term with respect to a symbol. "
 " diff::of(t, x) knows sums, negation, products, powers, Sqrt{a}, "
-"   Call{sin, a} and Call{cos, a}. A power with x in the exponent gives "
+"   Call{sin, a}, Call{cos, a} and Call{log, a}. A power with x in the exponent gives "
 "   log as the function Call{log, a}. Any other part that contains x stays "
 "   as Diff{part, x}. "
 " The result is built with the term constructors, so only numbers are folded "
@@ -33,5 +33,6 @@ module diff {
         else if (is_head(e, 'Sqrt, 1)) term::div(of(arg(e, 0), x), term::mul(2, e))
         else if (is_call(e, 'sin)) term::mul(Call{'cos, arg(e, 1)}, of(arg(e, 1), x))
         else if (is_call(e, 'cos)) term::mul(term::neg(Call{'sin, arg(e, 1)}), of(arg(e, 1), x))
+        else if (is_call(e, 'log)) term::div(of(arg(e, 1), x), arg(e, 1))
         else Diff{e, x}
 }
