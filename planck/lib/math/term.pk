@@ -18,16 +18,20 @@ module term {
 
     is_head(t, h, n) := type(t) == MExpr and head(t) == h and arity(t) == n
 
-    map_args(t, f) := {
+    map_from(t, k, f) := {
         n := arity(t)
         a := array_new(n)
         i := 0
         while (i < n) {
-            array_set(a, i, f(arg(t, i)))
+            array_set(a, i, if (i < k) arg(t, i) else f(arg(t, i)))
             i = i + 1
         }
         mexpr_new(head(t), a)
     }
+
+    map_args(t, f) := map_from(t, 0, f)
+
+    operand_start(t) := if (head(t) == 'Call) 1 else 0
 
     isqrt(n) := if (n < 2) n else {
         x := n
@@ -261,13 +265,17 @@ module term {
             else Grp{k, [rest]} :: acc
         }, [])
         sorted := groups.sort((g, h) -> before(arg(g, 0), arg(h, 0)))
-        sorted.foldl((acc, g) -> add(acc, mul(mk_sum(arg(g, 1)), pow(x, arg(g, 0)))), 0)
+        sorted.foldl((acc, g) -> {
+            c := mk_sum(arg(g, 1))
+            p := pow(x, arg(g, 0))
+            add(acc, if (c == -1) neg(p) else mul(c, p))
+        }, 0)
     }
 
     export subst(t, x, v) := {
         fun go
         go = e -> if (e == x) v
-            else if (type(e) == MExpr and not(is_rat(e))) map_args(e, go)
+            else if (type(e) == MExpr and not(is_rat(e))) map_from(e, operand_start(e), go)
             else e
         auto(go(t))
     }
@@ -276,7 +284,7 @@ module term {
         else if (type(t) != MExpr or is_rat(t)) true
         else {
             ok := true
-            i := 0
+            i := operand_start(t)
             while (ok and i < arity(t)) {
                 ok = is_free(arg(t, i), x)
                 i = i + 1
