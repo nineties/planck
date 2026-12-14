@@ -33,12 +33,20 @@ prog := pe{|
 power(x, n) := if (n == 0) 1 else x * power(x, n - 1)
 twice(f, x, n) := if (n == 0) x else f(twice(f, x, n - 1))
 walk(f, x, n) := if (n == 0) x else walk(f, f(x), n - 1)
+churn(x, n) := { i := 0; while (i < n) { x = x * 4611686018427387904 - x * 4611686018427387904 + 1; i = i + 1 }; x }
+big(x) := x + 100000000000000000000
+depth(n) := if (n == 0) 0 else 1 + depth(n - 1)
+ask(x) := x + limit
 |}
 
 residuals := [
     pe::specialize(prog, 'power, [('n, 3)]),
     pe::specialize(prog, 'twice, [('n, 2)]),
-    pe::specialize(prog, 'walk, [])
+    pe::specialize(prog, 'walk, []),
+    pe::specialize(prog, 'churn, []),
+    pe::specialize(prog, 'big, []),
+    pe::specialize(prog, 'depth, []),
+    pe::specialize(prog, 'ask, [])
 ]
 
 entry := native{| import "planck/lib/vm/types.native";
@@ -66,6 +74,7 @@ entry := native{| import "planck/lib/vm/types.native";
     extern fn obj_put(h: *Heap, o: u64, j: u64, v: u64) -> i64;
     extern fn compile_expr(h: *Heap, scope: u64, global: u64, cty: u64, kty: u64, e: u64) -> u64;
     extern fn vm_run(h: *Heap, f: u64, rcap: u64, fcap: u64) -> u64;
+    extern fn die(m: [u8]) -> i64;
 
     fn sym(h: *Heap, t: [u8]) -> u64 {
         let s = new_string(h, t.len);
@@ -120,6 +129,11 @@ entry := native{| import "planck/lib/vm/types.native";
         run_text(h, "Do{Def{power, none}, Set{power, Lambda{Tuple{x, n}, If{Apply{equal, Tuple{n, 0}}, 1, Apply{int_mul, Tuple{x, Apply{power, Tuple{x, Apply{int_sub, Tuple{n, 1}}}}}}}}}}");
         run_text(h, "Do{Def{twice, none}, Set{twice, Lambda{Tuple{f, x, n}, If{Apply{equal, Tuple{n, 0}}, x, Apply{f, Tuple{Apply{twice, Tuple{f, x, Apply{int_sub, Tuple{n, 1}}}}}}}}}}");
         run_text(h, "Do{Def{walk, none}, Set{walk, Lambda{Tuple{f, x, n}, If{Apply{equal, Tuple{n, 0}}, x, Apply{walk, Tuple{f, Apply{f, Tuple{x}}, Apply{int_sub, Tuple{n, 1}}}}}}}}");
+        run_text(h, "Do{Def{churn, none}, Set{churn, Lambda{Tuple{x, n}, Do{Def{i, 0}, While{Apply{int_lt, Tuple{i, n}}, Do{Set{x, Apply{int_add, Tuple{Apply{int_sub, Tuple{Apply{int_mul, Tuple{x, 4611686018427387904}}, Apply{int_mul, Tuple{x, 4611686018427387904}}}}, 1}}}, Set{i, Apply{int_add, Tuple{i, 1}}}}}, x}}}}");
+        run_text(h, "Do{Def{big, none}, Set{big, Lambda{Tuple{x}, Apply{int_add, Tuple{x, 100000000000000000000}}}}}");
+        run_text(h, "Do{Def{depth, none}, Set{depth, Lambda{Tuple{n}, If{Apply{equal, Tuple{n, 0}}, 0, Apply{int_add, Tuple{1, Apply{depth, Tuple{Apply{int_sub, Tuple{n, 1}}}}}}}}}}");
+        etab_define(h, h.w[0], h.w[1], sym(h, "limit"));
+        run_text(h, "Do{Def{ask, none}, Set{ask, Lambda{Tuple{x}, Apply{int_add, Tuple{x, limit}}}}}");
         h
     }
 
@@ -194,10 +208,60 @@ entry := native{| import "planck/lib/vm/types.native";
 
     fn wrong_calls() -> i64 {
         let h = new_vm(1048576, 262144);
-        let mut e = caught(h, "Handle{Apply{call_residual, Tuple{3, Tuple{1}}}, Lambda{Tuple{e, k}, e}}", "call_residual: no residual program: ");
+        let mut e = caught(h, "Handle{Apply{call_residual, Tuple{7, Tuple{1}}}, Lambda{Tuple{e, k}, e}}", "call_residual: no residual program: ");
         if e != 0 { return e; }
         e = caught(h, "Handle{Apply{call_residual, Tuple{0, Tuple{1, 2}}}, Lambda{Tuple{e, k}, e}}", "call_residual: wrong arguments: ");
         if e != 0 { return 10 + e; }
+        0
+    }
+
+    fn churn_collects() -> i64 {
+        let h = new_vm(65536, 4096);
+        if run_text(h, "Apply{churn, Tuple{1, 20000}}") != mk_int(1) { return 1; }
+        let m = h.minors;
+        if run_text(h, "Apply{call_residual, Tuple{3, Tuple{1, 20000}}}") != mk_int(1) { return 2; }
+        if h.minors == m { return 3; }
+        0
+    }
+
+    fn big_values() -> i64 {
+        let h = new_vm(1048576, 262144);
+        if holds(h, "Apply{equal, Tuple{Apply{big, Tuple{5}}, Apply{call_residual, Tuple{4, Tuple{5}}}}}") == 0 { return 1; }
+        if holds(h, "Apply{equal, Tuple{Apply{churn, Tuple{7, 3}}, Apply{call_residual, Tuple{3, Tuple{7, 3}}}}}") == 0 { return 2; }
+        0
+    }
+
+    fn depth_values() -> i64 {
+        let h = new_vm(1048576, 262144);
+        if holds(h, "Apply{equal, Tuple{Apply{depth, Tuple{10}}, Apply{call_residual, Tuple{5, Tuple{10}}}}}") == 0 { return 1; }
+        0
+    }
+
+    fn stops(t: [u8]) -> u64 {
+        let pid = syscall(57);
+        if pid == 0 {
+            let h = new_vm(1048576, 262144);
+            run_text(h, t);
+            syscall(231, 0);
+        }
+        let st = alloc(8) as *u64;
+        st[0] = 0;
+        syscall(61, pid, st as u64, 0, 0);
+        st[0] & 65535
+    }
+
+    fn depth_stops() -> i64 {
+        if stops("Apply{depth, Tuple{100}}") != 256 { return 1; }
+        if stops("Apply{call_residual, Tuple{5, Tuple{100}}}") != 256 { return 2; }
+        0
+    }
+
+    fn ask_resumes() -> i64 {
+        let h = new_vm(1048576, 262144);
+        let e = caught(h, "Handle{Apply{call_residual, Tuple{6, Tuple{1}}}, Lambda{Tuple{e, k}, e}}", "variable used before definition: ");
+        if e != 0 { return e; }
+        if run_text(h, "Handle{Apply{call_residual, Tuple{6, Tuple{1}}}, Lambda{Tuple{e, k}, Apply{k, Tuple{41}}}}") != mk_int(42) { return 3; }
+        if holds(h, "Apply{equal, Tuple{Handle{Apply{ask, Tuple{1}}, Lambda{Tuple{e, k}, Tuple{e, Apply{k, Tuple{41}}}}}, Handle{Apply{call_residual, Tuple{6, Tuple{1}}}, Lambda{Tuple{e, k}, Tuple{e, Apply{k, Tuple{41}}}}}}}") == 0 { return 4; }
         0
     }
 
@@ -220,6 +284,11 @@ entry := native{| import "planck/lib/vm/types.native";
         report(walk_performs());
         report(walk_collects());
         report(wrong_calls());
+        report(churn_collects());
+        report(big_values());
+        report(depth_values());
+        report(depth_stops());
+        report(ask_resumes());
         0
     }
 |}
@@ -253,3 +322,19 @@ check(string::parse_int(codes.nth(5)), 0)
 
 section("a key without a residual and a wrong number of arguments")
 check(string::parse_int(codes.nth(6)), 0)
+
+section("churn allocates to the end with collections, as churn does")
+check(string::parse_int(codes.nth(7)), 0)
+
+section("integers of more than 62 bits in big and churn")
+check(string::parse_int(codes.nth(8)), 0)
+
+section("depth with n = 10 gives the value of depth")
+check(string::parse_int(codes.nth(9)), 0)
+
+section("depth with n = 100 stops with stack overflow, as depth does")
+check(string::parse_int(codes.nth(10)), 0)
+check(results[2], "stack overflow\nstack overflow\n")
+
+section("ask reads limit through the VM and is resumed as ask is")
+check(string::parse_int(codes.nth(11)), 0)
