@@ -2,13 +2,11 @@ name: release
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 permissions:
   contents: write
 jobs:
-  runtests:
-    uses: ./.github/workflows/runtests.yaml
-  release:
-    needs: runtests
+  build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -30,7 +28,33 @@ jobs:
           out/planck planck/tests/vm_main.pk out/stage3 < /dev/null
           cmp out/planck out/stage3
           cd out && sha256sum planck > planck.sha256
+      - name: Upload the built Planck
+        uses: actions/upload-artifact@v4
+        with:
+          name: planck-release
+          path: |
+            out/planck
+            out/planck.sha256
+          if-no-files-found: error
+  runtests:
+    needs: build
+    uses: ./.github/workflows/runtests.yaml
+    with:
+      planck: planck-release
+  release:
+    needs: [build, runtests]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download the built Planck
+        uses: actions/download-artifact@v4
+        with:
+          name: planck-release
+          path: out
       - name: Create the release
-        run: gh release create "$GITHUB_REF_NAME" out/planck out/planck.sha256 --title "$GITHUB_REF_NAME" --generate-notes
+        run: |
+          (cd out && sha256sum -c planck.sha256)
+          gh release create "$GITHUB_REF_NAME" out/planck out/planck.sha256 --title "$GITHUB_REF_NAME" --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}

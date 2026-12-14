@@ -9,6 +9,12 @@ on:
         required: false
         default: ''
   workflow_call:
+    inputs:
+      planck:
+        description: Run the tests with the Planck in this artifact instead of the release in .github/planck-version.
+        type: string
+        required: false
+        default: ''
 jobs:
   plan:
     runs-on: ubuntu-latest
@@ -23,8 +29,9 @@ jobs:
         id: changes
         env:
           TEST: ${{ inputs.test }}
+          PLANCK: ${{ inputs.planck }}
         run: |
-          if [ -n "$TEST" ]; then
+          if [ -n "$TEST" ] || [ -n "$PLANCK" ]; then
             echo "code=true" >> "$GITHUB_OUTPUT"
           elif [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             echo "code=true" >> "$GITHUB_OUTPUT"
@@ -97,33 +104,45 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Download Planck
+        if: ${{ !inputs.planck }}
         run: |
           gh release download "$(cat .github/planck-version)" --repo nineties/planck --pattern "planck*" --dir planck-bin
           (cd planck-bin && sha256sum -c planck.sha256)
           chmod +x planck-bin/planck
         env:
           GH_TOKEN: ${{ github.token }}
+      - name: Download the given Planck
+        if: ${{ inputs.planck }}
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.planck }}
+          path: planck-bin
+      - name: Check the given Planck
+        if: ${{ inputs.planck }}
+        run: |
+          (cd planck-bin && sha256sum -c planck.sha256)
+          chmod +x planck-bin/planck
       - name: Restore the library object of vm_num.pk
         id: restore-num
         if: contains(matrix.units, 'vm_num.pk')
         uses: actions/cache/restore@v4
         with:
           path: lib-objects/vm_num.o
-          key: lib-object-vm_num-built-by-planck-${{ hashFiles('planck/lib/**', 'planck/tests/vm_num.pk', 'planck/init.pk', 'planck/syntax.pk', 'planck/peg.pk', 'planck/runtime.pk', '.github/planck-version') }}
+          key: lib-object-vm_num-built-by-planck-${{ hashFiles('planck/lib/**', 'planck/tests/vm_num.pk', 'planck/init.pk', 'planck/syntax.pk', 'planck/peg.pk', 'planck/runtime.pk', '.github/planck-version') }}${{ inputs.planck && format('-{0}', hashFiles('planck-bin/planck')) || '' }}
       - name: Restore the library object of vm_interp.pk
         id: restore-interp
         if: contains(matrix.units, 'vm_interp.pk')
         uses: actions/cache/restore@v4
         with:
           path: lib-objects/vm_interp.o
-          key: lib-object-vm_interp-built-by-planck-${{ hashFiles('planck/lib/**', 'planck/tests/vm_interp.pk', 'planck/init.pk', 'planck/syntax.pk', 'planck/peg.pk', 'planck/runtime.pk', '.github/planck-version') }}
+          key: lib-object-vm_interp-built-by-planck-${{ hashFiles('planck/lib/**', 'planck/tests/vm_interp.pk', 'planck/init.pk', 'planck/syntax.pk', 'planck/peg.pk', 'planck/runtime.pk', '.github/planck-version') }}${{ inputs.planck && format('-{0}', hashFiles('planck-bin/planck')) || '' }}
       - name: Restore the executable of the VM
         id: restore-main
         if: contains(matrix.units, 'vm_main.pk')
         uses: actions/cache/restore@v4
         with:
           path: vm-exe
-          key: vm-main-built-by-planck-${{ hashFiles('planck/lib/**', 'planck/tests/vm_main.pk', 'planck/init.pk', 'planck/syntax.pk', 'planck/peg.pk', 'planck/runtime.pk', '.github/planck-version') }}
+          key: vm-main-built-by-planck-${{ hashFiles('planck/lib/**', 'planck/tests/vm_main.pk', 'planck/init.pk', 'planck/syntax.pk', 'planck/peg.pk', 'planck/runtime.pk', '.github/planck-version') }}${{ inputs.planck && format('-{0}', hashFiles('planck-bin/planck')) || '' }}
       - name: Run tests
         env:
           UNITS: ${{ matrix.units }}
@@ -202,12 +221,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Download Planck
+        if: ${{ !inputs.planck }}
         run: |
           gh release download "$(cat .github/planck-version)" --repo nineties/planck --pattern "planck*" --dir planck-bin
           (cd planck-bin && sha256sum -c planck.sha256)
           chmod +x planck-bin/planck
         env:
           GH_TOKEN: ${{ github.token }}
+      - name: Download the given Planck
+        if: ${{ inputs.planck }}
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.planck }}
+          path: planck-bin
+      - name: Check the given Planck
+        if: ${{ inputs.planck }}
+        run: |
+          (cd planck-bin && sha256sum -c planck.sha256)
+          chmod +x planck-bin/planck
       - name: Download the executable of the VM
         uses: actions/download-artifact@v4
         with:
@@ -218,19 +249,19 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: lib-objects/vm_num.o
-          key: lib-object-vm_num-built-by-vm-${{ hashFiles('planck/lib/**', 'planck/tests/vm_num.pk', 'planck/tests/support/**', 'planck/init.pk', 'planck/syntax.pk', 'planck/peg.pk', 'planck/runtime.pk', '.github/planck-version') }}
+          key: lib-object-vm_num-built-by-vm-${{ hashFiles('planck/lib/**', 'planck/tests/vm_num.pk', 'planck/tests/support/**', 'planck/init.pk', 'planck/syntax.pk', 'planck/peg.pk', 'planck/runtime.pk', '.github/planck-version') }}${{ inputs.planck && format('-{0}', hashFiles('planck-bin/planck')) || '' }}
       - name: Restore the library object of vm_interp.pk
         id: restore-vminterp
         uses: actions/cache/restore@v4
         with:
           path: lib-objects/vm_interp.o
-          key: lib-object-vm_interp-built-by-vm-${{ hashFiles('planck/lib/**', 'planck/tests/support/**', 'planck/tests/vm_interp.pk', 'planck/init.pk', 'planck/syntax.pk', 'planck/peg.pk', 'planck/runtime.pk', '.github/planck-version') }}
+          key: lib-object-vm_interp-built-by-vm-${{ hashFiles('planck/lib/**', 'planck/tests/support/**', 'planck/tests/vm_interp.pk', 'planck/init.pk', 'planck/syntax.pk', 'planck/peg.pk', 'planck/runtime.pk', '.github/planck-version') }}${{ inputs.planck && format('-{0}', hashFiles('planck-bin/planck')) || '' }}
       - name: Restore the executable of the VM built by the VM
         id: restore-vmmain
         uses: actions/cache/restore@v4
         with:
           path: lib-objects/vm-main.bin
-          key: vm-main-built-by-vm-${{ hashFiles('planck/lib/**', 'planck/tests/support/**', 'planck/tests/vm_main.pk', 'planck/init.pk', 'planck/syntax.pk', 'planck/peg.pk', 'planck/runtime.pk', '.github/planck-version') }}
+          key: vm-main-built-by-vm-${{ hashFiles('planck/lib/**', 'planck/tests/support/**', 'planck/tests/vm_main.pk', 'planck/init.pk', 'planck/syntax.pk', 'planck/peg.pk', 'planck/runtime.pk', '.github/planck-version') }}${{ inputs.planck && format('-{0}', hashFiles('planck-bin/planck')) || '' }}
       - name: Run every test on the VM
         env:
           HEAVY_TESTS: vm_interp.pk,vm_main.pk,vm_num.pk,run_errors.pk,vm_sys.pk,vm_gc.pk,vm_compile.pk,vm_prim_array.pk
