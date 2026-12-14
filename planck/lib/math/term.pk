@@ -1,0 +1,290 @@
+# Copyright (C) 2026 nineties
+
+import list
+import math::rat
+
+" term: mathematical expressions as M-expressions over integers, Rat{p, q} "
+"   and symbols: Add{a, b}, Neg{a}, Mul{a, b}, Pow{a, b}, Sqrt{a}, Dot{a, b}, "
+"   Cross{a, b}, Norm{a} and Call{f, a, ...}. "
+" The constructors and auto fold only numbers and drop the units 0 and 1; "
+"   they keep the order and the nesting of the operands. simplify gives the "
+"   sums and the products in one canonical order with like terms joined, "
+"   expand multiplies out products and integer powers of sums, and "
+"   collect(t, x) gathers the terms of expand(t) by the power of x. "
+module term {
+    is_rat := rat::is_rat
+
+    is_head(t, h, n) := type(t) == MExpr and head(t) == h and arity(t) == n
+
+    map_args(t, f) := {
+        n := arity(t)
+        a := array_new(n)
+        i := 0
+        while (i < n) {
+            array_set(a, i, f(arg(t, i)))
+            i = i + 1
+        }
+        mexpr_new(head(t), a)
+    }
+
+    isqrt(n) := if (n < 2) n else {
+        x := n
+        y := (x + 1) / 2
+        while (y < x) {
+            x = y
+            y = (x + n / x) / 2
+        }
+        x
+    }
+
+    exact_root(n) := {
+        r := isqrt(n)
+        if (r * r == n) r else none
+    }
+
+    export add(a, b) := if (is_rat(a) and is_rat(b)) rat::add(a, b)
+        else if (a == 0) b
+        else if (b == 0) a
+        else Add{a, b}
+
+    export neg(a) := if (is_rat(a)) rat::neg(a) else Neg{a}
+
+    export sub(a, b) := add(a, neg(b))
+
+    export mul(a, b) := if (is_rat(a) and is_rat(b)) rat::mul(a, b)
+        else if (a == 0 or b == 0) 0
+        else if (a == 1) b
+        else if (b == 1) a
+        else Mul{a, b}
+
+    export pow(a, b) := if (b == 0) 1
+        else if (b == 1) a
+        else if (is_rat(a) and type(b) == Int) rat::pow(a, b)
+        else Pow{a, b}
+
+    export div(a, b) := mul(a, pow(b, -1))
+
+    export sqrt(a) := if (is_rat(a) and rat::compare(a, 0) >= 0) {
+        p := exact_root(rat::num(a))
+        q := exact_root(rat::den(a))
+        if (p != none and q != none) rat::make(p, q) else Sqrt{a}
+    } else Sqrt{a}
+
+    export dot(a, b) := Dot{a, b}
+
+    export cross(a, b) := Cross{a, b}
+
+    export norm(a) := Norm{a}
+
+    export call(f, xs) := {
+        n := arity(xs)
+        a := array_new(n + 1)
+        array_set(a, 0, f)
+        i := 0
+        while (i < n) {
+            array_set(a, i + 1, arg(xs, i))
+            i = i + 1
+        }
+        mexpr_new('Call, a)
+    }
+
+    export auto(t) := if (type(t) != MExpr or is_rat(t)) t
+        else if (is_head(t, 'Add, 2)) add(auto(arg(t, 0)), auto(arg(t, 1)))
+        else if (is_head(t, 'Neg, 1)) neg(auto(arg(t, 0)))
+        else if (is_head(t, 'Mul, 2)) mul(auto(arg(t, 0)), auto(arg(t, 1)))
+        else if (is_head(t, 'Pow, 2)) pow(auto(arg(t, 0)), auto(arg(t, 1)))
+        else if (is_head(t, 'Sqrt, 1)) sqrt(auto(arg(t, 0)))
+        else map_args(t, auto)
+
+    sign(n) := if (n < 0) -1 else if (n > 0) 1 else 0
+
+    text_order(s, t) := {
+        n := str_len(s)
+        m := str_len(t)
+        i := 0
+        while (i < n and i < m and str_ord(s, i) == str_ord(t, i)) i = i + 1
+        if (i < n and i < m) sign(str_ord(s, i) - str_ord(t, i)) else sign(n - m)
+    }
+
+    rank(t) := if (is_rat(t)) 0
+        else if (type(t) == Symbol) 1
+        else if (type(t) == MExpr) 2
+        else 3
+
+    order(a, b) := {
+        ra := rank(a)
+        rb := rank(b)
+        if (ra != rb) sign(ra - rb)
+        else if (ra == 0) rat::compare(a, b)
+        else if (ra == 1) text_order(sym_name(a), sym_name(b))
+        else if (ra == 2) {
+            c := text_order(sym_name(head(a)), sym_name(head(b)))
+            if (c != 0) c
+            else if (arity(a) != arity(b)) sign(arity(a) - arity(b))
+            else {
+                r := 0
+                i := 0
+                while (r == 0 and i < arity(a)) {
+                    r = order(arg(a, i), arg(b, i))
+                    i = i + 1
+                }
+                r
+            }
+        }
+        else if (a == b) 0
+        else text_order(f"{a}", f"{b}")
+    }
+
+    before(a, b) := order(a, b) < 0
+
+    fun mk_prod
+    fun add_s
+    fun pow_s
+
+    factors(t) := if (is_rat(t)) Fs{t, []}
+        else if (is_head(t, 'Neg, 1)) {
+            r := factors(arg(t, 0))
+            Fs{rat::neg(arg(r, 0)), arg(r, 1)}
+        }
+        else if (is_head(t, 'Mul, 2)) {
+            r := factors(arg(t, 0))
+            s := factors(arg(t, 1))
+            Fs{rat::mul(arg(r, 0), arg(s, 0)), arg(r, 1).append(arg(s, 1))}
+        }
+        else if (is_head(t, 'Pow, 2)) Fs{1, [Fac{arg(t, 0), arg(t, 1)}]}
+        else Fs{1, [Fac{t, 1}]}
+
+    mul_s(a, b) := {
+        r := factors(a)
+        s := factors(b)
+        mk_prod(rat::mul(arg(r, 0), arg(s, 0)), arg(r, 1).append(arg(s, 1)))
+    }
+
+    terms(t) := if (t == 0) []
+        else if (is_head(t, 'Add, 2)) terms(arg(t, 0)).append(terms(arg(t, 1)))
+        else [t]
+
+    put(fs, b, e) := if (fs.any(f -> arg(f, 0) == b))
+            fs.map(f -> if (arg(f, 0) == b) Fac{b, add_s(arg(f, 1), e)} else f)
+        else Fac{b, e} :: fs
+
+    folds(f) := is_rat(arg(f, 0)) and type(arg(f, 1)) == Int
+
+    even_root(f) := is_head(arg(f, 0), 'Sqrt, 1) and type(arg(f, 1)) == Int and
+        arg(f, 1) % 2 == 0
+
+    product(c, parts) := if (parts == []) c
+        else if (c == 1) list_tail(parts).foldl((a, b) -> Mul{a, b}, list_head(parts))
+        else if (c == -1) Neg{list_tail(parts).foldl((a, b) -> Mul{a, b}, list_head(parts))}
+        else parts.foldl((a, b) -> Mul{a, b}, c)
+
+    mk_prod = (c0, fs0) -> {
+        merged := fs0.foldl((acc, f) -> put(acc, arg(f, 0), arg(f, 1)), [])
+        roots := merged.filter(even_root)
+        if (roots != []) {
+            f := list_head(roots)
+            r := factors(pow_s(arg(arg(f, 0), 0), arg(f, 1) / 2))
+            mk_prod(rat::mul(c0, arg(r, 0)), merged.filter(g -> g != f).append(arg(r, 1)))
+        } else {
+            c := merged.foldl((k, f) -> if (folds(f)) rat::mul(k, rat::pow(arg(f, 0), arg(f, 1))) else k, c0)
+            rest := merged.filter(f -> arg(f, 1) != 0 and not(folds(f)))
+            sorted := rest.sort((f, g) -> before(arg(f, 0), arg(g, 0)))
+            if (c == 0) 0
+            else product(c, sorted.map(f -> if (arg(f, 1) == 1) arg(f, 0) else Pow{arg(f, 0), arg(f, 1)}))
+        }
+    }
+
+    mk_sum(ms) := {
+        groups := ms.foldl((acc, m) -> {
+            r := factors(m)
+            k := mk_prod(1, arg(r, 1))
+            c := arg(r, 0)
+            if (acc.any(g -> arg(g, 0) == k))
+                acc.map(g -> if (arg(g, 0) == k) Grp{k, rat::add(arg(g, 1), c)} else g)
+            else Grp{k, c} :: acc
+        }, [])
+        kept := groups.filter(g -> arg(g, 1) != 0)
+        sorted := kept.sort((g, h) -> before(arg(g, 0), arg(h, 0)))
+        ts := sorted.map(g -> mul_s(arg(g, 1), arg(g, 0)))
+        if (ts == []) 0
+        else list_tail(ts).foldl((a, b) -> Add{a, b}, list_head(ts))
+    }
+
+    add_s = (a, b) -> mk_sum(terms(a).append(terms(b)))
+
+    pow_s = (b, e) -> if (e == 0) 1
+        else if (e == 1) b
+        else if (type(e) == Int) {
+            r := factors(b)
+            mk_prod(rat::pow(arg(r, 0), e),
+                arg(r, 1).map(f -> Fac{arg(f, 0), mul_s(arg(f, 1), e)}))
+        }
+        else Pow{b, e}
+
+    export simplify(t) := if (type(t) != MExpr or is_rat(t)) t
+        else if (is_head(t, 'Add, 2)) add_s(simplify(arg(t, 0)), simplify(arg(t, 1)))
+        else if (is_head(t, 'Neg, 1)) mul_s(-1, simplify(arg(t, 0)))
+        else if (is_head(t, 'Mul, 2)) mul_s(simplify(arg(t, 0)), simplify(arg(t, 1)))
+        else if (is_head(t, 'Pow, 2)) pow_s(simplify(arg(t, 0)), simplify(arg(t, 1)))
+        else if (is_head(t, 'Sqrt, 1)) sqrt(simplify(arg(t, 0)))
+        else map_args(t, simplify)
+
+    cross_terms(xs, ys) := xs.concat_map(x -> ys.map(y -> Mul{x, y}))
+
+    fun spread
+    fun expand_all
+
+    spread = t -> if (type(t) != MExpr or is_rat(t)) [t]
+        else if (is_head(t, 'Add, 2)) spread(arg(t, 0)).append(spread(arg(t, 1)))
+        else if (is_head(t, 'Neg, 1)) spread(arg(t, 0)).map(m -> Mul{-1, m})
+        else if (is_head(t, 'Mul, 2)) cross_terms(spread(arg(t, 0)), spread(arg(t, 1)))
+        else if (is_head(t, 'Pow, 2) and type(arg(t, 1)) == Int and arg(t, 1) >= 2) {
+            base := spread(arg(t, 0))
+            acc := base
+            i := 1
+            while (i < arg(t, 1)) {
+                acc = terms(mk_sum(cross_terms(acc, base).concat_map(m -> terms(simplify(m)))))
+                i = i + 1
+            }
+            acc
+        }
+        else [map_args(t, expand_all)]
+
+    expand_all = t -> mk_sum(spread(t).concat_map(m -> terms(simplify(m))))
+
+    export expand(t) := expand_all(t)
+
+    export collect(t, x) := {
+        groups := terms(expand(t)).foldl((acc, m) -> {
+            r := factors(m)
+            hit := arg(r, 1).filter(f -> arg(f, 0) == x)
+            k := if (hit == []) 0 else arg(list_head(hit), 1)
+            rest := mk_prod(arg(r, 0), arg(r, 1).filter(f -> arg(f, 0) != x))
+            if (acc.any(g -> arg(g, 0) == k))
+                acc.map(g -> if (arg(g, 0) == k) Grp{k, arg(g, 1).append([rest])} else g)
+            else Grp{k, [rest]} :: acc
+        }, [])
+        sorted := groups.sort((g, h) -> before(arg(g, 0), arg(h, 0)))
+        sorted.foldl((acc, g) -> add(acc, mul(mk_sum(arg(g, 1)), pow(x, arg(g, 0)))), 0)
+    }
+
+    export subst(t, x, v) := {
+        fun go
+        go = e -> if (e == x) v
+            else if (type(e) == MExpr and not(is_rat(e))) map_args(e, go)
+            else e
+        auto(go(t))
+    }
+
+    export is_free(t, x) := if (t == x) false
+        else if (type(t) != MExpr or is_rat(t)) true
+        else {
+            ok := true
+            i := 0
+            while (ok and i < arity(t)) {
+                ok = is_free(arg(t, i), x)
+                i = i + 1
+            }
+            ok
+        }
+}
