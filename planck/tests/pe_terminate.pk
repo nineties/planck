@@ -1,0 +1,44 @@
+# Copyright (C) 2026 nineties
+
+import test (*)
+import pe
+
+prog := pe{|
+up(n, x) := if (x == 0) n else down(n + 1, x - 1)
+down(n, x) := up(n * 2, x)
+grow(n) := grow(n + 1)
+tick(n) := tock(n + 1)
+tock(n) := tick(n + 2)
+climb(x, n) := if (x == 0) n else climb(x - 1, n + 1)
+count(acc, n) := if (n == 0) acc else count(acc + 1, n - 1)
+nest(x, n) := if (n == 0) x + 1 else nest(nest(x, n - 1), n - 1)
+stuck(x) := { i := 1; while (i > 0) { i = i + 1 }; x }
+|}
+
+eval(prog, env_global())
+
+run(r) := eval(r, env_global())
+
+section("mutual recursion with a growing static argument")
+r := pe::specialize(prog, 'up, [('n, 1)])
+check(run(r)(5), up(1, 5))
+check(run(r)(0), up(1, 0))
+
+section("recursion that never stops")
+check(type(pe::specialize(prog, 'grow, [('n, 0)])), MExpr)
+check(type(pe::specialize(prog, 'tick, [('n, 1)])), MExpr)
+
+section("a static argument that grows under a dynamic branch")
+r = pe::specialize(prog, 'climb, [('n, 0)])
+check(run(r)(30), climb(30, 0))
+
+section("a large static n")
+r = pe::specialize(prog, 'count, [('n, 2000)])
+check(run(r)(7), count(7, 2000))
+r = pe::specialize(prog, 'nest, [('n, 10)])
+check(run(r)(1), nest(1, 10))
+
+section("a static loop that never stops")
+check(type(pe::specialize(prog, 'stuck, [])), MExpr)
+
+finish()
