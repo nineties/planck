@@ -21,43 +21,27 @@ import vector
 module linker {
     two32 := 4294967296
 
-    pieces_of(obj) := match obj {
-        Object{ps} -> ps
-    }
+    record Object{pieces}
+    record Piece{name, vis, align, bytes, relocs}
+    record Rel{kind, at, target}
 
-    name_of(p) := match p {
-        Piece{n, _, _, _, _} -> n
-    }
-
-    vis_of(p) := match p {
-        Piece{_, v, _, _, _} -> v
-    }
-
-    relocs_of(p) := match p {
-        Piece{_, _, _, _, rs} -> rs
-    }
-
-    target_of(r) := match r {
-        Rel{_, _, t} -> t
-    }
-
-    defines(obj, name) := pieces_of(obj).any(p -> vis_of(p) != "local" and name_of(p) == name)
+    defines(obj, name) := Object::pieces(obj).any(p -> Piece::vis(p) != "local" and Piece::name(p) == name)
 
     own_names(obj) := {
         t := table::new()
-        for (p in pieces_of(obj)) t.set(name_of(p), true)
+        for (p in Object::pieces(obj)) t.set(Piece::name(p), true)
         t
     }
 
     undefined_in(included, entry) := {
         defined := table::new()
-        for (o in included) for (p in pieces_of(o)) if (vis_of(p) != "local") defined.set(name_of(p), true)
+        for (o in included) for (p in Object::pieces(o)) if (Piece::vis(p) != "local") defined.set(Piece::name(p), true)
         undefined := table::new()
         if (not(defined.has(entry))) undefined.set(entry, true)
         for (o in included) {
             own := own_names(o)
-            for (p in pieces_of(o)) for (r in relocs_of(p)) {
-                t := target_of(r)
+            for (p in Object::pieces(o)) for (r in Piece::relocs(p)) {
+                t := Rel::target(r)
                 if (not(own.has(t)) and not(defined.has(t))) undefined.set(t, true)
             }
         }
@@ -70,7 +54,7 @@ module linker {
         go := true
         while (go) {
             undefined := undefined_in(included, entry)
-            hit := pending.find(m -> pieces_of(m).any(p -> vis_of(p) != "local" and undefined.has(name_of(p))))
+            hit := pending.find(m -> Object::pieces(m).any(p -> Piece::vis(p) != "local" and undefined.has(Piece::name(p))))
             if (hit == none) go = false else {
                 included = included.append([hit])
                 pending = pending.filter(m -> m != hit)
@@ -89,22 +73,22 @@ module linker {
         for (o in included) {
             own := table::new()
             locals.push(own)
-            for (p in pieces_of(o)) {
+            for (p in Object::pieces(o)) {
                 k := flat.len()
                 flat.push(p)
                 owner.push(locals.len() - 1)
-                own.set(name_of(p), k)
-                if (vis_of(p) != "local") {
-                    if (global.has(name_of(p))) {
-                        if (vis_of(p) == "shared" and vis_of(flat.get(global.get(name_of(p), 0))) == "shared") dropped.set(k, true)
-                        else panic(f"link: {name_of(p)} is defined twice")
-                    } else global.set(name_of(p), k)
+                own.set(Piece::name(p), k)
+                if (Piece::vis(p) != "local") {
+                    if (global.has(Piece::name(p))) {
+                        if (Piece::vis(p) == "shared" and Piece::vis(flat.get(global.get(Piece::name(p), 0))) == "shared") dropped.set(k, true)
+                        else panic(f"link: {Piece::name(p)} is defined twice")
+                    } else global.set(Piece::name(p), k)
                 }
             }
         }
         resolve(k, name) := {
             own := locals.get(owner.get(k))
-            if (own.has(name) and vis_of(flat.get(own.get(name, 0))) == "local") own.get(name, 0)
+            if (own.has(name) and Piece::vis(flat.get(own.get(name, 0))) == "local") own.get(name, 0)
             else if (global.has(name)) global.get(name, 0)
             else panic(f"link: {name} is not defined")
         }
@@ -118,7 +102,7 @@ module linker {
             }
         }
         for (k in 0..flat.len() - 1) if (not(dropped.has(k))) {
-            for (r in relocs_of(flat.get(k))) match r {
+            for (r in Piece::relocs(flat.get(k))) match r {
                 Rel{kind, at, name} -> {
                     place := offsets.get(k, 0) + at
                     target := offsets.get(resolve(k, name), 0)
