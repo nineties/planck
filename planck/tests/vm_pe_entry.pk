@@ -43,6 +43,9 @@ entry := native{| import "planck/lib/vm/types.native";
     extern fn fin_mexpr(h: *Heap, m: u64) -> u64;
     extern fn mexpr_arity(h: *Heap, m: u64) -> u64;
     extern fn mexpr_arg(h: *Heap, m: u64, i: u64) -> u64;
+    extern fn mexpr_head(h: *Heap, m: u64) -> u64;
+    extern fn str_len(h: *Heap, s: u64) -> u64;
+    extern fn str_byte(h: *Heap, s: u64, i: u64) -> u64;
     extern fn parse_one(h: *Heap, s: *u8, n: u64, at: *u64) -> u64;
     extern fn etab_new(h: *Heap, tty: u64, cap: u64) -> u64;
     extern fn etab_define(h: *Heap, t: u64, cty: u64, sym: u64) -> u64;
@@ -118,6 +121,17 @@ entry := native{| import "planck/lib/vm/types.native";
             if kept_state(h, s) == 1 { return tuple1(h, r); }
             return tuple1(h, mk_int(0 - 1));
         }
+        if k == 4 { return mk_int(9); }
+        if k == 5 {
+            fail_value(h, "the residual fails", 0);
+            return 0;
+        }
+        if k == 6 || k == 7 {
+            if s == 0 { return tuple3(h, mexpr_arg(h, args, 0), tuple1(h, mexpr_arg(h, args, 1)), mk_int(1)); }
+            if k == 6 { return tuple2(h, r, r); }
+            fail_value(h, "the residual fails", 0);
+            return 0;
+        }
         if s == 0 { return tuple3(h, mexpr_arg(h, args, 0), tuple1(h, mk_int(7)), mk_int(1)); }
         if s != mk_int(1) { return tuple1(h, mk_int(0 - 1)); }
         tuple1(h, mk_int(int_of(r) + 1))
@@ -133,7 +147,7 @@ entry := native{| import "planck/lib/vm/types.native";
         h
     }
 
-    fn run_text(h: *Heap, t: [u8]) -> u64 {
+    fn run_at(h: *Heap, p: *u8, n: u64) -> u64 {
         let tty = alloc_obj(h, Kind::Type, 4);
         let cty = alloc_obj(h, Kind::Type, 4);
         let g = etab_new(h, tty, 64);
@@ -143,10 +157,12 @@ entry := native{| import "planck/lib/vm/types.native";
         let at = alloc(8) as *u64;
         at[0] = 0;
         let l = alloc_obj(h, Kind::Lambda, 3);
-        obj_put(h, l, 2, compile_expr(h, 0, g, alloc_obj(h, Kind::Type, 4), cty, parse_one(h, t.ptr, t.len, at)));
+        obj_put(h, l, 2, compile_expr(h, 0, g, alloc_obj(h, Kind::Type, 4), cty, parse_one(h, p, n, at)));
         obj_put(h, l, 3, sym(h, "none"));
         vm_run(h, l, 4096, 64)
     }
+
+    fn run_text(h: *Heap, t: [u8]) -> u64 { run_at(h, t.ptr, t.len) }
 
     fn returns_value() -> i64 {
         let h = new_heap(1048576, 262144);
@@ -176,6 +192,56 @@ entry := native{| import "planck/lib/vm/types.native";
         0
     }
 
+    fn bounces_to_tail_call() -> i64 {
+        let h = new_heap(1048576, 262144);
+        if run_text(h, "Do{Def{f, Lambda{Tuple{y}, Apply{int_add, Tuple{y, 3}}}}, Apply{call_residual, Tuple{1, Tuple{Lambda{Tuple{x}, Apply{f, Tuple{x}}}, 1}}}}") != mk_int(7) { return 1; }
+        0
+    }
+
+    fn same_text(h: *Heap, s: u64, t: [u8]) -> u64 {
+        if str_len(h, s) != t.len { return 0; }
+        let mut i = 0 as u64;
+        while i < t.len {
+            if str_byte(h, s, i) != t[i] as u64 { return 0; }
+            i = i + 1;
+        }
+        1
+    }
+
+    fn caught(h: *Heap, key: [u8], msg: [u8]) -> i64 {
+        let b = alloc(256);
+        let mut n = 0 as u64;
+        let pre = "Handle{Apply{int_add, Tuple{Apply{call_residual, Tuple{";
+        let post = ", Tuple{Lambda{Tuple{x}, Apply{int_add, Tuple{x, 10}}}, 1}}}, 100}}, Lambda{Tuple{e, k}, Tuple{e, Apply{k, Tuple{5}}}}}";
+        let mut i = 0 as u64;
+        while i < pre.len { b[n] = pre[i]; n = n + 1; i = i + 1; }
+        i = 0;
+        while i < key.len { b[n] = key[i]; n = n + 1; i = i + 1; }
+        i = 0;
+        while i < post.len { b[n] = post[i]; n = n + 1; i = i + 1; }
+        let t = run_at(h, b, n);
+        if mexpr_arity(h, t) != 2 { return 1; }
+        if mexpr_arg(h, t, 1) != mk_int(105) { return 2; }
+        let e = mexpr_arg(h, t, 0);
+        if mexpr_head(h, e) != sym(h, "Error") { return 3; }
+        if same_text(h, mexpr_arg(h, e, 1), msg) == 0 { return 4; }
+        0
+    }
+
+    fn fails_from_entry() -> i64 {
+        let h = new_heap(1048576, 262144);
+        let shape = "call_residual: Tuple{v} or Tuple{f, args, state} is expected: ";
+        let mut e = caught(h, "4", shape);
+        if e != 0 { return e; }
+        e = caught(h, "5", "the residual fails");
+        if e != 0 { return 10 + e; }
+        e = caught(h, "6", shape);
+        if e != 0 { return 20 + e; }
+        e = caught(h, "7", "the residual fails");
+        if e != 0 { return 30 + e; }
+        0
+    }
+
     fn report(code: i64) -> i64 {
         let b = alloc(3);
         let c = code as u64;
@@ -193,6 +259,8 @@ entry := native{| import "planck/lib/vm/types.native";
         report(collects_in_bounce(0));
         report(collects_in_bounce(1));
         report(performs_in_bounce());
+        report(bounces_to_tail_call());
+        report(fails_from_entry());
         0
     }
 |}
@@ -218,3 +286,9 @@ check(string::parse_int(codes.nth(3)), 0)
 
 section("Perform in the closure that the entry calls")
 check(string::parse_int(codes.nth(4)), 0)
+
+section("a closure that the entry calls and that calls a function in the tail")
+check(string::parse_int(codes.nth(5)), 0)
+
+section("an entry that gives another value or fails, first and after a call")
+check(string::parse_int(codes.nth(6)), 0)
