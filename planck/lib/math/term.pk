@@ -197,6 +197,24 @@ module term {
         }
     }
 
+    powers_down(m) := arg(factors(m), 1).sort((f, g) -> before(arg(g, 0), arg(f, 0)))
+
+    powers_order(fs, gs) := if (fs == [] and gs == []) 0
+        else if (fs == []) -1
+        else if (gs == []) 1
+        else {
+            f := list::first(fs)
+            g := list::first(gs)
+            c := order(arg(f, 0), arg(g, 0))
+            if (c != 0) c
+            else {
+                d := order(arg(f, 1), arg(g, 1))
+                if (d != 0) d else powers_order(list::rest(fs), list::rest(gs))
+            }
+        }
+
+    term_before(a, b) := powers_order(powers_down(a), powers_down(b)) < 0
+
     mk_sum(ms) := {
         groups := ms.foldl((acc, m) -> {
             r := factors(m)
@@ -207,7 +225,7 @@ module term {
             else Grp{k, c} :: acc
         }, [])
         kept := groups.filter(g -> arg(g, 1) != 0)
-        sorted := kept.sort((g, h) -> before(arg(g, 0), arg(h, 0)))
+        sorted := kept.sort((g, h) -> term_before(arg(g, 0), arg(h, 0)))
         ts := sorted.map(g -> mul_s(arg(g, 1), arg(g, 0)))
         if (ts == []) 0
         else list::rest(ts).foldl((a, b) -> Add{a, b}, list::first(ts))
