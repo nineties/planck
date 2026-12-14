@@ -128,4 +128,10 @@ section("arguments that are not UTF-8")
 bad_arg := unwrap(os::run("/bin/sh", ("-c", string::concat("./", string::concat(exe, " \"$(printf '\\377')\""))), "", ""))
 check((bad_arg[0], bad_arg[1], bad_arg[2]), (1, "", "decode failed: /proc/self/cmdline\n"))
 
+section("a native import that is not UTF-8")
+os::write_bytes("tmp-vm-main-bad.native", utf8_source(("struct A { x: i64 }\n", Tuple{255})))
+check(run_main("import native\nf(src) := handle { parser_parse(syntax_parser, 'native, src); \"no error\" } with (Error{_, msg}, k) -> msg\nprint(f(\"import \\\"tmp-vm-main-bad.native\\\";\"))\nprint(f(\"import \\\"tmp-vm-main-none.native\\\";\"))\n"),
+    (0, "import tmp-vm-main-bad.native: syntax error\nimport tmp-vm-main-none.native: the file cannot be read\n", ""))
+unwrap(os::run("/bin/rm", Tuple{"tmp-vm-main-bad.native"}, "", ""))
+
 finish()
