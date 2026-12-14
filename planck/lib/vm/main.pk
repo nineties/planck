@@ -32,7 +32,9 @@ import os
 "   Then it reads "
 "   planck/init.pk as planck0 does: it calls the global variable parse "
 "   with the text that is left and, until parse gives Eof{}, the global "
-"   variable eval with each M-expression and env_global(). When it is "
+"   variable eval with each M-expression and env_global(), and then "
+"   evaluates _to_text(x @ Float) := ftos(x) in the same way, so that "
+"   f\"{x}\" writes a float x as ftos(x). When it is "
 "   given an argument, it calls the global variable load with the file "
 "   of the first argument and env_global(), so that a syntax error in "
 "   the file is printed as file:line:column: syntax error: message with "
@@ -257,8 +259,8 @@ module main {
             0
         }
 
-        fn mn_file(h: *Heap, which: u64) -> i64 {
-            let mut text = mn_read(h, which);
+        fn mn_source(h: *Heap, which: u64, source: u64) -> i64 {
+            let mut text = source;
             let mut more = 1 as u64;
             while more == 1 {
                 let r = mn_run(h, mn_expr2(h, "Apply", mn_sym(h, "parse"), mn_expr1(h, "Tuple", mn_expr1(h, "Quote", text))));
@@ -281,6 +283,8 @@ module main {
             0
         }
 
+        fn mn_file(h: *Heap, which: u64) -> i64 { mn_source(h, which, mn_read(h, which)) }
+
         fn mn_load(h: *Heap) -> i64 {
             mn_read(h, 1);
             let env = mn_expr2(h, "Apply", mn_sym(h, "env_global"), mn_none_args(h));
@@ -293,6 +297,7 @@ module main {
             mn_types(h);
             mn_builtins(h);
             mn_file(h, 0);
+            mn_source(h, 0, mn_text(h, "_to_text(x @ Float) := ftos(x)"));
             let args = sys_argv(h);
             if h.pending != 0 { mn_stop_pending(h); }
             if is_kind(h, args, Kind::MExpr) == 1 { mn_io_stop(h, mexpr_arg(h, args, 0)); }
