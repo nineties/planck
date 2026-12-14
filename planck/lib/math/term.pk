@@ -318,4 +318,57 @@ module term {
             }
             ok
         }
+
+    is_compound(t) := type(t) == MExpr and not(is_rat(t))
+
+    lookup(env, name) := env.find(b -> arg(b, 0) == name)
+
+    match(p, t, env) := if (env == none) none
+        else if (is_head(p, 'PatVar, 1)) {
+            hit := lookup(env, arg(p, 0))
+            if (hit == none) Bind{arg(p, 0), t} :: env
+            else if (arg(hit, 1) == t) env
+            else none
+        }
+        else if (is_compound(p)) {
+            if (not(is_compound(t)) or head(t) != head(p) or arity(t) != arity(p)) none
+            else {
+                e := env
+                i := 0
+                while (e != none and i < arity(p)) {
+                    e = match(arg(p, i), arg(t, i), e)
+                    i = i + 1
+                }
+                e
+            }
+        }
+        else if (p == t) env
+        else none
+
+    instantiate(r, env) := if (is_head(r, 'PatVar, 1)) {
+            hit := lookup(env, arg(r, 0))
+            if (hit == none) r else arg(hit, 1)
+        }
+        else if (is_compound(r)) map_args(r, x -> instantiate(x, env))
+        else r
+
+    export rule(r) := {
+        if (not(is_head(r, 'Rule, 2))) panic(f"term::rule: not a rule: {r}")
+        lhs := arg(r, 0)
+        rhs := arg(r, 1)
+        t -> {
+            env := match(lhs, t, [])
+            if (env == none) planck_skip else auto(instantiate(rhs, env))
+        }
+    }
+
+    export rewrite(t, rules) := {
+        fun step
+        step = e -> {
+            inner := if (is_compound(e)) map_args(e, step) else e
+            r := rules.foldl((acc, f) -> if (acc != planck_skip) acc else f(inner), planck_skip)
+            if (r == planck_skip) inner else step(r)
+        }
+        step(t)
+    }
 }
