@@ -444,6 +444,25 @@ module term {
         if (not(is_head(r, 'Rule, 2))) panic(f"term::rule: not a rule: {r}")
         lhs := arg(r, 0)
         rhs := arg(r, 1)
+        fun bound
+        bound = (p, v) -> if (is_head(p, 'PatVar, 1)) arg(p, 0) == v
+            else if (is_compound(p)) {
+                hit := false
+                i := 0
+                while (not(hit) and i < arity(p)) {
+                    hit = bound(arg(p, i), v)
+                    i = i + 1
+                }
+                hit
+            }
+            else false
+        fun check_rhs
+        check_rhs = e -> if (is_head(e, 'PatVar, 1)) {
+                if (not(bound(lhs, arg(e, 0))))
+                    panic(f"term::rule: {arg(e, 0)} is not in the left side of {r}")
+            }
+            else if (is_compound(e)) map_args(e, check_rhs)
+        check_rhs(rhs)
         t -> {
             env := fit(lhs, t, [])
             if (env == none) planck_skip else auto(instantiate(rhs, env))
