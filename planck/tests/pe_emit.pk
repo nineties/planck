@@ -104,13 +104,15 @@ entry := native{| import "planck/lib/vm/types.native";
         cell_set(h, etab_define(h, h.w[0], h.w[1], sym(h, name)), new_builtin(h, id, arity, sym(h, name)))
     }
 
-    fn run_text(h: *Heap, t: [u8]) -> u64 {
+    fn run_text(h: *Heap, t: [u8]) -> u64 { run_at(h, t, 64) }
+
+    fn run_at(h: *Heap, t: [u8], frames: u64) -> u64 {
         let at = alloc(8) as *u64;
         at[0] = 0;
         let l = alloc_obj(h, Kind::Lambda, 3);
         obj_put(h, l, 2, compile_expr(h, 0, h.w[0], h.w[1], h.w[4], parse_one(h, t.ptr, t.len, at)));
         obj_put(h, l, 3, sym(h, "none"));
-        vm_run(h, l, 4096, 64)
+        vm_run(h, l, 64 * frames, frames)
     }
 
     fn new_vm(words: u64, nursery: u64) -> *Heap {
@@ -237,11 +239,11 @@ entry := native{| import "planck/lib/vm/types.native";
         0
     }
 
-    fn stops(t: [u8]) -> u64 {
+    fn stops(t: [u8], frames: u64) -> u64 {
         let pid = syscall(57);
         if pid == 0 {
             let h = new_vm(1048576, 262144);
-            run_text(h, t);
+            run_at(h, t, frames);
             syscall(231, 0);
         }
         let st = alloc(8) as *u64;
@@ -251,8 +253,21 @@ entry := native{| import "planck/lib/vm/types.native";
     }
 
     fn depth_stops() -> i64 {
-        if stops("Apply{depth, Tuple{100}}") != 256 { return 1; }
-        if stops("Apply{call_residual, Tuple{5, Tuple{100}}}") != 256 { return 2; }
+        if stops("Apply{depth, Tuple{100}}", 64) != 256 { return 1; }
+        if stops("Apply{call_residual, Tuple{5, Tuple{100}}}", 64) != 256 { return 2; }
+        0
+    }
+
+    fn deep_values() -> i64 {
+        let h = new_vm(1048576, 262144);
+        if run_at(h, "Apply{depth, Tuple{3000}}", 4096) != mk_int(3000) { return 1; }
+        if run_at(h, "Apply{call_residual, Tuple{5, Tuple{3000}}}", 4096) != mk_int(3000) { return 2; }
+        0
+    }
+
+    fn deep_stops() -> i64 {
+        if stops("Apply{depth, Tuple{10000}}", 4096) != 256 { return 1; }
+        if stops("Apply{call_residual, Tuple{5, Tuple{10000}}}", 4096) != 256 { return 2; }
         0
     }
 
@@ -289,6 +304,8 @@ entry := native{| import "planck/lib/vm/types.native";
         report(depth_values());
         report(depth_stops());
         report(ask_resumes());
+        report(deep_values());
+        report(deep_stops());
         0
     }
 |}
@@ -334,7 +351,13 @@ check(string::parse_int(codes.nth(9)), 0)
 
 section("depth with n = 100 stops with stack overflow, as depth does")
 check(string::parse_int(codes.nth(10)), 0)
-check(results[2], "stack overflow\nstack overflow\n")
+check(results[2], "stack overflow\nstack overflow\nstack overflow\nstack overflow\n")
 
 section("ask reads limit through the VM and is resumed as ask is")
 check(string::parse_int(codes.nth(11)), 0)
+
+section("depth with n = 3000 calls itself through the VM under 512 calls")
+check(string::parse_int(codes.nth(12)), 0)
+
+section("depth with n = 10000 stops with stack overflow in 4096 frames, as depth does")
+check(string::parse_int(codes.nth(13)), 0)

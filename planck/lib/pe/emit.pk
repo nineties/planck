@@ -22,7 +22,12 @@ import symbol
 "   read. The heap is collected at the head of each function and loop of "
 "   the residual when it wants a collection, and a call of a function of "
 "   the residual with no frame left in h.room stops the program with "
-"   stack overflow, as the VM does. A quoted constant must be an integer, "
+"   stack overflow, as the VM does. A call of a function of the residual "
+"   under 512 calls of them goes through the VM in a new frame, as "
+"   call_residual(k, Tuple{a, ...}) with the global call_residual and a "
+"   negative key k of the function, so that the native stack stays small. "
+"   The calls under it count in h.room of the new frame, so that the "
+"   residual stops with stack overflow at the depth where the VM does. A quoted constant must be an integer, "
 "   a string, a symbol, true, false, none or an M-expression of them. "
 " A program that uses the value links it with asm::link to interp::program "
 "   and the programs it needs, and defines fail_value(h, message, value), "
@@ -147,6 +152,30 @@ module emit {
 
         fn pe_deep(h: *Heap) -> u64 { die("stack overflow") as u64 }
 
+        fn pe_far(h: *Heap, x: *u64, rs: u64) -> u64 {
+            if rs == 0 && x[7] >= 512 { return 1; }
+            0
+        }
+
+        fn pe_hop(h: *Heap, x: *u64, s: u64, key: u64, t: u64) -> u64 {
+            let c = etab_find(h, h.w[0], s);
+            if c <= 1 {
+                fail_value(h, "undefined variable: ", s);
+                return 0;
+            }
+            let f = cell_value(h, c);
+            if f == 0 {
+                fail_value(h, "variable used before definition: ", s);
+                return 0;
+            }
+            let a = new_mexpr(h, x[3], 2);
+            set_arg(h, a, 0, key);
+            set_arg(h, a, 1, t);
+            x[0] = f;
+            x[1] = fin_mexpr(h, a);
+            1
+        }
+
         fn pe_int(h: *Heap, t: [u8]) -> u64 { p_str_to_int(h, pe_str(h, t)) }
 
         fn pe_new(h: *Heap, head: u64, n: u64) -> u64 { new_mexpr(h, head, n) }
@@ -178,6 +207,7 @@ module emit {
             x[4] = pe_sym(h, "none");
             x[5] = pe_sym(h, "true");
             x[6] = pe_sym(h, "false");
+            x[7] = 0;
             pe_consts(h, x);
             let y = pe_run(h, x, key, args, s, r);
             let mut out = 0 as u64;
@@ -263,7 +293,8 @@ module emit {
     none_word := ctx_at(4)
     true_word := ctx_at(5)
     false_word := ctx_at(6)
-    const_base := 7
+    const_base := 8
+    depth := ctx_at(7)
     stmt_block(ss) := Block{ss, UnitE{}}
     when(c, ss) := IfS{c, stmt_block(ss), none}
     either(c, ss, ts) := IfS{c, stmt_block(ss), stmt_block(ts)}
@@ -288,6 +319,8 @@ module emit {
         ExternDef{"pe_push", word_params.append(u64_params(["frame"])), "u64"},
         ExternDef{"pe_failed", heap_params([]), "u64"},
         ExternDef{"pe_deep", heap_params([]), "u64"},
+        ExternDef{"pe_far", word_params.append(u64_params(["rs"])), "u64"},
+        ExternDef{"pe_hop", word_params.append(u64_params(["s", "key", "t"])), "u64"},
         ExternDef{"pe_takes", word_params.append(u64_params(["args", "n"])), "u64"},
         ExternDef{"pe_no_key", heap_params(["key"]), "u64"},
         ExternDef{"pe_new", heap_params(["head", "n"]), "u64"},
@@ -419,17 +452,30 @@ module emit {
             slot_var(d)
         }
 
-        direct(g, os) := {
+        direct(g, key, os) := {
             d := temp()
             p := label()
             go(p)
-            put(AssignS{"y", CallE{g, [heap_var, ctx_var, VarE{"rs"}, VarE{"r"}].append(os)}})
-            put(AssignS{"rs", zero})
-            put(when(same(VarE{"y"}, zero), [
-                when(differ(CallE{"pe_failed", [heap_var]}, zero), [ReturnS{zero}]),
+            n := os.length()
+            call := [
+                AssignS{"y", CallE{g, [heap_var, ctx_var, VarE{"rs"}, VarE{"r"}].append(os)}},
+                AssignS{"rs", zero},
+                when(same(VarE{"y"}, zero), [
+                    when(differ(CallE{"pe_failed", [heap_var]}, zero), [ReturnS{zero}]),
+                    Save{p},
+                    ReturnS{zero}
+                ])
+            ]
+            fill := upto(n).map(i -> ExprS{CallE{"pe_put", [heap_var, VarE{"t"}, word(i), os.nth(i)]}})
+            send := [
+                AssignS{"t", CallE{"pe_fin", [heap_var, VarE{"t"}]}},
+                when(same(CallE{"pe_hop", [heap_var, ctx_var, konst_word('call_residual), int_word(key), VarE{"t"}]}, zero), [ReturnS{zero}]),
                 Save{p},
                 ReturnS{zero}
-            ]))
+            ]
+            hop := [AssignS{"t", CallE{"pe_tuple", [heap_var, ctx_var, word(n)]}}].append(fill).append(send)
+            put(either(same(VarE{"back"}, one), [AssignS{"back", zero}, AssignS{"y", VarE{"r"}}],
+                [either(same(CallE{"pe_far", [heap_var, ctx_var, VarE{"rs"}]}, one), hop, call)]))
             put(AssignS{slot_name(d), VarE{"y"}})
             slot_var(d)
         }
@@ -508,7 +554,7 @@ module emit {
                     g := if (type(f) == Symbol and local(f) < 0) callee(f) else none
                     if (g != none) {
                         if (arg(g, 2) != xs.length()) panic(f"pe::emit: {f} takes {arg(g, 2)} arguments")
-                        direct(arg(g, 1), args_of(xs))
+                        direct(arg(g, 1), arg(g, 3), args_of(xs))
                     } else {
                         fo := copied(f)
                         bounce(fo, args_of(xs))
@@ -519,6 +565,7 @@ module emit {
         collect_point()
         put(AssignS{"y", gx(fbody)})
         put(StoreF{heap_var, "room", BinE{"add", room, one}})
+        put(StoreS{ctx_var, IntE{7}, BinE{"sub", depth, one}})
         put(ReturnS{VarE{"y"}})
         start(0 - 1)
         n := slots.length()
@@ -551,6 +598,7 @@ module emit {
             Block{locals.append(decls).append([
                 when(same(room, zero), [ExprS{CallE{"pe_deep", [heap_var]}}]),
                 StoreF{heap_var, "room", BinE{"sub", room, one}},
+                StoreS{ctx_var, IntE{7}, BinE{"add", depth, one}},
                 when(differ(VarE{"rc"}, zero), restore),
                 WhileS{same(one, one), stmt_block(chain)}
             ]), zero}}
@@ -581,13 +629,15 @@ module emit {
         }
         items := []
         roots := []
+        hops := []
         k := 0
         for (r in residuals) {
             res := residual_functions(r)
             names := []
             j := 0
             for (f in arg(res, 0)) {
-                names = names.append([Name{arg(f, 0), f"pe_r{k}_{j}", arg(f, 1).length()}])
+                key := 0 - 1 - hops.length() - names.length()
+                names = names.append([Name{arg(f, 0), f"pe_r{k}_{j}", arg(f, 1).length(), key}])
                 j = j + 1
             }
             callee := s -> names.find(m -> arg(m, 0) == s)
@@ -598,10 +648,11 @@ module emit {
             root := callee(arg(res, 1))
             if (root == none) shape_error()
             roots = roots.append([Root{k, arg(root, 1), arg(root, 2)}])
+            hops = hops.append(names.map(m -> Root{arg(m, 3), arg(m, 1), arg(m, 2)}))
             k = k + 1
         }
         run := FnDef{"pe_run", word_params.append(u64_params(["key", "args", "s", "r"])), "u64",
-            Block{roots.map(t -> when(same(VarE{"key"}, int_word(arg(t, 0))), [
+            Block{roots.append(hops).map(t -> when(same(VarE{"key"}, int_word(arg(t, 0))), [
                 when(same(CallE{"pe_takes", [heap_var, ctx_var, VarE{"args"}, word(arg(t, 2))]}, zero), [ReturnS{zero}]),
                 ReturnS{CallE{arg(t, 1), [heap_var, ctx_var, VarE{"s"}, VarE{"r"}].append(upto(arg(t, 2)).map(i -> CallE{"pe_arg", [heap_var, VarE{"args"}, word(i)]}))}}
             ])), CallE{"pe_no_key", [heap_var, VarE{"key"}]}}}

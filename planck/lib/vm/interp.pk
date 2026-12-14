@@ -73,7 +73,9 @@ import native
 "   definition: x, and the value that resumes it is v. Tuple{0, s} "
 "   collects the heap and calls call_residual(h, key, args, s, none). "
 "   Before each call h.room is the number of frames that are left on "
-"   the frame stack. key, args and s stay in the registers of the frame of the "
+"   the frame stack. Tuple{call_residual, Tuple{k, b}, s} runs "
+"   call_residual(k, b) in the same way in a new frame, with h.room "
+"   what the call left in it, less one. key, args and s stay in the registers of the frame of the "
 "   call, so that a collection moves them and a continuation that holds "
 "   the frame copies them. Another value fails with call_residual: "
 "   Tuple{v} or Tuple{f, args, state} is expected: v, and an Error that "
@@ -672,11 +674,26 @@ module interp {
             v
         }
 
-        fn ip_residual(vm: *Vm, p: u64, pret: u64, pb: u64, f: u64, s: u64, r: u64, pushed: u64) -> u64 {
+        fn ip_is_call_residual(h: *Heap, g: u64) -> u64 {
+            if kind_of(h, g) == Kind::Builtin {
+                let bid = int_of(obj_get(h, g, 2)) as u64;
+                if bid == BuiltinId::CallResidual as u64 { return 1; }
+            }
+            0
+        }
+
+        fn ip_residual(vm: *Vm, p0: u64, pret0: u64, pb0: u64, f0: u64, s: u64, r: u64, pushed: u64) -> u64 {
             let h = vm.h;
+            let mut p = p0;
+            let mut pret = pret0;
+            let mut pb = pb0;
+            let mut f = f0;
             let mut st = s;
             let mut v = r;
             let mut on = pushed;
+            let mut lim = 0 as u64;
+            if p < vm.fcap { lim = vm.fcap - p; }
+            if pushed == 1 && vm.fs[p].next != 0 { lim = vm.fs[p].next - 1; }
             while 1 == 1 {
                 if h.want == 1 {
                     ip_window(vm, pb, 4);
@@ -686,9 +703,9 @@ module interp {
                     st = vm.regs[pb + 2];
                     v = vm.regs[pb + 3];
                 }
-                h.room = 0;
-                if p < vm.fcap { h.room = vm.fcap - p; }
+                h.room = lim;
                 let mut out = call_residual(h, vm.regs[pb], vm.regs[pb + 1], st, v);
+                let left = h.room;
                 if h.pending == 0 && ip_bounce_form(vm, out) == 0 { out = fail_value(h, "call_residual: Tuple{v} or Tuple{f, args, state} is expected: ", out) as u64; }
                 let mut x = out;
                 let mut fin = 1 as u64;
@@ -722,6 +739,7 @@ module interp {
                         ip_window(vm, pb, 4);
                         vm.regs[pb + 2] = st;
                         ip_push_residual(vm, p, pb, f, pret);
+                        vm.fs[p].next = lim + 1;
                         on = 1;
                         v = ip_global_of(vm, g);
                         if h.pending != 0 {
@@ -743,15 +761,28 @@ module interp {
                         i = i + 1;
                     }
                     ip_push_residual(vm, p, pb, f, pret);
+                    vm.fs[p].next = lim + 1;
                     on = 1;
-                    let e = ip_enter(vm, p + 1, g, c, pb + 4, ret_make(0, 3, 0), 0, pb + 3);
-                    if e == 0 { return 0; }
-                    if e == 2 { ip_no_match(vm, g, pb + 4, c); }
-                    if h.pending != 0 {
-                        vm.rw = ret_make(0, 3, 0);
-                        return 0;
+                    if c == 2 && ip_is_call_residual(h, g) == 1 {
+                        p = p + 1;
+                        pb = pb + 4;
+                        lim = 0;
+                        if left > 1 { lim = left - 1; }
+                        if lim > vm.fcap - p { lim = vm.fcap - p; }
+                        f = g;
+                        pret = ret_make(0, 3, 3);
+                        st = 0;
+                        v = 0;
+                    } else {
+                        let e = ip_enter(vm, p + 1, g, c, pb + 4, ret_make(0, 3, 0), 0, pb + 3);
+                        if e == 0 { return 0; }
+                        if e == 2 { ip_no_match(vm, g, pb + 4, c); }
+                        if h.pending != 0 {
+                            vm.rw = ret_make(0, 3, 0);
+                            return 0;
+                        }
+                        v = vm.val;
                     }
-                    v = vm.val;
                 }
             }
             0
