@@ -56,7 +56,7 @@ module pe {
             is_head(arg(arg(e, 1), 0), 'Tuple) and
             parts(arg(arg(e, 1), 0)).all(p -> type(p) == Symbol)) {
         body := arg(arg(e, 1), 1)
-        Fn{arg(e, 0), parts(arg(arg(e, 1), 0)), body, supported(body)}
+        Fn{arg(e, 0), parts(arg(arg(e, 1), 0)), body, supported(body), assigned(body)}
     } else none
 
     lift(v) := if (type(v) == Int or type(v) == String) v
@@ -154,9 +154,11 @@ module pe {
     cfg_embeds(a, b, loose) := arg(a, 0) == arg(b, 0) and
         arg(a, 1).zip(arg(b, 1)).all(p -> shape_embeds(arg(p, 0), arg(p, 1), loose))
 
-    calls(hist) := hist.filter(x -> is_head(x, 'H))
+    into_call(hist, cfg) := Hist{cfg :: arg(hist, 0), arg(hist, 1), arg(hist, 2)}
 
-    under_branch(hist) := hist.any(x -> is_head(x, 'Branch))
+    into_residual(hist, cfg) := Hist{[cfg], cfg :: arg(hist, 1), arg(hist, 2)}
+
+    into_branch(hist) := Hist{arg(hist, 0), arg(hist, 1), true}
 
     push_all(acc, xs) := {
         r := acc
@@ -257,7 +259,7 @@ module pe {
             } else {
                 m := materialize(arg(c, 2), assigned(arg(e, 1)).append(assigned(arg(e, 2))))
                 env2 := arg(m, 1)
-                inner := Branch{} :: hist
+                inner := into_branch(hist)
                 t := ev(arg(e, 1), [] :: env2, inner)
                 u := ev(arg(e, 2), [] :: env2, inner)
                 Res{arg(c, 0).append(arg(m, 0)),
@@ -346,7 +348,7 @@ module pe {
         inline(fn, vals, hist) := {
             size = size + 1
             steps = steps + 1
-            sets := assigned(arg(fn, 2))
+            sets := arg(fn, 4)
             pre := []
             frame := []
             for (pv in arg(fn, 1).zip(vals)) {
@@ -376,15 +378,15 @@ module pe {
                 g := all_runtime(cfg)
                 Dyn{call(residual(fn, g, hist), runtime_args(arg(g, 1), vals))}
             } else {
-                loose := under_branch(hist)
-                h := calls(hist).find(x -> cfg_embeds(arg(x, 0), cfg, loose))
+                loose := arg(hist, 2)
+                h := arg(hist, 0).find(c -> cfg_embeds(c, cfg, loose))
                 if (h == none and size >= limit)
                     Dyn{call(residual(fn, cfg, hist), runtime_args(arg(cfg, 1), vals))}
-                else if (h == none) inline(fn, vals, H{cfg, false} :: hist)
+                else if (h == none) inline(fn, vals, into_call(hist, cfg))
                 else {
-                    g := generalize(arg(h, 0), cfg)
-                    last := calls(hist).find(x -> arg(x, 1) and arg(arg(x, 0), 0) == name)
-                    g2 := if (last != none and static_count(g) >= static_count(arg(last, 0)))
+                    g := generalize(h, cfg)
+                    last := arg(hist, 1).find(c -> arg(c, 0) == name)
+                    g2 := if (last != none and static_count(g) >= static_count(last))
                         all_runtime(g) else g
                     Dyn{call(residual(fn, g2, hist), runtime_args(arg(g2, 1), vals))}
                 }
@@ -448,7 +450,7 @@ module pe {
                     }
                 }
                 body := if (arg(fn, 3)) {
-                    r := ev(arg(fn, 2), [frame], H{cfg, true} :: hist)
+                    r := ev(arg(fn, 2), [frame], into_residual(hist, cfg))
                     block(arg(r, 0), expr(arg(r, 1)))
                 } else call(arg(fn, 0), vals.map(expr))
                 funs = Fun{n, params, body} :: funs
@@ -463,7 +465,7 @@ module pe {
             kv := statics.find(kv -> arg(kv, 0) == p)
             if (kv == none) Rt{} else Static{arg(kv, 1)}
         })
-        root := residual(fn, Cfg{entry, shapes}, [])
+        root := residual(fn, Cfg{entry, shapes}, Hist{[], [], false})
         made := reverse(funs)
         decls := made.map(d -> term('Def, [arg(d, 0), none]))
         sets := made.map(d -> term('Set, [arg(d, 0),
