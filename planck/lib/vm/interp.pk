@@ -66,7 +66,14 @@ import native
 "   v the value of the call. Tuple{f, a, s} calls f with the arguments "
 "   of the Tuple a in a new frame on the same stacks and, when f gives "
 "   r, calls call_residual(h, key, args, s, r) again, until it gives "
-"   Tuple{v}. key, args and s stay in the registers of the frame of the "
+"   Tuple{v}. Tuple{x, s} with a symbol x reads the global variable x "
+"   in a new frame, as GETGLOBAL does, and calls "
+"   call_residual(h, key, args, s, v) with its value v; one that is not "
+"   defined fails with undefined variable: x or variable used before "
+"   definition: x, and the value that resumes it is v. Tuple{0, s} "
+"   collects the heap and calls call_residual(h, key, args, s, none). "
+"   Before each call h.room is the number of frames that are left on "
+"   the frame stack. key, args and s stay in the registers of the frame of the "
 "   call, so that a collection moves them and a continuation that holds "
 "   the frame copies them. Another value fails with call_residual: "
 "   Tuple{v} or Tuple{f, args, state} is expected: v, and an Error that "
@@ -233,6 +240,7 @@ module interp {
         extern fn value_equal(h: *Heap, a: u64, b: u64) -> u64;
         extern fn fail_value(h: *Heap, msg: [u8], v: u64) -> i64;
         extern fn call_residual(h: *Heap, key: u64, args: u64, s: u64, r: u64) -> u64;
+        extern fn etab_find(h: *Heap, t: u64, sym: u64) -> u64;
         extern fn show_value(h: *Heap, v: u64) -> u64;
         extern fn envv_is(h: *Heap, v: u64, ety: u64) -> u64;
         extern fn scope_of(h: *Heap, e: u64, global: u64) -> u64;
@@ -633,8 +641,34 @@ module interp {
             if ip_is_tuple(vm, out) == 0 { return 0; }
             let n = mexpr_arity(vm.h, out);
             if n == 1 { return 1; }
+            if n == 2 {
+                let g = mexpr_arg(vm.h, out, 0);
+                if (g & 1) == 1 { return 1; }
+                return is_kind(vm.h, g, Kind::Symbol);
+            }
             if n == 3 { return ip_is_tuple(vm, mexpr_arg(vm.h, out, 1)); }
             0
+        }
+
+        fn ip_push_residual(vm: *Vm, p: u64, pb: u64, f: u64, pret: u64) -> i64 {
+            vm.fs[p].fun = f;
+            vm.fs[p].env = ip_none(vm);
+            vm.fs[p].alts = ip_none(vm);
+            vm.fs[p].next = 0;
+            vm.fs[p].base = pb;
+            vm.fs[p].pc = 0;
+            vm.fs[p].ret = pret;
+            vm.fp = p + 1;
+            0
+        }
+
+        fn ip_global_of(vm: *Vm, x: u64) -> u64 {
+            let h = vm.h;
+            let c = etab_find(h, h.w[0], x);
+            if c <= 1 { return fail_value(h, "undefined variable: ", x) as u64; }
+            let v = cell_value(h, c);
+            if v == 0 { return fail_value(h, "variable used before definition: ", x) as u64; }
+            v
         }
 
         fn ip_residual(vm: *Vm, p: u64, pret: u64, pb: u64, f: u64, s: u64, r: u64, pushed: u64) -> u64 {
@@ -643,12 +677,22 @@ module interp {
             let mut v = r;
             let mut on = pushed;
             while 1 == 1 {
+                if h.want == 1 {
+                    ip_window(vm, pb, 4);
+                    vm.regs[pb + 2] = st;
+                    vm.regs[pb + 3] = v;
+                    ip_collect(vm);
+                    st = vm.regs[pb + 2];
+                    v = vm.regs[pb + 3];
+                }
+                h.room = 0;
+                if p < vm.fcap { h.room = vm.fcap - p; }
                 let mut out = call_residual(h, vm.regs[pb], vm.regs[pb + 1], st, v);
                 if h.pending == 0 && ip_bounce_form(vm, out) == 0 { out = fail_value(h, "call_residual: Tuple{v} or Tuple{f, args, state} is expected: ", out) as u64; }
                 let mut x = out;
                 let mut fin = 1 as u64;
                 if h.pending == 0 {
-                    if mexpr_arity(h, out) == 3 { fin = 0; } else { x = mexpr_arg(h, out, 0); }
+                    if mexpr_arity(h, out) == 1 { x = mexpr_arg(h, out, 0); } else { fin = 0; }
                 }
                 if fin == 1 {
                     if on == 0 {
@@ -669,35 +713,45 @@ module interp {
                     return 0;
                 }
                 let g = mexpr_arg(h, out, 0);
-                let a = mexpr_arg(h, out, 1);
-                let c = mexpr_arity(h, a);
-                st = mexpr_arg(h, out, 2);
-                if p + 1 >= vm.fcap { die("stack overflow"); }
-                ip_window(vm, pb, 4 + c);
-                vm.regs[pb + 2] = st;
-                vm.regs[pb + 3] = g;
-                let mut i = 0 as u64;
-                while i < c {
-                    vm.regs[pb + 4 + i] = mexpr_arg(h, a, i);
-                    i = i + 1;
+                if mexpr_arity(h, out) == 2 {
+                    st = mexpr_arg(h, out, 1);
+                    v = ip_none(vm);
+                    if (g & 1) == 0 {
+                        if p + 1 >= vm.fcap { die("stack overflow"); }
+                        ip_window(vm, pb, 4);
+                        vm.regs[pb + 2] = st;
+                        ip_push_residual(vm, p, pb, f, pret);
+                        on = 1;
+                        v = ip_global_of(vm, g);
+                        if h.pending != 0 {
+                            vm.rw = ret_make(0, 3, 0);
+                            return 0;
+                        }
+                    }
+                } else {
+                    let a = mexpr_arg(h, out, 1);
+                    let c = mexpr_arity(h, a);
+                    st = mexpr_arg(h, out, 2);
+                    if p + 1 >= vm.fcap { die("stack overflow"); }
+                    ip_window(vm, pb, 4 + c);
+                    vm.regs[pb + 2] = st;
+                    vm.regs[pb + 3] = g;
+                    let mut i = 0 as u64;
+                    while i < c {
+                        vm.regs[pb + 4 + i] = mexpr_arg(h, a, i);
+                        i = i + 1;
+                    }
+                    ip_push_residual(vm, p, pb, f, pret);
+                    on = 1;
+                    let e = ip_enter(vm, p + 1, g, c, pb + 4, ret_make(0, 3, 0), 0, pb + 3);
+                    if e == 0 { return 0; }
+                    if e == 2 { ip_no_match(vm, g, pb + 4, c); }
+                    if h.pending != 0 {
+                        vm.rw = ret_make(0, 3, 0);
+                        return 0;
+                    }
+                    v = vm.val;
                 }
-                vm.fs[p].fun = f;
-                vm.fs[p].env = ip_none(vm);
-                vm.fs[p].alts = ip_none(vm);
-                vm.fs[p].next = 0;
-                vm.fs[p].base = pb;
-                vm.fs[p].pc = 0;
-                vm.fs[p].ret = pret;
-                vm.fp = p + 1;
-                on = 1;
-                let e = ip_enter(vm, p + 1, g, c, pb + 4, ret_make(0, 3, 0), 0, pb + 3);
-                if e == 0 { return 0; }
-                if e == 2 { ip_no_match(vm, g, pb + 4, c); }
-                if h.pending != 0 {
-                    vm.rw = ret_make(0, 3, 0);
-                    return 0;
-                }
-                v = vm.val;
             }
             0
         }
