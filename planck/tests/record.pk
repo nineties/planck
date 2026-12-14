@@ -1,0 +1,32 @@
+# Copyright (C) 2026 nineties
+
+import test (*)
+
+record Token{kind, value, pos}
+
+t := Token{'num, 42, 3}
+check(Token::kind(t), 'num)
+check(Token::value(t), 42)
+check(Token::pos(t), 3)
+check(t == Token{'num, 42, 3}, true)
+check(t == Token{'num, 43, 3}, false)
+check(f"{t}", "Token{num, 42, 3}")
+
+kind_name(Token{'num, v, _}) := f"num {v}"
+kind_name(Token{'id, name, _}) := f"id {name}"
+check(kind_name(t), "num 42")
+check(kind_name(Token{'id, "x", 0}), "id x")
+
+check(match t { x @ Token -> "typed" | Token{_, _, _} -> "mexpr" }, "mexpr")
+
+record Pair{left, right}
+check(Pair::left(Pair{1, 2}), 1)
+check(Pair::right(Pair{1, 2}), 2)
+
+module lexer {
+    record Tok{text, at}
+    export first(s) := Tok::text(Tok{s, 0})
+}
+check(lexer::first("ab"), "ab")
+
+finish()

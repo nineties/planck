@@ -410,6 +410,7 @@ Def{
 Apply{parser_define_rule, Tuple{syntax_parser, Quote{istr_text}, planck_token_istr_text}}
 
 Def{planck_module, none}
+Def{planck_record, none}
 Def{planck_send, none}
 Def{planck_fresh, none}
 Def{planck_macro, none}
@@ -945,6 +946,7 @@ expr ::= syntax_decl
        | 'fun f:ident !nospace("(") { `Def{!f, none} }
        | 'macro p:pattern ":=" e:expr { planck_macro(p, e) }
        | a:postfix nospace("[") i:expr "]" "=" !nospace("=") v:expr { `Apply{_index_set, Tuple{!a, !i, !v}} }
+       | 'record n:ident nospace("{") fs:delimited1(ident, ",") "}" { planck_record(n, fs) }
        | union
        | module_expr
        | import_expr
@@ -1313,6 +1315,23 @@ planck_module(n, t, es) := {
     new := if (t == none) planck_module_new(wrap, if (init_arity == none) 0 else init_arity, init_arity != none) else none
     vector_push(blocks, `Apply{_module, Tuple{Apply{arg, Tuple{!r, 0}}, Quote{!names}, !planck_list_tree(names), !new}})
     `Def{!n, Apply{Lambda{Tuple{}, !peg_vector_expr('Do, blocks)}, Tuple{}}}
+}
+
+planck_record(n, fs) := {
+    stmts := array_new(arity(fs))
+    i := 0
+    while (i < arity(fs)) {
+        ps := array_new(arity(fs))
+        j := 0
+        while (j < arity(fs)) {
+            array_set(ps, j, if (i == j) arg(fs, i) else '_)
+            j += 1
+        }
+        get := planck_defun(arg(fs, i), planck_lambda_defaults(Tuple{mexpr_new(n, ps)}, arg(fs, i)))
+        array_set(stmts, i, Tuple{`Export{!get}})
+        i += 1
+    }
+    planck_module(n, none, mexpr_new('Tuple, stmts))
 }
 
 planck_send(t, f, args) := {

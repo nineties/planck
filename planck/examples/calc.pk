@@ -11,16 +11,7 @@ cur_file := ""
 cur_src := ""
 here(p) := error::loc_at(cur_file, cur_src, p)
 
-module token {
-    init(self, kind, value, pos) := {
-        self.kind = kind
-        self.value = value
-        self.pos = pos
-    }
-    kind(self) := self.kind
-    value(self) := self.value
-    pos(self) := self.pos
-}
+record Token{kind, value, pos}
 
 lex(src) := {
     toks := vector::new()
@@ -30,7 +21,7 @@ lex(src) := {
         c := string::char_code(src, i)
         match c {
             10 -> {
-                toks.push(token::new('nl, "\n", i))
+                toks.push(Token{'nl, "\n", i})
                 i = i + 1
             }
           | c if (string::is_space(c)) -> { i = i + 1 }
@@ -38,18 +29,18 @@ lex(src) := {
                 j := i
                 while (j < n and string::is_digit(string::char_code(src, j))) j = j + 1
                 toks.push(
-                    token::new('num, string::substring(src, i, j).string_to_int(), i))
+                    Token{'num, string::substring(src, i, j).string_to_int(), i})
                 i = j
             }
           | c if (string::is_ident_start(c)) -> {
                 j := i
                 while (j < n and
                     string::is_ident_char(string::char_code(src, j))) j = j + 1
-                toks.push(token::new('id, string::substring(src, i, j), i))
+                toks.push(Token{'id, string::substring(src, i, j), i})
                 i = j
             }
           | c if (string::find_from("+-*/()=", string::char(c), 0) != none) -> {
-                toks.push(token::new('op, string::char(c), i))
+                toks.push(Token{'op, string::char(c), i})
                 i = i + 1
             }
           | _ ->
@@ -57,7 +48,7 @@ lex(src) := {
               f"unexpected character {pretty::quote_string(string::char(c))}")
         }
     }
-    toks.push(token::new('eof, "", n))
+    toks.push(Token{'eof, "", n})
     toks
 }
 
@@ -69,28 +60,28 @@ parse_program(toks) := {
         pos = pos + 1
         t
     }
-    at(kind, v) := peek().kind() == kind and peek().value() == v
-    syntax_error(msg) := error::at(here(peek().pos()), msg)
+    at(kind, v) := Token::kind(peek()) == kind and Token::value(peek()) == v
+    syntax_error(msg) := error::at(here(Token::pos(peek())), msg)
     expect_op(v) := if (at('op, v)) advance()
         else syntax_error(f"expected \"{v}\"")
 
     chain(next, ops) := {
         l := next()
-        while (peek().kind() == 'op and ops.member(peek().value())) {
+        while (Token::kind(peek()) == 'op and ops.member(Token::value(peek()))) {
             t := advance()
-            l = Bin{t.value(), l, next(), t.pos()}
+            l = Bin{Token::value(t), l, next(), Token::pos(t)}
         }
         l
     }
     fun expr
     factor() := {
         t := peek()
-        if (t.kind() == 'num) {
+        if (Token::kind(t) == 'num) {
             advance()
-            Num{t.value()}
-        } else if (t.kind() == 'id) {
+            Num{Token::value(t)}
+        } else if (Token::kind(t) == 'id) {
             advance()
-            Var{t.value(), t.pos()}
+            Var{Token::value(t), Token::pos(t)}
         } else if (at('op, "(")) {
             advance()
             e := expr()
@@ -106,19 +97,19 @@ parse_program(toks) := {
     stmt() := if (at('id, "let")) {
         advance()
         t := peek()
-        if (t.kind() != 'id) syntax_error("expected a variable name")
+        if (Token::kind(t) != 'id) syntax_error("expected a variable name")
         advance()
         expect_op("=")
-        Let{t.value(), expr(), t.pos()}
+        Let{Token::value(t), expr(), Token::pos(t)}
     } else Expr{expr()}
-    skip_newlines() := while (peek().kind() == 'nl) advance()
+    skip_newlines() := while (Token::kind(peek()) == 'nl) advance()
 
     stmts := []
     skip_newlines()
-    while (peek().kind() != 'eof) {
+    while (Token::kind(peek()) != 'eof) {
         stmts = stmt() :: stmts
-        if (peek().kind() != 'eof and
-            peek().kind() != 'nl) syntax_error("expected the end of the line")
+        if (Token::kind(peek()) != 'eof and
+            Token::kind(peek()) != 'nl) syntax_error("expected the end of the line")
         skip_newlines()
     }
     reverse(stmts)
