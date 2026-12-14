@@ -1,0 +1,315 @@
+# Copyright (C) 2026 nineties
+
+import asm
+import asm::x86_64
+import asm::elf
+import asm::linker
+import native
+import native::bignum
+import native::fm
+import native::heap
+import vm::num
+import vm::obj
+import vm::gc as vm_gc
+import vm::env
+import vm::verify
+import vm::builtin
+import vm::prim_str
+import vm::prim_array
+import vm::sys
+import vm::interp
+import vm::compile
+import vm::reader
+import vm::print
+import os
+import gc as host_gc
+import list
+import string
+import symbol
+import pe
+import pe::emit
+
+pe_args := os::argv()
+
+pe_dirname(path) := {
+    i := string::length(path) - 1
+    while (i >= 0 and string::char_code(path, i) != 47) i = i - 1
+    if (i < 0) "." else string::substring(path, 0, i)
+}
+
+pe_dir := pe_dirname(pe_args[0])
+pe_samples := pe_args[1]
+pe_rounds := if (array_len(pe_args) > 2) pe_args[2].string_to_int() else 1
+pe_names := ["power", "interp"]
+pe_exe := "tmp-pe-bench.bin"
+pe_case := none
+
+pe_load(name) := {
+    pe_case = none
+    load(f"{pe_dir}/{name}.pk", env_global())
+    pe_case
+}
+
+pe_text(e) := if (e == true) "true" else if (e == false) "false"
+    else if (e == none) "none"
+    else if (type(e) == Int and e >= 0) f"{e}"
+    else if (type(e) == Symbol) symbol::name(e)
+    else if (type(e) == MExpr) {
+        h := if (head(e) == 'Defun) 'Set else head(e)
+        xs := []
+        i := arity(e) - 1
+        while (i >= 0) {
+            xs = pe_text(arg(e, i)) :: xs
+            i = i - 1
+        }
+        [symbol::name(h), "{", xs.join(", "), "}"].join("")
+    } else panic(f"bench/pe: {e} has no text for the VM")
+
+pe_tuple(xs) := ["Tuple{", xs.map(pe_text).join(", "), "}"].join("")
+
+pe_params(prog, entry) := {
+    ps := []
+    i := 0
+    while (i < arity(prog)) {
+        d := arg(prog, i)
+        if (type(d) == MExpr and head(d) == 'Defun and arg(d, 0) == entry) {
+            t := arg(arg(d, 1), 0)
+            j := arity(t) - 1
+            while (j >= 0) {
+                ps = arg(t, j) :: ps
+                j = j - 1
+            }
+        }
+        i = i + 1
+    }
+    ps
+}
+
+pe_call_args(c) := {
+    dyn := arg(c, 4)
+    out := []
+    for (p in pe_params(arg(c, 1), arg(c, 2))) {
+        kv := arg(c, 3).find(kv -> arg(kv, 0) == p)
+        if (kv == none) {
+            out = dyn.first() :: out
+            dyn = dyn.rest()
+        } else out = arg(kv, 1) :: out
+    }
+    reverse(out)
+}
+
+pe_loop(call, reps, target) := [
+    "Apply{Lambda{Tuple{}, Do{Def{pe_i, 0}, Def{pe_s, 0}, While{Apply{int_lt, Tuple{pe_i, ",
+    pe_text(reps), "}}, Do{Set{pe_s, Apply{int_add, Tuple{pe_s, ", call,
+    "}}}, Set{pe_i, Apply{int_add, Tuple{pe_i, 1}}}}}, Set{", target,
+    ", pe_s}}}, Tuple{}}"].join("")
+
+pe_input(c, key) := {
+    before := ["Apply{", pe_text(arg(c, 2)), ", ", pe_tuple(pe_call_args(c)), "}"].join("")
+    after := ["Apply{call_residual, Tuple{", pe_text(key), ", ", pe_tuple(arg(c, 4)), "}}"].join("")
+    [pe_text(arg(c, 1)), pe_loop(before, arg(c, 5), "before"),
+        pe_loop(after, arg(c, 5), "after"), ""].join("\n")
+}
+
+pe_timed(c) := {
+    a0 := host_gc::allocated_bytes()
+    g0 := host_gc::count()
+    t0 := os::time_ns()
+    r := pe::specialize(arg(c, 1), arg(c, 2), arg(c, 3))
+    t1 := os::time_ns()
+    a1 := host_gc::allocated_bytes()
+    g1 := host_gc::count()
+    (r, f"sample(\"{arg(c, 0)}_pe_time\", {t1 - t0}, {a1 - a0}, {g1 - g0})\n")
+}
+
+pe_entry := native{| import "planck/lib/vm/types.native";
+    extern fn alloc(n: u64) -> *u8;
+    extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
+    extern fn alloc_obj(h: *Heap, kind: Kind, size: u64) -> u64;
+    extern fn new_string(h: *Heap, n: u64) -> u64;
+    extern fn set_byte(h: *Heap, s: u64, i: u64, b: u64) -> i64;
+    extern fn fin_string(h: *Heap, s: u64) -> u64;
+    extern fn intern_sym(h: *Heap, s: u64) -> u64;
+    extern fn new_mexpr(h: *Heap, head: u64, n: u64) -> u64;
+    extern fn set_arg(h: *Heap, m: u64, i: u64, v: u64) -> i64;
+    extern fn fin_mexpr(h: *Heap, m: u64) -> u64;
+    extern fn parse_one(h: *Heap, s: *u8, n: u64, at: *u64) -> u64;
+    extern fn etab_new(h: *Heap, tty: u64, cap: u64) -> u64;
+    extern fn etab_define(h: *Heap, t: u64, cty: u64, sym: u64) -> u64;
+    extern fn cell_set(h: *Heap, c: u64, v: u64) -> i64;
+    extern fn new_builtin(h: *Heap, id: u64, arity: u64, ref: u64) -> u64;
+    extern fn obj_put(h: *Heap, o: u64, j: u64, v: u64) -> i64;
+    extern fn compile_expr(h: *Heap, scope: u64, global: u64, cty: u64, kty: u64, e: u64) -> u64;
+    extern fn vm_run(h: *Heap, f: u64, rcap: u64, fcap: u64) -> u64;
+
+    fn sym(h: *Heap, t: [u8]) -> u64 {
+        let s = new_string(h, t.len);
+        let mut i = 0 as u64;
+        while i < t.len {
+            set_byte(h, s, i, t[i] as u64);
+            i = i + 1;
+        }
+        intern_sym(h, fin_string(h, s))
+    }
+
+    fn fail_value(h: *Heap, msg: [u8], v: u64) -> i64 {
+        let s = new_string(h, msg.len);
+        let mut i = 0 as u64;
+        while i < msg.len {
+            set_byte(h, s, i, msg[i] as u64);
+            i = i + 1;
+        }
+        let e = new_mexpr(h, sym(h, "Error"), 2);
+        set_arg(h, e, 0, sym(h, "none"));
+        set_arg(h, e, 1, fin_string(h, s));
+        h.pending = fin_mexpr(h, e);
+        0
+    }
+
+    fn define(h: *Heap, name: [u8], id: u64, arity: u64) -> i64 {
+        cell_set(h, etab_define(h, h.w[0], h.w[1], sym(h, name)), new_builtin(h, id, arity, sym(h, name)))
+    }
+
+    fn prepare(h: *Heap, s: *u8, n: u64, at: *u64) -> u64 {
+        let l = alloc_obj(h, Kind::Lambda, 3);
+        obj_put(h, l, 2, compile_expr(h, 0, h.w[0], h.w[1], h.w[4], parse_one(h, s, n, at)));
+        obj_put(h, l, 3, sym(h, "none"));
+        l
+    }
+
+    fn now() -> u64 {
+        let t = alloc(16) as *u64;
+        syscall(228, 1, t as u64);
+        t[0] * 1000000000 + t[1]
+    }
+
+    fn timed(h: *Heap, l: u64) -> *u64 {
+        let r = alloc(24) as *u64;
+        let a0 = h.allocated;
+        let g0 = h.minors + h.majors;
+        let t0 = now();
+        vm_run(h, l, 65536, 4096);
+        r[0] = now() - t0;
+        r[1] = h.allocated - a0;
+        r[2] = h.minors + h.majors - g0;
+        r
+    }
+
+    fn say(m: [u8]) -> i64 {
+        syscall(1, 2, m.ptr as u64, m.len);
+        0
+    }
+
+    fn put_num(v: u64, end: u64) -> i64 {
+        let b = alloc(24);
+        b[23] = end as u8;
+        let mut i = 23 as u64;
+        let mut x = v;
+        let mut more = 1 as u64;
+        while more == 1 {
+            i = i - 1;
+            b[i] = (48 + x % 10) as u8;
+            x = x / 10;
+            if x == 0 { more = 0; }
+        }
+        syscall(1, 1, (b as u64) + i, 24 - i);
+        0
+    }
+
+    fn main() -> i64 {
+        let cap = 4194304 as u64;
+        let s = alloc(cap);
+        let mut n = 0 as u64;
+        let mut more = 1 as u64;
+        while more == 1 {
+            let r = syscall(0, 0, (s as u64) + n, cap - n);
+            if r == 0 || r > cap { more = 0; } else { n = n + r; }
+            if n == cap { say("bench/pe: the input is too long\n"); syscall(231, 1); }
+        }
+        let h = heap_new(4194304, 524288, 16384, 4096, 4096);
+        h.w[7] = alloc_obj(h, Kind::Type, 4);
+        h.w[1] = alloc_obj(h, Kind::Type, 4);
+        h.w[2] = alloc_obj(h, Kind::Type, 4);
+        h.w[4] = alloc_obj(h, Kind::Type, 4);
+        h.w[0] = etab_new(h, h.w[2], 64);
+        define(h, "call_residual", BuiltinId::CallResidual as u64, 2);
+        define(h, "int_add", BuiltinId::NumAdd as u64, 2);
+        define(h, "int_sub", BuiltinId::NumSub as u64, 2);
+        define(h, "int_mul", BuiltinId::NumMul as u64, 2);
+        define(h, "int_div", BuiltinId::NumDiv as u64, 2);
+        define(h, "int_quo", BuiltinId::IntQuo as u64, 2);
+        define(h, "int_mod", BuiltinId::NumMod as u64, 2);
+        define(h, "int_lt", BuiltinId::NumLt as u64, 2);
+        define(h, "int_le", BuiltinId::NumLe as u64, 2);
+        define(h, "int_gt", BuiltinId::NumGt as u64, 2);
+        define(h, "int_ge", BuiltinId::NumGe as u64, 2);
+        define(h, "equal", BuiltinId::Equal as u64, 2);
+        define(h, "not_equal", BuiltinId::NotEqual as u64, 2);
+        etab_define(h, h.w[0], h.w[1], sym(h, "before"));
+        etab_define(h, h.w[0], h.w[1], sym(h, "after"));
+        let at = alloc(8) as *u64;
+        at[0] = 0;
+        vm_run(h, prepare(h, s, n, at), 65536, 4096);
+        let b = timed(h, prepare(h, s, n, at));
+        let a = timed(h, prepare(h, s, n, at));
+        let q = "Apply{equal, Tuple{before, after}}";
+        let qa = alloc(8) as *u64;
+        qa[0] = 0;
+        if vm_run(h, prepare(h, q.ptr, q.len, qa), 65536, 4096) != sym(h, "true") {
+            say("bench/pe: the value after pe differs from the value before\n");
+            syscall(231, 1);
+        }
+        put_num(b[0], 32);
+        put_num(b[1], 32);
+        put_num(b[2], 32);
+        put_num(a[0], 32);
+        put_num(a[1], 32);
+        put_num(a[2], 10);
+        0
+    }
+|}
+
+pe_cases := pe_names.map(pe_load)
+pe_residuals := pe_cases.map(c -> pe::specialize(arg(c, 1), arg(c, 2), arg(c, 3)))
+
+(() -> {
+    lib_object := asm::assemble_object(x86_64::machine, asm::link([interp::program, compile::program, reader::program, printer::program, verify::program, env::program, prim_str::program, prim_array::program, sys::program, builtin::program, num::program, vm_gc::program, obj::program, bignum::program, fm::program, heap::program]))
+    entry_object := asm::assemble_object(x86_64::machine, asm::link([pe_entry, emit::program(pe_residuals)]))
+    os::write_bytes(pe_exe, elf::x86_64_executable(linker::link([entry_object, lib_object], [], "main", elf::code_address), "main"))
+    os::chmod(pe_exe, 493)
+})()
+
+pe_lines := ""
+pe_round := 0
+while (pe_round < pe_rounds) {
+    key := 0
+    for (c in pe_cases) {
+        name := arg(c, 0)
+        t := pe_timed(c)
+        if (arg(t, 0) != pe_residuals.nth(key)) {
+            print(f"{name}: pe gave another residual program")
+            os::exit(1)
+        }
+        r := unwrap(os::run(f"./{pe_exe}", (), pe_input(c, key), ""))
+        if (r[0] != 0) {
+            print(r[1])
+            print(r[2])
+            print(f"{name}: stopped with status {r[0]}")
+            os::exit(1)
+        }
+        v := r[1].trim().split(" ").map(x -> x.string_to_int())
+        pe_lines = [pe_lines,
+            f"sample(\"{name}_before\", {v.nth(0)}, {v.nth(1)}, {v.nth(2)})\n",
+            f"sample(\"{name}_after\", {v.nth(3)}, {v.nth(4)}, {v.nth(5)})\n",
+            arg(t, 1)].join("")
+        key = key + 1
+    }
+    pe_round = pe_round + 1
+}
+
+pe_old := match os::read_file(pe_samples) {
+    Ok{t} -> t
+  | Err{_} -> none
+}
+os::write_file(pe_samples,
+    string::concat(if (pe_old == none) "" else pe_old, pe_lines))

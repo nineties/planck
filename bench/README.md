@@ -32,6 +32,22 @@ When `measure.pk` is given `build=true`, it also measures the time to build the 
 
 Both run `planck/tests/support/vm_build.pk OUTPUT`, which writes the executable of the VM to `OUTPUT` and stops. The tests of `planck/tests/vm_main.pk` are not run. Each round runs the two builds one after the other, and every row is the median of the rounds, like the cases. The time is taken outside the process, so the bytes allocated and the garbage collections of these rows are 0. One build takes from about 30 minutes to more than an hour, so the rows are measured only when they are asked for.
 
+## Partial evaluation
+
+`bench/pe/run.pk` compares a program run by the VM with the same program after partial evaluation by `pe::specialize`, whose residual runs in native. It runs from the root of a Planck checkout:
+
+```
+planck bench/pe/run.pk SAMPLES [ROUNDS]
+```
+
+* `bench/pe/NAME.pk` is a case. It sets `pe_case` to `PeCase{name, section, entry, statics, args, reps}`: a `pe{| |}` section, the name of its entry function, the list of pairs `(parameter, value)` of the static parameters, the values of the other parameters and the number of calls. `power.pk` is `power(x, n)` with `n` fixed, and `interp.pk` is a small interpreter with its program fixed, the form of the first Futamura projection.
+* `run.pk` specializes every case once, gives the residuals to `pe::emit::program`, and links them with the VM into the executable `tmp-pe-bench.bin`, once for the whole run. The VM of this executable defines only the integer builtins and `call_residual`, and does not read `planck/init.pk`.
+* For each of the `ROUNDS` rounds (1 when it is not given) and each case, `run.pk` runs `pe::specialize` again and stops if it gives another residual, then starts the executable with the section, a call of the entry with the static values (before) and a call of the residual through `call_residual` (after). The executable defines the functions of the section in the VM, makes the `reps` calls of before, then those of after, adds up the values of each, and stops with an error when the two sums differ.
+* Every round appends three lines to `SAMPLES` per case, in the form of `run.pk`: `NAME_before` and `NAME_after` are the time, the bytes allocated and the garbage collections of the calls in the VM of the executable, and `NAME_pe_time` is those of `pe::specialize` in the process of `run.pk`.
+* `record.pk` takes the median of each row of `SAMPLES` over the rounds, as for the other benchmarks.
+
+Building the executable assembles the whole VM, so one run takes much longer than the calls it measures.
+
 ## Coverage
 
 | benchmark | feature | existing test or example with the same feature |
