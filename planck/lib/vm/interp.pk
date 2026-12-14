@@ -673,11 +673,12 @@ module interp {
                 let c = mexpr_arity(h, a);
                 st = mexpr_arg(h, out, 2);
                 if p + 1 >= vm.fcap { die("stack overflow"); }
-                ip_window(vm, pb, 3 + c);
+                ip_window(vm, pb, 4 + c);
                 vm.regs[pb + 2] = st;
+                vm.regs[pb + 3] = g;
                 let mut i = 0 as u64;
                 while i < c {
-                    vm.regs[pb + 3 + i] = mexpr_arg(h, a, i);
+                    vm.regs[pb + 4 + i] = mexpr_arg(h, a, i);
                     i = i + 1;
                 }
                 vm.fs[p].fun = f;
@@ -689,9 +690,9 @@ module interp {
                 vm.fs[p].ret = pret;
                 vm.fp = p + 1;
                 on = 1;
-                let e = ip_enter(vm, p + 1, g, c, pb + 3, ret_make(0, 3, 0), 0, pb + 3);
+                let e = ip_enter(vm, p + 1, g, c, pb + 4, ret_make(0, 3, 0), 0, pb + 3);
                 if e == 0 { return 0; }
-                if e == 2 { ip_no_match(vm, g, pb + 3, c); }
+                if e == 2 { ip_no_match(vm, g, pb + 4, c); }
                 if h.pending != 0 {
                     vm.rw = ret_make(0, 3, 0);
                     return 0;
@@ -861,7 +862,7 @@ module interp {
         }
 
         fn ip_end(vm: *Vm, q: u64) -> u64 {
-            if ret_kind(vm.fs[q].ret) == 3 { return vm.fs[q].base + 3; }
+            if ret_kind(vm.fs[q].ret) == 3 { return vm.fs[q].base + 4; }
             vm.fs[q].base + ip_nregs(vm.h, ip_code(vm.h, vm.fs[q].fun))
         }
 
