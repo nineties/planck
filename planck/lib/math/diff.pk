@@ -13,22 +13,26 @@ module diff {
 
     is_call(t, f) := is_head(t, 'Call, 2) and arg(t, 0) == f
 
-    export diff(t, x) := if (t == x) 1
-        else if (term::is_free(t, x)) 0
-        else if (is_head(t, 'Add, 2)) term::add(diff(arg(t, 0), x), diff(arg(t, 1), x))
-        else if (is_head(t, 'Neg, 1)) term::neg(diff(arg(t, 0), x))
-        else if (is_head(t, 'Mul, 2)) {
-            a := arg(t, 0)
-            b := arg(t, 1)
-            term::add(term::mul(diff(a, x), b), term::mul(a, diff(b, x)))
-        }
-        else if (is_head(t, 'Pow, 2) and term::is_free(arg(t, 1), x)) {
-            a := arg(t, 0)
-            n := arg(t, 1)
-            term::mul(term::mul(n, term::pow(a, term::sub(n, 1))), diff(a, x))
-        }
-        else if (is_head(t, 'Sqrt, 1)) term::div(diff(arg(t, 0), x), term::mul(2, t))
-        else if (is_call(t, 'sin)) term::mul(Call{'cos, arg(t, 1)}, diff(arg(t, 1), x))
-        else if (is_call(t, 'cos)) term::mul(term::neg(Call{'sin, arg(t, 1)}), diff(arg(t, 1), x))
-        else Diff{t, x}
+    export diff(t, x) := {
+        fun go
+        go = e -> if (e == x) 1
+            else if (term::is_free(e, x)) 0
+            else if (is_head(e, 'Add, 2)) term::add(go(arg(e, 0)), go(arg(e, 1)))
+            else if (is_head(e, 'Neg, 1)) term::neg(go(arg(e, 0)))
+            else if (is_head(e, 'Mul, 2)) {
+                a := arg(e, 0)
+                b := arg(e, 1)
+                term::add(term::mul(go(a), b), term::mul(a, go(b)))
+            }
+            else if (is_head(e, 'Pow, 2) and term::is_free(arg(e, 1), x)) {
+                a := arg(e, 0)
+                n := arg(e, 1)
+                term::mul(term::mul(n, term::pow(a, term::sub(n, 1))), go(a))
+            }
+            else if (is_head(e, 'Sqrt, 1)) term::div(go(arg(e, 0)), term::mul(2, e))
+            else if (is_call(e, 'sin)) term::mul(Call{'cos, arg(e, 1)}, go(arg(e, 1)))
+            else if (is_call(e, 'cos)) term::mul(term::neg(Call{'sin, arg(e, 1)}), go(arg(e, 1)))
+            else Diff{e, x}
+        go(t)
+    }
 }
