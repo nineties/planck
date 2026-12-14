@@ -343,6 +343,7 @@ results := (() -> {
     unwrap(os::run(f"./{exe}", (), "", ""))
 })()
 codes := results[1].split("\n")
+closed := pe::specialize(prog, 'send, [('f, y -> y)])
 
 section("power with n = 3 gives the values of power")
 check(string::parse_int(codes.nth(0)), 0)
@@ -392,3 +393,7 @@ check(string::parse_int(codes.nth(14)), 0)
 
 section("both with the float constants 1.5 and -0.0 gives the floats of both")
 check(string::parse_int(codes.nth(15)), 0)
+
+section("send with a closure constant gives Err instead of a program")
+check(emit::program([closed]), Err{"pe::emit: the residual 0 has a closure in a constant"})
+check(emit::program(residuals.append([closed])), Err{"pe::emit: the residual 9 has a closure in a constant"})

@@ -29,6 +29,8 @@ import symbol
 "   The calls under it count in h.room of the new frame, so that the "
 "   residual stops with stack overflow at the depth where the VM does. A quoted constant must be an integer, "
 "   a float, a string, a symbol, true, false, none, or a list or an M-expression of them. "
+" When a residual has a closure in a constant, program gives Err{message} "
+"   instead of a program, and the caller runs the original program in the VM. "
 " A program that uses the value links it with asm::link to interp::program "
 "   and the programs it needs, and defines fail_value(h, message, value), "
 "   declared with extern fn, as for prim_array::program. "
@@ -314,6 +316,10 @@ module emit {
     }
 
     is_form(e, h, n) := type(e) == MExpr and head(e) == h and arity(e) == n
+
+    has_closure(e) := type(e) == Function
+        or (type(e) == List and e.any(p -> has_closure(p)))
+        or (type(e) == MExpr and (has_closure(head(e)) or term_parts(e).any(p -> has_closure(p))))
 
     quotable(v) := v == true or v == false or v == none or type(v) == Int or type(v) == Float or type(v) == Symbol or type(v) == String
         or (type(v) == List and not(v.any(p -> not(quotable(p)))))
@@ -651,6 +657,8 @@ module emit {
     }
 
     export program(residuals) := {
+        closed := upto(residuals.length()).filter(i -> has_closure(residuals.nth(i)))
+        if (closed.length() > 0) return Err{f"pe::emit: the residual {closed.first()} has a closure in a constant"}
         consts := []
         fun konst
         konst = v -> {
