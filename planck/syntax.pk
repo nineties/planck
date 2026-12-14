@@ -125,6 +125,8 @@ Def{planck_token_int, Lambda{Tuple{ps, p}, Do{
     Def{q, p},
     Def{base, 10},
     Def{d, 0},
+    Def{fl, false},
+    Def{x, 0},
     If{
         If{Apply{equal, Tuple{Apply{parser_char_at, Tuple{ps, q}}, Apply{ord, Tuple{"-"}}}},
             Apply{syntax_is_digit,
@@ -152,8 +154,35 @@ Def{planck_token_int, Lambda{Tuple{ps, p}, Do{
                 Set{q, Apply{peg_inc, Tuple{q}}},
                 Set{d,
                     Apply{planck_digit_value, Tuple{Apply{parser_char_at, Tuple{ps, q}}}}}}},
+            If{Apply{equal, Tuple{base, 10}}, Do{
+                If{
+                    If{Apply{equal, Tuple{Apply{parser_char_at, Tuple{ps, q}}, Apply{ord, Tuple{"."}}}},
+                        Apply{syntax_is_digit,
+                            Tuple{Apply{parser_char_at, Tuple{ps, Apply{peg_inc, Tuple{q}}}}}}, false},
+                    Do{
+                        Set{fl, true},
+                        Set{q, Apply{peg_inc, Tuple{q}}},
+                        While{Apply{syntax_is_digit, Tuple{Apply{parser_char_at, Tuple{ps, q}}}},
+                            Set{q, Apply{peg_inc, Tuple{q}}}}}, none},
+                Set{d, Apply{parser_char_at, Tuple{ps, q}}},
+                If{
+                    If{Apply{equal, Tuple{d, Apply{ord, Tuple{"e"}}}}, true,
+                        Apply{equal, Tuple{d, Apply{ord, Tuple{"E"}}}}}, Do{
+                    Set{x, Apply{peg_inc, Tuple{q}}},
+                    Set{d, Apply{parser_char_at, Tuple{ps, x}}},
+                    If{
+                        If{Apply{equal, Tuple{d, Apply{ord, Tuple{"+"}}}}, true,
+                            Apply{equal, Tuple{d, Apply{ord, Tuple{"-"}}}}},
+                        Set{x, Apply{peg_inc, Tuple{x}}}, none},
+                    If{Apply{syntax_is_digit, Tuple{Apply{parser_char_at, Tuple{ps, x}}}}, Do{
+                        Set{fl, true},
+                        Set{q, x},
+                        While{Apply{syntax_is_digit, Tuple{Apply{parser_char_at, Tuple{ps, q}}}},
+                            Set{q, Apply{peg_inc, Tuple{q}}}}}, none}}, none}}, none},
             Apply{parser_set_value, Tuple{ps,
-                Apply{str_to_int, Tuple{Apply{parser_text, Tuple{ps, p, q}}}}}},
+                If{fl,
+                    Apply{stof, Tuple{Apply{parser_text, Tuple{ps, p, q}}}},
+                    Apply{str_to_int, Tuple{Apply{parser_text, Tuple{ps, p, q}}}}}}},
             q},
             Apply{parser_fail, Tuple{ps, p}}}},
         Apply{parser_fail, Tuple{ps, p}}}}}}
