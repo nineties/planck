@@ -34,7 +34,8 @@ import os
 "   first argument, as planck0 does: it calls the global variable parse "
 "   with the text that is left and, until parse gives Eof{}, the global "
 "   variable eval with each M-expression and env_global(). A file that "
-"   cannot be read stops the program with stage failed: path, a value of "
+"   cannot be read stops the program with stage failed: path, arguments "
+"   that are not valid UTF-8 with decode failed: /proc/self/cmdline, a value of "
 "   parse that is not Tuple{m-expr, string} with path: read must return "
 "   Tuple{m-expr, string}, got v, and a SyntaxError with path: syntax "
 "   error: e, each with a newline on the standard error and the status 1. "
@@ -221,6 +222,13 @@ module main {
             mn_stop()
         }
 
+        fn mn_io_stop(h: *Heap, io: u64) -> i64 {
+            mn_write(h, show_value(h, mexpr_arg(h, io, 0)));
+            mn_say(" failed: ");
+            mn_write(h, mexpr_arg(h, io, 1));
+            mn_stop()
+        }
+
         fn mn_read(h: *Heap, which: u64) -> u64 {
             let r = sys_read_file(h, mn_path(h, which));
             if h.pending != 0 { mn_stop_pending(h); }
@@ -229,10 +237,7 @@ module main {
                 if mexpr_arg(h, io, 0) == mn_sym(h, "decode") {
                     mn_syntax_error(h, which, mn_expr1(h, "SyntaxError", mn_text(h, "invalid UTF-8")));
                 }
-                mn_write(h, show_value(h, mexpr_arg(h, io, 0)));
-                mn_say(" failed: ");
-                mn_write(h, mexpr_arg(h, io, 1));
-                mn_stop();
+                mn_io_stop(h, io);
             }
             mexpr_arg(h, r, 0)
         }
@@ -280,6 +285,7 @@ module main {
             mn_file(h, 0);
             let args = sys_argv(h);
             if h.pending != 0 { mn_stop_pending(h); }
+            if is_kind(h, args, Kind::MExpr) == 1 { mn_io_stop(h, mexpr_arg(h, args, 0)); }
             if obj_get(h, args, 1) > 0 { mn_file(h, 1); }
             0
         }

@@ -124,4 +124,8 @@ os::write_bytes("planck/lib/tmp_vm_main_bad.pk", utf8_source(("x := 1\n", Tuple{
 check(run_main("import tmp_vm_main_bad\nprint(2)\n"), (1, "planck/lib/tmp_vm_main_bad.pk: syntax error: SyntaxError{\"invalid UTF-8\"}\n", ""))
 unwrap(os::run("/bin/rm", Tuple{"planck/lib/tmp_vm_main_bad.pk"}, "", ""))
 
+section("arguments that are not UTF-8")
+bad_arg := unwrap(os::run("/bin/sh", ("-c", string::concat("./", string::concat(exe, " \"$(printf '\\377')\""))), "", ""))
+check((bad_arg[0], bad_arg[1], bad_arg[2]), (1, "", "decode failed: /proc/self/cmdline\n"))
+
 finish()

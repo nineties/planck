@@ -17,11 +17,11 @@ import native
 "   defines, declared with extern fn; fail_value puts in h.pending the Error "
 "   of the message as interp::program asks, and the function returns what it "
 "   returns. A string that is not valid UTF-8 read from a file, a "
-"   directory or the output of a program gives Err{IoError{decode, path}}. "
-"   One read from the arguments, and a file of /proc "
-"   that cannot be read, put in h.pending Error{none, message}, the message "
-"   being name: invalid UTF-8 or name: cannot read file with the name of "
-"   the function of planck0, and return 0. A program that uses the functions "
+"   directory or the output of a program gives Err{IoError{decode, path}}, "
+"   and one read from the arguments Err{IoError{decode, "
+"   \"/proc/self/cmdline\"}}. A file of /proc that cannot be read puts in "
+"   h.pending Error{none, message}, the message being name: cannot read "
+"   file with the name of the function of planck0, and gives 0. A program that uses the functions "
 "   declares them with extern fn and joins its source with asm::link to "
 "   sys::program, obj::program and heap::program. "
 module sys {
@@ -504,7 +504,8 @@ module sys {
                     free(names as *u8);
                     free(v as *u8);
                     free(buf);
-                    return sys_fail(h, "os_argv: invalid UTF-8");
+                    let name = "/proc/self/cmdline";
+                    return sys_io_err(h, "decode", fin_string(h, sys_bytes(h, name.ptr, name.len)));
                 }
                 names[i] = fin_string(h, s);
                 i = i + 1;

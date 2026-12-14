@@ -555,6 +555,9 @@ r := if (sys_selected(9)) run_args(9, native{| import "planck/lib/vm/types.nativ
     extern fn new_string(h: *Heap, n: u64) -> u64;
     extern fn set_byte(h: *Heap, s: u64, i: u64, b: u64) -> i64;
     extern fn fin_string(h: *Heap, s: u64) -> u64;
+    extern fn intern_sym(h: *Heap, s: u64) -> u64;
+    extern fn is_kind(h: *Heap, v: u64, k: Kind) -> u64;
+    extern fn mexpr_head(h: *Heap, m: u64) -> u64;
     extern fn mexpr_arg(h: *Heap, m: u64, i: u64) -> u64;
     extern fn obj_get(h: *Heap, o: u64, j: u64) -> u64;
     extern fn sys_argv(h: *Heap) -> u64;
@@ -567,6 +570,16 @@ r := if (sys_selected(9)) run_args(9, native{| import "planck/lib/vm/types.nativ
             i = i + 1;
         }
         fin_string(h, s)
+    }
+    fn mksym(h: *Heap, m: [u8]) -> u64 {
+        let s = new_string(h, m.len);
+        let p = m.ptr;
+        let mut i = 0 as u64;
+        while i < m.len {
+            set_byte(h, s, i, p[i] as u64);
+            i = i + 1;
+        }
+        intern_sym(h, s)
     }
     fn main() -> i64 {
         let h = heap_new(65536, 16384, 1024, 256, 256);
@@ -582,9 +595,13 @@ r := if (sys_selected(9)) run_args(9, native{| import "planck/lib/vm/types.nativ
         set_byte(h, text, 8, 128);
         let good = fin_string(h, text);
         let a = sys_argv(h);
-        let e = h.pending;
-        if e != 0 {
-            if mexpr_arg(h, e, 1) != mkstr(h, "os_argv: invalid UTF-8") { return 4; }
+        if h.pending != 0 { return 4; }
+        if is_kind(h, a, Kind::MExpr) == 1 {
+            if mexpr_head(h, a) != mksym(h, "Err") { return 5; }
+            let io = mexpr_arg(h, a, 0);
+            if mexpr_head(h, io) != mksym(h, "IoError") { return 6; }
+            if mexpr_arg(h, io, 0) != mksym(h, "decode") { return 7; }
+            if mexpr_arg(h, io, 1) != mkstr(h, "/proc/self/cmdline") { return 8; }
             return 3;
         }
         if obj_get(h, a, 1) != 1 { return 1; }
