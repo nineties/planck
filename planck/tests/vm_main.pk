@@ -96,4 +96,12 @@ check(run_main_utf8((
 section("a syntax error")
 check(run_main("print(1 +)\n")[0], 1)
 
+section("a source that is not UTF-8")
+os::write_bytes("tmp-vm-main.pk", utf8_source(("print(1)\n", Tuple{255})))
+bad := unwrap(os::run(f"./{exe}", Tuple{"tmp-vm-main.pk"}, "", ""))
+check((bad[0], bad[1], bad[2]), (1, "", "tmp-vm-main.pk: syntax error: SyntaxError{\"invalid UTF-8\"}\n"))
+os::write_bytes("planck/lib/tmp_vm_main_bad.pk", utf8_source(("x := 1\n", Tuple{255})))
+check(run_main("import tmp_vm_main_bad\nprint(2)\n"), (1, "planck/lib/tmp_vm_main_bad.pk: syntax error: SyntaxError{\"invalid UTF-8\"}\n", ""))
+unwrap(os::run("/bin/rm", Tuple{"planck/lib/tmp_vm_main_bad.pk"}, "", ""))
+
 finish()
