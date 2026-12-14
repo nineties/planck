@@ -117,12 +117,18 @@ check(term::simplify('Add{Mul{x, y}, Mul{y, x}}), 'Mul{Mul{2, x}, y})
 check(term::simplify('Add{x, Neg{Mul{2, x}}}), 'Neg{x})
 check(term::simplify(Mul{Rat{1, 2}, 'Mul{2, x}}), 'x)
 check(term::simplify('Call{f, Add{x, x}}), 'Call{f, Mul{2, x}})
-check(term::simplify('Mul{Pow{x, a}, Pow{x, b}}), 'Pow{x, Add{a, b}})
-check(term::simplify('Mul{Pow{x, a}, Pow{x, Neg{a}}}), 1)
-check(term::simplify(Mul{"b", "a"}), Mul{"a", "b"})
-check(term::simplify(Mul{2.5, 0.5}), Mul{0.5, 2.5})
 s := term::simplify('Add{Mul{z, Add{y, x}}, Add{Neg{Pow{x, 2}}, Mul{3, Pow{x, 2}}}})
 check(term::simplify(s), s)
+
+section("simplify with symbolic exponents")
+check(term::simplify('Mul{Pow{x, a}, Pow{x, b}}), 'Pow{x, Add{a, b}})
+check(term::simplify('Mul{Pow{x, a}, Pow{x, Neg{a}}}), 1)
+
+section("order of strings")
+check(term::simplify(Mul{"b", "a"}), Mul{"a", "b"})
+
+section("order of floats")
+check(term::simplify(Mul{2.5, 0.5}), Mul{0.5, 2.5})
 
 section("expand")
 check(term::expand('Mul{x, Add{y, 1}}), 'Add{x, Mul{x, y}})
