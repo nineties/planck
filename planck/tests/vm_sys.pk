@@ -304,6 +304,14 @@ r := if (sys_selected(5)) run(5, native{| import "planck/lib/vm/types.native";
         }
         fin_string(h, s)
     }
+    fn is_decode_err(h: *Heap, r: u64, path: u64) -> u64 {
+        if mexpr_head(h, r) != intern_sym(h, mkstr(h, "Err")) { return 0; }
+        let io = mexpr_arg(h, r, 0);
+        if mexpr_head(h, io) != intern_sym(h, mkstr(h, "IoError")) { return 0; }
+        if mexpr_arg(h, io, 0) != intern_sym(h, mkstr(h, "decode")) { return 0; }
+        if mexpr_arg(h, io, 1) != path { return 0; }
+        1
+    }
     fn main() -> i64 {
         let h = heap_new(65536, 16384, 1024, 256, 256);
         let text = new_string(h, 9);
@@ -328,19 +336,14 @@ r := if (sys_selected(5)) run(5, native{| import "planck/lib/vm/types.native";
         if obj_get(h, names, 2) != good { return 6; }
         let mut k = 0 as u64;
         while k < 6 {
-            if sys_read_file(h, bad_name(h, "tmp-vm-sys-bad-0.txt", k)) != 0 { return 10 + (k as i64); }
-            let e = h.pending;
-            if e == 0 { return 20 + (k as i64); }
-            if mexpr_head(h, e) != intern_sym(h, mkstr(h, "Error")) { return 30 + (k as i64); }
-            if mexpr_arg(h, e, 0) != intern_sym(h, mkstr(h, "none")) { return 40 + (k as i64); }
-            if mexpr_arg(h, e, 1) != mkstr(h, "os_read_file: invalid UTF-8") { return 50 + (k as i64); }
-            h.pending = 0;
+            let bad = bad_name(h, "tmp-vm-sys-bad-0.txt", k);
+            if is_decode_err(h, sys_read_file(h, bad), bad) == 0 { return 10 + (k as i64); }
+            if h.pending != 0 { return 30 + (k as i64); }
             k = k + 1;
         }
-        if sys_list_dir(h, mkstr(h, "tmp-vm-sys-bad-dir")) != 0 { return 60; }
-        let b = h.pending;
-        if b == 0 { return 61; }
-        if mexpr_arg(h, b, 1) != mkstr(h, "os_list_dir: invalid UTF-8") { return 62; }
+        let dir = mkstr(h, "tmp-vm-sys-bad-dir");
+        if is_decode_err(h, sys_list_dir(h, dir), dir) == 0 { return 60; }
+        if h.pending != 0 { return 61; }
         0
     } |}) else none
 if (sys_selected(5)) check(r[0], 0)

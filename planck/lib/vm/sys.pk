@@ -17,7 +17,8 @@ import native
 "   defines, declared with extern fn; fail_value puts in h.pending the Error "
 "   of the message as interp::program asks, and the function returns what it "
 "   returns. A string that is not valid UTF-8 read from a file, a "
-"   directory, the arguments or the output of a program, and a file of /proc "
+"   directory or the output of a program gives Err{IoError{decode, path}}. "
+"   One read from the arguments, and a file of /proc "
 "   that cannot be read, put in h.pending Error{none, message}, the message "
 "   being name: invalid UTF-8 or name: cannot read file with the name of "
 "   the function of planck0, and return 0. A program that uses the functions "
@@ -228,7 +229,7 @@ module sys {
             }
             syscall(3, fd);
             if got < size { return sys_io_err(h, "read", path); }
-            if sys_is_utf8(h, s) == 0 { return sys_fail(h, "os_read_file: invalid UTF-8"); }
+            if sys_is_utf8(h, s) == 0 { return sys_io_err(h, "decode", path); }
             sys_ok(h, fin_string(h, s))
         }
 
@@ -383,7 +384,7 @@ module sys {
             free(buf);
             if invalid == 1 {
                 free(names as *u8);
-                return sys_fail(h, "os_list_dir: invalid UTF-8");
+                return sys_io_err(h, "decode", path);
             }
             if sys_failed(n) == 1 {
                 free(names as *u8);
@@ -769,14 +770,14 @@ module sys {
                 free(eb);
                 free(ocap as *u8);
                 free(ecap as *u8);
-                return sys_fail(h, "os_run: invalid UTF-8");
+                return sys_io_err(h, "decode", path);
             }
             let outs = fin_string(h, out);
             let err = sys_bytes(h, eb, elen2);
             free(eb);
             free(ocap as *u8);
             free(ecap as *u8);
-            if sys_is_utf8(h, err) == 0 { return sys_fail(h, "os_run: invalid UTF-8"); }
+            if sys_is_utf8(h, err) == 0 { return sys_io_err(h, "decode", path); }
             let errs = fin_string(h, err);
             let res = alloc_obj(h, Kind::Array, 4);
             h.w[(res >> 3) + 1] = 3;
