@@ -1,0 +1,113 @@
+# Copyright (C) 2026 nineties
+
+import string
+import symbol
+import math::rat
+import math::term
+
+" math::syntax: importing this library adds the block math{| e |} to planck. "
+" The value of the block is term::auto of the term e of math::term, or "
+"   term::rule(Rule{l, r}) when e is a rule l -> r. "
+" In e: integers and decimals (0.25 is Rat{1, 4}), names (Symbols), a_ "
+"   (PatVar{a}), f(a, b) (Call{f, a, b}), [a, b] (Vec{a, b}), |a| (Norm{a}), "
+"   √a, a², a^b, -a, a * b, a / b, a·b (Dot), a×b (Cross), a + b, a - b, a "
+"   number followed by a name without a space (3x is Mul{3, x}) and !c, which "
+"   puts the value of the planck expression c there. "
+module syntax {}
+
+(() -> {
+    is_letter(c) := c != none and string::is_alpha(c)
+    is_name_char(c) := c != none and string::is_alnum(c)
+    is_digit(c) := c != none and string::is_digit(c)
+    digits_end(ps, q) := {
+        r := q
+        while (is_digit(parser_char_at(ps, r))) r = r + 1
+        r
+    }
+    looking_at(ps, p, s) := {
+        n := string::length(s)
+        i := 0
+        while (i < n and parser_char_at(ps, p + i) == string::char_code(s, i)) i = i + 1
+        i == n
+    }
+    scan_name(ps, p0) := {
+        p := parser_skip_ws(ps, p0)
+        if (not(is_letter(parser_char_at(ps, p)))) parser_fail(ps, p) else {
+            q := p + 1
+            while (is_name_char(parser_char_at(ps, q))) q = q + 1
+            parser_set_value(ps, symbol::intern(parser_text(ps, p, q)))
+            q
+        }
+    }
+    scan_number(ps, p0) := {
+        p := parser_skip_ws(ps, p0)
+        q := digits_end(ps, p)
+        if (q == p) parser_fail(ps, p) else {
+            e := if (looking_at(ps, q, ".") and digits_end(ps, q + 1) > q + 1) digits_end(ps, q + 1) else q
+            parser_set_value(ps, rat::from_decimal(parser_text(ps, p, e)))
+            e
+        }
+    }
+    letter_next(ps, p) := if (is_letter(parser_char_at(ps, p))) p else parser_fail(ps, p)
+    make_grammar(outer) := {
+        g := parser_new()
+        parser_define_rule(g, 'math_name, scan_name)
+        parser_define_rule(g, 'math_number, scan_number)
+        parser_define_rule(g, 'math_letter_next, letter_next)
+        parser_define_rule(g, 'math_embed, (ps, p) -> {
+            q := parser_call_rule(outer, 'unary, p)
+            if (q != none) parser_set_value(ps, parser_value(outer))
+            q
+        })
+        grammar(g) {
+            math_atom ::= "(" a:math_sum ")" { a }
+                        | "[" xs:delimited1(math_sum, ",") "]" { mexpr_new('Vec, xs) }
+                        | "|" a:math_sum "|" { Norm{a} }
+                        | "!" e:math_embed { mexpr_new('UnQuote, Tuple{e}) }
+                        | f:math_name nospace("(") xs:delimited(math_sum, ",") ")" { mexpr_new('Call, peg_tuple_cat(Tuple{f}, xs)) }
+                        | n:math_name nospace("_") { PatVar{n} }
+                        | math_name
+                        | math_number
+            math_root ::= "√" a:math_root { Sqrt{a} }
+                        | math_atom
+            math_square ::= a:math_square "²" { Pow{a, 2} }
+                          | math_root
+            math_power ::= a:math_square "^" b:math_exponent { Pow{a, b} }
+                         | math_square
+            math_exponent ::= "-" a:math_exponent { Neg{a} }
+                            | math_power
+            math_juxt ::= n:math_number math_letter_next b:math_power { Mul{n, b} }
+                        | math_power
+            math_neg ::= "-" a:math_neg { Neg{a} }
+                       | math_juxt
+            math_prod ::= a:math_prod "*" b:math_neg { Mul{a, b} }
+                        | a:math_prod "/" b:math_neg { Mul{a, Pow{b, -1}} }
+                        | a:math_prod "·" b:math_neg { Dot{a, b} }
+                        | a:math_prod "×" b:math_neg { Cross{a, b} }
+                        | math_neg
+            math_sum ::= a:math_sum "+" b:math_prod { Add{a, b} }
+                       | a:math_sum "-" !nospace(">") b:math_prod { Add{a, Neg{b}} }
+                       | math_prod
+            math_top ::= l:math_sum "->" r:math_sum { Rule{l, r} }
+                       | math_sum
+        }
+        g
+    }
+    is_rule(t) := type(t) == MExpr and head(t) == 'Rule
+    read_block(ps, p0) := {
+        p := parser_skip_ws(ps, p0)
+        if (not(looking_at(ps, p, "math{|"))) parser_fail(ps, p) else {
+            q := parser_call_other_rule(ps, make_grammar(ps), 'math_top, p + 6)
+            r := if (q == none) none else parser_skip_ws(ps, q)
+            if (r == none) none
+            else if (not(looking_at(ps, r, "|}"))) parser_fail(ps, r)
+            else {
+                v := parser_value(ps)
+                t := mexpr_new('QuasiQuote, Tuple{v})
+                parser_set_value(ps, if (is_rule(v)) `term::rule(!t) else `term::auto(!t))
+                r + 2
+            }
+        }
+    }
+    parser_define_rule(syntax_parser, 'primary, Choice{read_block, Prev{}})
+})()

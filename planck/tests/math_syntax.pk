@@ -1,0 +1,90 @@
+# Copyright (C) 2026 nineties
+
+import test (*)
+import math::term
+import math::syntax
+
+section("numbers and names")
+check(math{| 3 |}, 3)
+check(math{| 0.25 |}, Rat{1, 4})
+check(math{| 12.5 |}, Rat{25, 2})
+check(math{| 2.0 |}, 2)
+check(math{| x |}, 'x)
+check(math{| x2 |}, 'x2)
+check(math{| unit |}, 'unit)
+
+section("sums and products")
+check(math{| x + 1 |}, 'Add{x, 1})
+check(math{| x - y |}, term::auto('Add{x, Neg{y}}))
+check(math{| x * y |}, 'Mul{x, y})
+check(math{| x / y |}, Mul{'x, Pow{'y, -1}})
+check(math{| a + b * c |}, 'Add{a, Mul{b, c}})
+check(math{| (a + b) * c |}, 'Mul{Add{a, b}, c})
+check(math{| a - b - c |}, term::auto('Add{Add{a, Neg{b}}, Neg{c}}))
+check(math{| a / b * c |}, Mul{Mul{'a, Pow{'b, -1}}, 'c})
+check(math{|x+y|}, 'Add{x, y})
+
+section("negation")
+check(math{| -x |}, term::auto('Neg{x}))
+check(math{| -3 |}, -3)
+check(math{| -x^2 |}, term::auto('Neg{Pow{x, 2}}))
+check(math{| a * -b |}, term::auto('Mul{a, Neg{b}}))
+check(math{| a - -b |}, term::auto('Add{a, Neg{Neg{b}}}))
+
+section("a number before a name")
+check(math{| 3x |}, 'Mul{3, x})
+check(math{| 2x^2 |}, 'Mul{2, Pow{x, 2}})
+check(math{| 3x + 1 |}, 'Add{Mul{3, x}, 1})
+check(math{| 0.5x |}, Mul{Rat{1, 2}, 'x})
+
+section("powers")
+check(math{| x^2 |}, 'Pow{x, 2})
+check(math{| x^y^z |}, 'Pow{x, Pow{y, z}})
+check(math{| x^-1 |}, Pow{'x, -1})
+check(math{| (a + b)^n |}, 'Pow{Add{a, b}, n})
+
+section("vectors and calls")
+check(math{| [1, 2, 3] |}, 'Vec{1, 2, 3})
+check(math{| [x, y + 1] |}, 'Vec{x, Add{y, 1}})
+check(math{| f(x) |}, 'Call{f, x})
+check(math{| g(x, y) |}, 'Call{g, x, y})
+check(math{| sin(x) * 2 |}, 'Mul{Call{sin, x}, 2})
+
+section("pattern variables")
+check(math{| a_ |}, 'PatVar{a})
+check(math{| a_ + b_ |}, 'Add{PatVar{a}, PatVar{b}})
+check(math{| f(x_) |}, 'Call{f, PatVar{x}})
+
+section("math characters")
+check(math{| a · b |}, 'Dot{a, b})
+check(math{| a × b |}, 'Cross{a, b})
+check(math{| a + b · c |}, 'Add{a, Dot{b, c}})
+check(math{| x² |}, 'Pow{x, 2})
+check(math{| (a + b)² |}, 'Pow{Add{a, b}, 2})
+check(math{| 3x² |}, 'Mul{3, Pow{x, 2}})
+check(math{| √x |}, 'Sqrt{x})
+check(math{| √(x + 1) |}, 'Sqrt{Add{x, 1}})
+check(math{| |v| |}, 'Norm{v})
+check(math{| |a - b| |}, term::auto('Norm{Add{a, Neg{b}}}))
+check(math{| |a| + |b| |}, 'Add{Norm{a}, Norm{b}})
+
+section("rules")
+unit_rule := math{| unit(a)·unit(a) -> 1 |}
+dotted := 'Add{Dot{Call{unit, a}, Call{unit, a}}, x}
+check(dotted[unit_rule], 'Add{1, x})
+unwrap_rule := math{| f(x_) -> x_ |}
+check(term::rewrite('Call{f, Call{f, y}}, [unwrap_rule]), 'y)
+swap_rule := math{| g(x_, y_) -> g(y_, x_) |}
+check(swap_rule('Call{g, 1, 2}), 'Call{g, 2, 1})
+check(swap_rule('Call{h, 1, 2}), planck_skip)
+
+section("planck values")
+c := 3
+check(math{| !c * x |}, 'Mul{3, x})
+e := 'Add{x, 1}
+check(math{| !e * y |}, 'Mul{Add{x, 1}, y})
+twice(t) := math{| 2 * !t |}
+check(twice('y), 'Mul{2, y})
+check(math{| !(c + 1) * x |}, 'Mul{4, x})
+
+finish()
