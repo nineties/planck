@@ -7,9 +7,10 @@ import math::rat
 " format: the text of a term of math::term, written with the characters of "
 "   the math{| |} block: a + b, a - b, -a, a * b, 3x, a / b, a^b, a², √a, "
 "   a·b, a×b, |v|, [a, b], f(a, b), diff(e, x), a_ and l -> r. A rational "
-"   number is written p/q. Parentheses are put only where the precedence (lowest "
+"   number is written p/q. Parentheses are put where the precedence (lowest "
 "   first: ->, then + and -, then *, /, · and ×, then - and √ in front, then "
-"   ^ and ²) and the left grouping of the operators need them. "
+"   ^ and ²) and the grouping of the operators, ^ to the right and the others "
+"   to the left, need them. "
 module format {
     is_head(t, h, n) := type(t) == MExpr and head(t) == h and arity(t) == n
 
@@ -20,18 +21,30 @@ module format {
     power_level := 4
     atom_level := 5
 
-    is_negative(c) := rat::is_rat(c) and rat::compare(c, 0) < 0
+    is_negative(c) := (rat::is_rat(c) and rat::compare(c, 0) < 0) or
+        (type(c) == Float and c < 0)
 
-    negated(t) := if (is_negative(t)) rat::neg(t)
+    negated(t) := if (type(t) == Float and t < 0) -t
+        else if (is_negative(t)) rat::neg(t)
         else if (is_head(t, 'Neg, 1)) arg(t, 0)
-        else if (is_head(t, 'Mul, 2) and is_negative(arg(t, 0))) {
-            c := rat::neg(arg(t, 0))
-            if (c == 1) arg(t, 1) else Mul{c, arg(t, 1)}
+        else if (is_head(t, 'Mul, 2)) {
+            c := negated(arg(t, 0))
+            if (c == none) none else if (c == 1) arg(t, 1) else Mul{c, arg(t, 1)}
         }
         else none
 
-    starts_with_name(t) := type(t) == Symbol or
-        (is_head(t, 'Pow, 2) and type(arg(t, 0)) == Symbol)
+    leading_name(t) := if (type(t) == Symbol) t
+        else if (is_head(t, 'Pow, 2) and type(arg(t, 0)) == Symbol) arg(t, 0)
+        else none
+
+    reads_as_exponent(s) := string::length(s) >= 2 and
+        (string::char_code(s, 0) == ord("e") or string::char_code(s, 0) == ord("E")) and
+        string::is_digit(string::char_code(s, 1))
+
+    starts_with_name(t) := {
+        n := leading_name(t)
+        n != none and not(reads_as_exponent(symbol::name(n)))
+    }
 
     joined(t, k, f) := {
         s := ""
@@ -54,7 +67,9 @@ module format {
 
     binary(t, op, level) := Txt{f"{at(arg(t, 0), level)}{op}{at(arg(t, 1), level + 1)}", level}
 
-    text = t -> if (type(t) == Int and t < 0) Txt{f"{t}", unary_level}
+    radicand(t) := if (is_head(t, 'Sqrt, 1)) at(t, unary_level) else at(t, power_level)
+
+    text = t -> if (is_negative(t) and not(is_head(t, 'Rat, 2))) Txt{f"{t}", unary_level}
         else if (type(t) == Int) Txt{f"{t}", atom_level}
         else if (is_head(t, 'Rat, 2)) Txt{f"{rat::num(t)}/{rat::den(t)}", product_level}
         else if (type(t) == Symbol) Txt{symbol::name(t), atom_level}
@@ -83,7 +98,7 @@ module format {
             else if (b == -1) Txt{f"1/{at(arg(t, 0), unary_level)}", product_level}
             else Txt{f"{a}^{at(b, unary_level)}", power_level}
         }
-        else if (is_head(t, 'Sqrt, 1)) Txt{f"√{at(arg(t, 0), power_level)}", unary_level}
+        else if (is_head(t, 'Sqrt, 1)) Txt{f"√{radicand(arg(t, 0))}", unary_level}
         else if (is_head(t, 'Dot, 2)) binary(t, "·", product_level)
         else if (is_head(t, 'Cross, 2)) binary(t, "×", product_level)
         else if (is_head(t, 'Norm, 1)) Txt{f"|{whole(arg(t, 0))}|", atom_level}
