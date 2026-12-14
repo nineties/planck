@@ -5,7 +5,9 @@ import string
 import symbol
 
 " Online partial evaluation of the functions written in a pe{| |} section. "
-" pe{| ... |} gives the section as the term Do{Defun{f, Lambda{...}}, ...}. "
+" pe{| ... |} gives the section as the term Do{Def{f, none}, ..., "
+"   Defun{f, Lambda{...}}, ...}, which defines the names of its functions "
+"   first, so that the functions can call one another in any order. "
 " pe::specialize(prog, f, statics) takes that term, the name of the entry "
 "   function and a list of pairs (parameter, value) of its static "
 "   parameters, and returns the residual program as a term. "
@@ -429,4 +431,16 @@ module pe {
     }
 }
 
-pe ::= ds:toplevel* { mexpr_new('Do, ds) }
+pe ::= ds:toplevel* {
+    names := []
+    items := []
+    i := arity(ds)
+    while (i > 0) {
+        i = i - 1
+        d := arg(ds, i)
+        items = d :: items
+        if (type(d) == MExpr and head(d) == 'Defun and not(names.member(arg(d, 0))))
+            names = arg(d, 0) :: names
+    }
+    mexpr_new('Do, names.map(n -> `Def{!n, none}).append(items).list_to_array())
+}
