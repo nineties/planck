@@ -1219,6 +1219,7 @@ end
     }
 
     export compile(source, parse_items) := {
+        read := if (parse_items == none) (text -> parser_parse(make_grammar(), 'native_items, text)) else parse_items
         loaded := []
         expand(its, path) := its.concat_map(i -> match i {
             ImportDef{file} -> if (loaded.member(file)) [] else {
@@ -1228,7 +1229,7 @@ end
                   | Err{e} -> if (arg(e, 0) == 'decode) fail(f"import {file}: syntax error")
                         else fail(f"import {file}: the file cannot be read")
                 }
-                r := arg(parse_items(text), 0)
+                r := arg(read(text), 0)
                 if (type(r) == MExpr and head(r) == 'SyntaxError) fail(f"import {file}: syntax error")
                 expand(r, file)
             }
