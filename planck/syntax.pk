@@ -1428,11 +1428,16 @@ fun expand_macro
         mexpr_new(head(e), xs)
     }
 
+    macro_add(t) := {
+        g := if (planck_guarded(t)) planck_fuse(t, `Quote{!macros}) else t
+        macros = Fusion{eval_expanded(g, macro_env), macros}
+    }
+
     " Macro{f}: the function of f is added to the macros, and none stays "
     expand_macro_define(m, exported) := {
-        f := eval_expanded(expand_macro(arg(m, 0), 0), macro_env)
-        macros = Fusion{f, macros}
-        if (exported) macro_exports = f :: macro_exports
+        t := expand_macro(arg(m, 0), 0)
+        macro_add(t)
+        if (exported) macro_exports = t :: macro_exports
         none
     }
 
@@ -1448,7 +1453,7 @@ fun expand_macro
         ys := reverse(macro_exports)
         macros = saved
         while (ys != []) {
-            macros = Fusion{list_head(ys), macros}
+            macro_add(list_head(ys))
             ys = list_tail(ys)
         }
         macro_exports = saved_exports
