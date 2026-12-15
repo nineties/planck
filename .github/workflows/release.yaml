@@ -22,11 +22,8 @@ jobs:
           mkdir out
           ./planck-bin/planck planck/tests/vm_main.pk out/stage1 < /dev/null
       - name: Build the VM with the VM it built
-        run: out/stage1 planck/tests/vm_main.pk out/planck < /dev/null
-      - name: Check that the rebuilt VM builds itself to the same bytes
         run: |
-          out/planck planck/tests/vm_main.pk out/stage3 < /dev/null
-          cmp out/planck out/stage3
+          out/stage1 planck/tests/vm_main.pk out/planck < /dev/null
           cd out && sha256sum planck > planck.sha256
       - name: Upload the built Planck
         uses: actions/upload-artifact@v4
@@ -41,8 +38,26 @@ jobs:
     uses: ./.github/workflows/runtests.yaml
     with:
       planck: planck-release
-  release:
+  same-bytes:
     needs: [build, runtests]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download the built Planck
+        uses: actions/download-artifact@v4
+        with:
+          name: planck-release
+          path: out
+      - name: Download the VM that the built Planck built in the tests
+        uses: actions/download-artifact@v4
+        with:
+          name: planck-vm
+          path: vm-exe
+      - name: Check that the built Planck builds itself to the same bytes
+        run: |
+          (cd out && sha256sum -c planck.sha256)
+          cmp out/planck vm-exe/planck-vm
+  release:
+    needs: [build, runtests, same-bytes]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
