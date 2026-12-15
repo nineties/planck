@@ -926,10 +926,11 @@ module compile {
             cc_next(ch)
         }
 
-        fn cc_match_float(ch: *Cx, r: u64, p: u64) -> i64 {
+        fn cc_match_lit(ch: *Cx, r: u64, p: u64) -> i64 {
+            if cc_has_float(ch, p) == 0 { return cc_match_k(ch, r, p); }
             let ltree = cc_fresh(ch);
             let ldone = cc_fresh(ch);
-            cc_emit(ch, ins_ad(Op::MatchEq, r, cc_k(ch, cc_float(ch, p))), 0);
+            cc_emit(ch, ins_ad(Op::MatchEq, r, cc_k(ch, cc_lit(ch, p))), 0);
             cc_jump(ch, ltree);
             cc_jump(ch, ldone);
             cc_label(ch, ltree);
@@ -984,8 +985,8 @@ module compile {
             if cc_is_mexpr(ch, p) == 0 { return fail_value(h, "compile error: invalid pattern: ", p); }
             let hd = mexpr_head(h, p);
             let n = mexpr_arity(h, p);
-            if hd == ch.s_quote && n > 0 { return cc_match_k(ch, r, cc_lit(ch, mexpr_arg(h, p, 0))); }
-            if cc_is_float(ch, p) == 1 { return cc_match_float(ch, r, p); }
+            if hd == ch.s_quote && n > 0 { return cc_match_lit(ch, r, mexpr_arg(h, p, 0)); }
+            if cc_is_float(ch, p) == 1 { return cc_match_lit(ch, r, p); }
             if hd == ch.s_typeof {
                 if n != 2 { return fail_value(h, "compile error: malformed TypeOf pattern: ", p); }
                 let rf = cc_hoist(ch, mexpr_arg(h, p, 1));
