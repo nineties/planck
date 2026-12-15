@@ -926,6 +926,17 @@ module compile {
             cc_next(ch)
         }
 
+        fn cc_match_float(ch: *Cx, r: u64, p: u64) -> i64 {
+            let ltree = cc_fresh(ch);
+            let ldone = cc_fresh(ch);
+            cc_emit(ch, ins_ad(Op::MatchEq, r, cc_k(ch, cc_float(ch, p))), 0);
+            cc_jump(ch, ltree);
+            cc_jump(ch, ldone);
+            cc_label(ch, ltree);
+            cc_match_k(ch, r, p);
+            cc_label(ch, ldone)
+        }
+
         fn cc_hoist(ch: *Cx, t: u64) -> u64 {
             let c = ch.parent;
             cc_cx(c, t, ch.pd);
@@ -974,7 +985,7 @@ module compile {
             let hd = mexpr_head(h, p);
             let n = mexpr_arity(h, p);
             if hd == ch.s_quote && n > 0 { return cc_match_k(ch, r, cc_lit(ch, mexpr_arg(h, p, 0))); }
-            if cc_is_float(ch, p) == 1 { return cc_match_k(ch, r, cc_float(ch, p)); }
+            if cc_is_float(ch, p) == 1 { return cc_match_float(ch, r, p); }
             if hd == ch.s_typeof {
                 if n != 2 { return fail_value(h, "compile error: malformed TypeOf pattern: ", p); }
                 let rf = cc_hoist(ch, mexpr_arg(h, p, 1));
