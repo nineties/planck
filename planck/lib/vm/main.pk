@@ -33,8 +33,7 @@ import os
 "   planck/init.pk as planck0 does: it calls the global variable parse "
 "   with the text that is left and, until parse gives Eof{}, the global "
 "   variable eval with each M-expression and env_global(), and then "
-"   evaluates _to_text(x @ Float) := ftos(x) in the same way, so that "
-"   f\"{x}\" writes a float x as ftos(x). When it is given an argument, "
+"   makes f\"{x}\" write a float x as ftos(x). When it is given an argument, "
 "   it reads the file of the first argument in the same way, so that a "
 "   parse that the file puts in the global variable parse reads the "
 "   expressions after it. Like load, it answers Origin{} performed by "
@@ -237,8 +236,8 @@ module main {
             obj_get(h, sys_argv(h), 2)
         }
 
-        fn mn_syntax_error(h: *Heap, which: u64, e: u64) -> i64 {
-            mn_write(h, mn_path(h, which));
+        fn mn_syntax_error(h: *Heap, path: u64, e: u64) -> i64 {
+            mn_write(h, path);
             mn_say(": syntax error: ");
             mn_write(h, show_value(h, e));
             mn_stop()
@@ -251,13 +250,13 @@ module main {
             mn_stop()
         }
 
-        fn mn_read(h: *Heap, which: u64) -> u64 {
-            let r = sys_read_file(h, mn_path(h, which));
+        fn mn_read(h: *Heap, path: u64) -> u64 {
+            let r = sys_read_file(h, path);
             if h.pending != 0 { mn_stop_pending(h); }
             if mexpr_head(h, r) != mn_sym(h, "Ok") {
                 let io = mexpr_arg(h, r, 0);
                 if mexpr_arg(h, io, 0) == mn_sym(h, "decode") {
-                    mn_syntax_error(h, which, mn_expr1(h, "SyntaxError", mn_text(h, "invalid UTF-8")));
+                    mn_syntax_error(h, path, mn_expr1(h, "SyntaxError", mn_text(h, "invalid UTF-8")));
                 }
                 mn_io_stop(h, io);
             }
@@ -298,7 +297,8 @@ module main {
             0
         }
 
-        fn mn_source(h: *Heap, which: u64, start: u64) -> i64 {
+        fn mn_source(h: *Heap, file: u64, start: u64) -> i64 {
+            let mut path = file;
             let mut source = start;
             let mut text = start;
             let mut at = 0 as u64;
@@ -317,13 +317,14 @@ module main {
                     }
                     at = at + 1;
                 }
-                let origin = mn_expr3(h, "Loc", mn_path(h, which), mk_int(line as i64), mk_int(col as i64));
-                let t = mn_keep(h, mn_parse(h, text, origin), source);
-                source = mexpr_arg(h, t, 1);
+                let origin = mn_expr3(h, "Loc", path, mk_int(line as i64), mk_int(col as i64));
+                let t = mn_keep(h, mn_parse(h, text, origin), mn_expr2(h, "Tuple", source, path));
+                source = mexpr_arg(h, mexpr_arg(h, t, 1), 0);
+                path = mexpr_arg(h, mexpr_arg(h, t, 1), 1);
                 let r = mexpr_arg(h, t, 0);
                 if mn_has_head(h, r, "SyntaxFault") == 1 { mn_syntax_fault(h, r); }
                 if mn_is_tuple2(h, r) == 0 {
-                    mn_write(h, mn_path(h, which));
+                    mn_write(h, path);
                     mn_say(": read must return Tuple{m-expr, string}, got ");
                     mn_write(h, show_value(h, r));
                     mn_stop();
@@ -332,25 +333,29 @@ module main {
                 if mn_has_head(h, e, "Eof") == 1 {
                     more = 0;
                 } else {
-                    if mn_has_head(h, e, "SyntaxError") == 1 { mn_syntax_error(h, which, e); }
+                    if mn_has_head(h, e, "SyntaxError") == 1 { mn_syntax_error(h, path, e); }
                     let env = mn_expr2(h, "Apply", mn_sym(h, "env_global"), mn_none_args(h));
                     let call = mn_expr2(h, "Apply", mn_sym(h, "eval"), mn_expr2(h, "Tuple", mn_expr1(h, "Quote", e), env));
-                    let u = mn_keep(h, mn_expr2(h, "Do", call, mn_expr1(h, "Quote", mexpr_arg(h, r, 1))), source);
+                    let u = mn_keep(h, mn_expr2(h, "Do", call, mn_expr1(h, "Quote", mexpr_arg(h, r, 1))), mn_expr2(h, "Tuple", source, path));
                     text = mexpr_arg(h, u, 0);
-                    source = mexpr_arg(h, u, 1);
+                    source = mexpr_arg(h, mexpr_arg(h, u, 1), 0);
+                    path = mexpr_arg(h, mexpr_arg(h, u, 1), 1);
                 }
             }
             0
         }
 
-        fn mn_file(h: *Heap, which: u64) -> i64 { mn_source(h, which, mn_read(h, which)) }
+        fn mn_file(h: *Heap, which: u64) -> i64 {
+            let path = mn_path(h, which);
+            mn_source(h, path, mn_read(h, path))
+        }
 
         fn main() -> i64 {
             let h = heap_new(33554432, 2097152, 1048576, 1048576, 1048576);
             mn_types(h);
             mn_builtins(h);
             mn_file(h, 0);
-            mn_source(h, 0, mn_text(h, "_to_text(x @ Float) := ftos(x)"));
+            mn_source(h, mn_path(h, 0), mn_text(h, "_to_text(x @ Float) := ftos(x)"));
             let args = sys_argv(h);
             if h.pending != 0 { mn_stop_pending(h); }
             if is_kind(h, args, Kind::MExpr) == 1 { mn_io_stop(h, mexpr_arg(h, args, 0)); }
