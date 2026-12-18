@@ -25,6 +25,11 @@ jobs:
   vm-all:
     runs-on: ubuntu-latest
     timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1]
+    name: vm-all ${{ strategy.job-index }}/${{ strategy.job-total }}
     steps:
       - uses: actions/checkout@v4
       - name: Download Planck
@@ -46,4 +51,6 @@ jobs:
           mkdir -p vm-exe
           ./planck-bin/planck planck/tests/vm_main.pk vm-exe/planck-vm < /dev/null
       - name: Run every test on the VM
-        run: ./planck-bin/planck planck/tests/run_all.pk ./planck-bin/planck planck/tests vm-exe/planck-vm < /dev/null
+        env:
+          HEAVY_TESTS: vm_interp.pk,vm_main.pk,vm_num.pk,run_errors.pk,vm_sys.pk,vm_gc.pk,vm_compile.pk,vm_prim_array.pk
+        run: ./planck-bin/planck planck/tests/run_all.pk ./planck-bin/planck planck/tests vm-exe/planck-vm ${{ strategy.job-index }} ${{ strategy.job-total }} "$HEAVY_TESTS" < /dev/null
