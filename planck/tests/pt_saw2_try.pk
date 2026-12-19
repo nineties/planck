@@ -1,0 +1,24 @@
+import pe
+import pe::emit
+prog := pe{|
+scaled(x, k = 10, b = 1) := x * k + b
+early(x, k = 10) := { if (x < 0) return 0; x * k }
+two(a) := a * 100
+two(a, b) := a * 10 + b
+|}
+eval(prog, env_global())
+print("START")
+s := pe::specialize(prog, 'scaled, [])
+print(s)
+print(f"scaled {head(emit::program([s]))}")
+print(f"two {head(emit::program([pe::specialize(prog, 'two, [])]))}")
+no_lambda(f) := `Apply{Lambda{Tuple{}, Do{Def{g, none}, Set{g, !f}, g}}, Tuple{}}
+print(emit::program([no_lambda(5)]))
+print(emit::program([no_lambda('Fusion{Lambda{Tuple{x}, x}, h})]))
+e := pe::specialize(prog, 'early, [])
+print(e)
+print(f"early {head(emit::program([e]))}")
+r := eval(e, env_global())
+print(f"{r(3, 2)} {r(-1, 2)}")
+print(handle { r(3) } with (x, k) -> x)
+print("DONE")
