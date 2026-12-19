@@ -1,0 +1,204 @@
+# Copyright (C) 2026 nineties
+
+import test (*)
+import list
+import os
+import string
+import pe
+
+log := []
+note(v) := {
+    log = v :: log
+    v
+}
+hook := x -> "untouched"
+inc(x) := "the global inc"
+g(x) := "outer"
+h(x) := "outer"
+
+elements(e) := {
+    r := []
+    i := arity(e)
+    while (i > 0) {
+        i = i - 1
+        r = arg(e, i) :: r
+    }
+    r
+}
+body_of(m) := arg(arg(arg(m, 1), 0), 1)
+run(r) := eval(r, env_global())
+original(b, f) := run(`Apply{Lambda{Tuple{}, !mexpr_new('Do, elements(b).append([f]).list_to_array())}, Tuple{}})
+last_part(e) := arg(e, arity(e) - 1)
+inner(r) := arg(arg(r, 0), 1)
+has_definitions(r) := type(last_part(inner(r))) == MExpr
+observe(thunk) := {
+    log = []
+    v := thunk()
+    (v, reverse(log))
+}
+agree(b, f, statics, whole, call) := {
+    r := pe::specialize(b, f, statics)
+    expected := observe(() -> whole(original(b, f)))
+    check(observe(() -> call(run(r))), expected)
+    r
+}
+same(b, f, call) := agree(b, f, [], call, call)
+
+small := body_of('(module small {
+    limit := 3
+    inc(x) := x + limit
+    twice(x) := inc(inc(x))
+    export each(xs) := xs.map(inc)
+    export up(x) := twice(x)
+    export pick(b, x) := { f := if (b) inc else twice; f(x) }
+    export plain(x) := x + 1
+    export argument(limit) := { inc := limit + 1; inc }
+}))
+
+section("a function of the module as a value")
+r := pe::specialize(small, 'each, [])
+check(run(r)([1, 2]), [4, 5])
+check(has_definitions(r), true)
+check(run(pe::specialize(small, 'up, []))(1), 7)
+r = same(small, 'pick, f -> (f(true, 1), f(false, 1)))
+
+section("a residual without the names of the module has no definitions")
+r = same(small, 'plain, f -> f(1))
+check(has_definitions(r), false)
+check(arity(inner(r)), 3)
+r = same(small, 'argument, f -> f(4))
+check(has_definitions(r), false)
+
+section("the variable that a name means where it is read")
+order := body_of('(module order {
+    f(x) := g(x)
+    g(x) := "inner"
+    export call_f(x) := f(x)
+    n := 1
+    get() := n
+    n := 2
+    export call_get() := (get(), n)
+    h(1) := "inner"
+    export call_h(x) := h(x)
+    total := { part := 5; part + 1 }
+    export nested() := (total, part)
+}))
+check(run(pe::specialize(order, 'call_f, []))(1), "outer")
+check(run(pe::specialize(order, 'call_get, []))(), (1, 2))
+check(run(pe::specialize(order, 'call_h, []))(1), "inner")
+check(run(pe::specialize(order, 'nested, []))(), (6, 5))
+
+section("variables, statements and mutual recursion")
+state := body_of('(module state {
+    import list (first)
+    n := 0
+    seen := table_new()
+    table_set(seen, 1, "one")
+    note("init")
+    (a, b) := (10, 20)
+    hook = x -> x + b
+    bump() := { n = n + 1; n }
+    export next() := (bump(), n)
+    export look(k) := table_get(seen, k, none)
+    export sum(xs) := first(xs) + a + b
+    export hooked(x) := (a, hook(x))
+    export plain(x) := x + 1
+    fun even
+    fun odd
+    even = i -> if (i == 0) true else odd(i - 1)
+    odd = i -> if (i == 0) false else even(i - 1)
+    export parity(xs) := xs.map(even)
+    export parity1(i) := even(i)
+    chosen(x) := "first"
+    { () -> { chosen = x -> "second" } }()
+    export choice(x) := chosen(x)
+}))
+r = pe::specialize(state, 'next, [])
+one := run(r)
+two := run(r)
+check((one(), one()), ((1, 1), (2, 2)))
+check(two(), (1, 1))
+same(state, 'next, f -> (f(), f()))
+check(run(pe::specialize(state, 'look, []))(1), "one")
+same(state, 'sum, f -> f([1, 2]))
+hook = x -> "untouched"
+check(run(pe::specialize(state, 'hooked, []))(1), (10, 21))
+same(state, 'parity, f -> f([1, 2, 3]))
+agree(state, 'parity1, [('i, 5)], f -> f(5), f -> f())
+same(state, 'parity1, f -> (f(7), f(8)))
+same(state, 'choice, f -> f(1))
+r = pe::specialize(state, 'plain, [])
+check(has_definitions(r), false)
+check(observe(() -> run(r)(1)), (2, []))
+
+section("the syntax of a module in its definitions")
+shapes := body_of('(module shapes {
+    unit := 2
+    helper(x) := x * unit
+    macro Twice{e} := `(helper(!e) + helper(!e))
+    export macro Thrice{e} := `(helper(!e) * 3)
+    use(v) := Twice{v} + Thrice{v}
+    loop(xs) := { s := 0; for (q in xs) s = s + helper(q); s }
+    text(v) := f"<{helper(v)}>"
+    pick(v) := match v {
+        Foo{z} -> helper(z)
+      | _ -> 0
+    }
+    early(v) := { if (v == 0) return unit; 5 }
+    both(u, v) := u == 1 and v or unit
+    init(self, x) := {
+        self.x = x
+    }
+    get(self) := self.x + unit
+    export go(v) := (use(v), loop([v, 1]), text(v), pick(Foo{v}), early(v), both(0, 1))
+    export as_values(v) := [use, loop, text, pick, early].length() + helper(v)
+    export direct(v) := Twice{v}
+    export object(v) := { o := shapes::new(v); o.get() + shapes::direct(v) }
+}))
+check(run(pe::specialize(shapes, 'direct, []))(3), 12)
+check(expand_macro('Thrice{1}, 0), 'Thrice{1})
+same(shapes, 'go, f -> f(3))
+agree(shapes, 'go, [('v, 0)], f -> f(0), f -> f())
+same(shapes, 'as_values, f -> f(3))
+same(shapes, 'direct, f -> f(3))
+same(shapes, 'object, f -> f(3))
+
+section("a small partial evaluator")
+tiny := body_of('(module tiny {
+    ops := ['Add, 'Mul]
+    calls := 0
+    fun walk
+    parts(e) := [arg(e, 0), arg(e, 1)]
+    known(e) := type(e) == Int
+    fold(h, a, b) := if (h == 'Add) a + b else a * b
+    join(h, xs) := if (xs.all(known)) fold(h, xs.first(), xs.last()) else mexpr_new(h, xs.list_to_array())
+    value(x, env) := { p := env.find(p -> arg(p, 0) == x); if (p == none) x else arg(p, 1) }
+    walk = (e, env) -> if (type(e) == Symbol) value(e, env)
+        else if (type(e) == MExpr and ops.member(head(e))) {
+            calls = calls + 1
+            join(head(e), parts(e).map(a -> walk(a, env)))
+        } else e
+    export spec(e, env) := { r := walk(e, env); (r, calls) }
+}))
+p := 'Add{Mul{x, 3}, Add{y, 4}}
+env := [('x, 5)]
+same(tiny, 'spec, f -> (f(p, env), f(p, [('x, 5), ('y, 1)])))
+agree(tiny, 'spec, [('e, p)], f -> (f(p, env), f(p, [])), f -> (f(env), f([])))
+agree(tiny, 'spec, [('env, env)], f -> (f(p, env), f(p, env)), f -> (f(p), f(p)))
+agree(tiny, 'spec, [('e, p), ('env, env)], f -> (f(p, env), f(p, env)), f -> (f(), f()))
+
+section("a function of the partial evaluator")
+text := unwrap(os::read_file("planck/lib/pe.pk"))
+self := none
+while (self == none) {
+    t := parse(text)
+    d := arg(t, 0)
+    text = arg(t, 1)
+    if (type(d) == MExpr and head(d) == 'Def and arg(d, 0) == 'pe) self = body_of(d)
+}
+q := 'Foo{a, TypeOf{b, List}}
+r = pe::specialize(self, 'pattern_types, [])
+check(run(r)(q), ['List])
+check(original(self, 'pattern_types)(q), ['List])
+
+finish()
