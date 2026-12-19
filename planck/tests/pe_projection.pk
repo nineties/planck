@@ -1,0 +1,80 @@
+# Copyright (C) 2026 nineties
+
+import test (*)
+import pe
+
+int_interp := pe{|
+int_step(code, acc) := if (code == 0) acc else {
+    v := int_step(code // 16, acc)
+    op := code % 4
+    k := (code // 4) % 4 + 1
+    if (op == 0) v + k
+    else if (op == 1) v * k
+    else if (op == 2) v - k
+    else v * v % 1000003
+}
+int_run(code, x) := int_step(code, x)
+|}
+eval(int_interp, env_global())
+
+term_interp := pe{|
+term_run(e, x) := if (head(e) == 'Num) arg(e, 0)
+    else if (head(e) == 'Var) x
+    else if (head(e) == 'Add) term_run(arg(e, 0), x) + term_run(arg(e, 1), x)
+    else term_run(arg(e, 0), x) * term_run(arg(e, 1), x)
+|}
+eval(term_interp, env_global())
+
+functions(r) := arg(arg(r, 0), 1)
+run(r) := eval(r, env_global())
+count(e, p) := if (type(e) != MExpr) 0 else {
+    n := if (p(e)) 1 else 0
+    i := 0
+    while (i < arity(e)) {
+        n = n + count(arg(e, i), p)
+        i = i + 1
+    }
+    n
+}
+calls(e, f) := count(e, x -> head(x) == 'Apply and arg(x, 0) == f)
+check_same(f, g, xs) := for (x in xs) check(g(x), f(x))
+
+section("first projection, the program is an integer")
+r := pe::specialize(int_interp, 'int_run, [('code, 2134)])
+check(arity(functions(r)), 3)
+check(calls(r, 'int_step), 0)
+check(count(r, x -> head(x) == 'If), 0)
+check_same(x -> (x + 3) * 2 - 2, run(r), [0, 5, -7, 1000])
+check_same(x -> int_run(2134, x), run(r), [0, 5, -7, 1000])
+r = pe::specialize(int_interp, 'int_run, [('code, 22222314763695)])
+check(count(r, x -> head(x) == 'If), 0)
+check_same(x -> int_run(22222314763695, x), run(r), [0, 7, -3, 123456])
+
+section("first projection, the program is a term")
+program := Add{Mul{Var{}, Num{3}}, Num{1}}
+r = pe::specialize(term_interp, 'term_run, [('e, program)])
+check(arity(functions(r)), 3)
+check(calls(r, 'term_run), 0)
+check(calls(r, 'head), 0)
+check(calls(r, 'arg), 0)
+check(count(r, x -> head(x) == 'If), 0)
+check_same(x -> x * 3 + 1, run(r), [0, 5, -7, 1000])
+check_same(x -> term_run(program, x), run(r), [0, 5, -7, 1000])
+
+section("first projection, the interpreter matches the program by patterns")
+match_interp := pe{|
+match_run(Num{n}, x) := n
+match_run(Var{}, x) := x
+match_run(Add{a, b}, x) := match_run(a, x) + match_run(b, x)
+match_run(Mul{a, b}, x) := match_run(a, x) * match_run(b, x)
+match_main(e, x) := match_run(e, x)
+|}
+eval(match_interp, env_global())
+r = pe::specialize(match_interp, 'match_main, [('e, program)])
+check(arity(functions(r)), 3)
+check(calls(r, 'match_run), 0)
+check(count(r, x -> head(x) == 'If), 0)
+check_same(x -> x * 3 + 1, run(r), [0, 5, -7, 1000])
+check_same(x -> match_run(program, x), run(r), [0, 5, -7, 1000])
+
+finish()
