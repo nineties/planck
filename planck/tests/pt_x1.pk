@@ -1,0 +1,105 @@
+import pe
+import pemain
+import peold
+import list
+print("LOADED")
+out := []
+note(v) := { out = v :: out; v }
+amb() := perform Amb{}
+dfs(f, vs) := handle { r := f(); [r] } with (Amb{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+bfs(f, vs) := {
+    queue := []
+    done := []
+    handle { r := f(); done = r :: done; 0 } with (Amb{}, k) -> { queue = queue.append(vs.map(v -> (k, v))); 0 }
+    while (queue != []) {
+        q := queue.first()
+        queue = queue.rest()
+        arg(q, 0)(arg(q, 1))
+    }
+    reverse(done)
+}
+count(e, p) := {
+    n := if (p(e)) 1 else 0
+    if (type(e) == MExpr) {
+        i := 0
+        while (i < arity(e)) { n = n + count(arg(e, i), p); i = i + 1 }
+    } else 0
+    n
+}
+prog := pe{|
+amb() := perform Amb{}
+add(a, b) := a + b
+arm(x) := { c := x; match amb() { 0 -> 0 | n -> { c = c + n; 0 } }; c }
+arm_value(x) := { c := x; match amb() { n -> { c = c + n; c } } }
+arm_in_args(x) := { c := x; add(match amb() { 0 -> 0 | n -> { c = c + n; 0 } }, c) }
+arm_of_call(x) := { c := x; match add(1, amb()) { 0 -> 0 | n -> { c = c + n; 0 } }; c }
+arm_nested(x) := { c := x; match amb() { 0 -> 0 | n -> match amb() { m -> { c = c + n + m; 0 } } }; c }
+subject_nested(x) := { c := x; match match amb() { n -> { c = c + n; n } } { 0 -> 0 | m -> { c = c * 2 + m; 0 } }; c }
+arm_guard(x) := { c := x; match amb() { n if (n > c) -> { c = c + n; 0 } | n -> { c = c + 100; 0 } }; c }
+guard_amb(x) := { c := x; match x { n if (amb() > 10) -> { c = c + 1; 0 } | n -> { c = c + 100; 0 } }; c }
+arm_call(x) := { c := x; { 0 -> 0 | n -> { c = c + n; 0 } }(amb()); c }
+hidden(x) := { a := amb(); c := x; f := () -> { c = c + 1; c }; r := amb(); if (x > 100) { amb := () -> 1; r = r + amb() } else 0; f() + a + r }
+hidden_branch(x, y) := { c := x; d := if (y > 0) { amb := () -> 1; amb() } else amb(); c = c + d; c }
+hidden_before(x, y) := { c := x; d := if (y > 0) amb() else { amb := () -> 1; amb() }; c = c + d; c }
+hidden_callee(x, y) := { c := x; c = c + hidden_one(y); c }
+hidden_one(y) := { r := if (y > 0) { amb := () -> 1; amb() } else 0; r + amb() }
+outer_name(x) := { a := amb(); g := () -> 1; c := x; f := () -> { c = c + 1; c }; if (a > 0) { g := () -> amb(); a = a + g() } else 0; b := f(); if (a > 5) { g = () -> 2; 0 } else 0; b + a }
+print_loop(n, x) := { s := 0; i := 0; while (i < n) { s = s + x * i; print(s); i = i + 1 }; s }
+word_loop(n, x) := { s := 0; i := 0; while (i < n) { s = s + x * i; print("word"); i = i + 1 }; s }
+text_loop(n, x) := { s := 0; i := 0; while (i < n) { s = s + x * i; print(f"{i} {s}"); i = i + 1 }; s }
+index_loop(n, a, b) := { s := 0; i := 0; while (i < n) { s = s + a[i] * b[i]; i = i + 1 }; s }
+store_loop(n, a, x) := { i := 0; while (i < n) { a[i] = x + i; i = i + 1 }; a[0] + a[1] }
+array_loop(n, a) := { s := 0; i := 0; while (i < n) { s = s + array_get(a, i); i = i + 1 }; s }
+method_loop(n, a) := { s := 0; i := 0; while (i < n) { s = s + a.length() * i; i = i + 1 }; s }
+for_loop(x) := { s := x; for (i in (1, 2, 3)) { s = s + i; print(s) }; s }
+at(a, i) := a[i]
+at_loop(n, a) := { s := 0; i := 0; while (i < n) { s = s + at(a, i); i = i + 1 }; s }
+nested_loop(n, a, b) := { t := 0; j := 0; while (j < n) { t = t + index_loop(2, a, b); j = j + 1 }; t }
+offset_loop(n, a, k) := { s := 0; i := 0; while (i < n) { s = s + a[k + i]; i = i + 1 }; s }
+key_loop(n, a, k) := { s := 0; i := 0; while (i < n) { s = s + a[k]; i = i + 1 }; s }
+index_fn(x, t, f) := { c := x; r := t[f]; c = c + arg(r, 0); c }
+matrix(x, a) := { c := x; r := a[0]; c = c + r; c }
+text_amb(x, a) := { c := x; r := f"{a}"; c = c + 1; if (r == "") 0 else c }
+same_loop(n, a, b) := { s := 0; i := 0; while (i < n) { if (identical(a, b)) s = s + i else 0; i = i + 1 }; s }
+|}
+print("PARSED")
+eval(prog, env_global())
+made := [("main", pemain::specialize), ("old", peold::specialize), ("new", pe::specialize)]
+orders := [("dfs", dfs), ("bfs", bfs)]
+try(name, statics, original, call) := for (v in made) {
+    r := arg(v, 1)(prog, name, statics)
+    h := eval(r, env_global())
+    bad := false
+    for (p in orders) {
+        a := arg(p, 1)(original, [10, 20])
+        b := arg(p, 1)(() -> call(h), [10, 20])
+        if (a == b) print(f"same {name} {arg(v, 0)} {arg(p, 0)} {a}") else {
+            bad = true
+            print(f"DIFF {name} {arg(v, 0)} {arg(p, 0)} original {a} residual {b}")
+        }
+    }
+    if (bad and arg(v, 0) == "new") print(f"  {r}") else 0
+}
+for (name in ['arm, 'arm_value, 'arm_in_args, 'arm_of_call, 'arm_nested, 'subject_nested, 'arm_guard, 'guard_amb, 'arm_call, 'hidden, 'outer_name]) {
+    f := eval(name, env_global())
+    try(name, [('x, 1)], () -> f(1), h -> h())
+    try(name, [], () -> f(1), h -> h(1))
+}
+for (name in ['hidden_branch, 'hidden_before, 'hidden_callee]) for (y in [0, 1]) {
+    f := eval(name, env_global())
+    try(name, [('x, 1)], () -> f(1, y), h -> h(y))
+}
+shape_of(name, statics) := for (v in made) {
+    r := arg(v, 1)(prog, name, statics)
+    print(f"SHAPE {name} {arg(v, 0)} while={count(r, e -> type(e) == MExpr and head(e) == 'While)} nodes={count(r, e -> true)}")
+    if (arg(v, 0) == "new") print(f"  {r}") else 0
+}
+for (name in ['print_loop, 'word_loop, 'text_loop, 'index_loop, 'store_loop, 'array_loop, 'method_loop, 'at_loop, 'nested_loop, 'offset_loop, 'key_loop, 'same_loop]) shape_of(name, [('n, 3)])
+shape_of('for_loop, [])
+try('index_fn, [('x, 1)], () -> index_fn(1, (1, 2), (1) -> amb()), h -> h((1, 2), (1) -> amb()))
+_index_get = (Matrix{_}, _) -> amb() | _index_get
+show = (Box{_}) -> amb() | show
+try('matrix, [('x, 1)], () -> matrix(1, Matrix{0}), h -> h(Matrix{0}))
+try('text_amb, [('x, 1)], () -> text_amb(1, Box{0}), h -> h(Box{0}))
+shape_of('index_loop, [('n, 3)])
+print("END")
