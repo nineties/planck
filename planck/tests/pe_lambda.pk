@@ -26,6 +26,7 @@ value(Num{v}, x) := v
 value(Var{}, x) := x
 value(Add{a, b}, x) := value(a, x) + value(b, x)
 value(Mul{a, b}, x) := value(a, x) * value(b, x)
+value_of_term(e, x) := value(e, x)
 fact(n) := n * fact(n - 1)
 fact(0) := 1
 kind(x) := "other"
@@ -199,7 +200,7 @@ check(functions(r), 2)
 
 section("a static term chooses the clauses")
 program := Add{Mul{Var{}, Num{3}}, Add{Num{1}, Var{}}}
-r = agree('value, [('a, program)], () -> value(program, 5), f -> f(5))
+r = agree('value_of_term, [('e, program)], () -> value(program, 5), f -> f(5))
 value_of := pe{|
 interpret(e, x) := value(e, x)
 value(Num{v}, x) := v
@@ -587,6 +588,49 @@ for (h in [adder, equal_of_boxes, 1]) for (f in ['is_adder, 'is_not_adder, 'adde
     r = agree(f, [('h, h)], () -> original(h), g -> g())
 }
 
+mismatch_of(thunk) := {
+    log = []
+    xs := handle { thunk(); "no error" } with (MatchingFailed{_, xs, _}, k) -> xs
+    (xs, reverse(log))
+}
+
+section("a static input goes to the parameter with its name only")
+partly_named := pe{|
+pick(a, true) := a
+pick(a, false) := a + 1
+scale(a, 0) := 0
+scale(a, 1) := a * 10
+crossed(_, a) := a * 2
+crossed(a, 0) := a
+unnamed(_, _) := 1
+unnamed(0, 0) := 2
+|}
+for (c in [('pick, true), ('pick, false), ('scale, 0), ('scale, 1), ('crossed, 0), ('crossed, 1)]) {
+    v := arg(c, 1)
+    in_own_env(partly_named, arg(c, 0), [], g -> g(5, v), g -> g(5, v))
+    in_own_env(partly_named, arg(c, 0), [('a, 5)], g -> g(5, v), g -> g(v))
+}
+eval(partly_named, env_global())
+for (v in [0, 1]) check(run(pe::specialize(partly_named, 'unnamed, [('a, 0)]))(v, 0), unnamed(v, 0))
+
+section("a function fused with itself again and again")
+fused_often := pe{|
+fused_up(n, x) := { f := 1 -> 2; i := 0; while (i < n) { f = (f | f); i = i + 1 }; f(x) }
+fused_down(f, n, x) := if (n == 0) f(x) else fused_down((f | f), n - 1, x)
+fused_calls(n, x) := fused_down(1 -> 2, n, x)
+|}
+eval(fused_often, env_global())
+for (f in ['fused_up, 'fused_calls]) {
+    original := eval(f, env_global())
+    for (n in [2, 8]) {
+        r = pe::specialize(fused_often, f, [('n, n)])
+        check((f, n, uses(r, 2) <= 64), (f, n, true))
+        check(run(r)(1), 2)
+        check(mismatch_of(() -> run(r)(3)), mismatch_of(() -> original(n, 3)))
+    }
+    check((f, uses(pe::specialize(fused_often, f, [('n, 40)]), 2) <= 64), (f, true))
+}
+
 section("a static list that grows by sharing")
 for (n in [3, 12, 60]) r = agree('doubled, [('xs, []), ('n, n)], () -> doubled([], n), f -> f())
 r = agree('doubled, [('xs, [])], () -> doubled([], 12), f -> f(12))
@@ -638,11 +682,6 @@ r = agree('missing_while, [('x, 5)], () -> missing_while(0, 5), f -> f(0))
 gone(r, ['missing_while])
 
 section("no clause matches")
-mismatch_of(thunk) := {
-    log = []
-    xs := handle { thunk(); "no error" } with (MatchingFailed{_, xs, _}, k) -> xs
-    (xs, reverse(log))
-}
 fails(f, statics, original, residual) := {
     g := run(pe::specialize(prog, f, statics))
     check(mismatch_of(() -> residual(g)), mismatch_of(original))

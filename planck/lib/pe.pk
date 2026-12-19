@@ -320,15 +320,15 @@ module pe {
         }
     }
 
-    param_name(fn, i) := {
+    param_name(fn, i, taken) := {
         names := reverse(arg(fn, 1)).map(c -> {
             p := arg(arg(c, 1), i)
             if (is_head(p, 'TypeOf)) arg(p, 0) else p
-        }).filter(p -> type(p) == Symbol and p != '_ and not(names_constant(p)))
-        if (names == []) 'a else names.first()
+        }).filter(p -> type(p) == Symbol and p != '_ and not(names_constant(p)) and not(taken.member(p)))
+        if (names == []) symbol::intern(f"%arg{i}") else names.first()
     }
 
-    param_names(fn) := list::range(0, arg(fn, 2)).map(i -> param_name(fn, i))
+    param_names(fn) := list::range(0, arg(fn, 2)).foldl((names, i) -> names.append([param_name(fn, i, names)]), [])
 
     simple(fn) := arg(fn, 1).length() == 1 and arg(arg(fn, 1).first(), 0) == none and
         parts(arg(arg(fn, 1).first(), 1)).all(p -> type(p) == Symbol and p != '_ and not(names_constant(p)))
@@ -602,6 +602,7 @@ module pe {
         size := 0
         limit := 64
         max_funs := 200
+        max_clauses := 64
         steps := 0
         max_steps := 100000
         memo := []
@@ -1189,7 +1190,7 @@ module pe {
             gs := alternatives(g, hist)
             if (f == Static{none}) Res{arg(a, 0), g, arg(a, 2)}
             else if (g == Static{none}) Res{arg(a, 0), f, arg(a, 2)}
-            else if (fs == none or gs == none)
+            else if (fs == none or gs == none or fs.length() + gs.length() > max_clauses)
                 Res{arg(a, 0), Dyn{term('Fusion, [expr(f), expr(g)])}, arg(a, 2)}
             else {
                 n := label('fn)

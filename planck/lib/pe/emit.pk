@@ -324,11 +324,25 @@ module emit {
 
     written := ['Do, 'Def, 'Set, 'If, 'While]
 
+    constant_pattern(p) := p == true or p == false or p == none or type(p) == Int or type(p) == String
+        or (is_form(p, 'Quote, 1) and (type(arg(p, 0)) == Symbol or type(arg(p, 0)) == Int or type(arg(p, 0)) == String))
+
+    answers(e, b) := is_form(e, 'Lambda, 2) and type(arg(e, 0)) == MExpr and head(arg(e, 0)) == 'Tuple
+        and is_form(arg(e, 1), 'Quote, 1) and arg(arg(e, 1), 0) == b
+
+    is_constant_test(e) := is_form(e, 'Apply, 2) and is_form(arg(e, 0), 'Fusion, 2)
+        and answers(arg(arg(e, 0), 0), true) and answers(arg(arg(e, 0), 1), false)
+        and term_parts(arg(arg(arg(e, 0), 0), 0)).all(constant_pattern)
+        and term_parts(arg(arg(arg(e, 0), 1), 0)).all(p -> p == '_)
+        and arity(arg(arg(arg(e, 0), 0), 0)) == arity(arg(e, 1))
+        and arity(arg(arg(arg(e, 0), 1), 0)) == arity(arg(e, 1))
+
     fun unwritten
 
     unwritten_in(es) := es.foldl((acc, e) -> if (acc == none) unwritten(e) else acc, none)
 
     unwritten = e -> if (type(e) != MExpr or head(e) == 'Quote) none
+        else if (is_constant_test(e)) unwritten_in(term_parts(arg(e, 1)))
         else if (is_form(e, 'Apply, 2)) unwritten_in([arg(e, 0)].append(term_parts(arg(e, 1))))
         else if (written.member(head(e))) unwritten_in(term_parts(e))
         else head(e)
@@ -361,6 +375,7 @@ module emit {
         ImportDef{"planck/lib/vm/types.native"},
         ExternDef{"pe_global", heap_params(["s"]), "u64"},
         ExternDef{"pe_set_global", heap_params(["s", "v"]), "u64"},
+        ExternDef{"value_equal", heap_params(["a", "b"]), "u64"},
         ExternDef{"pe_fast2", heap_params(["f", "a", "b"]), "u64"},
         ExternDef{"pe_tuple", word_params.append(u64_params(["n"])), "u64"},
         ExternDef{"pe_put", heap_params(["t", "i", "v"]), "u64"},
@@ -535,6 +550,17 @@ module emit {
             slot_var(d)
         }
 
+        constant_test(ps, xs) := {
+            os := args_of(xs)
+            d := temp()
+            hit := ps.zip(os).foldl((ss, q) ->
+                [when(differ(CallE{"value_equal", [heap_var, arg(q, 1), gx(arg(q, 0))]}, zero), ss)],
+                [AssignS{slot_name(d), true_word}])
+            put(AssignS{slot_name(d), false_word})
+            for (s in hit) put(s)
+            slot_var(d)
+        }
+
         gx = e -> if (type(e) == Int) integer(e)
             else if (type(e) == String or type(e) == Float) konst_word(e)
             else if (e == true) true_word
@@ -603,7 +629,8 @@ module emit {
                     put(jump(lh))
                     start(lx)
                     none_word
-                } else if (h == 'Apply) {
+                } else if (is_constant_test(e)) constant_test(term_parts(arg(arg(arg(e, 0), 0), 0)), term_parts(arg(e, 1)))
+                else if (h == 'Apply) {
                     f := arg(e, 0)
                     xs := term_parts(arg(e, 1))
                     g := if (type(f) == Symbol and local(f) < 0) callee(f) else none
