@@ -368,13 +368,18 @@ module pe {
     has_guard(e) := type(e) == MExpr and head(e) != 'Quote and
         (head(e) == 'Clause and arity(e) == 3 and arg(e, 0) != none or parts(e).any(has_guard))
 
-    arg_counts(c) := {
-        n := arity(arg(c, 1))
+    names_with_defaults(c) := {
         b := arg(c, 2)
         check := if (is_head(b, 'Do) and arity(b) > 0) arg(b, 0) else none
         if (is_head(check, 'Apply) and arg(check, 0) == '_kwcheck)
-            list::range(n - 1, n + arity(arg(arg(arg(check, 1), 1), 0)))
-        else [n]
+            parts(arg(arg(arg(check, 1), 1), 0))
+        else []
+    }
+
+    arg_counts(c) := {
+        n := arity(arg(c, 1))
+        names := names_with_defaults(c)
+        if (names == []) [n] else list::range(n - 1, n + names.length())
     }
 
     fn_of(f, items, set_names, opaque, plain_guards) := {
@@ -410,6 +415,12 @@ module pe {
     }
 
     param_names(fn) := list::range(0, arg(fn, 2)).foldl((names, i) -> names.append([param_name(fn, i, names)]), [])
+
+    may_be_omitted(fn, name) := arg(fn, 1).any(c -> names_with_defaults(c).member(name) or
+        list::range(arg(fn, 2), arity(arg(c, 1))).any(i -> {
+            p := arg(arg(c, 1), i)
+            name == (if (is_head(p, 'TypeOf) or is_head(p, 'Rest)) arg(p, 0) else p)
+        }))
 
     simple(fn) := arg(fn, 1).length() == 1 and arg(arg(fn, 1).first(), 0) == none and
         parts(arg(arg(fn, 1).first(), 1)).all(p -> type(p) == Symbol and p != '_ and not(names_constant(p)))
@@ -1980,7 +1991,10 @@ module pe {
 
         fn := fn_named(entry)
         if (fn == none) panic(f"pe::specialize: no function {entry} in the section")
-        shapes := param_names(fn).map(p -> {
+        fixed := param_names(fn)
+        for (kv in statics) if (not(fixed.member(arg(kv, 0))) and may_be_omitted(fn, arg(kv, 0)))
+            panic(f"pe::specialize: the argument {arg(kv, 0)} of {entry} can be omitted, so it cannot be static")
+        shapes := fixed.map(p -> {
             kv := statics.find(kv -> arg(kv, 0) == p)
             if (kv == none) Rt{} else Static{arg(kv, 1)}
         })
