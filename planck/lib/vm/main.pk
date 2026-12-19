@@ -32,8 +32,7 @@ import os
 "   Then it reads "
 "   planck/init.pk as planck0 does: it calls the global variable parse "
 "   with the text that is left and, until parse gives Eof{}, the global "
-"   variable eval with each M-expression and env_global(), and then "
-"   makes f\"{x}\" write a float x as ftos(x). When it is given an argument, "
+"   variable eval with each M-expression and env_global(). When it is given an argument, "
 "   it reads the file of the first argument in the same way, so that a "
 "   parse that the file puts in the global variable parse reads the "
 "   expressions after it. Like load, it answers Origin{} performed by "
@@ -345,16 +344,6 @@ module main {
             0
         }
 
-        fn mn_float_text(h: *Heap) -> i64 {
-            let x = mn_sym(h, "x");
-            let params = mn_expr1(h, "Tuple", mn_expr2(h, "TypeOf", x, mn_sym(h, "Float")));
-            let body = mn_expr2(h, "Apply", mn_sym(h, "ftos"), mn_expr1(h, "Tuple", x));
-            let def = mn_expr2(h, "Defun", mn_sym(h, "_to_text"), mn_expr2(h, "Lambda", params, body));
-            let env = mn_expr2(h, "Apply", mn_sym(h, "env_global"), mn_none_args(h));
-            mn_run(h, mn_expr2(h, "Apply", mn_sym(h, "eval"), mn_expr2(h, "Tuple", mn_expr1(h, "Quote", def), env)));
-            0
-        }
-
         fn mn_file(h: *Heap, which: u64) -> i64 {
             let path = mn_path(h, which);
             mn_source(h, path, mn_read(h, path))
@@ -365,7 +354,6 @@ module main {
             mn_types(h);
             mn_builtins(h);
             mn_file(h, 0);
-            mn_float_text(h);
             let args = sys_argv(h);
             if h.pending != 0 { mn_stop_pending(h); }
             if is_kind(h, args, Kind::MExpr) == 1 { mn_io_stop(h, mexpr_arg(h, args, 0)); }
