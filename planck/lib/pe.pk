@@ -391,13 +391,14 @@ module pe {
 
     compound(x) := type(x) == MExpr or type(x) == List
 
-    room(x, n) := if (n <= 0 or not(compound(x))) n - 1
-        else children(x).foldl((left, c) -> if (left <= 0) left else room(c, left), n - 1)
+    room(x, n, given) := if (n <= 0 or not(compound(x)) or x == [] or given(x)) n - 1
+        else if (type(x) == List) room(x.rest(), room(x.first(), n, given), given)
+        else parts(x).foldl((left, c) -> if (left <= 0) left else room(c, left, given), n - 1)
 
     fold2(f, a, b) := if (f == 'equal) Folded{a == b}
         else if (f == 'not_equal) Folded{a != b}
         else if (type(a) == Int and type(b) == Int) fold_int(f, a, b)
-        else if (f == cons_name and type(b) == List and room([a, b], max_list) > 0) Folded{a :: b}
+        else if (f == cons_name and type(b) == List) Folded{a :: b}
         else if (f == 'arg and type(a) == MExpr and type(b) == Int) fold_item(f, a, b)
         else none
 
@@ -432,22 +433,9 @@ module pe {
         else if (vs.length() == 2) fold_function(f, vs.first(), vs.rest().first())
         else none
 
-    fun embeds
-
-    subseq([], _, _) := true
-    subseq(_ :: _, [], _) := false
-    subseq(x :: xs, y :: ys, loose) := if (embeds(x, y, loose)) subseq(xs, ys, loose)
-        else subseq(x :: xs, ys, loose)
-
-    embeds = (a, b, loose) -> if (type(a) == Int and type(b) == Int)
-            loose or magnitude(a) <= magnitude(b)
-        else if (type(a) == String and type(b) == String)
-            string::length(a) <= string::length(b)
-        else if (type(a) == Symbol and type(b) == Symbol) true
-        else if (compound(b) and children(b).any(c -> embeds(a, c, loose))) true
-        else if (compound(a) and type(a) == type(b))
-            subseq(children(a), children(b), loose)
-        else type(a) == type(b)
+    quoted(e) := if (type(e) != MExpr) []
+        else if (head(e) == 'Quote) [arg(e, 0)]
+        else parts(e).concat_map(quoted)
 
     weight(v) := if (is_head(v, 'Fn)) arg(v, 2) else 0
 
@@ -474,20 +462,27 @@ module pe {
 
     fun shape_embeds
 
-    shapes_embed(xs, ys, loose) := xs.length() == ys.length() and
-        xs.zip(ys).all(p -> shape_embeds(arg(p, 0), arg(p, 1), loose))
+    plain(s) := not(is_static(s) and compound(arg(s, 0)))
 
-    function_embeds(a, b, loose) := if (arg(a, 0) == arg(b, 0)) shapes_embed(arg(a, 1), arg(b, 1), loose)
+    shapes_embed(xs, ys, within) := xs.length() == ys.length() and {
+        ps := xs.zip(ys)
+        ps.all(p -> not(plain(arg(p, 0))) or shape_embeds(arg(p, 0), arg(p, 1), within)) and
+            ps.all(p -> plain(arg(p, 0)) or shape_embeds(arg(p, 0), arg(p, 1), within))
+    }
+
+    function_embeds(a, b, within) := if (arg(a, 0) == arg(b, 0)) shapes_embed(arg(a, 1), arg(b, 1), within)
         else weight(a) <= weight(b) and {
             cs := codes(b)
             codes(a).all(c -> cs.member(c))
         }
 
-    shape_embeds = (a, b, loose) -> if (is_static(a) and is_static(b)) embeds(arg(a, 0), arg(b, 0), loose)
-        else if (is_head(a, 'Fn) and is_head(b, 'Fn)) function_embeds(a, b, loose)
+    shape_embeds = (a, b, within) -> if (is_static(a) and is_static(b)) within(arg(a, 0), arg(b, 0))
+        else if (is_head(a, 'Fn) and is_head(b, 'Fn)) function_embeds(a, b, within)
         else a == b
 
-    cfg_embeds(a, b, loose) := arg(a, 0) == arg(b, 0) and shapes_embed(arg(a, 1), arg(b, 1), loose)
+    cfg_embeds(a, b, within) := arg(a, 0) == arg(b, 0) and shapes_embed(arg(a, 1), arg(b, 1), within)
+
+    within_set(xs, ys) := xs.all(x -> ys.member(x))
 
     changed(hist, i, v) := term('Hist, list::range(0, 5).map(j -> if (i == j) v else arg(hist, j)))
 
@@ -754,6 +749,108 @@ module pe {
         memo := []
         funs := []
         slots := []
+        inputs := none
+        numbers := table::new()
+        nodes := table::new()
+        moves := []
+        crossed := []
+
+        fun take_input
+        take_input = x -> if (compound(x) and not(inputs.has(x))) {
+            rest := x
+            while (type(rest) == List and rest != [] and not(inputs.has(rest))) {
+                inputs.set(rest, true)
+                take_input(rest.first())
+                rest = rest.rest()
+            }
+            inputs.set(rest, true)
+            if (type(x) == MExpr) parts(x).each(take_input) else none
+        } else none
+
+        from_input(x) := if (not(compound(x))) type(x) == String or type(x) == Symbol or names_constant(x)
+            else {
+                if (inputs == none) {
+                    inputs = table::new()
+                    statics.each(kv -> take_input(arg(kv, 1)))
+                    items.concat_map(quoted).each(take_input)
+                } else none
+                inputs.has(x)
+            }
+
+        holdable(x) := room(x, max_list, from_input) > 0
+
+        fun number_of
+        number_of = x -> {
+            known := numbers.get(x, none)
+            if (known != none) known else {
+                kids := if (compound(x)) children(x).map(number_of) else []
+                count := kids.foldl((acc, k) -> acc + arg(nodes.get(k, none), 1), 1)
+                n := nodes.len()
+                nodes.set(n, Node{x, count, kids, from_input(x)})
+                numbers.set(x, n)
+                n
+            }
+        }
+
+        embedding(loose, by_input) := {
+            answers := table::new()
+            fun fits
+            fits_each(xs, ys) := if (xs == []) true
+                else if (ys == []) false
+                else if (fits(xs.first(), ys.first())) fits_each(xs.rest(), ys.rest())
+                else fits_each(xs, ys.rest())
+            fits_node(m, a, b) := {
+                x := arg(a, 0)
+                y := arg(b, 0)
+                if (by_input and arg(b, 3)) false
+                else if (type(x) == Int and type(y) == Int) loose or magnitude(x) <= magnitude(y)
+                else if (type(x) == String and type(y) == String) string::length(x) <= string::length(y)
+                else if (arg(b, 2).any(k -> fits(m, k))) true
+                else if (by_input and arg(a, 3) or type(x) != type(y)) false
+                else not(compound(x)) or fits_each(arg(a, 2), arg(b, 2))
+            }
+            fits = (m, n) -> if (m == n) true else {
+                a := nodes.get(m, none)
+                b := nodes.get(n, none)
+                if (arg(a, 1) > arg(b, 1)) false else {
+                    known := answers.get([m, n], none)
+                    if (known != none) known else {
+                        r := fits_node(m, a, b)
+                        answers.set([m, n], r)
+                        r
+                    }
+                }
+            }
+            (a, b) -> if (type(a) == Int and type(b) == Int) loose or magnitude(a) <= magnitude(b)
+                else a == b or not(by_input and from_input(b)) and fits(number_of(a), number_of(b))
+        }
+
+        strict_input := embedding(false, true)
+        loose_input := embedding(true, true)
+        strict_size := embedding(false, false)
+        loose_size := embedding(true, false)
+
+        comparison(name, loose) := if (crossed.member(name)) { if (loose) loose_size else strict_size }
+            else if (loose) loose_input
+            else strict_input
+
+        moves_input(a, b) := is_static(a) and is_static(b) and a != b and
+            from_input(arg(a, 0)) and from_input(arg(b, 0))
+
+        follow(hist, cfg) := {
+            name := arg(cfg, 0)
+            last := if (crossed.member(name)) none else arg(hist, 0).find(c -> arg(c, 0) == name)
+            if (last != none) {
+                xs := arg(last, 1)
+                ys := arg(cfg, 1)
+                moved := list::range(0, xs.length()).filter(i -> moves_input(xs.nth(i), ys.nth(i)))
+                if (moves.any(m -> arg(m, 0) == name and
+                        not(within_set(arg(m, 1), moved)) and not(within_set(moved, arg(m, 1)))))
+                    crossed = name :: crossed
+                else if (not(moves.member((name, moved)))) moves = (name, moved) :: moves
+                else none
+            } else none
+        }
 
         label(base) := {
             count = count + 1
@@ -1204,7 +1301,7 @@ module pe {
             g := cfg
             again := true
             while (again) {
-                m := if (memo_of(g) == none) memo.find(c -> cfg_embeds(arg(c, 0), g, true))
+                m := if (memo_of(g) == none) memo.find(c -> cfg_embeds(arg(c, 0), g, comparison(arg(g, 0), true)))
                     else none
                 if (m == none) again = false else g = generalize(arg(m, 0), g)
             }
@@ -1233,15 +1330,17 @@ module pe {
             else if (hit != none) kept(Dyn{call(arg(hit, 1), runtime_args(arg(cfg, 1), vals))})
             else if (steps >= max_steps) kept(residual_call(fn, all_runtime(cfg), vals, hist))
             else {
-                loose := arg(hist, 2)
-                h := arg(hist, 0).find(c -> cfg_embeds(c, cfg, loose))
+                follow(hist, cfg)
+                within := comparison(name, arg(hist, 2))
+                h := arg(hist, 0).find(c -> cfg_embeds(c, cfg, within))
                 if (h == none and size >= limit) kept(residual_call(fn, cfg, vals, hist))
                 else if (h == none) {
                     size = size + 1
                     steps = steps + 1
                     alts := clauses_functions(arg(fn, 1), [], none, arg(fn, 4), hist)
                     dispatch(alts, vals, none, name, cur, into_call(hist, cfg))
-                } else {
+                } else if (h == cfg) kept(residual_call(fn, cfg, vals, hist))
+                else {
                     g := generalize(h, cfg)
                     last := arg(hist, 1).find(c -> arg(c, 0) == name)
                     g2 := if (last != none and static_count(g) >= static_count(last))
@@ -1257,9 +1356,9 @@ module pe {
                 dispatch(arg(f, 0), vals, none, '_nomatch, cur, hist)
             } else {
                 cfg := Cfg{lambda_tag, shape(f) :: vals.map(shape)}
-                loose := arg(hist, 2)
+                within := comparison(lambda_tag, arg(hist, 2))
                 if (steps >= max_steps or size >= limit or
-                        arg(hist, 0).any(c -> cfg_embeds(c, cfg, loose)))
+                        arg(hist, 0).any(c -> cfg_embeds(c, cfg, within)))
                     Res{[], Dyn{call(expr(f), vals.map(expr))}, cur}
                 else {
                     size = size + 1
@@ -1301,7 +1400,8 @@ module pe {
             vals := arg(a, 1)
             cur := arg(a, 2)
             fn := fn_named(f)
-            k := if (opaque.member(f)) none else fold(f, vals)
+            folded := if (opaque.member(f)) none else fold(f, vals)
+            k := if (f == cons_name and folded != none and not(holdable(arg(folded, 0)))) none else folded
             if (k == none and (fn == none or not(arg(fn, 3))) and
                     (not(steady.member(f)) or opaque.member(f)) and arg(a, 0).any(s -> changes(s, f))) {
                 n := fresh(f)
@@ -1364,7 +1464,11 @@ module pe {
                 else if (h == float_tag) Res{[], Dyn{e}, env}
                 else {
                     a := ev_args(parts(e), env, hist)
-                    Res{arg(a, 0), Dyn{term(h, arg(a, 1).map(expr))}, arg(a, 2)}
+                    vals := arg(a, 1)
+                    whole := if (vals.all(is_data)) term(h, vals.map(v -> arg(v, 0))) else none
+                    made := if (whole != none and holdable(whole)) Static{whole}
+                        else Dyn{term(h, vals.map(expr))}
+                    Res{arg(a, 0), made, arg(a, 2)}
                 }
             }
         }
