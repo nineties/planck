@@ -42,6 +42,8 @@ three(xs, ys, [], x) := 3
 three(a :: xs, b :: ys, c :: zs, x) := if (x % 3 == 0) three(xs, b :: ys, c :: zs, x // 3)
     else if (x % 3 == 1) three(a :: xs, ys, c :: zs, x // 3)
     else three(a :: xs, b :: ys, zs, x // 3)
+two_start(xs, ys, x) := two(xs, ys, x)
+three_start(xs, ys, zs, x) := three(xs, ys, zs, x)
 
 show(Num{n}, x) := n + x
 made(n, x) := show(Num{n}, x)
@@ -181,11 +183,11 @@ check([0, 1, 2, 9].map(x -> run_residual(r)(x)), [0, 1, 2, 9].map(x -> start(e, 
 
 section("recursion that goes down its static arguments one at a time")
 xs := list::range(0, 4)
-r = residual('three, [('xs, xs), ('ys, xs), ('zs, xs)])
+r = residual('three_start, [('xs, xs), ('ys, xs), ('zs, xs)])
 check(nodes(r) < 1700, true)
 check([0, 1, 2, 77, 12345].map(x -> run_residual(r)(x)), [0, 1, 2, 77, 12345].map(x -> three(xs, xs, xs, x)))
 ys := list::range(0, 6)
-r = residual('two, [('xs, ys), ('ys, ys)])
+r = residual('two_start, [('xs, ys), ('ys, ys)])
 check(nodes(r) < 2500, true)
 check([0, 1, 2, 77, 12345].map(x -> run_residual(r)(x)), [0, 1, 2, 77, 12345].map(x -> two(ys, ys, x)))
 
