@@ -1,0 +1,76 @@
+import pe
+import string
+import list
+import table
+amb_one(v) := v + perform Amb{}
+run(r) := eval(r, env_global())
+dfs(f, vs) := handle { r := f(); [r] } with (Amb{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+bfs(thunk, vs) := {
+    queue := []
+    done := []
+    handle { v := thunk(); done = v :: done; 0 } with (Amb{}, k) -> {
+        queue = queue.append(vs.map(v -> (k, v)))
+        0
+    }
+    while (queue != []) {
+        next := queue.first()
+        queue = queue.rest()
+        arg(next, 0)(arg(next, 1))
+    }
+    reverse(done)
+}
+observe(thunk) := handle { thunk() } with (e, k) -> Performed{e}
+compare(tag, orig, g, calls, resid) := {
+    i := 0
+    for (c in calls) {
+        for (o in [("dfs", dfs), ("bfs", bfs)]) {
+            order := arg(o, 1)
+            want := observe(() -> order(() -> arg(c, 0)(orig), [10, 20]))
+            got := observe(() -> order(() -> arg(c, 1)(g), [10, 20]))
+            if (want == got) print(f"ok {tag} {i} {arg(o, 0)} {want}")
+            else print(f"DIFF {tag} {i} {arg(o, 0)} original {want} residual {got}")
+        }
+        i = i + 1
+    }
+}
+prog := pe{|
+amb() := perform Amb{}
+e1(x, k = 10) := { c := x; r := amb(); c = c + r; c * k }
+e2(x, k = amb()) := { c := x; c = c + k; r := amb(); c = c + r; c }
+e3(x, k = { c := x; r := amb(); c = c + r; c }) := { d := x; d = d + k; d }
+e4(x, k = 10) := { c := x; r := amb(); if (r > 15) return c; c = c + r; c + k }
+e5(a) := { c := a; r := amb(); c = c + r; c }
+e5(a, b) := { c := a; r := amb(); c = c + r * b; c }
+e6(a) := { c := a; r := amb(); if (r > 15) return c; c = c + r; c }
+e6(a, b, k = 3) := { c := a; r := amb(); if (r > 15) return c + k; c = c + r * b; c }
+e7(x, k = 2) := { c := x; l := handle { r := perform Own{}; c = c + r; c } with (Own{}, q) -> [q(1), q(k)]; [c, l] }
+e8(x, k = 2) := { c := x; f := () -> { c = c + k; c }; r := amb(); f(); f() + r }
+e9(x, k = 2) := { c := x; i := 0; while (i < k) { c = c * 2 + amb(); i = i + 1 }; c }
+|}
+eval(prog, env_global())
+print("START")
+calls_k := [(h -> h(1), h -> h(1)), (h -> h(1, 3), h -> h(1, 3)), (h -> h(1, k = 4), h -> h(1, k = 4))]
+calls_ks := [(h -> h(1), h -> h()), (h -> h(1, 3), h -> h(3)), (h -> h(1, k = 4), h -> h(k = 4))]
+calls_2 := [(h -> h(1), h -> h(1)), (h -> h(1, 3), h -> h(1, 3))]
+calls_2s := [(h -> h(1), h -> h()), (h -> h(1, 3), h -> h(3))]
+calls_6 := [(h -> h(1), h -> h(1)), (h -> h(1, 3), h -> h(1, 3)), (h -> h(1, 3, 5), h -> h(1, 3, 5)), (h -> h(1, 3, k = 5), h -> h(1, 3, k = 5))]
+calls_6s := [(h -> h(1), h -> h()), (h -> h(1, 3), h -> h(3)), (h -> h(1, 3, 5), h -> h(3, 5)), (h -> h(1, 3, k = 5), h -> h(3, k = 5))]
+compare("e1", e1, run(pe::specialize(prog, 'e1, [])), calls_k, none)
+compare("e1 x=1", e1, run(pe::specialize(prog, 'e1, [('x, 1)])), calls_ks, none)
+compare("e2", e2, run(pe::specialize(prog, 'e2, [])), calls_k, none)
+compare("e2 x=1", e2, run(pe::specialize(prog, 'e2, [('x, 1)])), calls_ks, none)
+compare("e3", e3, run(pe::specialize(prog, 'e3, [])), calls_k, none)
+compare("e3 x=1", e3, run(pe::specialize(prog, 'e3, [('x, 1)])), calls_ks, none)
+compare("e4", e4, run(pe::specialize(prog, 'e4, [])), calls_k, none)
+compare("e4 x=1", e4, run(pe::specialize(prog, 'e4, [('x, 1)])), calls_ks, none)
+compare("e7", e7, run(pe::specialize(prog, 'e7, [])), calls_k, none)
+compare("e7 x=1", e7, run(pe::specialize(prog, 'e7, [('x, 1)])), calls_ks, none)
+compare("e8", e8, run(pe::specialize(prog, 'e8, [])), calls_k, none)
+compare("e8 x=1", e8, run(pe::specialize(prog, 'e8, [('x, 1)])), calls_ks, none)
+compare("e9", e9, run(pe::specialize(prog, 'e9, [])), calls_k, none)
+compare("e9 x=1", e9, run(pe::specialize(prog, 'e9, [('x, 1)])), calls_ks, none)
+compare("e5", e5, run(pe::specialize(prog, 'e5, [])), calls_2, none)
+compare("e5 a=1", e5, run(pe::specialize(prog, 'e5, [('a, 1)])), calls_2s, none)
+compare("e6", e6, run(pe::specialize(prog, 'e6, [])), calls_6, none)
+compare("e6 a=1", e6, run(pe::specialize(prog, 'e6, [('a, 1)])), calls_6s, none)
+print("END")
