@@ -40,6 +40,10 @@ argset5(x) := { a := x; g2(a, while (a < 3) { a = a + 1 }) }
 pa(x, n) := { i := 0; while (i < 20) { y1 := x + i; y2 := x + i; y3 := x + i; y4 := x + i; y5 := x + i; y6 := x + i; y7 := x + i; y8 := x + i; i = i + 1 }; if (n == 0) 0 else if (x > 0) pb(x - 1, n - 1) else n }
 pb(x, n) := { i := 0; while (i < 20) { y1 := x + i; y2 := x + i; y3 := x + i; y4 := x + i; y5 := x + i; y6 := x + i; y7 := x + i; y8 := x + i; i = i + 1 }; if (n == 0) 0 else if (x > 0) pa(x - 1, n - 1) else n }
 scaled(x, k = 10, b = 1) := x * k + b
+two(a) := a * 100
+two(a, b) := a * 10 + b
+none_or_three() := 42
+none_or_three(a, b, c) := a * b + c
 |}
 
 eval(prog, env_global())
@@ -195,6 +199,19 @@ r = pe::specialize(prog, 'scaled, [('x, 3)])
 check(run(r)(), 31)
 check(run(r)(2), 7)
 check(run(r)(b = 5), 35)
+
+section("clauses that take different numbers of arguments")
+r = pe::specialize(prog, 'two, [])
+check(run(r)(4), 400)
+check(run(r)(4, 3), 43)
+check(mismatch_of(() -> run(r)(1, 2, 3)), mismatch_of(() -> two(1, 2, 3)))
+r = pe::specialize(prog, 'two, [('a, 4)])
+check(run(r)(), 400)
+check(run(r)(3), 43)
+r = pe::specialize(prog, 'none_or_three, [])
+check(run(r)(), 42)
+check(run(r)(1, 2, 3), 5)
+check(mismatch_of(() -> run(r)(1)), mismatch_of(() -> none_or_three(1)))
 
 section("many residual functions")
 hop(i) := symbol::intern(f"hop{i}")
