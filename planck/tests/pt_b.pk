@@ -1,0 +1,50 @@
+prog := pe{|
+list_of_functions(x) := { a := amb(); f := () -> { a = a + 1; a }; l := (f, f); r := amb(); g := arg(l, 0); note(g()); f() + r }
+local_rec(x) := { go(n, s) := if (n == 0) s else { r := amb(); s = s + r; go(n - 1, s) }; go(2, x) }
+while_amb(x) := { c := x; i := 0; while (i * 10 < amb()) { c = c * 2 + i; i = i + 1 }; c * 10 + i }
+three(a, b, c) := a * 10000 + b * 100 + c
+in_args(x) := { c := x; three(c, { c = c + amb(); c }, c) }
+def_match(x) := { c := x; d := match amb() { n -> { c = c + n; c } }; c = c * 2; c + d }
+if_match(x) := { c := x; if (match amb() { n -> { c = c + n; c > 12 } }) c = c + 1 else c = c + 2; c }
+inner_block(x) := { c := x; if (x > 0) { c := 5; r := amb(); c = c + r; note(c) } else 0; c = c + 1; s := amb(); c = c + s; c }
+even_amb(n) := if (n == 0) amb() else odd_amb(n - 1)
+odd_amb(n) := if (n == 0) 0 else even_amb(n - 1)
+mutual(x) := { c := x; a := odd_amb(1); c = c + a; b := even_amb(2); c = c + b; c }
+collect(n, acc) := if (n == 0) acc else collect(n - 1, amb() :: acc)
+collects(x) := { c := x; l := collect(2, []); c = c + 1; (l, c) }
+level3(x) := { c := x; r := amb(); c = c + r; c }
+level2(x) := { c := x; a := level3(c); c = c + a; b := level3(c); c = c + b; c }
+level1(x) := { c := x; a := level2(c); c = c + a; c }
+cond_set(x) := { c := x; if (amb() == 10 and { c = c + 1; true }) 0 else { c = c + 2 }; c }
+only(1) := 5
+no_clause(x) := { c := x; r := only(x + 2); c = c + r; c }
+set_in_lambda_arg(x) := { c := x; apply_to(y -> { c = c + y; c }, amb()); c = c + 1; c }
+apply_to(f, v) := f(v) + f(v)
+later_function(x) := { f := y -> y + 1; r := amb(); a := f(r); if (a > 15) f = y -> y * 2 else 0; s := amb(); f(s) + a }
+|}
+print("PARSED")
+eval(prog, env_global())
+print("START")
+runs := [("dfs", dfs, [10, 20]), ("bfs", bfs, [10, 20])]
+try_on(runs, name, original, statics, g) := for (v in [("main", pemain::specialize), ("new", pe::specialize)]) {
+    r := arg(v, 1)(prog, name, statics)
+    h := g(eval(r, env_global()))
+    bad := 0
+    for (p in runs) {
+        a := seen(arg(p, 1), original, arg(p, 2))
+        b := seen(arg(p, 1), h, arg(p, 2))
+        if (a == b) print(f"same {name} {arg(v, 0)} {arg(p, 0)}") else {
+            bad = bad + 1
+            print(f"DIFF {name} {arg(v, 0)} {arg(p, 0)} original {a} residual {b}")
+        }
+    }
+    if (bad > 0) print(f"  {r}") else 0
+}
+for (name in ['list_of_functions, 'local_rec, 'while_amb, 'in_args, 'def_match, 'if_match, 'inner_block, 'mutual, 'collects, 'level1, 'cond_set, 'set_in_lambda_arg, 'later_function]) {
+    f := eval(name, env_global())
+    try_on(runs, name, () -> f(1), [('x, 1)], h -> h)
+    try_on(runs, name, () -> f(1), [], h -> () -> h(1))
+}
+failing(f, vs) := handle { r := f(); [r] } with (MatchingFailed{_, _, _}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+try_on([("failing", failing, [10, 20])], 'no_clause, () -> no_clause(1), [('x, 1)], h -> h)
+print("DONE")

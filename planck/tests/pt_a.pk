@@ -1,0 +1,77 @@
+prog := pe{|
+print_loop(n, x) := { s := 0; i := 0; while (i < n) { s = s + x * i; print(s); i = i + 1 }; s }
+dot(n, a, b) := { s := 0; i := 0; while (i < n) { s = s + a[i] * b[i]; i = i + 1 }; s }
+print_after(n, x) := { s := 0; i := 0; while (i < n) { s = s + x * i; i = i + 1 }; print(s); s }
+print_before(n, x) := { print(x); s := 0; i := 0; while (i < n) { s = s + x * i; i = i + 1 }; s }
+machine(code, x) := {
+    pc := 0
+    a := x
+    while (pc < arity(code)) {
+        op := arg(code, pc)
+        pc = pc + 1
+        if (head(op) == 'Add) a = a + arg(op, 0)
+        else if (head(op) == 'Mul) a = a * arg(op, 0)
+        else print(a)
+    }
+    a
+}
+rec_machine(code, pc, a) := if (pc == arity(code)) a else {
+    op := arg(code, pc)
+    if (head(op) == 'Add) rec_machine(code, pc + 1, a + arg(op, 0))
+    else if (head(op) == 'Mul) rec_machine(code, pc + 1, a * arg(op, 0))
+    else { print(a); rec_machine(code, pc + 1, a) }
+}
+arm_arg(x) := { c := x; match amb() { 0 -> 0 | n -> { c = c + n; 0 } }; c }
+arm_arg2(x) := { c := x; match amb() { n -> { c = c + n; c } } }
+own_name(x) := { r := amb(); if (x > 100) { amb := () -> 1; r = r + amb() } else 0; r }
+shadowed(x) := { c := x; y := own_name(x); c = c + y; c }
+basic(x) := { c := x; r := amb(); c = c + r; c }
+use_k(k, x) := { c := x; a := k(c); c = c + 1; b := k(c); c = c + 1; a.append(b).append([c]) }
+twice_arm(x) := { c := x; d := 0; match amb() { n -> { d = n; m := amb(); c = c + m + d; 0 } }; c * 100 + d }
+|}
+print("PARSED")
+eval(prog, env_global())
+print("START")
+code := Code{Add{3}, Out{}, Mul{2}, Out{}, Add{1}}
+shape_of(name, statics, args) := for (p in [("main", pemain::specialize), ("new", pe::specialize)]) {
+    r := arg(p, 1)(prog, name, statics)
+    print(f"SHAPE {name} {arg(p, 0)} while={whiles(r)} nodes={nodes(r)}")
+    print(f"  {r}")
+    v := args(eval(r, env_global()))
+    print(f"  value {v}")
+}
+shape_of('print_loop, [('n, 3)], h -> h(5))
+shape_of('dot, [('n, 3)], h -> h((1, 2, 3), (4, 5, 6)))
+shape_of('machine, [('code, code)], h -> h(5))
+shape_of('rec_machine, [('code, code), ('pc, 0)], h -> h(5))
+shape_of('print_after, [('n, 3)], h -> h(5))
+shape_of('print_before, [('n, 3)], h -> h(5))
+runs := [("dfs", dfs, [10, 20]), ("bfs", bfs, [10, 20])]
+try(name, original, statics, g) := for (v in [("main", pemain::specialize), ("new", pe::specialize)]) {
+    r := arg(v, 1)(prog, name, statics)
+    h := g(eval(r, env_global()))
+    bad := 0
+    for (p in runs) {
+        a := seen(arg(p, 1), original, arg(p, 2))
+        b := seen(arg(p, 1), h, arg(p, 2))
+        if (a == b) print(f"same {name} {arg(v, 0)} {arg(p, 0)} {a}") else {
+            bad = bad + 1
+            print(f"DIFF {name} {arg(v, 0)} {arg(p, 0)} original {a} residual {b}")
+        }
+    }
+    if (bad > 0) print(f"  {r}") else 0
+}
+try('basic, () -> basic(1), [('x, 1)], h -> h)
+try('arm_arg, () -> arm_arg(1), [('x, 1)], h -> h)
+try('arm_arg2, () -> arm_arg2(1), [('x, 1)], h -> h)
+try('twice_arm, () -> twice_arm(1), [('x, 1)], h -> h)
+try('shadowed, () -> shadowed(1), [('x, 1)], h -> h)
+k_seen(f) := { out = []; r := handle { v := amb(); note(v); [v] } with (Amb{}, k) -> f(k); (r, reverse(out)) }
+for (v in [("main", pemain::specialize), ("new", pe::specialize)]) {
+    h := eval(arg(v, 1)(prog, 'use_k, [('x, 1)]), env_global())
+    print(f"use_k {arg(v, 0)} {k_seen(k -> use_k(k, 1))} {k_seen(k -> h(k))}")
+}
+print("SHOWTEST")
+show = (Box{v}) -> amb() | show
+print(f"show {dfs(() -> { print(Box{1}); 5 }, ["p", "q"])}")
+print("DONE")
