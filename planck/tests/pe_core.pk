@@ -10,6 +10,8 @@ emit(v) := {
     v
 }
 
+names_of_rest := 'Tuple{k}
+
 prog := pe{|
 power(x, n) := if (n == 0) 1 else x * power(x, n - 1)
 down(n) := if (n == 0) 0 else down(n - 1)
@@ -51,6 +53,7 @@ late_default(a, b @ Int, c = 1) := a + b + c
 early(x, k = 10) := { if (x < 0) return 0; x * k }
 asking(x, k = 10) := handle { x * k + perform Ask{k} } with (Ask{v}, q) -> q(v + 1)
 own_check(x, rest...) := handle { _kwcheck(rest, 'Tuple{k}); x + perform Ask{1} } with (Ask{v}, q) -> q(v + 1)
+names_elsewhere(x, rest...) := handle { _kwcheck(rest, names_of_rest); x + arity(rest) } with (Return{v}, k) -> v
 |}
 
 eval(prog, env_global())
@@ -239,6 +242,11 @@ r = pe::specialize(prog, 'none_or_three, [])
 check(run(r)(), 42)
 check(run(r)(1, 2, 3), 5)
 check(mismatch_of(() -> run(r)(1)), mismatch_of(() -> none_or_three(1)))
+
+section("argument names given by a variable")
+check(names_elsewhere(3, 4), 4)
+r = pe::specialize(prog, 'names_elsewhere, [])
+check(run(r)(3, 4), 4)
 
 section("a static value for an argument that a call may omit")
 plain_panic := panic
