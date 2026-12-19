@@ -1,0 +1,62 @@
+import pe
+import string
+import list
+import table
+print("LOADED")
+dfs(f, vs) := handle { r := f(); [r] } with (Amb{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+out_call(f, v) := f(v)
+out_list(fs, v) := fs.first()(v)
+out_term(b, v) := arg(b, 0)(v)
+out_table(t, v) := t.get("a", none)(v)
+out_boxed(b, v) := arg(b, 0).get("a", none)(v)
+out_put(b, f) := { arg(b, 0).set("a", f); 0 }
+out_both(f, g) := f(g)
+out_first_both(fs, g) := fs.first()(g)
+kept_outside := table::new()
+out_keep(f) := { kept_outside.set("a", f); 0 }
+out_kept() := kept_outside.get("a", none)
+out_fire(v) := kept_outside.get("a", none)(v)
+run(r) := eval(r, env_global())
+whiles(e) := if (type(e) != MExpr) 0 else {
+    n := if (head(e) == 'While) 1 else 0
+    i := 0
+    while (i < arity(e)) { n = n + whiles(arg(e, i)); i = i + 1 }
+    n
+}
+nodes(e) := if (type(e) != MExpr) 1 else {
+    n := 1
+    i := 0
+    while (i < arity(e)) { n = n + nodes(arg(e, i)); i = i + 1 }
+    n
+}
+prog := pe{|
+amb() := perform Amb{}
+one(v) := v + amb()
+kept_outside(x, y) := { c := x; out_keep(one); g := out_kept(); r := out_call(g, 0); c = c + r; c }
+fired(x, y) := { c := x; out_keep(one); r := out_fire(0); c = c + r; c }
+saved := [one]
+section_var(x, y) := { c := x; r := out_list(saved, 0); c = c + r; c }
+later := []
+keep() := { later = [one]; 0 }
+section_set(x, y) := { c := x; keep(); r := out_list(later, 0); c = c + r; c }
+ping(n) := if (n <= 0) [one] else pong(n - 1)
+pong(n) := if (n <= 0) [] else ping(n - 1)
+mutual(x, y) := { c := x; r := out_list(ping(y), 0); c = c + r; c }
+by_default(v, f = one) := out_call(f, v)
+defaulted(x, y) := { c := x; r := by_default(0); c = c + r; c }
+keyword(x, y) := { c := x; r := by_default(0, f = one); c = c + r; c }
+for_each(x, y) := { c := x; r := 0; for (f in [one]) r = r + out_call(f, 0); c = c + r; c }
+destructured(x, y) := { c := x; (f, n) := (one, 1); r := out_call(f, 0); c = c + r; c }
+string_length(s) := string::length(s)
+in_text(x, y) := { c := x; r := 0; s := f"{out_call(one, 0)}"; r = string_length(s); c = c + r; c }
+|}
+eval(prog, env_global())
+print("START")
+for (f in ['kept_outside, 'fired, 'section_var, 'section_set, 'mutual, 'defaulted, 'keyword, 'for_each, 'destructured, 'in_text]) {
+    o := dfs(() -> eval(f, env_global())(1, 3), [10, 20])
+    b := pe::specialize(prog, f, [('x, 1)])
+    g := run(b)
+    n := dfs(() -> g(3), [10, 20])
+    print((if (o == n) 1 else 0, f, o, n))
+}
+print("END")
