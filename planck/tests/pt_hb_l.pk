@@ -1,0 +1,55 @@
+import os
+import list
+import table
+import pe
+import pemain
+kids(e) := if (type(e) == List) e else if (type(e) == MExpr) list::range(0, arity(e)).map(i -> arg(e, i)) else []
+fun nodes
+nodes = e -> kids(e).foldl((acc, k) -> acc + nodes(k), 1)
+fun calls_to
+calls_to = (e, f) -> if (type(e) != MExpr or head(e) == 'Quote) 0
+    else kids(e).foldl((acc, k) -> acc + calls_to(k, f), if (head(e) == 'Apply and arg(e, 0) == f) 1 else 0)
+one(name, spec, g, f, statics, want) := {
+    t := os::time_ns()
+    r := spec(g, f, statics)
+    ms := (os::time_ns() - t) // 1000000
+    k := eval(r, env_global())
+    print(f"{name} {f}: ms {ms} nodes {nodes(r)} functions {arity(arg(arg(r, 0), 1)) // 2} calls_source {calls_to(r, f)} same {want(k)}")
+    r
+}
+both(g, f, statics, want) := {
+    one("new", pe::specialize, g, f, statics, want)
+    one("old", pemain::specialize, g, f, statics, want)
+}
+print("START")
+xs := [0, 1, 2, 5, 37, 1000, 12345, 99999]
+pts(f) := k -> xs.all(x -> k(x) == f(x))
+g1 := pe{|
+wt(St{[], ys}, x) := 1
+wt(St{xs, []}, x) := 2
+wt(St{a :: xs, b :: ys}, x) := if (x % 2 == 0) wt(St{xs, b :: ys}, x // 2) else wt(St{a :: xs, ys}, x // 2)
+wt_start(s, x) := wt(s, x)
+|}
+eval(g1, env_global())
+w(n) := { s := St{list::range(0, n), list::range(0, n)}; both(g1, 'wt_start, [('s, s)], pts(x -> wt(s, x))) }
+g2 := pe{|
+tri([], ys, x) := 1
+tri(xs, [], x) := 2
+tri(a :: xs, b :: ys, x) := if (x % 2 == 0) tri(xs, ys, x // 2) else tri(a :: xs, ys, x // 2)
+tri_start(a, b, x) := tri(a, b, x)
+|}
+eval(g2, env_global())
+t(n) := { a := list::range(0, n); both(g2, 'tri_start, [('a, a), ('b, a)], pts(x -> tri(a, a, x))) }
+g3 := pe{|
+lp([], ys, zs, all, x) := x
+lp(a :: xs, [], zs, all, x) := lp(xs, all, all, all, x)
+lp(xs, b :: ys, [], all, x) := lp(xs, ys, all, all, x)
+lp(xs, ys, c :: zs, all, x) := if (x == 0) c else lp(xs, ys, zs, all, x - 1)
+lp_start(all, x) := lp(all, all, all, all, x)
+|}
+eval(g3, env_global())
+l(n) := { a := list::range(0, n); both(g3, 'lp_start, [('all, a)], pts(x -> lp(a, a, a, a, x))) }
+l(2)
+l(3)
+l(4)
+print("DONE")

@@ -484,6 +484,15 @@ module pe {
 
     within_set(xs, ys) := xs.all(x -> ys.member(x))
 
+    is_tail(x, y) := {
+        rest := x
+        while (compound(rest) and rest != y)
+            rest = if (type(rest) == List) { if (rest == []) none else rest.rest() }
+                else if (arity(rest) == 0) none
+                else arg(rest, arity(rest) - 1)
+        compound(rest)
+    }
+
     changed(hist, i, v) := term('Hist, list::range(0, 5).map(j -> if (i == j) v else arg(hist, j)))
 
     into_call(hist, cfg) := changed(hist, 0, cfg :: arg(hist, 0))
@@ -754,6 +763,10 @@ module pe {
         nodes := table::new()
         moves := []
         crossed := []
+        first_steps := []
+        uneven := []
+        unpacked := []
+        jumped := []
 
         fun take_input
         take_input = x -> if (compound(x) and not(inputs.has(x))) {
@@ -830,12 +843,46 @@ module pe {
         strict_size := embedding(false, false)
         loose_size := embedding(true, false)
 
-        comparison(name, loose) := if (crossed.member(name)) { if (loose) loose_size else strict_size }
+        by_size(name) := crossed.member(name) or uneven.member(name) and not(jumped.member(name))
+
+        comparison(name, loose) := if (by_size(name)) { if (loose) loose_size else strict_size }
             else if (loose) loose_input
             else strict_input
 
         moves_input(a, b) := is_static(a) and is_static(b) and a != b and
             from_input(arg(a, 0)) and from_input(arg(b, 0))
+
+        without_packed(cfg) := {
+            name := arg(cfg, 0)
+            shapes := arg(cfg, 1)
+            if (unpacked == [] or not(by_size(name))) cfg
+            else Cfg{name, list::range(0, shapes.length()).map(i ->
+                if (unpacked.member((name, i))) Rt{} else shapes.nth(i))}
+        }
+
+        fun steps_between
+        steps_between = (x, y, path) -> if (x == y) []
+            else if (compound(x) and compound(y) and from_input(x) and from_input(y))
+                [if ((path.length() == 1 or type(x) == List) and is_tail(x, y)) Down{path} else Jump{path}]
+            else if (type(x) == MExpr and type(y) == MExpr and head(x) == head(y) and
+                    arity(x) == arity(y) and path.length() < 4)
+                list::range(0, arity(x)).concat_map(i -> steps_between(arg(x, i), arg(y, i), i :: path))
+            else [Other{path}]
+
+        follow_steps(name, xs, ys) := if (not(jumped.member(name))) {
+            known := list::range(0, xs.length()).filter(i -> is_static(xs.nth(i)) and is_static(ys.nth(i)))
+            taken := known.concat_map(i -> steps_between(arg(xs.nth(i), 0), arg(ys.nth(i), 0), [i]))
+            if (taken.any(s -> is_head(s, 'Jump))) jumped = name :: jumped
+            else if (not(uneven.member(name)) and taken.any(s -> is_head(s, 'Down))) {
+                first := first_steps.find(s -> arg(s, 0) == name and arg(s, 1) == known)
+                if (first == none) first_steps = Steps{name, known, taken} :: first_steps
+                else if (arg(first, 2) != taken) {
+                    uneven = name :: uneven
+                    inner := arg(first, 2).append(taken).filter(s -> is_head(s, 'Down) and arg(s, 0).length() > 1)
+                    unpacked = inner.map(s -> (name, arg(s, 0).last())).append(unpacked)
+                } else none
+            } else none
+        } else none
 
         follow(hist, cfg) := {
             name := arg(cfg, 0)
@@ -847,8 +894,10 @@ module pe {
                 if (moves.any(m -> arg(m, 0) == name and
                         not(within_set(arg(m, 1), moved)) and not(within_set(moved, arg(m, 1)))))
                     crossed = name :: crossed
-                else if (not(moves.member((name, moved)))) moves = (name, moved) :: moves
-                else none
+                else {
+                    if (not(moves.member((name, moved)))) moves = (name, moved) :: moves else none
+                    follow_steps(name, xs, ys)
+                }
             } else none
         }
 
@@ -1333,7 +1382,9 @@ module pe {
                 follow(hist, cfg)
                 within := comparison(name, arg(hist, 2))
                 h := arg(hist, 0).find(c -> cfg_embeds(c, cfg, within))
-                if (h == none and size >= limit) kept(residual_call(fn, cfg, vals, hist))
+                open := without_packed(cfg)
+                if (open != cfg) kept(residual_call(fn, open, vals, hist))
+                else if (h == none and size >= limit) kept(residual_call(fn, cfg, vals, hist))
                 else if (h == none) {
                     size = size + 1
                     steps = steps + 1

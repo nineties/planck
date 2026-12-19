@@ -44,6 +44,27 @@ three(a :: xs, b :: ys, c :: zs, x) := if (x % 3 == 0) three(xs, b :: ys, c :: z
     else three(a :: xs, b :: ys, zs, x // 3)
 two_start(xs, ys, x) := two(xs, ys, x)
 three_start(xs, ys, zs, x) := three(xs, ys, zs, x)
+both([], ys, x) := 1
+both(xs, [], x) := 2
+both(a :: xs, b :: ys, x) := if (x % 2 == 0) both(xs, ys, x // 2) else both(a :: xs, ys, x // 2)
+both_start(xs, ys, x) := both(xs, ys, x)
+left([], ys, x) := ys
+left(xs, [], x) := xs
+left(a :: xs, ys, x) := if (x % 5 == 0) x else right(xs, ys, x // 2)
+right([], ys, x) := ys
+right(xs, [], x) := xs
+right(xs, b :: ys, x) := if (x % 2 == 0) left(xs, ys, x // 2) else left(xs, b :: ys, x // 2)
+left_start(xs, ys, x) := left(xs, ys, x)
+total([], n, x) := n
+total(y :: ys, n, x) := if (x % 2 == 0) total(ys, n + y, x // 2) else total(ys, n, x // 2)
+total_start(xs, x) := total(xs, 0, x)
+some_of([], acc, x) := acc
+some_of(y :: ys, acc, x) := if (x % 2 == 0) some_of(ys, y :: acc, x // 2) else some_of(ys, acc, x // 2)
+some_start(xs, x) := some_of(xs, [], x)
+packed(St{[], ys}, x) := 1
+packed(St{xs, []}, x) := 2
+packed(St{a :: xs, b :: ys}, x) := if (x % 2 == 0) packed(St{xs, b :: ys}, x // 2) else packed(St{a :: xs, ys}, x // 2)
+packed_start(s, x) := packed(s, x)
 
 show(Num{n}, x) := n + x
 made(n, x) := show(Num{n}, x)
@@ -190,6 +211,24 @@ ys := list::range(0, 6)
 r = residual('two_start, [('xs, ys), ('ys, ys)])
 check(nodes(r) < 2500, true)
 check([0, 1, 2, 77, 12345].map(x -> run_residual(r)(x)), [0, 1, 2, 77, 12345].map(x -> two(ys, ys, x)))
+
+section("recursion that goes down a list and changes another argument in some branches only")
+points := [0, 1, 2, 5, 77, 12345]
+r = residual('both_start, [('xs, list::range(0, 8)), ('ys, list::range(0, 8))])
+check(nodes(r) < 1150, true)
+check(points.map(x -> run_residual(r)(x)), points.map(x -> both_start(list::range(0, 8), list::range(0, 8), x)))
+r = residual('left_start, [('xs, list::range(0, 8)), ('ys, list::range(0, 8))])
+check(nodes(r) < 1850, true)
+check(points.map(x -> run_residual(r)(x)), points.map(x -> left_start(list::range(0, 8), list::range(0, 8), x)))
+r = residual('total_start, [('xs, [3, 1, 4, 1, 5, 9, 2, 6])])
+check(nodes(r) < 1000, true)
+check(points.map(x -> run_residual(r)(x)), points.map(x -> total_start([3, 1, 4, 1, 5, 9, 2, 6], x)))
+r = residual('some_start, [('xs, ['a, 'b, 'c, 'd, 'e, 'f])])
+check(nodes(r) < 3000, true)
+check(points.map(x -> run_residual(r)(x)), points.map(x -> some_start(['a, 'b, 'c, 'd, 'e, 'f], x)))
+r = residual('packed_start, [('s, St{ys, ys})])
+check(nodes(r) < 850, true)
+check(points.map(x -> run_residual(r)(x)), points.map(x -> packed_start(St{ys, ys}, x)))
 
 section("a term of static values is static")
 r = residual('made, [('n, 3)])

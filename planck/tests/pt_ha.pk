@@ -1,0 +1,63 @@
+import os
+import list
+import table
+import pe
+import pemain
+kids(e) := if (type(e) == List) e else if (type(e) == MExpr) list::range(0, arity(e)).map(i -> arg(e, i)) else []
+fun nodes
+nodes = e -> kids(e).foldl((acc, k) -> acc + nodes(k), 1)
+fun calls_to
+calls_to = (e, f) -> if (type(e) != MExpr or head(e) == 'Quote) 0
+    else kids(e).foldl((acc, k) -> acc + calls_to(k, f), if (head(e) == 'Apply and arg(e, 0) == f) 1 else 0)
+one(name, spec, g, f, statics, want) := {
+    t := os::time_ns()
+    r := spec(g, f, statics)
+    ms := (os::time_ns() - t) // 1000000
+    k := eval(r, env_global())
+    print(f"{name} {f}: ms {ms} nodes {nodes(r)} functions {arity(arg(arg(r, 0), 1)) // 2} calls_source {calls_to(r, f)} same {want(k)}")
+    r
+}
+both(g, f, statics, want) := {
+    one("new", pe::specialize, g, f, statics, want)
+    one("old", pemain::specialize, g, f, statics, want)
+}
+print("START")
+log := []
+note(n) := { log = n :: log; n }
+logged(th) := { log = []; v := th(); (v, log) }
+xs := [0, 1, 2, 5, 37, 1000]
+pts(f) := k -> xs.all(x -> logged(() -> k(x)) == logged(() -> f(x)))
+g1 := pe{|
+ord_a(n, x) := T{note(n), T{note(n + 1), x}, note(3)}
+ord_b(n, x) := { i := n; P{i, { i = i + 1; i }, { i = i * 2; i }, i} }
+ord_c(n, x) := { p := P{n, Q{n, 2}}; note(x); if (x % 2 == 0) { p = Q{p, p} } else { note(7) }; P{p, arg(p, 0)} }
+ord_d(n, x) := { t := T{n, n + 1}; r := note(arg(t, 1)); T{r, t, t == T{n, n + 1}, t == T{n, 9}} }
+ord_e(x) := { a := (1, 2); (p, q) := a; T{q, p, [a, a], head(T{a}), arity(T{a, 1})} }
+|}
+eval(g1, env_global())
+both(g1, 'ord_a, [('n, 4)], pts(x -> ord_a(4, x)))
+both(g1, 'ord_b, [('n, 4)], pts(x -> ord_b(4, x)))
+both(g1, 'ord_c, [('n, 4)], pts(x -> ord_c(4, x)))
+both(g1, 'ord_d, [('n, 4)], pts(x -> ord_d(4, x)))
+both(g1, 'ord_e, [], pts(x -> ord_e(x)))
+g3 := pe{|
+wl(n, x) := { t := Z{}; i := 0; while (i < n) { t = S{t}; i = i + 1 }; T{t, x} }
+wc(n, x) := { t := []; i := 0; while (i < n) { t = i :: t; i = i + 1 }; T{t, x} }
+|}
+eval(g3, env_global())
+both(g3, 'wl, [('n, 60)], k -> k(1) == wl(60, 1))
+both(g3, 'wc, [('n, 60)], k -> k(1) == wc(60, 1))
+both(g3, 'wl, [('n, 240)], k -> k(1) == wl(240, 1))
+both(g3, 'wc, [('n, 240)], k -> k(1) == wc(240, 1))
+g2 := pe{|
+share(t, x) := { p := H{[t], x}; q := H{[t]}; put(q, x); (count(q), count(p)) }
+bad(n, x) := { t := T{n}; if (x == 0) arg(t, 5) else x }
+|}
+first_of(h) := arg(h, 0).first()
+put(h, x) := first_of(h).set(x, 1)
+count(h) := first_of(h).len()
+eval(g2, env_global())
+tb := table::new()
+both(g2, 'share, [('t, tb)], k -> [k(1), k(2), tb.len()])
+both(g2, 'bad, [('n, 1)], k -> k(3) == 3)
+print("DONE")
