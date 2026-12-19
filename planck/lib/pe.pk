@@ -44,6 +44,11 @@ module pe {
     head_name := symbol::intern("%list_head")
     tail_name := symbol::intern("%list_tail")
 
+    steady := ['equal, 'not_equal, 'not, 'type, 'head, 'arity, 'arg, 'int_add,
+        'int_sub, 'int_mul, 'int_lt, 'int_le, 'int_gt, 'int_ge, 'int_quo,
+        'int_div, 'int_mod, nil_name, cons_name, empty_name, head_name, tail_name]
+    max_list := 500
+
     known_types := [('Int, Int), ('String, String), ('List, List),
         ('MExpr, MExpr), ('Symbol, Symbol)]
 
@@ -66,7 +71,9 @@ module pe {
 
     plain_arg(a) := not(is_head(a, '_Kw) or is_head(a, 'Rest))
 
-    pattern_names(p) := if (p == '_) []
+    names_constant(x) := x == true or x == false or x == none
+
+    pattern_names(p) := if (p == '_ or names_constant(p)) []
         else if (type(p) == Symbol) [p]
         else if (type(p) != MExpr or head(p) == 'Quote) []
         else if (head(p) == 'TypeOf) pattern_names(arg(p, 0))
@@ -273,11 +280,32 @@ module pe {
         if (is_head(d, 'Defun) and arity(d) == 2 and not(acc.member(arg(d, 0)))) arg(d, 0) :: acc
         else acc, []))
 
-    fn_of(f, items, set_names) := {
+    redefined(e) := if (type(e) != MExpr or head(e) == 'Quote) []
+        else if (head(e) == 'Lambda) {
+            sets := assigned(e)
+            outer := if (sets == []) [] else free(e)
+            sets.filter(x -> outer.member(x))
+        } else if (head(e) == 'Def or head(e) == 'Defun or head(e) == 'Set) arg(e, 0) :: redefined(arg(e, 1))
+        else parts(e).concat_map(redefined)
+
+    binds(e, xs) := type(e) == MExpr and head(e) != 'Quote and
+        (head(e) == 'Lambda and parts(arg(e, 0)).concat_map(pattern_names).any(x -> xs.member(x)) or
+            (head(e) == 'Def or head(e) == 'Defun or head(e) == 'Set) and xs.member(arg(e, 0)) or
+            parts(e).any(a -> binds(a, xs)))
+
+    types_in(e) := if (type(e) != MExpr or head(e) == 'Quote) []
+        else if (head(e) == 'Lambda) parts(arg(e, 0)).concat_map(pattern_types).append(types_in(arg(e, 1)))
+        else parts(e).concat_map(types_in)
+
+    has_guard(e) := type(e) == MExpr and head(e) != 'Quote and
+        (head(e) == 'Clause and arity(e) == 3 and arg(e, 0) != none or parts(e).any(has_guard))
+
+    fn_of(f, items, set_names, opaque, plain_guards) := {
         mine := items.filter(d -> type(d) == MExpr and arity(d) == 2 and
             (head(d) == 'Def or head(d) == 'Set or head(d) == 'Defun) and arg(d, 0) == f and
             not(opening(d)))
         known := mine.map(clause_in)
+        types := mine.concat_map(types_in)
         if (known.any(c -> c == none)) none else {
             run := clauses_for(mine, f).map(grouped_clause)
             ps := run.map(c -> parts(arg(c, 1)))
@@ -285,7 +313,9 @@ module pe {
             sets := run.concat_map(c -> assigned(arg(c, 2)))
             cells := run.foldl((acc, c) -> union(captured(arg(c, 2)), acc), []).filter(x -> sets.member(x))
             ok := not(set_names.member(f)) and ps.all(p -> p.length() == n and params(p)) and
-                run.all(c -> supported(arg(c, 2)))
+                run.all(c -> supported(arg(c, 2))) and (plain_guards or not(run.any(has_guard))) and
+                (types == [] or not(mine.any(d -> binds(d, types)))) and
+                not(ps.concat().concat_map(pattern_types).any(t -> opaque.member(t)))
             Fn{f, run, n, ok, Info{cells, minus(union(sets, []), cells)}}
         }
     }
@@ -294,21 +324,19 @@ module pe {
         names := reverse(arg(fn, 1)).map(c -> {
             p := arg(arg(c, 1), i)
             if (is_head(p, 'TypeOf)) arg(p, 0) else p
-        }).filter(p -> type(p) == Symbol and p != '_)
+        }).filter(p -> type(p) == Symbol and p != '_ and not(names_constant(p)))
         if (names == []) 'a else names.first()
     }
 
     param_names(fn) := list::range(0, arg(fn, 2)).map(i -> param_name(fn, i))
 
     simple(fn) := arg(fn, 1).length() == 1 and arg(arg(fn, 1).first(), 0) == none and
-        parts(arg(arg(fn, 1).first(), 1)).all(p -> type(p) == Symbol and p != '_)
+        parts(arg(arg(fn, 1).first(), 1)).all(p -> type(p) == Symbol and p != '_ and not(names_constant(p)))
 
     lift(v) := if (type(v) == Int or type(v) == String) v
-        else if (v == true or v == false or v == none) v
+        else if (names_constant(v)) v
         else if (type_name(v) != none) type_name(v)
         else term('Quote, [v])
-
-    slot_of(s) := if (is_head(s, slot_tag)) arg(s, 0) else none
 
     dropped(v) := if (is_head(v, 'Dyn)) [arg(v, 0)] else []
 
@@ -335,8 +363,6 @@ module pe {
 
     is_known(v) := is_static(v) or is_function(v)
 
-    is_shared(v) := is_head(v, 'Mut) or is_head(v, 'Cell)
-
     variable(x, n, info) := if (arg(info, 0).member(x)) Cell{n}
         else if (arg(info, 1).member(x)) Mut{n}
         else Loc{n}
@@ -358,10 +384,17 @@ module pe {
 
     fold_item(f, a, b) := if (b >= 0 and b < arity(a)) Folded{arg(a, b)} else none
 
+    children(x) := if (type(x) == List) x else parts(x)
+
+    compound(x) := type(x) == MExpr or type(x) == List
+
+    room(x, n) := if (n <= 0 or not(compound(x))) n - 1
+        else children(x).foldl((left, c) -> if (left <= 0) left else room(c, left), n - 1)
+
     fold2(f, a, b) := if (f == 'equal) Folded{a == b}
         else if (f == 'not_equal) Folded{a != b}
         else if (type(a) == Int and type(b) == Int) fold_int(f, a, b)
-        else if (f == cons_name and type(b) == List) Folded{a :: b}
+        else if (f == cons_name and type(b) == List and room([a, b], max_list) > 0) Folded{a :: b}
         else if (f == 'arg and type(a) == MExpr and type(b) == Int) fold_item(f, a, b)
         else none
 
@@ -385,7 +418,9 @@ module pe {
         else if (xs == [] and f == nil_name) Folded{[]}
         else none
 
-    fold_function(f, a, b) := if (not(is_function(a) and is_static(b) or is_static(a) and is_function(b))) none
+    is_data(v) := is_static(v) and type_name(type(arg(v, 0))) != none
+
+    fold_function(f, a, b) := if (not(is_function(a) and is_data(b) or is_data(a) and is_function(b))) none
         else if (f == 'equal) Folded{false}
         else if (f == 'not_equal) Folded{true}
         else none
@@ -393,10 +428,6 @@ module pe {
     fold(f, vs) := if (vs.all(is_static)) fold_values(f, vs.map(v -> arg(v, 0)))
         else if (vs.length() == 2) fold_function(f, vs.first(), vs.rest().first())
         else none
-
-    children(x) := if (type(x) == List) x else parts(x)
-
-    compound(x) := type(x) == MExpr or type(x) == List
 
     fun embeds
 
@@ -496,9 +527,15 @@ module pe {
 
     all_of(ms) := ms.foldl(both, Yes{[], []})
 
+    same(a, b) := if (type(a) != type(b)) false
+        else if (not(compound(a))) a == b
+        else (type(a) == List or same(head(a), head(b)) and arity(a) == arity(b)) and
+            children(a).length() == children(b).length() and
+            children(a).zip(children(b)).all(p -> same(arg(p, 0), arg(p, 1)))
+
     fun meet
 
-    meet_constant(c, p, v) := if (is_static(v)) { if (arg(v, 0) == c) Yes{[], []} else No{} }
+    meet_constant(c, p, v) := if (is_static(v)) { if (same(arg(v, 0), c)) Yes{[], []} else No{} }
         else if (is_function(v)) No{}
         else if (literal(c)) Yes{[], [(p, v)]}
         else Maybe{}
@@ -516,7 +553,8 @@ module pe {
         else all_of(parts(p).zip(parts(c)).map(q -> meet(arg(q, 0), Static{arg(q, 1)}, typed)))
     }
 
-    meet = (p, v, typed) -> if (type(p) == Symbol) Yes{[(p, v)], []}
+    meet = (p, v, typed) -> if (names_constant(p)) meet_constant(p, p, v)
+        else if (type(p) == Symbol) Yes{[(p, v)], []}
         else if (type(p) != MExpr) meet_constant(p, p, v)
         else if (head(p) == 'Quote) meet_constant(arg(p, 0), p, v)
         else if (head(p) == 'TypeOf) meet_type(p, v, typed)
@@ -527,9 +565,7 @@ module pe {
     meet_all(ps, vals, typed) := if (ps.length() != vals.length()) No{}
         else all_of(ps.zip(vals).map(q -> meet(arg(q, 0), arg(q, 1), typed)))
 
-    conjunction(ts) := if (ts.length() == 1) ts.first() else term('If, [ts.first(), conjunction(ts.rest()), false])
-
-    rename(p, name_of) := if (p == '_ or type(p) != Symbol and type(p) != MExpr or is_head(p, 'Quote)) p
+    rename(p, name_of) := if (p == '_ or names_constant(p) or type(p) != Symbol and type(p) != MExpr or is_head(p, 'Quote)) p
         else if (type(p) == Symbol) name_of(p)
         else if (head(p) == 'TypeOf) term('TypeOf, [rename(arg(p, 0), name_of), arg(p, 1)])
         else term(head(p), parts(p).map(q -> rename(q, name_of)))
@@ -556,7 +592,11 @@ module pe {
     export specialize(prog, entry, statics) := {
         items := parts(prog)
         section := section_names(items)
-        set_names := items.filter(d -> is_head(d, 'Defun)).concat_map(assigned)
+        opaque := union(items.concat_map(redefined), [])
+        plain_guards := not(binds(prog, ['equal, 'none]))
+        set_names := items.concat_map(d -> if (is_head(d, 'Defun)) assigned(d)
+            else if (is_head(d, 'Def) or is_head(d, 'Set)) redefined(arg(d, 1))
+            else redefined(d))
         fns := []
         count := 0
         size := 0
@@ -583,7 +623,7 @@ module pe {
             if (hit != none) arg(hit, 1)
             else if (not(section.member(name))) none
             else {
-                fn := fn_of(name, items, set_names)
+                fn := fn_of(name, items, set_names, opaque, plain_guards)
                 fns = (name, fn) :: fns
                 fn
             }
@@ -594,13 +634,17 @@ module pe {
         read(env, x) := {
             b := lookup(env, x)
             if (b != none) b
-            else if (x == true or x == false or x == none) Static{x}
-            else if (fn_named(x) != none) Top{x}
+            else if (fn_named(x) != none and not(set_names.member(x))) Top{x}
+            else if (opaque.member(x)) Dyn{x}
+            else if (names_constant(x)) Static{x}
             else if (type_named(x) != none) Static{type_named(x)}
             else Dyn{x}
         }
 
-        typed(env) := t -> if (lookup(env, t) == none and fn_named(t) == none) type_named(t) else none
+        typed(env) := t -> if (lookup(env, t) == none and not(opaque.member(t))) type_named(t) else none
+
+        constant(v) := if (opaque.member(if (type(v) == Symbol) v else type_name(v))) term('Quote, [v])
+            else lift(v)
 
         fun ev
         fun residual
@@ -665,7 +709,7 @@ module pe {
 
         expr = v -> {
             h := head(v)
-            if (h == 'Static) lift(arg(v, 0))
+            if (h == 'Static) constant(arg(v, 0))
             else if (h == 'Clo) arg(v, 1)
             else if (h == 'Part) functions(arg(v, 0), arg(v, 1))
             else arg(v, 0)
@@ -966,7 +1010,10 @@ module pe {
             Res{pre, Dyn{call(f, vals.map(expr))}, if (shares) rebind(env, tail, g) else env}
         }
 
-        test(t) := call('equal, [expr(arg(t, 1)), arg(t, 0)])
+        answers(ps, b) := term('Lambda, [term('Tuple, ps), term('Quote, [b])])
+
+        matches(ts) := call(term('Fusion, [answers(ts.map(t -> arg(t, 0)), true),
+            answers(ts.map(_ -> '_), false)]), ts.map(t -> expr(arg(t, 1))))
 
         dispatch(alts, vals, tail, failure, cur, hist) := {
             rest := alts
@@ -991,7 +1038,7 @@ module pe {
                     env := arg(k, 1)
                     pre := arg(p, 0).append(arg(k, 0))
                     shares := tail != none and is_here(a) and free(arg(a, 1)).member(tail)
-                    if (kept or shares or is_head(m, 'Maybe) or fn_named('equal) != none) {
+                    if (kept or shares or is_head(m, 'Maybe)) {
                         r := fused(rest, vs, tail, env, hist)
                         Res{pre.append(arg(r, 0)), arg(r, 1), arg(r, 2)}
                     } else {
@@ -999,7 +1046,7 @@ module pe {
                         n := meet_all(arg(a, 0), vs, typed_for(a, env, hist))
                         t := enter(a, arg(n, 0), env, h)
                         u := dispatch(rest.rest(), vs, tail, failure, env, h)
-                        Res{pre, Dyn{term('If, [conjunction(arg(n, 1).map(test)), value_of(t), value_of(u)])}, env}
+                        Res{pre, Dyn{term('If, [matches(arg(n, 1)), value_of(t), value_of(u)])}, env}
                     }
                 }
             }
@@ -1075,19 +1122,30 @@ module pe {
 
         after(stmts, r) := Res{stmts.append(arg(r, 0)), arg(r, 1), arg(r, 2)}
 
+        changes(e, x) := type(e) == MExpr and head(e) != 'Quote and head(e) != 'Lambda and not(is_slot(e)) and
+            (head(e) == 'Set and arg(e, 0) == x or head(e) == 'Perform or
+                head(e) == 'Apply and (not(steady.member(arg(e, 0))) or opaque.member(arg(e, 0))) or
+                parts(e).any(a -> changes(a, x)))
+
         ev_here(fs, xs, env, hist) := {
             a := ev_args(xs, env, hist)
             cur := arg(a, 2)
             last := fs.last()
             tail := if (type(last) == Symbol) last else none
+            before := if (tail == none) Static{none} else read(env, tail)
+            early := if (is_known(before) or is_head(before, 'Loc) or
+                not(arg(a, 0).append(arg(a, 1).filter(v -> not(is_known(v))).map(v -> arg(v, 0))).any(e ->
+                    changes(e, arg(before, 0))))) none else fresh(tail)
             here := fs.filter(f -> type(f) != Symbol).map(f -> Here{parts(arg(f, 0)), arg(f, 1)})
             more := if (tail == none) [] else {
-                v := read(cur, tail)
+                v := if (early == none) before else Loc{early}
                 alts := alternatives(v, hist)
                 if (alts == none) [Run{v}] else alts
             }
             steps = steps + 1
-            after(arg(a, 0), dispatch(here.append(more), arg(a, 1), tail, '_nomatch, cur, hist))
+            same_tail := if (xs.concat_map(assigned).member(tail)) none else tail
+            first := if (early == none) [] else [term('Def, [early, expr(before)])]
+            after(first.append(arg(a, 0)), dispatch(here.append(more), arg(a, 1), same_tail, '_nomatch, cur, hist))
         }
 
         ev_named(f, xs, env, hist) := {
@@ -1095,8 +1153,12 @@ module pe {
             vals := arg(a, 1)
             cur := arg(a, 2)
             fn := fn_named(f)
-            k := if (fn == none) fold(f, vals) else none
-            if (fn != none) after(arg(a, 0), call_user(fn, vals, cur, hist))
+            k := if (opaque.member(f)) none else fold(f, vals)
+            if (k == none and (fn == none or not(arg(fn, 3))) and
+                    (not(steady.member(f)) or opaque.member(f)) and arg(a, 0).any(s -> changes(s, f))) {
+                n := fresh(f)
+                Res{term('Def, [n, f]) :: arg(a, 0), Dyn{call(n, vals.map(expr))}, cur}
+            } else if (fn != none) after(arg(a, 0), call_user(fn, vals, cur, hist))
             else if (k != none) Res{arg(a, 0), Static{arg(k, 0)}, cur}
             else Res{arg(a, 0), Dyn{call(f, vals.map(expr))}, cur}
         }
