@@ -1,0 +1,52 @@
+import os
+import list
+import table
+import pe
+import pemain
+kids(e) := if (type(e) == List) e else if (type(e) == MExpr) list::range(0, arity(e)).map(i -> arg(e, i)) else []
+fun nodes
+nodes = e -> kids(e).foldl((acc, k) -> acc + nodes(k), 1)
+fun calls_to
+calls_to = (e, f) -> if (type(e) != MExpr or head(e) == 'Quote) 0
+    else kids(e).foldl((acc, k) -> acc + calls_to(k, f), if (head(e) == 'Apply and arg(e, 0) == f) 1 else 0)
+log := []
+note(n) := { log = n :: log; n }
+logged(th) := { log = []; v := th(); (v, log) }
+pts := [0, 1, 2, 5, 37, 1000, 12345, 99999, 1048575, 699050]
+one(name, tag, spec, g, f, statics, want) := {
+    t := os::time_ns()
+    r := spec(g, f, statics)
+    ms := (os::time_ns() - t) // 1000000
+    k := eval(r, env_global())
+    bad := pts.filter(x -> logged(() -> k(x)) != logged(() -> want(x)))
+    print(f"{name} {tag} {f}: ms {ms} nodes {nodes(r)} functions {arity(arg(arg(r, 0), 1)) // 2} calls_source {calls_to(r, f)} bad {bad}")
+}
+pair(tag, g, f, statics, want) := {
+    one("new", tag, pe::specialize, g, f, statics, want)
+    one("old", tag, pemain::specialize, g, f, statics, want)
+}
+print("START")
+g2 := pe{|
+jt(L{}, ys, x) := 1
+jt(t, [], x) := 2
+jt(N{l, r}, b :: ys, x) := if (x % 3 == 0) jt(l, ys, x // 2) else if (x % 3 == 1) jt(r, ys, x // 2) else jt(N{l, r}, ys, x // 2)
+jt_start(t, ys, x) := jt(t, ys, x)
+jr(L{}, ys, x) := 1
+jr(t, [], x) := 2
+jr(N{l, r}, b :: ys, x) := if (x % 2 == 0) jr(r, ys, x // 2) else jr(N{l, r}, ys, x // 2)
+jr_start(t, ys, x) := jr(t, ys, x)
+|}
+eval(g2, env_global())
+fun tree
+tree = (n, d) -> if (d == 0) L{} else N{tree(2 * n, d - 1), N{tree(2 * n + 1, d - 1), L{}}}
+fun spine
+spine = n -> if (n == 0) L{} else N{K{n}, spine(n - 1)}
+for (n in [4, 6, 8, 10]) {
+    a := list::range(0, n)
+    s := spine(n)
+    pair(n, g2, 'jr_start, [('t, s), ('ys, a)], x -> jr(s, a, x))
+}
+t := tree(1, 5)
+a := list::range(0, 10)
+pair(10, g2, 'jt_start, [('t, t), ('ys, a)], x -> jt(t, a, x))
+print("DONE")
