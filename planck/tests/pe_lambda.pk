@@ -11,6 +11,11 @@ emit(v) := {
     v
 }
 
+tick(v) := {
+    emit(v)
+    if (log.length() >= 30) perform Enough{} else v
+}
+
 prog := pe{|
 length_of([]) := 0
 length_of(x :: xs) := 1 + length_of(xs)
@@ -112,6 +117,20 @@ grow(f, n) := if (n == 0) f(0) else grow(x -> f(x) + 1, n - 1)
 grown(n) := grow(x -> x, n)
 tower(n) := if (n == 0) (x -> x) else { g := tower(n - 1); x -> g(x) + 1 }
 towered(n, x) := tower(n)(x)
+is_adder(h) := h == adder
+is_not_adder(h) := h != adder
+adder_is(h) := adder == h
+is_local(h) := { k := x -> x; (h == k, k == h, k == k) }
+is_one(h) := h == 1
+doubled(xs, n) := if (n == 0) 0 else doubled(xs :: xs, n - 1)
+doubled_to(xs, n) := if (n == 0) xs else doubled_to(xs :: xs, n - 1)
+doubled_length(n) := doubled_to([], n).length()
+ticking(f) := { tick(0); f(f) }
+omega_ticks(x) := ticking(ticking)
+omega_in_place_ticks(x) := (f -> { tick(x); f(f) })(f -> { tick(x); f(f) })
+growing_omega_ticks(x) := (f -> { tick(x); f(f)(f) })(f -> { tick(x); f(f)(f) })
+lambda_forever_ticks(x) := { fun g; g = f -> { tick(f(x)); g(y -> f(y) + 1) }; g(y -> y) }
+inner_forever_ticks(x) := { go(n) := { tick(n + x); go(n + 1) }; go(0) }
 lambda_forever(x) := { fun g; g = f -> g(y -> f(y) + 1); g(y -> y) }
 inner_forever(x) := { go(n) := go(n + 1); go(0) }
 fix(f) := (x -> f(v -> x(x)(v)))(x -> f(v -> x(x)(v)))
@@ -334,6 +353,253 @@ gone(r, ['While])
 r = agree('while_static, [], () -> while_static(5), f -> f(5))
 check(lambdas(r), 2)
 
+in_own_env(section, f, statics, original, residual) := {
+    env := env_new()
+    eval(section, env)
+    g := eval(pe::specialize(section, f, statics), env)
+    check((f, statics, residual(g)), (f, statics, original(eval(f, env))))
+}
+of_x(section, f, x) := {
+    in_own_env(section, f, [], g -> g(x), g -> g(x))
+    in_own_env(section, f, [('x, x)], g -> g(x), g -> g())
+}
+of_two(section, f, name, v, x) := {
+    in_own_env(section, f, [], g -> g(v, x), g -> g(v, x))
+    in_own_env(section, f, [('x, x)], g -> g(v, x), g -> g(v))
+    in_own_env(section, f, [(name, v)], g -> g(v, x), g -> g(x))
+    in_own_env(section, f, [(name, v), ('x, x)], g -> g(v, x), g -> g())
+}
+
+section("variables of a function with the name of a builtin")
+named := pe{|
+arg_head(head, x) := head(x)
+local_head(x) := { head := y -> 5; head(x) }
+before_head(x) := { a := head(x); head := y -> 5; (a, head(x)) }
+late_head(x) := { g := () -> head(x); head := y -> 5; g() }
+inner_arity(x) := { arity(y) := 6; arity(x) }
+inner_type(x) := { fun type; type = y -> 7; type(x) }
+lambda_arg(x) := (arg -> arg(x, 0))((a, b) -> 8)
+pair_equal((equal, b), x) := (equal(x, b), x == b)
+local_add(x) := { int_add := (a, b) -> a * b; x + 3 }
+match_not(p, x) := match p { ((not, y)) -> not(x) }
+for_head(xs, x) := { r := []; for (head in xs) r = head(x) :: r; r }
+while_head(n, x) := { r := []; while (n > 0) { head := y -> n; r = head(x) :: r; n = n - 1 }; r }
+branch_head(b, x) := { head := y -> 5; if (b) { head = y -> 6 }; head(x) }
+int_var(Int, x) := (Int, type(x) == Int, type(x))
+list_var(x) := { List := 5; (List, type(x)) }
+lambda_type(Int, x) := { g := (n @ Int -> n | m -> "other"); g(x) }
+match_type(Int, x) := match x { n @ Int -> n | m -> "other" }
+kept_type(Int, x) := { g := (n @ Int -> n | m -> "other"); [g, g].first()(x) }
+own_type(T, x) := { g := (n @ T -> n | m -> "other"); g(x) }
+literal(equal, x) := match x { 0 -> 1 | n -> 2 }
+inner_guard(equal, x) := { go(n) := 1; go(n) if (n > 3) := 2; go(x) }
+|}
+for (f in ['local_head, 'before_head, 'late_head, 'inner_arity, 'inner_type, 'lambda_arg])
+    of_x(named, f, Foo{1, 2})
+of_x(named, 'local_add, 4)
+of_x(named, 'list_var, [1])
+of_two(named, 'arg_head, 'head, y -> 5, Foo{1, 2})
+of_two(named, 'branch_head, 'b, true, Foo{1, 2})
+of_two(named, 'for_head, 'xs, [y -> 1, y -> 2], Foo{1, 2})
+of_two(named, 'while_head, 'n, 2, Foo{1, 2})
+of_two(named, 'match_not, 'p, (y -> 5, 1), true)
+in_own_env(named, 'pair_equal, [('x, 3)], g -> g(((y, z) -> 5, 3), 3), g -> g(((y, z) -> 5, 3)))
+for (v in [1, "a"]) for (t in [Int, String]) {
+    for (f in ['int_var, 'lambda_type, 'match_type, 'kept_type]) of_two(named, f, 'Int, t, v)
+    of_two(named, 'own_type, 'T, t, v)
+}
+of_two(named, 'literal, 'equal, (y, z) -> true, 5)
+of_two(named, 'literal, 'equal, (y, z) -> false, 0)
+of_two(named, 'inner_guard, 'equal, (y, z) -> false, 5)
+of_two(named, 'inner_guard, 'equal, (y, z) -> true, 5)
+
+section("variables of the section with the name of a builtin")
+functions_named := pe{|
+head := x -> 5
+fun arity
+arity = x -> 6
+(arg, tail) := (((a, b) -> 8), 1)
+{ type := x -> 7 }
+not := x -> 9
+call_head(x) := head(x)
+call_arity(x) := arity(x)
+call_arg(x) := arg(x, 0)
+call_type(x) := type(x)
+call_not(x) := not(x)
+through(x) := { f := y -> head(y); f(x) }
+as_value(x) := { f := head; f(x) }
+|}
+for (f in ['call_head, 'call_arity, 'call_arg, 'call_type, 'call_not, 'through, 'as_value])
+    of_x(functions_named, f, Foo{1, 2})
+of_x(functions_named, 'call_not, true)
+set_head := pe{|
+fun head
+setup() := { head = x -> 5 }
+set_later(x) := { setup(); head(x) }
+set_here(x) := { head = y -> 6; head(x) }
+|}
+of_x(set_head, 'set_later, Foo{1, 2})
+of_x(set_head, 'set_here, Foo{1, 2})
+r = pe::specialize(named, 'before_head, [('x, Foo{1, 2})])
+gone(r, ['head])
+
+section("the functions of the operators defined again")
+equal_variable := pe{|
+equal := (a, b) -> true
+same(x) := x == 3
+literal(x) := match x { 0 -> 1 | n -> 2 }
+g(x) := 2
+g(0) := 1
+h(x) := 1
+h(x) if (x > 3) := 2
+h(x) if (x > 5) := 3
+|}
+for (v in [0, 5, 7]) for (f in ['same, 'literal, 'g]) of_x(equal_variable, f, v)
+of_x(equal_variable, 'h, 7)
+equal_function := pe{|
+equal(a, b) := true
+same(x) := x == 3
+literal(x) := match x { 0 -> 1 | n -> 2 }
+|}
+for (v in [0, 5]) for (f in ['same, 'literal]) of_x(equal_function, f, v)
+integers := pe{|
+int_add := (a, b) -> a * b
+fun int_sub
+int_sub = (a, b) -> 20
+int_lt(a, b) := "lt"
+not_equal := (a, b) -> "ne"
+add(x) := x + 3
+sub(x) := x - 3
+less(x) := x < 3
+differ(x) := x != 3
+|}
+for (f in ['add, 'sub, 'less, 'differ]) of_x(integers, f, 4)
+
+section("the names of types and constants defined again")
+types := pe{|
+before(x) := 2
+before(x @ Int) := 1
+Int := String
+List := 5
+kind(x) := type(x)
+name(x) := Int
+list(x) := List
+after(x) := 2
+after(x @ Int) := 1
+called_before(x) := before(x)
+called_after(x) := after(x)
+lambda(x) := { f := (n @ Int -> 1 | n -> 2); f(x) }
+|}
+for (v in [1, "a"])
+    for (f in ['kind, 'name, 'list, 'before, 'after, 'called_before, 'called_after, 'lambda])
+        of_x(types, f, v)
+section("true, false and none as patterns")
+constants := pe{|
+by_truth(v, x) := x + 1
+by_truth(true, x) := x
+truth(x) := match x { true -> "yes" | none -> "nothing" | _ -> "other" }
+inner(x) := (false -> 1 | (none, y) -> y | _ -> 3)(x)
+always(v, x) := { f := ((true, y) -> y | (_, y) -> y * 2); f(v, x) }
+|}
+for (v in [true, false, none, 1, (none, 4), 'true]) {
+    for (f in ['truth, 'inner]) of_x(constants, f, v)
+    for (f in ['by_truth, 'always]) of_two(constants, f, 'v, v, 7)
+}
+
+section("constants when equal is defined again outside the section")
+matches_constants := pe{|
+m(v) := match v { 1 -> "one" | _ -> "other" }
+one(v) := (1 -> "one" | x -> x)(v)
+quoted(v) := match v { '(a(b)) -> "call" | 'a -> "name" | _ -> "other" }
+truth(v) := match v { true -> "yes" | none -> "nothing" | _ -> "other" }
+two(v, w) := ((1, 'a) -> "one a" | (2, "b") -> "two b" | (_, _) -> "other")(v, w)
+|}
+equal_of_boxes := (Box{a}, b) -> a == b | equal
+in_boxes(f, statics, original, residual) := {
+    env := env_new()
+    eval(`Def{equal, Quote{!equal_of_boxes}}, env)
+    eval(matches_constants, env)
+    g := eval(pe::specialize(matches_constants, f, statics), env)
+    check((f, statics, residual(g)), (f, statics, original(eval(f, env))))
+}
+for (f in ['m, 'one, 'quoted, 'truth]) for (v in [1, Box{1}, 'a, Box{'a}, '(a(b)), Box{'(a(b))}, true, Box{true}, none]) {
+    in_boxes(f, [], g -> g(v), g -> g(v))
+    in_boxes(f, [('v, v)], g -> g(v), g -> g())
+}
+for (v in [1, 2, Box{1}]) for (w in ['a, "b", Box{'a}]) {
+    in_boxes('two, [], g -> g(v, w), g -> g(v, w))
+    in_boxes('two, [('v, v)], g -> g(v, w), g -> g(w))
+    in_boxes('two, [('v, v), ('w, w)], g -> g(v, w), g -> g())
+}
+
+section("types with the name of a variable")
+typed_by_variable := pe{|
+ty(T, x) := match x { n @ T -> 1 | _ -> 2 }
+local_type(x) := { Int := x; match 5 { n @ Int -> 1 | _ -> 2 } }
+|}
+for (t in [Int, String]) of_two(typed_by_variable, 'ty, 'T, t, 5)
+of_x(typed_by_variable, 'local_type, Int)
+of_x(typed_by_variable, 'local_type, String)
+
+section("the function is read before its arguments")
+read_first := pe{|
+hook(y) := 7
+other(y) := 99
+set_hook(v) := { hook = other; v }
+fused(x) := { t := hook; (1 -> 2 | t)({ t = other; x }) }
+fused_closure(x) := { t := y -> y + x; (1 -> 2 | t)({ t = other; x }) }
+fused_either(b, x) := { t := if (b) hook else other; (1 -> 2 | t)({ t = y -> 5; x }) }
+fused_cell(b, x) := { t := if (b) hook else other; s := () -> { t = y -> 5; x }; (1 -> 2 | t)(s()) }
+fused_name(x) := (1 -> 2 | hook)({ hook = other; x })
+fused_call(x) := (1 -> 2 | hook)(set_hook(x))
+in_variable(x) := { f := hook; f({ f = other; x }) }
+by_name(x) := hook({ hook = other; x })
+kept_value(x) := { f := hook; set_hook(1); f(x) }
+by_call(x) := hook({ a := set_hook(x); a })
+|}
+read_fresh(f, statics, original, residual) := {
+    result(g) := {
+        env := env_new()
+        eval(read_first, env)
+        g(env)
+    }
+    check((f, statics, result(env -> residual(eval(pe::specialize(read_first, f, statics), env)))),
+        (f, statics, result(env -> original(eval(f, env)))))
+}
+of_x_fresh(f, x) := {
+    read_fresh(f, [], g -> g(x), g -> g(x))
+    read_fresh(f, [('x, x)], g -> g(x), g -> g())
+}
+for (f in ['fused, 'fused_closure, 'fused_name, 'fused_call, 'in_variable, 'by_name, 'by_call, 'kept_value]) {
+    of_x_fresh(f, 1)
+    of_x_fresh(f, 3)
+}
+for (b in [true, false]) for (f in ['fused_either, 'fused_cell]) {
+    read_fresh(f, [], g -> g(b, 3), g -> g(b, 3))
+    read_fresh(f, [('b, b)], g -> g(b, 3), g -> g(3))
+    read_fresh(f, [('b, b), ('x, 3)], g -> g(b, 3), g -> g())
+}
+
+section("functions given as static inputs")
+for (h in [adder, equal_of_boxes, 1]) for (f in ['is_adder, 'is_not_adder, 'adder_is, 'is_local, 'is_one]) {
+    original := eval(f, env_global())
+    r = agree(f, [], () -> original(h), g -> g(h))
+    r = agree(f, [('h, h)], () -> original(h), g -> g())
+}
+
+section("a static list that grows by sharing")
+for (n in [3, 12, 60]) r = agree('doubled, [('xs, []), ('n, n)], () -> doubled([], n), f -> f())
+r = agree('doubled, [('xs, [])], () -> doubled([], 12), f -> f(12))
+r = agree('doubled_length, [('n, 12)], () -> doubled_length(12), f -> f())
+
+section("a function of the section set by a lambda of the section")
+set_by_lambda := pe{|
+value(y) := 5
+change := () -> { value = y -> 6; 0 }
+changed(x) := { change(); value(x) }
+|}
+of_x(set_by_lambda, 'changed, 3)
+
 section("methods and members")
 r = agree('methods, [], () -> methods([1, 2]), f -> f([1, 2]))
 gone(r, ['methods])
@@ -343,6 +609,12 @@ gone(r, ['member_call])
 section("specialization stops")
 for (f in ['omega, 'omega_in_place, 'growing_omega, 'lambda_forever, 'inner_forever])
     check(type(pe::specialize(prog, f, [])), MExpr)
+until_enough(thunk) := handle thunk() with (Enough{}, k) -> "enough"
+for (f in ['omega_ticks, 'omega_in_place_ticks, 'growing_omega_ticks, 'lambda_forever_ticks, 'inner_forever_ticks]) {
+    original := eval(f, env_global())
+    r = agree(f, [], () -> until_enough(() -> original(3)), g -> until_enough(() -> g(3)))
+    r = agree(f, [('x, 3)], () -> until_enough(() -> original(3)), g -> until_enough(() -> g()))
+}
 r = agree('grown, [], () -> grown(20), f -> f(20))
 r = agree('grown, [('n, 5)], () -> grown(5), f -> f())
 r = agree('grown, [('n, 100)], () -> grown(100), f -> f())
@@ -392,5 +664,11 @@ for (f in ['missing_if, 'missing_if_lambda, 'missing_if_inner]) {
 fails('missing_while, [('x, 5)], () -> missing_while(2, 5), f -> f(2))
 fails('missing_argument, [], () -> missing_argument(5), f -> f(5))
 fails('missing_argument, [('x, 5)], () -> missing_argument(5), f -> f())
+
+section("a guard when equal is defined again")
+in_own_env(equal_variable, 'h, [], g -> mismatch_of(() -> g(5)), g -> mismatch_of(() -> g(5)))
+in_own_env(equal_variable, 'h, [('x, 5)], g -> mismatch_of(() -> g(5)), g -> mismatch_of(() -> g()))
+in_own_env(named, 'inner_guard, [('x, 2)],
+    g -> mismatch_of(() -> g((y, z) -> true, 2)), g -> mismatch_of(() -> g((y, z) -> true)))
 
 finish()
