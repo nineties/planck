@@ -47,6 +47,11 @@ place(x, y) := x
 place(1, "a") := 7
 fact(n) := n * fact(n - 1)
 fact(0) := 1
+scaled(x, k = 10, b = 1) := x * k + b
+two(a) := a * 100
+two(a, b) := a * 10 + b
+none_or_three() := 42
+none_or_three(a, b, c) := a * b + c
 |}
 
 residuals := [
@@ -64,6 +69,10 @@ residuals := [
     pe::specialize(prog, 'step, []),
     pe::specialize(prog, 'place, []),
     pe::specialize(prog, 'fact, []),
+    pe::specialize(prog, 'scaled, []),
+    pe::specialize(prog, 'two, []),
+    pe::specialize(prog, 'none_or_three, []),
+    pe::specialize(prog, 'two, [('a, 4)]),
     pe::specialize(pe{|
 after(x) := { c := x; r := asks(c); c = c + r; c }
 |}, 'after, []),
@@ -177,6 +186,9 @@ entry := native{| import "planck/lib/vm/types.native";
         run_text(h, "Do{Def{ask, none}, Set{ask, Lambda{Tuple{x}, Apply{int_add, Tuple{x, limit}}}}}");
         run_text(h, "Do{Def{send, none}, Set{send, Lambda{Tuple{f, xs}, Apply{f, Tuple{xs}}}}}");
         run_text(h, "Do{Def{both, none}, Set{both, Lambda{Tuple{f, a, b}, Apply{f, Tuple{a, b}}}}}");
+        run_text(h, "Do{Def{scaled, none}, Set{scaled, Fusion{Lambda{Tuple{x, k, b}, Apply{int_add, Tuple{Apply{int_mul, Tuple{x, k}}, b}}}, Fusion{Lambda{Tuple{x, k}, Apply{scaled, Tuple{x, k, 1}}}, Lambda{Tuple{x}, Apply{scaled, Tuple{x, 10, 1}}}}}}}");
+        run_text(h, "Do{Def{two, none}, Set{two, Fusion{Lambda{Tuple{a}, Apply{int_mul, Tuple{a, 100}}}, Lambda{Tuple{a, b}, Apply{int_add, Tuple{Apply{int_mul, Tuple{a, 10}}, b}}}}}}");
+        run_text(h, "Do{Def{none_or_three, none}, Set{none_or_three, Fusion{Lambda{Tuple{}, 42}, Lambda{Tuple{a, b, c}, Apply{int_add, Tuple{Apply{int_mul, Tuple{a, b}}, c}}}}}}");
         run_text(h, "Do{Def{asks, none}, Set{asks, Lambda{Tuple{x}, Apply{int_add, Tuple{x, Perform{Amb{}}}}}}}");
         run_text(h, "Do{Def{after, none}, Set{after, Lambda{Tuple{x}, Do{Def{c, x}, Def{r, Apply{asks, Tuple{c}}}, Set{c, Apply{int_add, Tuple{c, r}}}, c}}}}");
         run_text(h, "Do{Def{never, none}, Set{never, Lambda{Tuple{x}, Do{Def{c, x}, Def{r, Apply{asks, Tuple{c}}}, Def{d, Apply{int_add, Tuple{c, r}}}, d}}}}");
@@ -368,6 +380,29 @@ entry := native{| import "planck/lib/vm/types.native";
         0
     }
 
+    fn omitted_arguments() -> i64 {
+        let h = new_vm(1048576, 262144);
+        if gives(h, "Apply{call_residual, Tuple{14, Tuple{3, 4, 7}}}", 19) != 0 { return 1; }
+        if gives(h, "Apply{call_residual, Tuple{14, Tuple{3, 2}}}", 7) != 0 { return 2; }
+        if gives(h, "Apply{call_residual, Tuple{14, Tuple{3}}}", 31) != 0 { return 3; }
+        if caught(h, "Handle{Apply{call_residual, Tuple{14, Tuple{}}}, Lambda{Tuple{e, k}, e}}", "call_residual: wrong arguments: ") != 0 { return 4; }
+        if caught(h, "Handle{Apply{call_residual, Tuple{14, Tuple{1, 2, 3, 4}}}, Lambda{Tuple{e, k}, e}}", "call_residual: wrong arguments: ") != 0 { return 5; }
+        0
+    }
+
+    fn counted_clauses() -> i64 {
+        let h = new_vm(1048576, 262144);
+        if gives(h, "Apply{call_residual, Tuple{15, Tuple{4}}}", 400) != 0 { return 1; }
+        if gives(h, "Apply{call_residual, Tuple{15, Tuple{4, 3}}}", 43) != 0 { return 2; }
+        if gives(h, "Apply{call_residual, Tuple{16, Tuple{}}}", 42) != 0 { return 3; }
+        if gives(h, "Apply{call_residual, Tuple{16, Tuple{1, 2, 3}}}", 5) != 0 { return 4; }
+        if caught(h, "Handle{Apply{call_residual, Tuple{16, Tuple{1}}}, Lambda{Tuple{e, k}, e}}", "call_residual: wrong arguments: ") != 0 { return 5; }
+        if gives(h, "Apply{call_residual, Tuple{17, Tuple{}}}", 400) != 0 { return 6; }
+        if gives(h, "Apply{call_residual, Tuple{17, Tuple{3}}}", 43) != 0 { return 7; }
+        if gives(h, "Handle{Apply{call_residual, Tuple{15, Tuple{none, 3}}}, Lambda{Tuple{e, k}, Apply{k, Tuple{50}}}}", 53) != 0 { return 8; }
+        0
+    }
+
     fn gives_deep(h: *Heap, t: [u8], n: i64) -> i64 {
         if run_at(h, t, 4096) == mk_int(n) { return 0; }
         1
@@ -376,26 +411,26 @@ entry := native{| import "planck/lib/vm/types.native";
     fn resumed_twice() -> i64 {
         let h = new_vm(4194304, 262144);
         if gives_deep(h, "Handle{Apply{after, Tuple{3}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}", 1600039) != 0 { return 1; }
-        if gives_deep(h, "Handle{Apply{call_residual, Tuple{14, Tuple{3}}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}", 1600039) != 0 { return 2; }
+        if gives_deep(h, "Handle{Apply{call_residual, Tuple{18, Tuple{3}}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}", 1600039) != 0 { return 2; }
         if gives_deep(h, "Handle{Apply{never, Tuple{3}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}", 1600026) != 0 { return 3; }
-        if gives_deep(h, "Handle{Apply{call_residual, Tuple{15, Tuple{3}}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}", 1600026) != 0 { return 4; }
+        if gives_deep(h, "Handle{Apply{call_residual, Tuple{19, Tuple{3}}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}", 1600026) != 0 { return 4; }
         if gives_deep(h, "Handle{Apply{param, Tuple{3}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}", 1600039) != 0 { return 5; }
-        if gives_deep(h, "Handle{Apply{call_residual, Tuple{16, Tuple{3}}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}", 1600039) != 0 { return 6; }
+        if gives_deep(h, "Handle{Apply{call_residual, Tuple{20, Tuple{3}}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}", 1600039) != 0 { return 6; }
         if gives_deep(h, "Handle{Apply{again, Tuple{3}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}", 360010200066) != 0 { return 7; }
-        if gives_deep(h, "Handle{Apply{call_residual, Tuple{17, Tuple{3}}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}", 360010200066) != 0 { return 8; }
+        if gives_deep(h, "Handle{Apply{call_residual, Tuple{21, Tuple{3}}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}", 360010200066) != 0 { return 8; }
         if gives_deep(h, "Handle{Apply{deep, Tuple{3}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}", 1600060) != 0 { return 9; }
-        if gives_deep(h, "Handle{Apply{call_residual, Tuple{18, Tuple{3}}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}", 1600060) != 0 { return 10; }
+        if gives_deep(h, "Handle{Apply{call_residual, Tuple{22, Tuple{3}}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}", 1600060) != 0 { return 10; }
         if gives_deep(h, "Handle{Apply{deep, Tuple{600}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}", 18067186220) != 0 { return 11; }
-        if gives_deep(h, "Handle{Apply{call_residual, Tuple{18, Tuple{600}}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}", 18067186220) != 0 { return 12; }
+        if gives_deep(h, "Handle{Apply{call_residual, Tuple{22, Tuple{600}}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}", 18067186220) != 0 { return 12; }
         if gives_deep(h, "Handle{Apply{fails, Tuple{3}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}", 1300033) != 0 { return 13; }
-        if gives_deep(h, "Handle{Apply{call_residual, Tuple{19, Tuple{3}}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}", 1300033) != 0 { return 14; }
+        if gives_deep(h, "Handle{Apply{call_residual, Tuple{23, Tuple{3}}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}", 1300033) != 0 { return 14; }
         0
     }
 
     fn arguments_set() -> i64 {
         let h = new_vm(1048576, 262144);
         if gives(h, "Apply{moves, Tuple{3}}", 0 - 986) != 0 { return 1; }
-        if gives(h, "Apply{call_residual, Tuple{20, Tuple{3}}}", 0 - 986) != 0 { return 2; }
+        if gives(h, "Apply{call_residual, Tuple{24, Tuple{3}}}", 0 - 986) != 0 { return 2; }
         0
     }
 
@@ -428,6 +463,8 @@ entry := native{| import "planck/lib/vm/types.native";
         report(list_values());
         report(float_values());
         report(constant_clauses());
+        report(omitted_arguments());
+        report(counted_clauses());
         report(resumed_twice());
         report(arguments_set());
         0
@@ -496,15 +533,21 @@ check(string::parse_int(codes.nth(15)), 0)
 section("clauses with constants give the values of the functions")
 check(string::parse_int(codes.nth(16)), 0)
 
-section("a continuation resumed twice shares the variables that a function sets after the Perform")
+section("scaled with one, two and three arguments, and with a number that it does not take")
 check(string::parse_int(codes.nth(17)), 0)
 
-section("an argument keeps its value when a later argument sets the variable")
+section("clauses that take different numbers of arguments")
 check(string::parse_int(codes.nth(18)), 0)
+
+section("a continuation resumed twice shares the variables that a function sets after the Perform")
+check(string::parse_int(codes.nth(19)), 0)
+
+section("an argument keeps its value when a later argument sets the variable")
+check(string::parse_int(codes.nth(20)), 0)
 
 section("send with a closure constant gives Err instead of a program")
 check(emit::program([closed]), Err{"pe::emit: the residual 0 has a closure in a constant"})
-check(emit::program(residuals.append([closed])), Err{"pe::emit: the residual 21 has a closure in a constant"})
+check(emit::program(residuals.append([closed])), Err{"pe::emit: the residual 25 has a closure in a constant"})
 
 section("a residual with a function or a term to build gives Err instead of a program")
 kept := pe{|
@@ -519,6 +562,9 @@ check(left('scaled), Err{"pe::emit: the residual 1 has Lambda in the body of a f
 check(left('pair), Err{"pe::emit: the residual 1 has Tuple in the body of a function"})
 check(left('tested), Err{"pe::emit: the residual 1 has Fusion in the body of a function"})
 check(head(left('called)), 'Prog)
+no_lambda(f) := `Apply{Lambda{Tuple{}, Do{Def{g, none}, Set{g, !f}, g}}, Tuple{}}
+check(emit::program([residuals.first(), no_lambda(5)]), Err{"pe::emit: the residual 1 has no lambda for the function g"})
+check(emit::program([no_lambda('Fusion{Lambda{Tuple{x}, x}, h})]), Err{"pe::emit: the residual 0 has no lambda for the function g"})
 defining := arg(arg(arg('(module defining {
     shift(x) := x + 1
     export mapped(xs) := xs.map(shift)
