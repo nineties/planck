@@ -1,36 +1,35 @@
 # Planck benchmarks
 
-A benchmark set that covers the features of Planck, and a record of the results across releases. The benchmarks, the measurement and the tables are Planck programs that run on `planck0`.
+A benchmark set that covers the features of Planck, and a record of the results across releases. The benchmarks, the measurement and the tables are Planck programs that run on the released Planck named in `.github/planck-version`.
 
 ## How a measurement runs
 
-`bench/run.pk` runs every benchmark once in one `planck0` process, from the root of a Planck checkout:
+`bench/run.pk` runs every benchmark once in one `planck` process, from the root of a Planck checkout:
 
 ```
-planck0 bench/run.pk SAMPLES [START]
+planck bench/run.pk SAMPLES [START]
 ```
 
 * `bench/cases/NAME.pk` is a benchmark and `bench/cases/NAME.out` is its expected standard output. `run.pk` loads each case with `load(path, env_global())`, collects what it prints by replacing `write_text`, and stops with an error if the text differs from the `.out` file.
 * For every case, `run.pk` takes the elapsed time (`os_time_ns`), the bytes allocated (`gc_allocated_bytes`) and the number of garbage collections (`gc_count`), and appends one `sample("NAME", ns, bytes, gcs)` line to the file `SAMPLES`.
-* `START` is a value of `os_time_ns` taken just before `planck0` was started. When it is given, `run.pk` also records `startup`: the time from that moment to the first line of `run.pk`, which is the time `planck0` takes to read `init.pk`, `peg.pk` and `syntax.pk` and to start the program.
+* `START` is a value of `os_time_ns` taken just before `planck` was started. When it is given, `run.pk` also records `startup`: the time from that moment to the first line of `run.pk`, which is the time `planck` takes to read `init.pk`, `peg.pk` and `syntax.pk` and to start the program.
 * The first case, `use_libs`, loads every library file with `import`. The later cases do not pay for loading a library again, so `use_libs` is the benchmark of loading libraries and the others measure the use of them. `syntax_extension` is the last case because it extends the grammar of the process.
 
-A case is a plain Planck program that prints its result. It can be run alone with `planck0 bench/cases/NAME.pk`.
+A case is a plain Planck program that prints its result. It can be run alone with `planck bench/cases/NAME.pk`.
 
-The measuring programs need the builtins `os_time_ns`, `gc_allocated_bytes`, `gc_count`, `os_run` and `os_list_dir` of `planck0`.
+The measuring programs need the builtins `os_time_ns`, `gc_allocated_bytes`, `gc_count`, `os_run` and `os_list_dir`.
 
 ## Start-up is a benchmark of its own
 
-`planck0` reads `planck/init.pk`, `planck/peg.pk` and `planck/syntax.pk` before it runs a program, which takes about 9 to 19 s (see the `startup` row of `results.md`). A process runs all the cases, so this cost is paid once per process instead of once per benchmark. `startup` is recorded for every release in rows of its own.
+`planck` reads `planck/init.pk`, `planck/peg.pk` and `planck/syntax.pk` before it runs a program (see the `startup` row of `results.md`). A process runs all the cases, so this cost is paid once per process instead of once per benchmark. `startup` is recorded for every release in rows of its own.
 
 ## Build time
 
-When `measure.pk` is given `build=true`, it also measures the time to build the VM, in two rows after the cases:
+When `measure.pk` is given `build=true`, it also measures the time to build the VM, in the row `build_by_planck` after the cases. The released Planck first builds the VM of the measured version, once and without a row. `build_by_planck` is the time that VM takes to build the same VM again.
 
-* `build_by_planck0` is the time `planck0` takes to build the VM of the measured version.
-* `build_by_planck` is the time the VM built by `planck0` takes to build the same VM again.
+Both builds run `planck/tests/support/vm_build.pk OUTPUT`, which writes the executable of the VM to `OUTPUT` and stops. The tests of `planck/tests/vm_main.pk` are not run. Each round runs the second build once, and the row is the median of the rounds, like the cases. The time is taken outside the process, so the bytes allocated and the garbage collections of the row are 0. One build takes from about 30 minutes to more than an hour, so the row is measured only when it is asked for.
 
-Both run `planck/tests/support/vm_build.pk OUTPUT`, which writes the executable of the VM to `OUTPUT` and stops. The tests of `planck/tests/vm_main.pk` are not run. Each round runs the two builds one after the other, and every row is the median of the rounds, like the cases. The time is taken outside the process, so the bytes allocated and the garbage collections of these rows are 0. One build takes from about 30 minutes to more than an hour, so the rows are measured only when they are asked for.
+The row `build_by_planck0` in the record is the time `planck0` took to build the VM of that version. It is no longer measured.
 
 ## Partial evaluation
 
@@ -75,13 +74,13 @@ Building the executable assembles the whole VM, so one run takes much longer tha
 
 ## Files
 
-* `measure.pk KEY=VALUE...` runs `run.pk` on the checkout of the measured version for the given number of rounds, then runs `record.pk` and `report.pk`. The keys are `planck0_bin`, `cur`, `out`, `ref`, `commit`, `planck0`, `rounds`, `build`, `summary` and, to record the result, `results` and `results_md`.
+* `measure.pk KEY=VALUE...` runs `run.pk` on the checkout of the measured version for the given number of rounds, then runs `record.pk` and `report.pk`. The keys are `planck_bin`, `cur`, `out`, `ref`, `commit`, `planck` (the version of `planck_bin`), `rounds`, `build`, `summary` and, to record the result, `results` and `results_md`.
 * `run.pk SAMPLES [START]` measures every case once and appends the samples to `SAMPLES`.
-* `record.pk OUT CUR_SAMPLES META` takes the median of the samples of each case and appends one `machine(...)` line and one `result(...)` line per case to `OUT`. `META` is a file of `key=value` lines: `ref`, `commit`, `planck0`, `nproc`, `os`, `cpu`, `date`, `rounds`.
+* `record.pk OUT CUR_SAMPLES META` takes the median of the samples of each case and appends one `machine(...)` line and one `result(...)` line per case to `OUT`. `META` is a file of `key=value` lines: `ref`, `commit`, `planck`, `nproc`, `os`, `cpu`, `date`, `rounds`.
 * `report.pk RESULTS OUT` writes the tables in Markdown from a file of `result(...)` lines.
 * `results.pk` is the record, one line per benchmark and release. `results.md` is the tables made from it.
 
-Fields of a `result` line: case, ref (tag or branch), commit, planck0, date, rounds, time in ns (median), bytes allocated, garbage collections. The machine is not repeated in them. `results.pk` starts with one `machine(os, cpu with the memory size, nproc)` line, which is written by the first recorded run.
+Fields of a `result` line: case, ref (tag or branch), commit, runner, date, rounds, time in ns (median), bytes allocated, garbage collections. The runner is what ran the benchmarks. The lines up to the commit `42b528a` were run by `planck0` and have only its version, such as `v0.1.19`. Later lines have `Planck` and the version, such as `Planck v0.5.0`. The column `run by` of `results.md` shows `planck0 v0.1.19` or `Planck v0.5.0`. The machine is not repeated in them. `results.pk` starts with one `machine(os, cpu with the memory size, nproc)` line, which is written by the first recorded run.
 
 Memory is recorded as the bytes allocated and the garbage collections of each case. These two values do not depend on the speed of the machine. The tables show the bytes allocated only.
 
@@ -89,5 +88,5 @@ Memory is recorded as the bytes allocated and the garbage collections of each ca
 
 The workflow `.github/workflows/bench.yml` runs on GitHub Actions. The job runs on the dedicated VM `benchmark` (runner label `planck-bench`), which is started for the run and stopped after it. Every version is measured on this one machine, so the record keeps the OS, the CPU name and the number of cores once, in the `machine` line, and the commit of the measured version next to every column.
 
-* The workflow starts only by a manual run (`workflow_dispatch`). It takes the version to measure (`ref`: branch, tag or commit), the number of runs (`rounds`, default 5) and whether to measure the build time (`build`, default off). It always opens a pull request that adds the lines to `results.pk` and regenerates `results.md`. Merging the pull request is a human decision. The tables also appear in the summary of the run.
+* The workflow starts only by a manual run (`workflow_dispatch`). It takes the version to measure (`ref`: branch, tag or commit, whose `bench/measure.pk` takes `planck_bin`), the number of runs (`rounds`, default 5) and whether to measure the build time (`build`, default off). It always opens a pull request that adds the lines to `results.pk` and regenerates `results.md`. Merging the pull request is a human decision. The tables also appear in the summary of the run.
 * The repository setting "Allow GitHub Actions to create and approve pull requests" has to be on for the pull request.

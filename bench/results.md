@@ -6,16 +6,16 @@ Every version is measured on the same machine: Debian GNU/Linux 13 (trixie), Int
 
 Each column of the tables below is one measured version, named by its tag or branch and the short commit. The commit is in this table.
 
-| version | commit | date | planck0 |
+| version | commit | date | run by |
 |---|---|---|---|
-| main (220b5fd) | [220b5fd](https://github.com/nineties/planck/commit/220b5fdac37914dbd35731bab35f2a624f990f4f) | 2026-11-23 | v0.1.5 |
-| main (9fb8acd) | [9fb8acd](https://github.com/nineties/planck/commit/9fb8acd04825685849ef08a693bbb7e268da1ca8) | 2026-11-25 | v0.1.6 |
-| main (3a9e872) | [3a9e872](https://github.com/nineties/planck/commit/3a9e872a2b73e6b3f812aab7d5d410047e8ea9a0) | 2026-11-25 | v0.1.6 |
-| main (0f8a49a) | [0f8a49a](https://github.com/nineties/planck/commit/0f8a49aa5b0ca5410312a24b6ec7390a0d063bb8) | 2026-11-25 | v0.1.7 |
-| main (9a459be) | [9a459be](https://github.com/nineties/planck/commit/9a459be80113e8c985eef43eda09803c1f774058) | 2026-11-28 | v0.1.12 |
-| bench-new-syntax (0b054b3) | [0b054b3](https://github.com/nineties/planck/commit/0b054b322c3e0ae151acf711b83d3926cb351d54) | 2026-11-29 | v0.1.16 |
-| main (cc4ae10) | [cc4ae10](https://github.com/nineties/planck/commit/cc4ae1053979ce43e0ee26491d97a04f7f63d4ee) | 2026-12-01 | v0.1.18 |
-| 42b528a (42b528a) | [42b528a](https://github.com/nineties/planck/commit/42b528a59a6cc027b2e096845b9ba1c6868c39d8) | 2026-12-13 | v0.1.19 |
+| main (220b5fd) | [220b5fd](https://github.com/nineties/planck/commit/220b5fdac37914dbd35731bab35f2a624f990f4f) | 2026-11-23 | planck0 v0.1.5 |
+| main (9fb8acd) | [9fb8acd](https://github.com/nineties/planck/commit/9fb8acd04825685849ef08a693bbb7e268da1ca8) | 2026-11-25 | planck0 v0.1.6 |
+| main (3a9e872) | [3a9e872](https://github.com/nineties/planck/commit/3a9e872a2b73e6b3f812aab7d5d410047e8ea9a0) | 2026-11-25 | planck0 v0.1.6 |
+| main (0f8a49a) | [0f8a49a](https://github.com/nineties/planck/commit/0f8a49aa5b0ca5410312a24b6ec7390a0d063bb8) | 2026-11-25 | planck0 v0.1.7 |
+| main (9a459be) | [9a459be](https://github.com/nineties/planck/commit/9a459be80113e8c985eef43eda09803c1f774058) | 2026-11-28 | planck0 v0.1.12 |
+| bench-new-syntax (0b054b3) | [0b054b3](https://github.com/nineties/planck/commit/0b054b322c3e0ae151acf711b83d3926cb351d54) | 2026-11-29 | planck0 v0.1.16 |
+| main (cc4ae10) | [cc4ae10](https://github.com/nineties/planck/commit/cc4ae1053979ce43e0ee26491d97a04f7f63d4ee) | 2026-12-01 | planck0 v0.1.18 |
+| 42b528a (42b528a) | [42b528a](https://github.com/nineties/planck/commit/42b528a59a6cc027b2e096845b9ba1c6868c39d8) | 2026-12-13 | planck0 v0.1.19 |
 
 ## Time per benchmark (seconds, median)
 

@@ -24,14 +24,15 @@ short(commit) := string::substring(commit, 0, 7)
 version_label(ref, commit) := f"{ref} ({short(commit)})"
 commit_link(commit) := f"[{short(commit)}]({commit_url}/{commit})"
 or_dash(s) := if (s == "") "-" else s
+runner_name(runner) := if (runner.starts_with("v")) f"planck0 {runner}" else runner
 
-result(name, ref, commit, planck0, date, rounds, t, heap, gcs) := {
+result(name, ref, commit, runner, date, rounds, t, heap, gcs) := {
     label := version_label(ref, commit)
     key := f"{name}/{label}"
     if (not(case_names.member(name))) case_names = case_names.append([name])
     if (not(ref_names.member(label))) {
         ref_names = ref_names.append([label])
-        ref_rows.set(label, (ref, commit, planck0, date))
+        ref_rows.set(label, (ref, commit, runner, date))
     }
     rows.set(key, (t, heap, gcs))
 }
@@ -65,7 +66,7 @@ memory_cases := case_names.filter(name ->
 
 run_line(label) := {
     r := ref_rows.get(label, none)
-    f"| {label} | {commit_link(arg(r, 1))} | {string::substring(arg(r, 3), 0, 10)} | {arg(r, 2)} |"
+    f"| {label} | {commit_link(arg(r, 1))} | {string::substring(arg(r, 3), 0, 10)} | {runner_name(arg(r, 2))} |"
 }
 
 runs := ref_names.map(run_line)
@@ -75,7 +76,7 @@ text := [
     f"Every version is measured on the same machine: {or_dash(machine_text)}.\n",
     "## Versions\n",
     "Each column of the tables below is one measured version, named by its tag or branch and the short commit. The commit is in this table.\n",
-    "| version | commit | date | planck0 |",
+    "| version | commit | date | run by |",
     "|---|---|---|---|",
     runs.join("\n"),
     "",

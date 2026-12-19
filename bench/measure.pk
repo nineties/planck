@@ -16,7 +16,7 @@ while (measure_i < array_len(measure_args)) {
 
 option(key) := measure_options.get(key, "")
 
-measure_planck0 := option("planck0_bin")
+measure_planck := option("planck_bin")
 measure_cur := option("cur")
 measure_out := option("out")
 measure_samples_cur := f"{measure_out}/samples-cur.pk"
@@ -41,7 +41,7 @@ append_text(path, text) := {
 }
 
 measure_once(dir, samples) := {
-    run_checked(measure_planck0,
+    run_checked(measure_planck,
         (f"{measure_cur}/bench/run.pk", samples, f"{os::time_ns()}"), dir)
 }
 
@@ -64,9 +64,9 @@ measure_build(name, runner, output) := {
 }
 
 if (option("build") == "true") {
+    run_checked(measure_planck, (build_entry, build_vm), measure_cur)
     r = 0
     while (r < rounds) {
-        measure_build("build_by_planck0", measure_planck0, build_vm)
         measure_build("build_by_planck", build_vm, build_vm_rebuilt)
         r = r + 1
     }
@@ -102,17 +102,17 @@ for (line in unwrap(os::read_file("/etc/os-release")).split("\n")) {
 date_text := run_checked("/bin/date", ("-u", "+%Y-%m-%dT%H:%M:%SZ"), "")[1]
 measure_date := string::substring(date_text, 0, string::length(date_text) - 1)
 
-measure_meta := f"ref={option("ref")}\ncommit={option("commit")}\nplanck0={option("planck0")}\nnproc={cpu_count}\nos={os_name}\ncpu={cpu_name}\ndate={measure_date}\nrounds={rounds}\n"
+measure_meta := f"ref={option("ref")}\ncommit={option("commit")}\nplanck={option("planck")}\nnproc={cpu_count}\nos={os_name}\ncpu={cpu_name}\ndate={measure_date}\nrounds={rounds}\n"
 measure_meta_path := f"{measure_out}/meta.txt"
 os::write_file(measure_meta_path, measure_meta)
 
 this_run := f"{measure_out}/this-run.pk"
 this_run_md := f"{measure_out}/this-run.md"
-run_checked(measure_planck0,
+run_checked(measure_planck,
     (f"{measure_cur}/bench/record.pk", this_run, measure_samples_cur,
         measure_meta_path), measure_cur)
 
-run_checked(measure_planck0,
+run_checked(measure_planck,
     (f"{measure_cur}/bench/report.pk", this_run, this_run_md), measure_cur)
 
 if (option("summary") != "") {
@@ -130,7 +130,7 @@ if (option("results") != "") {
         if (results_old.starts_with("machine(")) run_lines.drop(1)
         else run_lines
     append_text(option("results"), recorded.join("\n"))
-    run_checked(measure_planck0,
+    run_checked(measure_planck,
         (f"{measure_cur}/bench/report.pk", option("results"),
             option("results_md")), measure_cur)
 }

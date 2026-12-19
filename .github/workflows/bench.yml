@@ -11,7 +11,7 @@ on:
         required: false
         default: '5'
       build:
-        description: Also measure building the VM with planck0 and with the VM built by planck0
+        description: Also measure building the VM with the VM itself
         type: boolean
         required: false
         default: false
@@ -53,7 +53,10 @@ jobs:
         run: |
           ref=${INPUT_REF:-$GITHUB_REF_NAME}
           commit=$(git rev-parse --verify -q "$ref^{commit}" || git rev-parse --verify -q "origin/$ref^{commit}")
-          git show "$commit:bench/run.pk" > /dev/null
+          if ! git show "$commit:bench/measure.pk" | grep -q planck_bin; then
+            echo "::error::bench/measure.pk of $ref does not run on a released Planck"
+            exit 1
+          fi
           {
             echo "ref=$ref"
             echo "commit=$commit"
@@ -63,13 +66,12 @@ jobs:
         with:
           ref: ${{ steps.refs.outputs.commit }}
           path: cur
-      - name: Download planck0
+      - name: Download Planck
         run: |
-          rm -f planck0 planck0.sha256 planck0.version
-          gh release download "$(cat repo/.github/planck0-version)" --repo nineties/hex-to-compiler --pattern "planck0*"
-          sha256sum -c planck0.sha256
-          chmod +x planck0
-          cat repo/.github/planck0-version > planck0.version
+          rm -rf planck-bin
+          gh release download "$(cat repo/.github/planck-version)" --repo nineties/planck --pattern "planck*" --dir planck-bin
+          (cd planck-bin && sha256sum -c planck.sha256)
+          chmod +x planck-bin/planck
         env:
           GH_TOKEN: ${{ github.token }}
       - uses: actions/checkout@v4
@@ -88,7 +90,7 @@ jobs:
           results=$PWD/main/bench/results.pk
           results_md=$PWD/main/bench/results.md
           cd cur
-          ../planck0 bench/measure.pk "planck0_bin=$PWD/../planck0" "cur=$PWD" "out=$PWD/../out" "ref=$REF" "commit=$COMMIT" "planck0=$(cat ../planck0.version)" "rounds=$ROUNDS" "build=$BUILD" "summary=$GITHUB_STEP_SUMMARY" "results=$results" "results_md=$results_md"
+          ../planck-bin/planck bench/measure.pk "planck_bin=$PWD/../planck-bin/planck" "cur=$PWD" "out=$PWD/../out" "ref=$REF" "commit=$COMMIT" "planck=$(cat ../repo/.github/planck-version)" "rounds=$ROUNDS" "build=$BUILD" "summary=$GITHUB_STEP_SUMMARY" "results=$results" "results_md=$results_md"
       - uses: actions/upload-artifact@v4
         with:
           name: samples
