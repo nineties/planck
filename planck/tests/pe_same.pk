@@ -169,4 +169,51 @@ same_twice(extended, 'first_of, Matrix{0})
 same_twice(extended, 'shown, Box{0})
 same_twice(extended, 'printed, Box{0})
 
+section("a function of the program that reaches an outside function inside another value")
+apply_to(f, v) := f(v)
+first_to(fs, v) := fs.first()(v)
+wrapped_to(b, v) := arg(b, 0)(v)
+second_to(p, v) := arg(p, 1)(v)
+carried := pe{|
+amb() := perform Amb{}
+one(v) := v + amb()
+two(v) := v + amb()
+in_list(x, y) := { c := x; r := 0; if (y > 0) { r = first_to([one], 0) } else 0; c = c + r; c }
+in_list_lambda(x, y) := { c := x; r := first_to([v -> one(v)], 0); c = c + r; c }
+in_term(x, y) := { c := x; r := 0; if (y > 0) { r = wrapped_to(Box{one}, 0) } else 0; c = c + r; c }
+in_tuple(x, y) := { c := x; r := 0; if (y > 0) { r = second_to((0, one), 0) } else 0; c = c + r; c }
+picked(x, y) := { c := x; f := if (y > 0) one else two; r := apply_to(f, 0); c = c + r; c }
+bound_in_arm(x, y) := { c := x; r := 0; if (y > 0) { f := one; r = apply_to(f, 0) } else 0; c = c + r; c }
+fused(x, y) := { c := x; r := 0; if (y > 0) { r = apply_to(one | two, 0) } else 0; c = c + r; c }
+bound_in_match(x, y) := { c := x; r := match y { 0 -> 0 | n -> { f := one; apply_to(f, 0) } }; c = c + r; c }
+bound_in_loop(x, y) := { c := x; s := 0; while (y > 0) { f := one; s = s + apply_to(f, 0); y = y - 1 }; c = c + s; c }
+bound_in_called(x, y) := { c := x; r := 0; if (y > 0) { r = with_bound() } else 0; c = c + r; c }
+with_bound() := { f := one; apply_to(f, 0) }
+made_by_call(x, y) := { c := x; r := 0; if (y > 0) { r = first_to(listed(), 0) } else 0; c = c + r; c }
+listed() := [one]
+passed_down(x, y) := { c := x; r := 0; if (y > 0) { r = first_of_given([one]) } else 0; c = c + r; c }
+first_of_given(fs) := first_to(fs, 0)
+|}
+eval(carried, env_global())
+for (f in ['in_list, 'in_list_lambda, 'in_term, 'in_tuple, 'picked, 'bound_in_arm, 'fused, 'bound_in_match,
+        'bound_in_loop, 'bound_in_called, 'made_by_call, 'passed_down])
+    same_twice(carried, f, 1)
+
+section("a static loop that names a method or a keyword like something of the program")
+report(v, end = "") := v
+named := pe{|
+amb() := perform Amb{}
+get(t, i) := t.get(i, amb())
+length_kept(n, xs) := { length := xs.length(); s := length; i := 0; while (i < n) { s = s + xs.length() * i; i = i + 1 }; s }
+looked_up(n, t) := { s := 0; i := 0; while (i < n) { s = s + t.get(i, 0); i = i + 1 }; s }
+with_keyword(n, x) := { s := 0; i := 0; while (i < n) { s = s + x * i; report(s, end = " "); i = i + 1 }; s }
+calls_keyword(n, x) := { s := 0; i := 0; while (i < n) { s = s + x * i; reports(s); i = i + 1 }; s }
+reports(v) := report(v, end = " ")
+|}
+eval(named, env_global())
+for (f in ['length_kept, 'looked_up, 'with_keyword, 'calls_keyword])
+    check((f, has_while(pe::specialize(named, f, [('n, 3)]))), (f, false))
+check(run(pe::specialize(named, 'length_kept, [('n, 3)]))([4, 5]), 8)
+check(run(pe::specialize(named, 'calls_keyword, [('n, 3)]))(4), 12)
+
 finish()
