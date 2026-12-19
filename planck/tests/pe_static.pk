@@ -65,6 +65,9 @@ packed(St{[], ys}, x) := 1
 packed(St{xs, []}, x) := 2
 packed(St{a :: xs, b :: ys}, x) := if (x % 2 == 0) packed(St{xs, b :: ys}, x // 2) else packed(St{a :: xs, ys}, x // 2)
 packed_start(s, x) := packed(s, x)
+gather(St{[], acc}, all, x) := acc
+gather(St{a :: xs, acc}, all, x) := if (x == 0) acc else if (x % 2 == 0) gather(St{xs, a :: acc}, all, x // 2) else gather(St{xs, acc}, all, x // 2)
+gather_start(all, x) := gather(St{all, []}, all, x)
 
 show(Num{n}, x) := n + x
 made(n, x) := show(Num{n}, x)
@@ -229,6 +232,17 @@ check(points.map(x -> run_residual(r)(x)), points.map(x -> some_start(['a, 'b, '
 r = residual('packed_start, [('s, St{ys, ys})])
 check(nodes(r) < 850, true)
 check(points.map(x -> run_residual(r)(x)), points.map(x -> packed_start(St{ys, ys}, x)))
+eight := list::range(0, 8)
+r = residual('packed_start, [('s, St{eight, eight})])
+check(nodes(r) < 400, true)
+check(points.map(x -> run_residual(r)(x)), points.map(x -> packed_start(St{eight, eight}, x)))
+r = residual('gather_start, [('all, eight)])
+check(nodes(r) < 300, true)
+check(points.map(x -> run_residual(r)(x)), points.map(x -> gather_start(eight, x)))
+ten := list::range(0, 10)
+r = residual('gather_start, [('all, ten)])
+check(nodes(r) < 300, true)
+check(points.map(x -> run_residual(r)(x)), points.map(x -> gather_start(ten, x)))
 
 section("a term of static values is static")
 r = residual('made, [('n, 3)])
