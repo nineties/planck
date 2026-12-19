@@ -44,6 +44,10 @@ two(a) := a * 100
 two(a, b) := a * 10 + b
 none_or_three() := 42
 none_or_three(a, b, c) := a * b + c
+one_or_more(a) := a
+one_or_more(a, bs...) := a + arity(bs)
+late_default(a) := a
+late_default(a, b @ Int, c = 1) := a + b + c
 |}
 
 eval(prog, env_global())
@@ -212,6 +216,26 @@ r = pe::specialize(prog, 'none_or_three, [])
 check(run(r)(), 42)
 check(run(r)(1, 2, 3), 5)
 check(mismatch_of(() -> run(r)(1)), mismatch_of(() -> none_or_three(1)))
+
+section("a static value for an argument that a call may omit")
+plain_panic := panic
+panic = msg -> perform Stopped{msg}
+stop_of(f, statics) := handle { pe::specialize(prog, f, statics); "no error" } with (Stopped{msg}, k) -> msg
+omitted(f, name) := f"pe::specialize: the argument {name} of {f} can be omitted, so it cannot be static"
+check(stop_of('scaled, [('b, 5)]), omitted('scaled, 'b))
+check(stop_of('scaled, [('x, 3), ('k, 2)]), omitted('scaled, 'k))
+check(stop_of('two, [('b, 5)]), omitted('two, 'b))
+check(stop_of('none_or_three, [('a, 1)]), omitted('none_or_three, 'a))
+check(stop_of('one_or_more, [('bs, 5)]), omitted('one_or_more, 'bs))
+check(stop_of('late_default, [('b, 5)]), omitted('late_default, 'b))
+check(stop_of('late_default, [('c, 5)]), omitted('late_default, 'c))
+panic = plain_panic
+r = pe::specialize(prog, 'scaled, [('z, 5)])
+check(run(r)(3), 31)
+check(run(r)(3, b = 5), 35)
+r = pe::specialize(prog, 'two, [('z, 5), ('a, 4)])
+check(run(r)(), 400)
+check(run(r)(3), 43)
 
 section("many residual functions")
 hop(i) := symbol::intern(f"hop{i}")
