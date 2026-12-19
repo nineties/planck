@@ -1,0 +1,78 @@
+import list
+import symbol
+import pe
+
+log := []
+note(v) := { log = v :: log; v }
+outcome(thunk) := {
+    log = []
+    r := handle { thunk() } with (e, k) -> if (type(e) == MExpr and head(e) == 'MatchingFailed) Stopped{arg(e, 1)} else Performed{e}
+    (r, log)
+}
+size_of(e) := if (type(e) != MExpr) 1 else {
+    n := 1
+    i := 0
+    while (i < arity(e)) { n = n + size_of(arg(e, i)); i = i + 1 }
+    n
+}
+run(r) := eval(r, env_global())
+made(spec) := handle { Made{spec()} } with (e, k) -> NotMade{e}
+try_all(tag, r, orig, calls) := if (head(r) == 'NotMade) print(f"{tag}: specialize stopped {r}") else {
+    g := run(arg(r, 0))
+    i := 0
+    for (c in calls) {
+        want := outcome(() -> c(orig))
+        got := outcome(() -> c(g))
+        verdict := if (want == got) "ok" else "DIFF"
+        print(f"{tag} call {i}: {verdict} original {want} residual {got}")
+        i = i + 1
+    }
+}
+prog := pe{|
+scaled(x, k = 10, b = 1) := x * k + b
+early(x, k = 10) := { if (x < 0) return 0; x * k }
+two(a) := a * 100
+two(a, b) := a * 10 + b
+sum(xs) := sum(xs, 0)
+sum([], acc) := acc
+sum(x :: xs, acc) := sum(xs, acc + x)
+grd(a) := [a]
+grd(a, b) if (a > b) := [a, b, 1]
+inner(x) := [scaled(x), scaled(x, 2), scaled(x, b = 5), two(x), two(x, 1), early(x), early(x, 3)]
+app(f, x) := f(x)
+high(x) := [app(scaled, x), app(two, x), app(early, x)]
+loop(x, n) := { i := 0; while (i < n) { x = scaled(x, 1) + two(x); i = i + 1 }; x }
+adds(xs, n) := sum(xs) + n
+fused(x) := { h := scaled | two; h(x) }
+power(x, n) := if (n == 0) 1 else x * power(x, n - 1)
+rev([], ys) := ys
+rev(x :: xs, ys) := rev(xs, x :: ys)
+cnt(x, n) := if (n == 0) scaled(x) else cnt(two(x), n - 1)
+pairs([], ys) := 0
+pairs(x :: xs, ys) := match ys { [] -> grd(x) | y :: zs -> x * y + pairs(xs, zs) }
+local(x) := { f(a) := a + x; f(a, b) := a * b + x; f(2) + f(3, 4) }
+localdef(x) := { f(a, k = 4) := a * k + x; f(2) + f(3, 1) }
+|}
+eval(prog, env_global())
+go(title, f, statics, orig, calls) := {
+    a := made(() -> pe::specialize(prog, f, statics))
+    print(f"== {title}: size {size_of(a)} term {a}")
+    try_all("new ", a, orig, calls)
+}
+print("START")
+go("inner", 'inner, [], inner, [g -> g(3), g -> g(-3)])
+go("inner 3", 'inner, [('x, 3)], () -> inner(3), [g -> g()])
+go("high", 'high, [], high, [g -> g(3)])
+go("loop", 'loop, [('n, 3)], x -> loop(x, 3), [g -> g(2)])
+go("loop r", 'loop, [], loop, [g -> g(2, 4)])
+go("adds", 'adds, [('xs, [1, 2, 3])], n -> adds([1, 2, 3], n), [g -> g(2)])
+go("adds r", 'adds, [], adds, [g -> g([4, 5], 2)])
+go("fused", 'fused, [], fused, [g -> g(2)])
+go("power", 'power, [('n, 4)], x -> power(x, 4), [g -> g(2)])
+go("rev", 'rev, [], rev, [g -> g([1, 2, 3], [])])
+go("rev s", 'rev, [('xs, [1, 2, 3])], ys -> rev([1, 2, 3], ys), [g -> g([])])
+go("cnt", 'cnt, [('n, 3)], x -> cnt(x, 3), [g -> g(2)])
+go("pairs", 'pairs, [('xs, [1, 2])], ys -> pairs([1, 2], ys), [g -> g([3, 4]), g -> g([3])])
+go("local", 'local, [], local, [g -> g(2)])
+go("localdef", 'localdef, [], localdef, [g -> g(2)])
+print("DONE")
