@@ -48,6 +48,9 @@ one_or_more(a) := a
 one_or_more(a, bs...) := a + arity(bs)
 late_default(a) := a
 late_default(a, b @ Int, c = 1) := a + b + c
+early(x, k = 10) := { if (x < 0) return 0; x * k }
+asking(x, k = 10) := handle { x * k + perform Ask{k} } with (Ask{v}, q) -> q(v + 1)
+own_check(x, rest...) := handle { _kwcheck(rest, 'Tuple{k}); x + perform Ask{1} } with (Ask{v}, q) -> q(v + 1)
 |}
 
 eval(prog, env_global())
@@ -204,6 +207,26 @@ check(run(r)(), 31)
 check(run(r)(2), 7)
 check(run(r)(b = 5), 35)
 
+section("arguments that a call may omit in a function with return")
+r = pe::specialize(prog, 'early, [])
+check(run(r)(3), 30)
+check(run(r)(3, 4), 12)
+check(run(r)(3, k = 4), 12)
+check(run(r)(-1), 0)
+check(run(r)(-1, 4), 0)
+check(mismatch_of(() -> run(r)()), mismatch_of(() -> early()))
+r = pe::specialize(prog, 'early, [('x, 3)])
+check(run(r)(), 30)
+check(run(r)(k = 4), 12)
+
+section("arguments that a call may omit in a function with its own handler")
+r = pe::specialize(prog, 'asking, [])
+check(run(r)(3), asking(3))
+check(run(r)(3, 2), asking(3, 2))
+check(run(r)(3, k = 4), asking(3, k = 4))
+r = pe::specialize(prog, 'own_check, [])
+check(run(r)(3, 4), own_check(3, 4))
+
 section("clauses that take different numbers of arguments")
 r = pe::specialize(prog, 'two, [])
 check(run(r)(4), 400)
@@ -229,6 +252,9 @@ check(stop_of('none_or_three, [('a, 1)]), omitted('none_or_three, 'a))
 check(stop_of('one_or_more, [('bs, 5)]), omitted('one_or_more, 'bs))
 check(stop_of('late_default, [('b, 5)]), omitted('late_default, 'b))
 check(stop_of('late_default, [('c, 5)]), omitted('late_default, 'c))
+check(stop_of('early, [('k, 2)]), omitted('early, 'k))
+check(stop_of('asking, [('k, 2)]), omitted('asking, 'k))
+check(stop_of('own_check, [('k, 2)]), "no error")
 panic = plain_panic
 r = pe::specialize(prog, 'scaled, [('z, 5)])
 check(run(r)(3), 31)
