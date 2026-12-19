@@ -1,0 +1,70 @@
+import os
+import list
+import table
+import pe
+kids(e) := if (type(e) == List) e else if (type(e) == MExpr) list::range(0, arity(e)).map(i -> arg(e, i)) else []
+fun nodes
+nodes = e -> kids(e).foldl((acc, k) -> acc + nodes(k), 1)
+log := []
+note(n) := { log = n :: log; n }
+logged(th) := { log = []; v := th(); (v, log) }
+pts := [0, 1, 2, 3, 5, 6, 37, 1000, 12345, 99999]
+one(tag, g, f, statics, want) := {
+    t := os::time_ns()
+    r := pe::specialize(g, f, statics)
+    ms := (os::time_ns() - t) // 1000000
+    k := eval(r, env_global())
+    bad := pts.filter(x -> logged(() -> k(x)) != logged(() -> want(x)))
+    print(f"{tag} {f}: ms {ms} nodes {nodes(r)} functions {arity(arg(arg(r, 0), 1)) // 2} bad {bad}")
+}
+dfs(f) := handle { r := f(); [r] } with (Amb{}, k) -> [10, 20].foldl((acc, v) -> acc.append(k(v)), [])
+shots(tag, g, f, statics, want) := {
+    r := pe::specialize(g, f, statics)
+    k := eval(r, env_global())
+    bad := [0, 1, 2, 3, 5, 6].filter(x -> logged(() -> dfs(() -> k(x))) != logged(() -> dfs(() -> want(x))))
+    print(f"{tag} {f}: nodes {nodes(r)} functions {arity(arg(arg(r, 0), 1)) // 2} bad {bad}")
+}
+print("START")
+g := pe{|
+ef(St{[], acc}, x) := { note(x); acc }
+ef(St{a :: xs, acc}, x) := { note(a); if (x % 2 == 0) ef(St{xs, a :: acc}, note(x // 2)) else { r := ef(St{xs, acc}, x // 2); note(100 + a); r } }
+ef_start(p, x) := ef(St{p, []}, x)
+sy(St{[], s}, x) := (s, x)
+sy(St{a :: xs, s}, x) := if (x % 2 == 0) sy(St{xs, "bb"}, x // 2) else (a, sy(St{xs, s}, x // 2))
+sy_start(p, x) := sy(St{p, "a"}, x)
+te(St{[], t}, x) := t
+te(St{a :: xs, t}, x) := if (x % 3 == 0) te(St{xs, N{a, t}}, x // 2) else if (x % 3 == 1) te(St{xs, t}, x // 2) else L{te(St{xs, L{t}}, x // 2), t}
+te_start(p, x) := te(St{p, Z{}}, x)
+ea(St{[], k}, x) := k
+ea(St{a :: xs, k}, x) := if (x % 2 == 0) eb(St{xs, k}, x // 2) else ea(St{xs, a}, x // 2) + 1
+eb(St{[], k}, x) := 0 - k
+eb(St{a :: xs, k}, x) := if (x % 2 == 0) ea(St{xs, k + 1}, x // 2) * 2 else eb(St{xs, k}, x // 2)
+ea_start(p, x) := ea(St{p, 1}, x)
+cl(St{[], k}, f, x) := f(k)
+cl(St{a :: xs, k}, f, x) := if (x % 2 == 0) cl(St{xs, k}, v -> f(v + a), x // 2) else cl(St{xs, a}, f, x // 2)
+cl_start(p, x) := cl(St{p, 1}, v -> v * 2 + x, x)
+lo(St{[], k}, x) := k
+lo(St{a :: xs, k}, x) := {
+    c := a
+    h(v) := { c = c + v; c }
+    i := 0
+    while (i < 2) { h(x % 3); i = i + 1 }
+    r := if (x % 2 == 0) lo(St{xs, k}, x // 2) else lo(St{xs, a}, x // 2)
+    note(c)
+    r + h(k)
+}
+lo_start(p, x) := lo(St{p, 1}, x)
+ne(St{[], acc}, x) := acc
+ne(St{(a, b) :: xs, acc}, x) := if (x % 2 == 0) ne(St{xs, [a, acc]}, x // 2) else ne(St{xs, acc}, b + x // 2)
+ne(St{a :: xs, acc}, x) := ne(St{xs, a :: acc}, x)
+ne_start(p, x) := ne(St{p, []}, x)
+|}
+eval(g, env_global())
+one("hg_ans", g, 'ef_start, [('p, [3, 4, 5, 6, 7, 8])], x -> ef_start([3, 4, 5, 6, 7, 8], x))
+one("hg_ans", g, 'sy_start, [('p, [3, 4, 5, 6, 7, 8])], x -> sy_start([3, 4, 5, 6, 7, 8], x))
+one("hg_ans", g, 'te_start, [('p, [3, 4, 5, 6, 7, 8])], x -> te_start([3, 4, 5, 6, 7, 8], x))
+one("hg_ans", g, 'ea_start, [('p, [3, 4, 5, 6, 7, 8])], x -> ea_start([3, 4, 5, 6, 7, 8], x))
+one("hg_ans", g, 'cl_start, [('p, [3, 4, 5, 6, 7, 8])], x -> cl_start([3, 4, 5, 6, 7, 8], x))
+one("hg_ans", g, 'lo_start, [('p, [3, 4, 5, 6, 7, 8])], x -> lo_start([3, 4, 5, 6, 7, 8], x))
+one("hg_ans", g, 'ne_start, [('p, [(1, 2), 9, (3, 4), (5, 6), 7])], x -> ne_start([(1, 2), 9, (3, 4), (5, 6), 7], x))
+print("DONE")
