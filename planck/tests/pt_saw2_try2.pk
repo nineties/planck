@@ -1,0 +1,15 @@
+import pe
+prog := pe{|
+early(x, k = 10) := { if (x < 0) return 0; x * k }
+own_check(x, rest...) := handle { _kwcheck(rest, 'Tuple{k}); x + perform Ask{1} } with (Ask{v}, q) -> q(v + 1)
+|}
+eval(prog, env_global())
+print("START")
+print(arg(prog, 2))
+e := pe::specialize(prog, 'early, [])
+print(e)
+r := eval(e, env_global())
+print(f"{r(3)} {r(3, 2)} {r(3, k = 4)} {r(-1)} {r(-1, 2)}")
+o := eval(pe::specialize(prog, 'own_check, [('k, 2)]), env_global())
+print(f"{o(3, 4)} {own_check(3, 4)}")
+print("DONE")
