@@ -1,0 +1,39 @@
+import pe
+import list
+print("LOADED")
+dfs(f, vs) := handle { r := f(); [r] } with (Amb{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+out_call(f, v) := f(v)
+out_list(fs, v) := fs.first()(v)
+out_term(b, v) := arg(b, 0)(v)
+out_table(t, v) := t.get("a", none)(v)
+out_twice(f, v) := f(v)
+run(r) := eval(r, env_global())
+say_same(p, f, args, g) := {
+    o := dfs(() -> args(eval(f, env_global()), true), [10, 20])
+    n := dfs(() -> args(g, false), [10, 20])
+    print(f"{if (o == n) "same" else "DIFF"} {f} {o} {n}")
+}
+prog := pe{|
+amb() := perform Amb{}
+one(v) := v + amb()
+w_var(x, y) := { c := x; s := 0; while (y > 0) { f := one; s = s + out_call(f, 0); y = y - 1 }; c = c + s; c }
+helper(g) := { f := g; out_call(f, 0) }
+b_helper(x, y) := { c := x; r := 0; if (y > 0) { r = helper(one) } else 0; c = c + r; c }
+sect_var() := { f := one; out_call(f, 0) }
+b_sect(x, y) := { c := x; r := 0; if (y > 0) { r = sect_var() } else 0; c = c + r; c }
+m_var(x, y) := { c := x; r := match y { 0 -> 0 | n -> { f := one; out_call(f, 0) } }; c = c + r; c }
+m_list(x, y) := { c := x; r := match y { 0 -> 0 | n -> out_list([one], 0) }; c = c + r; c }
+late(x, y) := { q := amb(); d := q + y; f := one; r := out_call(f, 0); d = d + r; d }
+late_list(x, y) := { q := amb(); d := q + y; r := out_list([one], 0); d = d + r; d }
+b_local(x, y) := { c := x; h := v -> one(v); r := 0; if (y > 0) { r = out_call(h, 0) } else 0; c = c + r; c }
+b_param(one, x, y) := { c := x; r := 0; if (y > 0) { r = out_call(one, 0) } else 0; c = c + r; c }
+b_hide(x, y) := b_param(two, x, y)
+two(v) := v + amb() + 1
+|}
+eval(prog, env_global())
+print("START")
+for (f in ['w_var, 'b_helper, 'b_sect, 'm_var, 'm_list, 'late, 'late_list, 'b_local, 'b_hide]) {
+    g := run(pe::specialize(prog, f, [('x, 1)]))
+    say_same(prog, f, (h, whole) -> if (whole) h(1, 1) else h(1), g)
+}
+print("END")
