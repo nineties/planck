@@ -29,7 +29,8 @@ import symbol
 "   The calls under it count in h.room of the new frame, so that the "
 "   residual stops with stack overflow at the depth where the VM does. A quoted constant must be an integer, "
 "   a float, a string, a symbol, true, false, none, or a list or an M-expression of them. "
-" When a residual has a closure in a constant, program gives Err{message} "
+" When a residual has a closure in a constant, or a function or a term to "
+"   build in its body, program gives Err{message} "
 "   instead of a program, and the caller runs the original program in the VM. "
 " A program that uses the value links it with asm::link to interp::program "
 "   and the programs it needs, and defines fail_value(h, message, value), "
@@ -320,6 +321,17 @@ module emit {
     has_closure(e) := type(e) == Function
         or (type(e) == List and e.any(p -> has_closure(p)))
         or (type(e) == MExpr and (has_closure(head(e)) or term_parts(e).any(p -> has_closure(p))))
+
+    written := ['Do, 'Def, 'Set, 'If, 'While]
+
+    fun unwritten
+
+    unwritten_in(es) := es.foldl((acc, e) -> if (acc == none) unwritten(e) else acc, none)
+
+    unwritten = e -> if (type(e) != MExpr or head(e) == 'Quote) none
+        else if (is_form(e, 'Apply, 2)) unwritten_in([arg(e, 0)].append(term_parts(arg(e, 1))))
+        else if (written.member(head(e))) unwritten_in(term_parts(e))
+        else head(e)
 
     quotable(v) := v == true or v == false or v == none or type(v) == Int or type(v) == Float or type(v) == Symbol or type(v) == String
         or (type(v) == List and not(v.any(p -> not(quotable(p)))))
@@ -659,6 +671,10 @@ module emit {
     export program(residuals) := {
         closed := upto(residuals.length()).filter(i -> has_closure(residuals.nth(i)))
         if (closed.length() > 0) return Err{f"pe::emit: the residual {closed.first()} has a closure in a constant"}
+        kept := residuals.map(r -> unwritten_in(arg(residual_functions(r), 0).map(f -> arg(f, 2))))
+        left := upto(kept.length()).filter(i -> kept.nth(i) != none)
+        if (left.length() > 0)
+            return Err{f"pe::emit: the residual {left.first()} has {kept.nth(left.first())} in the body of a function"}
         consts := []
         fun konst
         konst = v -> {
