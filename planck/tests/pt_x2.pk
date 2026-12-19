@@ -1,0 +1,100 @@
+import pe
+import peold
+import list
+print("LOADED")
+run(r) := eval(r, env_global())
+emit(x) := x
+kept_function(f) := f
+section(t) := print(t)
+check(a, b) := if (a == b) print(f"ok {a}") else print(f"NG {a} expected {b}")
+resumed := pe{|
+amb() := perform Amb{}
+basic(x) := { c := x; r := amb(); c = c + r; c }
+looped(x) := { s := 0; i := 0; while (i < 2) { a := amb(); s = s * 3 + a; i = i + 1 }; s + x }
+branch(x) := { c := 1; if (x > 0) { r := amb(); c = c + r } else { c = 2 }; c = c + 1; c }
+add_amb(x) := { c := x; r := amb(); c = c + r; c }
+called(x) := { c := x; y := add_amb(c); c = c + y; z := add_amb(c); c + z }
+called_in_loop(x) := { s := x; i := 0; while (i < 2) { s = s + add_amb(i); i = i + 1 }; s }
+counter(x) := { c := x; () -> { c = c + 1; c } }
+counted(x) := { a := amb(); f := counter(x); r := amb(); emit(f()); f() + a + r }
+maker(x) := y -> x + y
+escaped(x) := { f := maker(amb()); r := amb(); emit(kept_function(f)(r)); f(r) }
+matched(x) := { a := amb(); match x { 1 -> a | n -> { c := n; r := amb(); c = c + a + r; c } } }
+add(a, b) := a + b
+set_in_arm(x) := { c := x; match amb() { 0 -> 0 | n -> { c = c + n; 0 } }; c }
+set_in_arm_of_call(x) := { c := x; add(match add(1, amb()) { 0 -> 0 | n -> { c = c + n; 0 } }, c) }
+set_in_nested_arm(x) := { c := x; match amb() { 0 -> 0 | n -> match amb() { m -> { c = c + n + m; 0 } } }; c }
+set_in_arm_of_arm(x) := { c := x; match match amb() { n -> { c = c + n; n } } { 0 -> 0 | m -> { c = c * 2 + m; 0 } }; c }
+set_in_arm_with_guard(x) := { c := x; match amb() { n if (n > c) -> { c = c + n; 0 } | n -> { c = c + 100; 0 } }; c }
+one_in_block(x) := { r := amb(); if (x > 100) { amb := () -> 1; r = r + amb() } else 0; r }
+calls_one_in_block(x) := { c := x; r := one_in_block(x); c = c + r; c }
+one_in_branch(x) := { c := 1; d := if (x > 100) { amb := () -> 1; amb() } else amb(); c = c + d; c }
+|}
+eval(resumed, env_global())
+
+depth_first(thunk, vs) := handle { v := thunk(); [v] } with (Amb{}, k) ->
+    vs.foldl((acc, v) -> acc.append(k(v)), [])
+breadth_first(thunk, vs) := {
+    queue := []
+    done := []
+    handle { v := thunk(); done = v :: done; 0 } with (Amb{}, k) -> {
+        queue = queue.append(vs.map(v -> (k, v)))
+        0
+    }
+    while (queue != []) {
+        next := queue.first()
+        queue = queue.rest()
+        arg(next, 0)(arg(next, 1))
+    }
+    reverse(done)
+}
+
+
+for (f in ['set_in_arm, 'calls_one_in_block]) for (p in [("old", peold::specialize), ("new", pe::specialize)]) {
+    g := run(arg(p, 1)(resumed, f, [('x, 1)]))
+    print(f"{f} {arg(p, 0)} {depth_first(g, [10, 20])}")
+}
+section("a static loop that calls builtins, which resume no continuation")
+loops := pe{|
+amb() := perform Amb{}
+printing(n, x) := { s := 0; i := 0; while (i < n) { s = s + x * i; print(s); i = i + 1 }; s }
+texts(n, x) := { s := ""; i := 0; while (i < n) { s = f"{s} {i + x}"; i = i + 1 }; s }
+products(n, a, b) := { s := 0; i := 0; while (i < n) { s = s + a[i] * b[i]; i = i + 1 }; s }
+sums(n, a, b) := { t := 0; j := 0; while (j < n) { t = t + products(2, a, b); j = j + 1 }; t }
+stores(n, a, x) := { i := 0; while (i < n) { a[i] = x + i; i = i + 1 }; a[0] + a[1] }
+first_of(x, a) := { c := x; r := a[0]; c = c + r; c }
+replaced(x, t, f) := { c := x; r := t[f]; c = c + arg(r, 0); c }
+shown(x, a) := { c := x; r := f"{a}"; c = c + 1; if (r == "") 0 else c }
+|}
+eval(loops, env_global())
+
+has_while(e) := type(e) == MExpr and {
+    found := head(e) == 'While
+    i := 0
+    while (i < arity(e) and not(found)) { found = has_while(arg(e, i)); i = i + 1 }
+    found
+}
+for (f in ['printing, 'texts, 'products, 'sums, 'stores])
+    check((f, has_while(pe::specialize(loops, f, [('n, 3)]))), (f, false))
+check(run(pe::specialize(loops, 'texts, [('n, 3)]))(5), " 5 6 7")
+check(run(pe::specialize(loops, 'products, [('n, 3)]))((1, 2, 3), (4, 5, 6)), 32)
+check(run(pe::specialize(loops, 'sums, [('n, 3)]))((1, 2), (4, 5)), 42)
+check(run(pe::specialize(loops, 'stores, [('n, 2)]))(array_new(2), 5), 11)
+
+section("a builtin that calls a function of the program resumed more than once")
+same_twice(f, args) := {
+    original := eval(f, env_global())
+    g := run(pe::specialize(loops, f, [('x, 1)]))
+    for (order in [depth_first, breadth_first])
+        check((f, order(() -> args((a...) -> g(a...)), [10, 20])),
+            (f, order(() -> args((a...) -> original(1, a...)), [10, 20])))
+}
+same_twice('replaced, call -> call((1, 2), (1) -> amb()))
+_index_get = (Matrix{_}, _) -> amb() | _index_get
+show = (Box{_}) -> amb() | show
+same_twice('first_of, call -> call(Matrix{0}))
+same_twice('shown, call -> call(Box{0}))
+
+
+for (f in ['printing, 'texts, 'products, 'sums, 'stores]) print(f"{f} old {has_while(peold::specialize(loops, f, [('n, 3)]))}")
+print("END")

@@ -1,0 +1,1692 @@
+# Copyright (C) 2026 nineties
+
+import list
+import string
+import symbol
+import table
+
+" Online partial evaluation of the functions written in a pe{| |} section. "
+" pe{| ... |} gives the section as the term Do{Def{f, none}, ..., "
+"   Defun{f, Lambda{...}}, ...}, which defines the names of its functions "
+"   first, so that the functions can call one another in any order. "
+" pe::specialize(prog, f, statics) takes that term, the name of the entry "
+"   function and a list of pairs (parameter, value) of its static "
+"   parameters, and returns the residual program as a term. "
+" Evaluating the residual term gives a function of the other parameters of "
+"   f, in their order. The residual calls the functions of the section by "
+"   their names where it does not unfold them, so the section must be "
+"   evaluated before the residual is called. "
+
+module peold {
+    parts(e) := {
+        r := []
+        i := arity(e) - 1
+        while (i >= 0) {
+            r = arg(e, i) :: r
+            i = i - 1
+        }
+        r
+    }
+
+    term(h, xs) := mexpr_new(h, xs.list_to_array())
+
+    is_head(e, h) := type(e) == MExpr and head(e) == h
+
+    special := ['Apply, 'Def, 'Undef, 'Defun, 'Set, 'Do, 'If, 'While, 'Lambda,
+        'Fusion, 'Quote, 'QuasiQuote, 'UnQuote, 'Rest, 'Handle, 'Perform,
+        'TypeOf, '_Kw]
+    float_tag := symbol::intern("%float")
+    funs_tag := symbol::intern("%funs")
+    slot_tag := symbol::intern("%slot")
+    lambda_tag := symbol::intern("%lambda")
+    module_tag := symbol::intern("%module")
+    tables_tag := symbol::intern("%tables")
+    nil_name := symbol::intern("%list_new")
+    cons_name := symbol::intern("%list_cons")
+    empty_name := symbol::intern("%list_is_empty")
+    head_name := symbol::intern("%list_head")
+    tail_name := symbol::intern("%list_tail")
+
+    steady := ['equal, 'not_equal, 'not, 'type, 'head, 'arity, 'arg, 'int_add,
+        'int_sub, 'int_mul, 'int_lt, 'int_le, 'int_gt, 'int_ge, 'int_quo,
+        'int_div, 'int_mod, nil_name, cons_name, empty_name, head_name, tail_name]
+    max_list := 500
+
+    known_types := [('Int, Int), ('String, String), ('List, List),
+        ('MExpr, MExpr), ('Symbol, Symbol)]
+
+    type_named(t) := {
+        p := known_types.find(p -> arg(p, 0) == t)
+        if (p == none) none else arg(p, 1)
+    }
+
+    type_name(v) := {
+        p := known_types.find(p -> arg(p, 1) == v)
+        if (p == none) none else arg(p, 0)
+    }
+
+    union(xs, ys) := xs.foldl((acc, x) -> if (acc.member(x)) acc else x :: acc, ys)
+
+    minus(xs, ys) := xs.filter(x -> not(ys.member(x)))
+
+    constructor(h) := type(h) == Symbol and not(special.member(h)) and
+        string::substring(symbol::name(h), 0, 1) != "%"
+
+    plain_arg(a) := not(is_head(a, '_Kw) or is_head(a, 'Rest))
+
+    names_constant(x) := x == true or x == false or x == none
+
+    pattern_names(p) := if (p == '_ or names_constant(p)) []
+        else if (type(p) == Symbol) [p]
+        else if (type(p) != MExpr or head(p) == 'Quote) []
+        else if (head(p) == 'TypeOf) pattern_names(arg(p, 0))
+        else parts(p).concat_map(pattern_names)
+
+    pattern_types(p) := if (type(p) != MExpr or head(p) == 'Quote) []
+        else if (head(p) == 'TypeOf) arg(p, 1) :: pattern_types(arg(p, 0))
+        else parts(p).concat_map(pattern_types)
+
+    pattern(p) := if (type(p) != MExpr) type(p) == Symbol or type(p) == Int or type(p) == String
+        else if (head(p) == 'Quote) arity(p) == 1
+        else if (head(p) == 'TypeOf) arity(p) == 2 and type(arg(p, 1)) == Symbol and pattern(arg(p, 0))
+        else constructor(head(p)) and parts(p).all(pattern)
+
+    distinct(xs) := union(xs, []).length() == xs.length()
+
+    lambda_form(e) := is_head(e, 'Lambda) and arity(e) == 2 and is_head(arg(e, 0), 'Tuple)
+
+    params(ps) := ps.all(pattern) and distinct(ps.concat_map(pattern_names))
+
+    fun supported
+
+    supported_call(f, xs) := is_head(xs, 'Tuple) and (type(f) == Symbol or supported(f)) and
+        parts(xs).all(a -> plain_arg(a) and supported(a))
+
+    supported = e -> if (type(e) != MExpr) true else {
+        h := head(e)
+        n := arity(e)
+        if (h == 'Quote) n == 1
+        else if (h == 'Apply) n == 2 and supported_call(arg(e, 0), arg(e, 1))
+        else if (h == 'If) n == 3 and parts(e).all(supported)
+        else if (h == 'While) n == 2 and parts(e).all(supported)
+        else if (h == 'Do) parts(e).all(supported)
+        else if (h == 'Def or h == 'Set) n == 2 and
+            type(arg(e, 0)) == Symbol and supported(arg(e, 1))
+        else if (h == 'Lambda) lambda_form(e) and params(parts(arg(e, 0))) and supported(arg(e, 1))
+        else if (h == 'Fusion) n == 2 and parts(e).all(supported)
+        else if (h == float_tag) true
+        else if (h == funs_tag) parts(arg(e, 1)).all(cs -> parts(cs).all(c ->
+            params(parts(arg(c, 1))) and supported(arg(c, 2))))
+        else constructor(h) and parts(e).all(a -> plain_arg(a) and supported(a))
+    }
+
+    assigned(e) := if (type(e) != MExpr or head(e) == 'Quote) []
+        else if (head(e) == 'Set) arg(e, 0) :: assigned(arg(e, 1))
+        else parts(e).concat_map(assigned)
+
+    fun free
+
+    lambda_free(ps, body) := union(ps.concat_map(pattern_types),
+        minus(free(body), ps.concat_map(pattern_names)))
+
+    clauses_free(cs) := cs.foldl((acc, c) ->
+        union(minus(lambda_free(parts(arg(c, 1)), arg(c, 2)), [arg(c, 0)]), acc), [])
+
+    funs_free(e) := parts(arg(e, 1)).foldl((acc, cs) -> union(clauses_free(parts(cs)), acc), [])
+
+    free = e -> if (type(e) == Symbol) [e]
+        else if (type(e) != MExpr or head(e) == 'Quote) []
+        else if (head(e) == 'Lambda) lambda_free(parts(arg(e, 0)), arg(e, 1))
+        else if (head(e) == funs_tag) funs_free(e)
+        else if (head(e) == 'Do) reverse(parts(e)).foldl((acc, s) ->
+            if (is_head(s, 'Def)) union(free(arg(s, 1)), minus(acc, [arg(s, 0)]))
+            else if (is_head(s, funs_tag)) minus(union(funs_free(s), acc), parts(arg(s, 0)))
+            else union(free(s), acc), [])
+        else parts(e).foldl((acc, a) -> union(free(a), acc), [])
+
+    here_parts(f) := if (lambda_form(f)) [f]
+        else if (is_head(f, 'Fusion)) {
+            a := here_parts(arg(f, 0))
+            b := if (type(arg(f, 1)) == Symbol) [arg(f, 1)] else here_parts(arg(f, 1))
+            if (a == [] or b == [] or type(a.last()) == Symbol) [] else a.append(b)
+        } else []
+
+    captured(e) := if (type(e) != MExpr or head(e) == 'Quote) []
+        else if (head(e) == 'Lambda)
+            union(lambda_free(parts(arg(e, 0)), arg(e, 1)), captured(arg(e, 1)))
+        else if (head(e) == funs_tag) parts(arg(e, 1)).foldl((acc, cs) ->
+            parts(cs).foldl((acc, c) -> union(captured(arg(c, 2)), acc), acc), funs_free(e))
+        else if (head(e) == 'Apply and here_parts(arg(e, 0)) != [])
+            here_parts(arg(e, 0)).foldl((acc, f) ->
+                if (type(f) == Symbol) acc else union(captured(arg(f, 1)), acc), captured(arg(e, 1)))
+        else parts(e).foldl((acc, a) -> union(captured(a), acc), [])
+
+    read_in_lambdas(e) := if (type(e) != MExpr or head(e) == 'Quote) []
+        else if (head(e) == 'Lambda)
+            union(lambda_free(parts(arg(e, 0)), arg(e, 1)), read_in_lambdas(arg(e, 1)))
+        else if (head(e) == funs_tag) parts(arg(e, 1)).foldl((acc, cs) ->
+            parts(cs).foldl((acc, c) -> union(read_in_lambdas(arg(c, 2)), acc), acc), funs_free(e))
+        else parts(e).foldl((acc, a) -> union(read_in_lambdas(a), acc), [])
+
+    called_names(e) := if (type(e) != MExpr or head(e) == 'Quote) []
+        else {
+            inner := parts(e).foldl((acc, a) -> union(called_names(a), acc), [])
+            f := if (head(e) == 'Apply) arg(e, 0) else e
+            fs := here_parts(f)
+            if (head(e) != 'Apply) inner
+            else if (type(f) == Symbol) union([f], inner)
+            else if (fs == []) union([none], inner)
+            else if (type(fs.last()) == Symbol) union([fs.last()], inner)
+            else inner
+        }
+
+    defines_lambda(e) := is_head(e, 'Def) and {
+        fs := here_parts(arg(e, 1))
+        fs != [] and type(fs.last()) != Symbol
+    }
+
+    bound_functions(e) := if (type(e) != MExpr or head(e) == 'Quote) []
+        else {
+            inner := parts(e).concat_map(bound_functions)
+            if (head(e) == funs_tag) parts(arg(e, 0)).append(inner)
+            else if (defines_lambda(e)) arg(e, 0) :: inner
+            else inner
+        }
+
+    bound_values(e) := if (type(e) != MExpr or head(e) == 'Quote) []
+        else if (head(e) == 'Lambda) parts(arg(e, 0)).concat_map(pattern_names).append(bound_values(arg(e, 1)))
+        else if (head(e) == funs_tag) parts(arg(e, 1)).concat_map(cs -> parts(cs).concat_map(c ->
+            parts(arg(c, 1)).concat_map(pattern_names).append(bound_values(arg(c, 2)))))
+        else if (head(e) == 'Set or head(e) == 'Def and not(defines_lambda(e))) arg(e, 0) :: bound_values(arg(e, 1))
+        else parts(e).concat_map(bound_values)
+
+    closes(e) := if (type(e) != MExpr or head(e) == 'Quote) false
+        else if (head(e) == 'Lambda or head(e) == funs_tag) true
+        else if (head(e) == 'Apply and here_parts(arg(e, 0)) != [])
+            closes(arg(e, 1)) or
+            here_parts(arg(e, 0)).any(f -> type(f) != Symbol and closes(arg(f, 1)))
+        else parts(e).any(closes)
+
+    defined(e) := if (type(e) != MExpr or head(e) == 'Quote or head(e) == 'Lambda) []
+        else if (head(e) == 'Def) arg(e, 0) :: defined(arg(e, 1))
+        else if (head(e) == funs_tag) parts(arg(e, 0))
+        else parts(e).concat_map(defined)
+
+    visible(e) := if (is_head(e, 'If) or is_head(e, 'While)) []
+        else if (type(e) != MExpr or head(e) == 'Quote or head(e) == 'Lambda) []
+        else if (head(e) == 'Def or head(e) == 'Defun) arg(e, 0) :: visible(arg(e, 1))
+        else parts(e).concat_map(visible)
+
+    bindings(e, x) := if (type(e) != MExpr or head(e) == 'Quote) 0
+        else {
+            n := if ((head(e) == 'Def or head(e) == 'Set or head(e) == 'Defun) and arg(e, 0) == x) 1 else 0
+            parts(e).foldl((acc, a) -> acc + bindings(a, x), n)
+        }
+
+    one_symbol(e) := is_head(e, 'Tuple) and arity(e) == 1 and type(arg(e, 0)) == Symbol
+
+    previous(f) := `Tuple{If{Apply{equal, Tuple{!f, none}}, _nomatch, !f}}
+
+    clause_of(f, e) := if (lambda_form(e)) term('Clause, [none, arg(e, 0), arg(e, 1)])
+        else if (is_head(e, 'Apply) and lambda_form(arg(e, 0)) and
+            one_symbol(arg(arg(e, 0), 0)) and arg(e, 1) == previous(f)) {
+            g := arg(arg(arg(e, 0), 0), 0)
+            b := arg(arg(e, 0), 1)
+            if (is_head(b, 'Fusion) and lambda_form(arg(b, 0)) and arg(b, 1) == g)
+                term('Clause, [g, arg(arg(b, 0), 0), arg(arg(b, 0), 1)])
+            else none
+        } else none
+
+    opening(s) := is_head(s, 'Def) and arity(s) == 2 and arg(s, 1) == none
+
+    clause_in(s) := if (arity(s) != 2) none
+        else if (head(s) == 'Defun) clause_of(arg(s, 0), arg(s, 1))
+        else if (head(s) == 'Set and lambda_form(arg(s, 1))) clause_of(arg(s, 0), arg(s, 1))
+        else none
+
+    function_statement(s) := type(s) == MExpr and (opening(s) or clause_in(s) != none)
+
+    leading([], p) := []
+    leading(x :: xs, p) := if (p(x)) x :: leading(xs, p) else []
+
+    without_last_openings(run) := if (run == [] or not(opening(run.last()))) run
+        else without_last_openings(run.take(run.length() - 1))
+
+    clauses_for(run, f) := run.foldl((acc, s) -> if (arg(s, 0) != f or opening(s)) acc
+        else if (head(s) == 'Set) [clause_in(s)]
+        else clause_in(s) :: acc, [])
+
+    run_names(run) := reverse(run.foldl((acc, s) ->
+        if (opening(s) or acc.member(arg(s, 0))) acc else arg(s, 0) :: acc, []))
+
+    own_function(f, run, seen, region) := {
+        mine := run.filter(s -> arg(s, 0) == f)
+        openings := mine.filter(opening).length()
+        bindings(region, f) == mine.length() and
+            (if (openings == 0) not(seen.member(f)) and mine.all(s -> head(s) == 'Defun)
+            else openings == 1 and opening(mine.first()))
+    }
+
+    own_functions(run, seen, region) := {
+        names := run_names(run)
+        names != [] and names.all(f -> own_function(f, run, seen, region)) and
+            run.all(s -> opening(s) or clause_in(s) != none and
+                not(parts(arg(clause_in(s), 1)).concat_map(pattern_types).any(t -> names.member(t))))
+    }
+
+    fun grouped
+
+    grouped_clause(c) := term('Clause, [arg(c, 0), arg(c, 1),
+        grouped(arg(c, 2), parts(arg(c, 1)).concat_map(pattern_names), arg(c, 2))])
+
+    group(run) := {
+        names := run_names(run)
+        term(funs_tag, [term('Tuple, names), term('Tuple, names.map(f ->
+            term('Tuple, clauses_for(run, f).map(grouped_clause))))])
+    }
+
+    grouped_block(es, seen, region) := {
+        out := []
+        rest := es
+        now := seen
+        while (rest != []) {
+            run := without_last_openings(leading(rest, function_statement))
+            if (run != [] and own_functions(run, now, region)) {
+                names := run_names(run)
+                for (s in run) if (opening(s) and not(names.member(arg(s, 0)))) {
+                    out = s :: out
+                    now = arg(s, 0) :: now
+                } else 0
+                out = group(run) :: out
+                now = names.append(now)
+                rest = rest.drop(run.length())
+            } else {
+                s := rest.first()
+                out = grouped(s, now, region) :: out
+                now = visible(s).append(now)
+                rest = rest.rest()
+            }
+        }
+        reverse(out)
+    }
+
+    grouped = (e, seen, region) -> if (type(e) != MExpr or head(e) == 'Quote) e
+        else if (lambda_form(e)) term('Lambda, [arg(e, 0),
+            grouped(arg(e, 1), parts(arg(e, 0)).concat_map(pattern_names), arg(e, 1))])
+        else if (head(e) == 'Do) term('Do, grouped_block(parts(e), seen, region))
+        else if (head(e) == 'If or head(e) == 'While)
+            term(head(e), parts(e).map(a -> grouped(a, seen, a)))
+        else term(head(e), parts(e).map(a -> grouped(a, seen, region)))
+
+    section_names(items) := reverse(items.foldl((acc, d) ->
+        if (is_head(d, 'Defun) and arity(d) == 2 and not(acc.member(arg(d, 0)))) arg(d, 0) :: acc
+        else acc, []))
+
+    redefined(e) := if (type(e) != MExpr or head(e) == 'Quote) []
+        else if (head(e) == 'Lambda) {
+            sets := assigned(e)
+            outer := if (sets == []) [] else free(e)
+            sets.filter(x -> outer.member(x))
+        } else if (head(e) == 'Def or head(e) == 'Defun or head(e) == 'Set) arg(e, 0) :: redefined(arg(e, 1))
+        else parts(e).concat_map(redefined)
+
+    binds(e, xs) := type(e) == MExpr and head(e) != 'Quote and
+        (head(e) == 'Lambda and parts(arg(e, 0)).concat_map(pattern_names).any(x -> xs.member(x)) or
+            (head(e) == 'Def or head(e) == 'Defun or head(e) == 'Set) and xs.member(arg(e, 0)) or
+            parts(e).any(a -> binds(a, xs)))
+
+    types_in(e) := if (type(e) != MExpr or head(e) == 'Quote) []
+        else if (head(e) == 'Lambda) parts(arg(e, 0)).concat_map(pattern_types).append(types_in(arg(e, 1)))
+        else parts(e).concat_map(types_in)
+
+    has_guard(e) := type(e) == MExpr and head(e) != 'Quote and
+        (head(e) == 'Clause and arity(e) == 3 and arg(e, 0) != none or parts(e).any(has_guard))
+
+    fn_of(f, items, set_names, opaque, plain_guards) := {
+        mine := items.filter(d -> type(d) == MExpr and arity(d) == 2 and
+            (head(d) == 'Def or head(d) == 'Set or head(d) == 'Defun) and arg(d, 0) == f and
+            not(opening(d)))
+        known := mine.map(clause_in)
+        types := mine.concat_map(types_in)
+        if (known.any(c -> c == none)) none else {
+            run := clauses_for(mine, f).map(grouped_clause)
+            ps := run.map(c -> parts(arg(c, 1)))
+            n := ps.first().length()
+            sets := run.concat_map(c -> assigned(arg(c, 2)))
+            cells := run.foldl((acc, c) -> union(captured(arg(c, 2)), acc), []).filter(x -> sets.member(x))
+            ok := not(set_names.member(f)) and ps.all(p -> p.length() == n and params(p)) and
+                run.all(c -> supported(arg(c, 2))) and (plain_guards or not(run.any(has_guard))) and
+                (types == [] or not(mine.any(d -> binds(d, types)))) and
+                not(ps.concat().concat_map(pattern_types).any(t -> opaque.member(t)))
+            shared := run.foldl((acc, c) -> union(read_in_lambdas(arg(c, 2)), acc), union(sets, []))
+            Fn{f, run, n, ok, Info{cells, minus(union(sets, []), cells), shared}}
+        }
+    }
+
+    param_name(fn, i, taken) := {
+        names := reverse(arg(fn, 1)).map(c -> {
+            p := arg(arg(c, 1), i)
+            if (is_head(p, 'TypeOf)) arg(p, 0) else p
+        }).filter(p -> type(p) == Symbol and p != '_ and not(names_constant(p)) and not(taken.member(p)))
+        if (names == []) symbol::intern(f"%arg{i}") else names.first()
+    }
+
+    param_names(fn) := list::range(0, arg(fn, 2)).foldl((names, i) -> names.append([param_name(fn, i, names)]), [])
+
+    simple(fn) := arg(fn, 1).length() == 1 and arg(arg(fn, 1).first(), 0) == none and
+        parts(arg(arg(fn, 1).first(), 1)).all(p -> type(p) == Symbol and p != '_ and not(names_constant(p)))
+
+    lift(v) := if (type(v) == Int or type(v) == String) v
+        else if (names_constant(v)) v
+        else if (type_name(v) != none) type_name(v)
+        else term('Quote, [v])
+
+    dropped(v) := if (is_head(v, 'Dyn)) [arg(v, 0)] else []
+
+    block(stmts, e) := if (stmts == []) e else term('Do, stmts.append([e]))
+
+    find_bind(f, x) := f.find(e -> arg(e, 0) == x)
+
+    lookup([], x) := none
+    lookup(f :: fs, x) := {
+        b := find_bind(f, x)
+        if (b == none) lookup(fs, x) else arg(b, 1)
+    }
+
+    rebind([], x, b) := []
+    rebind(f :: fs, x, b) := if (find_bind(f, x) != none)
+            f.map(e -> if (arg(e, 0) == x) Bind{x, b} else e) :: fs
+        else f :: rebind(fs, x, b)
+
+    define(f :: fs, x, b) := (Bind{x, b} :: f) :: fs
+
+    is_static(v) := is_head(v, 'Static)
+
+    is_function(v) := is_head(v, 'Clo) or is_head(v, 'Part) or is_head(v, 'Top)
+
+    is_known(v) := is_static(v) or is_function(v)
+
+    variable(x, n, info) := if (arg(info, 0).member(x)) Cell{n}
+        else if (arg(info, 1).member(x)) Mut{n}
+        else Loc{n}
+
+    magnitude(n) := if (n < 0) 0 - n else n
+
+    fold_int(f, a, b) := if (f == 'int_add) Folded{a + b}
+        else if (f == 'int_sub) Folded{a - b}
+        else if (f == 'int_mul) Folded{a * b}
+        else if (f == 'int_lt) Folded{a < b}
+        else if (f == 'int_le) Folded{a <= b}
+        else if (f == 'int_gt) Folded{a > b}
+        else if (f == 'int_ge) Folded{a >= b}
+        else if (b == 0) none
+        else if (f == 'int_quo) Folded{a // b}
+        else if (f == 'int_div) Folded{a / b}
+        else if (f == 'int_mod) Folded{a % b}
+        else none
+
+    fold_item(f, a, b) := if (b >= 0 and b < arity(a)) Folded{arg(a, b)} else none
+
+    children(x) := if (type(x) == List) x else parts(x)
+
+    compound(x) := type(x) == MExpr or type(x) == List
+
+    room(x, n) := if (n <= 0 or not(compound(x))) n - 1
+        else children(x).foldl((left, c) -> if (left <= 0) left else room(c, left), n - 1)
+
+    fold2(f, a, b) := if (f == 'equal) Folded{a == b}
+        else if (f == 'not_equal) Folded{a != b}
+        else if (type(a) == Int and type(b) == Int) fold_int(f, a, b)
+        else if (f == cons_name and type(b) == List and room([a, b], max_list) > 0) Folded{a :: b}
+        else if (f == 'arg and type(a) == MExpr and type(b) == Int) fold_item(f, a, b)
+        else none
+
+    fold_list(f, a) := if (f == empty_name) Folded{a == []}
+        else if (a == []) none
+        else if (f == head_name) Folded{a.first()}
+        else if (f == tail_name) Folded{a.rest()}
+        else none
+
+    fold1(f, a) := if (f == 'not and a == true) Folded{false}
+        else if (f == 'not and a == false) Folded{true}
+        else if (f == 'type and type_name(type(a)) != none) Folded{type(a)}
+        else if (type(a) == List) fold_list(f, a)
+        else if (type(a) != MExpr) none
+        else if (f == 'head) Folded{head(a)}
+        else if (f == 'arity) Folded{arity(a)}
+        else none
+
+    fold_values(f, xs) := if (xs.length() == 2) fold2(f, xs.first(), xs.rest().first())
+        else if (xs.length() == 1) fold1(f, xs.first())
+        else if (xs == [] and f == nil_name) Folded{[]}
+        else none
+
+    is_data(v) := is_static(v) and type_name(type(arg(v, 0))) != none
+
+    fold_function(f, a, b) := if (not(is_function(a) and is_data(b) or is_data(a) and is_function(b))) none
+        else if (f == 'equal) Folded{false}
+        else if (f == 'not_equal) Folded{true}
+        else none
+
+    fold(f, vs) := if (vs.all(is_static)) fold_values(f, vs.map(v -> arg(v, 0)))
+        else if (vs.length() == 2) fold_function(f, vs.first(), vs.rest().first())
+        else none
+
+    fun embeds
+
+    subseq([], _, _) := true
+    subseq(_ :: _, [], _) := false
+    subseq(x :: xs, y :: ys, loose) := if (embeds(x, y, loose)) subseq(xs, ys, loose)
+        else subseq(x :: xs, ys, loose)
+
+    embeds = (a, b, loose) -> if (type(a) == Int and type(b) == Int)
+            loose or magnitude(a) <= magnitude(b)
+        else if (type(a) == String and type(b) == String)
+            string::length(a) <= string::length(b)
+        else if (type(a) == Symbol and type(b) == Symbol) true
+        else if (compound(b) and children(b).any(c -> embeds(a, c, loose))) true
+        else if (compound(a) and type(a) == type(b))
+            subseq(children(a), children(b), loose)
+        else type(a) == type(b)
+
+    weight(v) := if (is_head(v, 'Fn)) arg(v, 2) else 0
+
+    codes(v) := if (is_head(v, 'Fn)) arg(v, 0).append(arg(v, 1).concat_map(codes)) else []
+
+    fun shape
+
+    binding_shapes(bs) := bs.map(b -> shape(arg(b, 1)))
+
+    rec_shapes(rec) := if (rec == none) [] else binding_shapes(arg(rec, 1))
+
+    alt_shapes(a) := binding_shapes(arg(a, 2)).append(rec_shapes(arg(a, 3))).append(binding_shapes(arg(a, 4)))
+
+    alt_code(a) := Code{arg(a, 0), arg(a, 1), if (arg(a, 3) == none) none else arg(arg(a, 3), 0).map(m -> arg(m, 1))}
+
+    functions_shape(alts) := {
+        inner := alts.concat_map(alt_shapes)
+        Fn{alts.map(alt_code), inner, inner.foldl((acc, s) -> acc + weight(s), 1)}
+    }
+
+    shape = v -> if (is_static(v) or is_head(v, 'Top)) v
+        else if (is_function(v)) functions_shape(arg(v, 0))
+        else Rt{}
+
+    fun shape_embeds
+
+    shapes_embed(xs, ys, loose) := xs.length() == ys.length() and
+        xs.zip(ys).all(p -> shape_embeds(arg(p, 0), arg(p, 1), loose))
+
+    function_embeds(a, b, loose) := if (arg(a, 0) == arg(b, 0)) shapes_embed(arg(a, 1), arg(b, 1), loose)
+        else weight(a) <= weight(b) and {
+            cs := codes(b)
+            codes(a).all(c -> cs.member(c))
+        }
+
+    shape_embeds = (a, b, loose) -> if (is_static(a) and is_static(b)) embeds(arg(a, 0), arg(b, 0), loose)
+        else if (is_head(a, 'Fn) and is_head(b, 'Fn)) function_embeds(a, b, loose)
+        else a == b
+
+    cfg_embeds(a, b, loose) := arg(a, 0) == arg(b, 0) and shapes_embed(arg(a, 1), arg(b, 1), loose)
+
+    changed(hist, i, v) := term('Hist, list::range(0, 5).map(j -> if (i == j) v else arg(hist, j)))
+
+    into_call(hist, cfg) := changed(hist, 0, cfg :: arg(hist, 0))
+
+    into_residual(hist, cfg, info) := Hist{[cfg], cfg :: arg(hist, 1), arg(hist, 2), false, info}
+
+    into_branch(hist) := changed(hist, 2, true)
+
+    into_loop(hist) := changed(into_branch(hist), 3, true)
+
+    into_lambda(hist) := changed(into_branch(hist), 3, false)
+
+    in_loop(hist) := arg(hist, 3)
+
+    info_of(hist) := arg(hist, 4)
+
+    push_all(acc, xs) := {
+        r := acc
+        for (x in xs) r = x :: r
+        r
+    }
+
+    generalize(a, b) := Cfg{arg(b, 0),
+        arg(a, 1).zip(arg(b, 1)).map(p -> if (arg(p, 0) == arg(p, 1)) arg(p, 1) else Rt{})}
+
+    runtime_functions(c) := Cfg{arg(c, 0), arg(c, 1).map(s -> if (is_head(s, 'Fn)) Rt{} else s)}
+
+    static_count(c) := arg(c, 1).filter(s -> not(is_head(s, 'Rt))).length()
+
+    all_runtime(c) := Cfg{arg(c, 0), arg(c, 1).map(_ -> Rt{})}
+
+    call(f, xs) := term('Apply, [f, term('Tuple, xs)])
+
+    literal(c) := type(c) == Int or type(c) == String or type(c) == Symbol
+
+    both(a, b) := if (is_head(a, 'No) or is_head(b, 'No)) No{}
+        else if (is_head(a, 'Maybe) or is_head(b, 'Maybe)) Maybe{}
+        else Yes{arg(a, 0).append(arg(b, 0)), arg(a, 1).append(arg(b, 1))}
+
+    all_of(ms) := ms.foldl(both, Yes{[], []})
+
+    same(a, b) := if (type(a) != type(b)) false
+        else if (not(compound(a))) a == b
+        else (type(a) == List or same(head(a), head(b)) and arity(a) == arity(b)) and
+            children(a).length() == children(b).length() and
+            children(a).zip(children(b)).all(p -> same(arg(p, 0), arg(p, 1)))
+
+    fun meet
+
+    meet_constant(c, p, v) := if (is_static(v)) { if (same(arg(v, 0), c)) Yes{[], []} else No{} }
+        else if (is_function(v)) No{}
+        else if (literal(c)) Yes{[], [(p, v)]}
+        else Maybe{}
+
+    meet_type(p, v, typed) := {
+        t := typed(arg(p, 1))
+        if (t == none or not(is_static(v))) Maybe{}
+        else if (type(arg(v, 0)) == t) meet(arg(p, 0), v, typed)
+        else No{}
+    }
+
+    meet_parts(p, v, typed) := {
+        c := arg(v, 0)
+        if (not(is_head(c, head(p))) or arity(c) != arity(p)) No{}
+        else all_of(parts(p).zip(parts(c)).map(q -> meet(arg(q, 0), Static{arg(q, 1)}, typed)))
+    }
+
+    meet = (p, v, typed) -> if (names_constant(p)) meet_constant(p, p, v)
+        else if (type(p) == Symbol) Yes{[(p, v)], []}
+        else if (type(p) != MExpr) meet_constant(p, p, v)
+        else if (head(p) == 'Quote) meet_constant(arg(p, 0), p, v)
+        else if (head(p) == 'TypeOf) meet_type(p, v, typed)
+        else if (is_static(v)) meet_parts(p, v, typed)
+        else if (is_function(v)) No{}
+        else Maybe{}
+
+    meet_all(ps, vals, typed) := if (ps.length() != vals.length()) No{}
+        else all_of(ps.zip(vals).map(q -> meet(arg(q, 0), arg(q, 1), typed)))
+
+    rename(p, name_of) := if (p == '_ or names_constant(p) or type(p) != Symbol and type(p) != MExpr or is_head(p, 'Quote)) p
+        else if (type(p) == Symbol) name_of(p)
+        else if (head(p) == 'TypeOf) term('TypeOf, [rename(arg(p, 0), name_of), arg(p, 1)])
+        else term(head(p), parts(p).map(q -> rename(q, name_of)))
+
+    is_slot(s) := is_head(s, slot_tag)
+
+    is_here(a) := is_head(a, 'Here)
+
+    is_run(a) := is_head(a, 'Run)
+
+    names_in(e, ns) := if (type(e) == Symbol) { if (ns.member(e)) [e] else [] }
+        else if (type(e) != MExpr or head(e) == 'Quote or is_slot(e)) []
+        else parts(e).foldl((acc, a) -> union(names_in(a, ns), acc), [])
+
+    defines(d) := (is_head(d, 'Def) or is_head(d, 'Defun)) and arity(d) == 2
+
+    assigns(d) := is_head(d, 'Set) and arity(d) == 2
+
+    owned(d) := if (assigns(d)) arg(d, 0) :: visible(arg(d, 1)) else visible(d)
+
+    is_module_body(items) := items.any(d -> defines(d) and arg(d, 0) == module_tag)
+
+    is_call_of(e, f) := is_head(e, 'Apply) and arity(e) == 2 and arg(e, 0) == f
+
+    registers(d) := is_call_of(d, '_module)
+
+    extends_type(d) := defines(d) and arg(d, 0) == module_tag and is_head(arg(d, 1), 'Tuple)
+
+    extends_types(e) := if (type(e) != MExpr or head(e) == 'Quote or head(e) == 'Lambda) false
+        else extends_type(e) or parts(e).any(extends_types) or
+            head(e) == 'Apply and lambda_form(arg(e, 0)) and extends_types(arg(arg(e, 0), 1))
+
+    own_tables := '((() -> {
+        place := t -> none
+        register := (t, names, values, new) -> if (_module_members(t) == none) _module(t, names, values, new) else {
+            own := arg(type_new('Module), 0)
+            before := place
+            _module(own, names, values, new)
+            place = u -> if (u == t) own else before(u)
+            t
+        }
+        member := (t, name) -> {
+            own := place(t)
+            _member(if (own == none) t else own, name)
+        }
+        method := (v, name) -> {
+            own := place(type(v))
+            if (own == none) _method(v, name) else _member(own, name)
+        }
+        (register, member, method)
+    })())
+
+    with_own_tables(ds) := if (not(ds.any(extends_types))) ds else {
+        part(x, i) := `Def{!x, Apply{arg, Tuple{!tables_tag, !i}}}
+        [`Def{!tables_tag, !own_tables}, part('_module, 0), part('_member, 1), part('_method, 2)].append(ds)
+    }
+
+    selects(e, names) := type(e) == MExpr and head(e) != 'Quote and
+        ((is_call_of(e, '_member) or is_call_of(e, '_method)) and names.member(arg(arg(arg(e, 1), 1), 0)) or
+            parts(e).any(a -> selects(a, names)))
+
+    part_of_module(e) := is_call_of(e, 'arg) and is_head(arg(e, 1), 'Tuple) and
+        arity(arg(e, 1)) == 2 and arg(arg(e, 1), 0) == module_tag
+
+    exports_macro(d) := is_head(d, 'Export) and arity(d) == 1 and is_head(arg(d, 0), 'Macro)
+
+    macro_heads(m) := {
+        f := arg(m, 0)
+        p := if (lambda_form(f) and arity(arg(f, 0)) == 1) arg(arg(f, 0), 0) else none
+        if (type(p) == MExpr and constructor(head(p))) [head(p)] else ['Apply]
+    }
+
+    has_head(e, hs) := type(e) == MExpr and head(e) != 'Quote and
+        (hs.member(head(e)) or parts(e).any(a -> has_head(a, hs)))
+
+    quiet(d) := if (defines(d)) {
+        e := arg(d, 1)
+        head(d) == 'Defun or type(e) != MExpr or head(e) == 'Quote or lambda_form(e) or
+            part_of_module(e) or arg(d, 0) == module_tag and (is_call_of(e, 'type_new) or extends_type(d))
+    } else assigns(d) and lambda_form(arg(d, 1))
+
+    mark(e, own, found) := if (type(e) == Symbol) {
+            if (own.get(e, false)) found.set(e, true) else none
+        } else if (type(e) != MExpr or head(e) == 'Quote) none
+        else parts(e).foldl((acc, a) -> mark(a, own, found), none)
+
+    table_of(names) := {
+        t := table::new()
+        names.foldl((acc, x) -> t.set(x, true), none)
+        t
+    }
+
+    defined_again(items) := {
+        seen := []
+        again := []
+        for (d in items) {
+            found := visible(d)
+            if (not(is_head(d, 'Defun))) again = found.filter(x -> seen.member(x)).append(again) else 0
+            seen = union(found, seen)
+        }
+        again
+    }
+
+    read_early(items, names) := {
+        moved := defined_again(items)
+        early := moved
+        all := table_of(names)
+        seen := []
+        for (d in items) {
+            own := owned(d)
+            found := table::new()
+            mark(d, all, found)
+            others := names.filter(x -> found.get(x, false) and not(own.member(x)) and
+                (moved.member(x) or not(seen.member(x))))
+            if (others != [] and free(d).any(x -> others.member(x))) early = union(own, early) else 0
+            seen = union(own, seen)
+        }
+        early
+    }
+
+    kept_whole(items, names) := {
+        macros := items.filter(d -> is_head(d, 'Macro) or exports_macro(d)).concat_map(d ->
+            macro_heads(if (exports_macro(d)) arg(d, 0) else d))
+        expanding := if (macros == []) [] else items.filter(d -> has_head(d, macros)).concat_map(owned)
+        changed := items.concat_map(d -> if (is_head(d, 'Defun)) []
+            else if (assigns(d)) assigned(arg(d, 1))
+            else assigned(d))
+        read_early(items, names).append(changed).append(expanding)
+    }
+
+    definitions_for(bodies, items, names) := {
+        own := table_of(names)
+        found := table::new()
+        exported := if (items.any(extends_type)) items.filter(registers).concat_map(d -> arg(arg(arg(d, 1), 1), 0)) else []
+        use(e) := {
+            mark(e, own, found)
+            if (exported != [] and selects(e, exported)) found.set(module_tag, true) else none
+        }
+        bodies.foldl((acc, e) -> mark(e, own, found), none)
+        wanted(d) := if (type(d) != MExpr) false
+            else if (registers(d)) found.get(module_tag, false)
+            else not(quiet(d)) or not(names.member(arg(d, 0))) or found.get(arg(d, 0), false)
+        if (not(names.any(x -> found.get(x, false)))) [] else {
+            bodies.foldl((acc, e) -> use(e), none)
+            rest := items
+            more := rest.filter(wanted)
+            while (more != []) {
+                rest = rest.filter(d -> not(wanted(d)))
+                more.foldl((acc, d) -> use(d), none)
+                more = rest.filter(wanted)
+            }
+            with_own_tables(items.filter(wanted).map(d -> if (exports_macro(d)) arg(d, 0) else d))
+        }
+    }
+
+    expand(e, made) := if (type(e) != MExpr or head(e) == 'Quote) e
+        else if (head(e) == 'Do) {
+            es := parts(e).concat_map(s -> if (is_slot(s)) {
+                m := made.find(m -> arg(m, 0) == arg(s, 0))
+                if (m == none) [] else arg(m, 1).map(t -> expand(t, made))
+            } else [expand(s, made)])
+            if (es.length() == 1) es.first() else term('Do, es)
+        } else term(head(e), parts(e).map(a -> expand(a, made)))
+
+    export specialize(prog, entry, statics) := {
+        items := parts(prog)
+        section := section_names(items)
+        names := if (is_module_body(items)) union(items.concat_map(visible), []) else []
+        numbered := names.filter(x -> string::find_from(symbol::name(x), "%", 1) != none)
+        opaque := union(items.concat_map(redefined), [])
+        plain_guards := not(binds(prog, ['equal, 'none]))
+        set_names := items.concat_map(d -> if (is_head(d, 'Defun)) assigned(d)
+            else if (is_head(d, 'Def) or is_head(d, 'Set)) redefined(arg(d, 1))
+            else redefined(d)).append(if (names == []) [] else kept_whole(items, names))
+        fns := []
+        count := 0
+        size := 0
+        limit := 64
+        max_funs := 200
+        max_clauses := 64
+        steps := 0
+        max_steps := 100000
+        memo := []
+        funs := []
+        slots := []
+        ahead := []
+        grabs := 0
+        entered := 0
+        reentered := false
+        guests := []
+        rough := []
+        visiting := []
+        quiet_names := table::new()
+        noisy_names := table::new()
+
+        label(base) := {
+            count = count + 1
+            n := symbol::intern(f"{symbol::name(base)}%{count}")
+            if (numbered.member(n)) label(base) else n
+        }
+
+        fresh(base) := {
+            size = size + 1
+            label(base)
+        }
+
+        fn_named(name) := {
+            hit := fns.find(f -> arg(f, 0) == name)
+            if (hit != none) arg(hit, 1)
+            else if (not(section.member(name))) none
+            else {
+                fn := fn_of(name, items, set_names, opaque, plain_guards)
+                fns = (name, fn) :: fns
+                fn
+            }
+        }
+
+        memo_of(cfg) := memo.find(m -> arg(m, 0) == cfg)
+
+        read(env, x) := {
+            b := lookup(env, x)
+            if (b != none) b
+            else if (fn_named(x) != none and not(set_names.member(x))) Top{x}
+            else if (opaque.member(x)) Dyn{x}
+            else if (names_constant(x)) Static{x}
+            else if (type_named(x) != none) Static{type_named(x)}
+            else Dyn{x}
+        }
+
+        typed(env) := t -> if (lookup(env, t) == none and not(opaque.member(t))) type_named(t) else none
+
+        constant(v) := if (opaque.member(if (type(v) == Symbol) v else type_name(v))) term('Quote, [v])
+            else lift(v)
+
+        fun ev
+        fun residual
+        fun functions
+
+        clauses_functions(cs, env, rec, info, hist) := {
+            out := []
+            for (c in reverse(cs)) {
+                g := arg(c, 0)
+                extra := if (g == none) [] else [Bind{g, Part{out, hist}}]
+                out = Alt{parts(arg(c, 1)), arg(c, 2), env, rec, extra, info} :: out
+            }
+            out
+        }
+
+        members(rec, info, hist) := arg(rec, 0).map(m ->
+            Bind{arg(m, 0), Clo{clauses_functions(arg(m, 1), arg(rec, 1), rec, info, hist), arg(m, 2)}})
+
+        env_of(a, hist) := [arg(a, 4),
+            if (arg(a, 3) == none) [] else members(arg(a, 3), arg(a, 5), hist), arg(a, 2)]
+
+        typed_for(a, cur, hist) := typed(if (is_here(a)) cur else env_of(a, hist))
+
+        noisy_key(key, look) := if (quiet_names.get(key, false) or visiting.member(key)) false
+            else if (noisy_names.get(key, false)) true
+            else {
+                visiting = key :: visiting
+                found := look()
+                if (found) noisy_names.set(key, true) else 0
+                found
+            }
+
+        fun noisy_call
+
+        noisy_body(ps, body, env, hist) := {
+            e := term('Lambda, [term('Tuple, ps), body])
+            values := bound_values(e)
+            own := bound_functions(e)
+            called_names(e).any(f -> values.member(f) or not(own.member(f)) and noisy_call(f, env, hist))
+        }
+
+        noisy_alts(alts, hist) := alts.any(a -> noisy_body(arg(a, 0), arg(a, 1), env_of(a, hist), hist))
+
+        noisy_function(f, hist) := {
+            fn := fn_named(f)
+            if (fn == none or set_names.member(f) or not(arg(fn, 3))) true
+            else noisy_key(f, () -> arg(fn, 1).any(c -> noisy_body(parts(arg(c, 1)), arg(c, 2), [], hist)))
+        }
+
+        noisy_value(v, hist) := if (is_head(v, 'Top)) noisy_function(arg(v, 0), hist)
+            else if (is_head(v, 'Clo)) noisy_key(arg(v, 1), () -> noisy_alts(arg(v, 0), hist))
+            else if (is_head(v, 'Part)) noisy_alts(arg(v, 0), arg(v, 1))
+            else true
+
+        noisy_call = (f, env, hist) -> {
+            v := lookup(env, f)
+            if (v != none) noisy_value(v, hist)
+            else if (section.member(f)) noisy_function(f, hist)
+            else opaque.member(f) or not(steady.member(f))
+        }
+
+        asked(look) := {
+            visiting = []
+            found := look()
+            if (not(found)) visiting.foldl((acc, key) -> quiet_names.set(key, true), none) else 0
+            found
+        }
+
+        noisy(e, env, hist) := asked(() -> noisy_body([], e, env, hist))
+
+        noisy_alt(a, cur, hist) := asked(() -> if (is_run(a)) noisy_value(arg(a, 0), hist)
+            else noisy_body(arg(a, 0), arg(a, 1), if (is_here(a)) cur else env_of(a, hist), hist))
+
+        in_activation(thunk, rest) := {
+            outer := (ahead, grabs, entered, reentered)
+            ahead = rest
+            entered = grabs
+            reentered = false
+            r := thunk()
+            ahead = arg(outer, 0)
+            grabs = arg(outer, 1)
+            entered = arg(outer, 2)
+            reentered = arg(outer, 3)
+            r
+        }
+
+        fun guests_of
+
+        guests_in(binds) := binds.foldl((acc, b) -> {
+            v := arg(b, 1)
+            if (is_head(v, 'Loc)) if (guests.member(arg(v, 0))) union([arg(v, 0)], acc) else acc
+            else if (is_head(v, 'Clo)) arg(v, 0).foldl((acc, a) -> union(guests_of(a), acc), acc)
+            else acc
+        }, [])
+
+        guests_of = a -> if (guests == [] or is_run(a) or is_here(a)) [] else {
+            rec := arg(a, 3)
+            union(guests_in(arg(a, 2)), if (rec == none) [] else guests_in(arg(rec, 1)))
+        }
+
+        before(es, thunk) := {
+            outer := ahead
+            ahead = es.append(outer)
+            r := thunk()
+            ahead = outer
+            r
+        }
+
+        fun expr
+
+        renamed(p, info) := {
+            frame := []
+            q := rename(p, x -> {
+                n := fresh(x)
+                frame = Bind{x, variable(x, n, info)} :: frame
+                n
+            })
+            Pending{q, frame}
+        }
+
+        body_of(a, ps, frame, cur, hist) := {
+            env := if (is_here(a)) cur else env_of(a, hist)
+            h := into_lambda(if (is_here(a)) hist else changed(hist, 4, arg(a, 5)))
+            r := in_activation(() -> ev(arg(a, 1), frame :: env, h), if (is_here(a)) ahead else [])
+            f := term('Lambda, [term('Tuple, ps), block(arg(r, 0), expr(arg(r, 1)))])
+            held := guests_of(a)
+            if (held == []) f else call(term('Lambda, [term('Tuple, held), f]), held)
+        }
+
+        lambda_of(a, hist) := {
+            qs := arg(a, 0).map(p -> renamed(p, arg(a, 5)))
+            body_of(a, qs.map(q -> arg(q, 0)), qs.concat_map(q -> arg(q, 1)), [], hist)
+        }
+
+        functions = (alts, hist) -> if (alts == []) '_nomatch else {
+            a := alts.first()
+            rest := alts.rest()
+            if (arg(a, 4) == []) {
+                f := lambda_of(a, hist)
+                if (rest == []) f else term('Fusion, [f, functions(rest, hist)])
+            } else {
+                g := label('rest)
+                b := Alt{arg(a, 0), arg(a, 1), arg(a, 2), arg(a, 3),
+                    [Bind{arg(arg(a, 4).first(), 0), Loc{g}}], arg(a, 5)}
+                call(term('Lambda, [term('Tuple, [g]), term('Fusion, [lambda_of(b, hist), g])]),
+                    [functions(rest, hist)])
+            }
+        }
+
+        expr = v -> {
+            h := head(v)
+            if (h == 'Static) constant(arg(v, 0))
+            else if (h == 'Clo) arg(v, 1)
+            else if (h == 'Part) functions(arg(v, 0), arg(v, 1))
+            else arg(v, 0)
+        }
+
+        slot(n, names, strict, make) := {
+            slots = Slot{n, names, strict, make} :: slots
+            term(slot_tag, [n])
+        }
+
+        strict_types(ps, env) := {
+            known := typed(env)
+            ps.concat_map(pattern_types).any(t -> known(t) == none)
+        }
+
+        capture(xs, env) := {
+            bs := []
+            for (x in xs) {
+                v := lookup(env, x)
+                if (v != none) bs = Bind{x, v} :: bs
+            }
+            if (binding_shapes(bs).foldl((acc, s) -> acc + weight(s), 1) <= limit) bs
+            else bs.map(b -> if (is_head(arg(b, 1), 'Clo)) Bind{arg(b, 0), Loc{arg(arg(b, 1), 1)}} else b)
+        }
+
+        ev_lambda(e, env, hist) := {
+            ps := parts(arg(e, 0))
+            body := arg(e, 1)
+            n := label('fn)
+            a := Alt{ps, body, capture(lambda_free(ps, body), env), none, [], info_of(hist)}
+            s := slot(n, [n], strict_types(ps, env), () -> [term('Def, [n, lambda_of(a, hist)])])
+            Res{[s], Clo{[a], n}, env}
+        }
+
+        ev_funs(e, env, hist) := {
+            names := parts(arg(e, 0))
+            sets := parts(arg(e, 1)).map(parts)
+            used := funs_free(e)
+            members_of := names.zip(sets).map(p -> (arg(p, 0), arg(p, 1), label(arg(p, 0))))
+            rec := Rec{members_of, capture(minus(used, names), env)}
+            frame := members(rec, info_of(hist), hist)
+            ns := members_of.map(m -> arg(m, 2))
+            made(f) := functions(arg(f, 0), hist)
+            alone := names.length() == 1 and not(used.member(names.first()))
+            s := slot(ns.first(), ns,
+                sets.concat().any(c -> strict_types(parts(arg(c, 1)), env)), () -> {
+                fs := frame.map(b -> arg(b, 1))
+                if (alone) [term('Def, [ns.first(), made(fs.first())])]
+                else ns.map(n -> term('Def, [n, none])).append(
+                    fs.map(f -> term('Set, [arg(f, 1), made(f)])))
+            })
+            Res{[s], arg(frame.last(), 1), frame.foldl((acc, b) -> define(acc, arg(b, 0), arg(b, 1)), env)}
+        }
+
+        alternatives(v, hist) := if (is_head(v, 'Top)) {
+                fn := fn_named(arg(v, 0))
+                if (arg(fn, 3)) clauses_functions(arg(fn, 1), [], none, arg(fn, 4), hist) else none
+            } else if (is_function(v)) arg(v, 0)
+            else none
+
+        quiet(s) := is_slot(s) and not(arg(slots.find(d -> arg(d, 0) == arg(s, 0)), 2))
+
+        bind_pending(vals) := {
+            stmts := []
+            out := []
+            for (v in reverse(vals)) {
+                if (is_known(v)) out = v :: out else {
+                    t := fresh('t)
+                    stmts = stmts.append([term('Def, [t, expr(v)])])
+                    out = Loc{t} :: out
+                }
+            }
+            Pending{stmts, out}
+        }
+
+        materialize(env, xs) := {
+            stmts := []
+            cur := env
+            for (x in xs) {
+                b := lookup(cur, x)
+                if (b != none and is_known(b)) {
+                    n := fresh(x)
+                    stmts = stmts.append([term('Def, [n, expr(b)])])
+                    cur = rebind(cur, x, Mut{n})
+                }
+            }
+            Pending{stmts, cur}
+        }
+
+        spill(env, grabbing) := {
+            later := union(ahead.concat_map(assigned), [])
+            moves(b) := later.member(arg(b, 0)) and is_known(arg(b, 1))
+            if (later == [] or not(env.any(f -> f.any(moves))) or not(grabbing())) Pending{[], env}
+            else {
+                stmts := []
+                out := env.map(f -> f.map(b -> if (not(moves(b))) b else {
+                    n := fresh(arg(b, 0))
+                    e := expr(arg(b, 1))
+                    stmts = stmts.append([slot(n, [n], false, () -> [term('Def, [n, e])])])
+                    Bind{arg(b, 0), Mut{n}}
+                }))
+                Pending{stmts, out}
+            }
+        }
+
+        grab(e, cur) := {
+            p := spill(cur, () -> true)
+            grabs = grabs + 1
+            Res{arg(p, 0), Dyn{e}, arg(p, 1)}
+        }
+
+        declare(n, x, e, env, hist) := if (grabs > entered and arg(info_of(hist), 2).member(x) and
+                noisy(term('Do, ahead), env, hist))
+                [term('Def, [n, none]), term('Set, [n, e])]
+            else [term('Def, [n, e])]
+
+        changes(e, x) := type(e) == MExpr and head(e) != 'Quote and head(e) != 'Lambda and not(is_slot(e)) and
+            (head(e) == 'Set and arg(e, 0) == x or head(e) == 'Perform or
+                head(e) == 'Apply and (not(steady.member(arg(e, 0))) or opaque.member(arg(e, 0))) or
+                parts(e).any(a -> changes(a, x)))
+
+        ev_do(es, env, hist) := {
+            acc := []
+            val := Static{none}
+            cur := env
+            n := es.length()
+            i := 0
+            rest := es
+            for (e in es) {
+                rest = rest.rest()
+                r := before(rest, () -> ev(e, cur, hist))
+                i = i + 1
+                acc = push_all(acc, arg(r, 0))
+                if (i == n) val = arg(r, 1)
+                else acc = push_all(acc, dropped(arg(r, 1)))
+                cur = arg(r, 2)
+            }
+            Res{reverse(acc), val, cur}
+        }
+
+        value_of(r) := block(arg(r, 0), expr(arg(r, 1)))
+
+        ev_if(e, env, hist) := {
+            branches := [arg(e, 1), arg(e, 2)]
+            c := before(branches, () -> ev(arg(e, 0), env, hist))
+            cv := arg(c, 1)
+            if (cv == Static{true} or cv == Static{false}) {
+                a := if (cv == Static{true}) arg(e, 1) else arg(e, 2)
+                r := ev(a, [] :: arg(c, 2), hist)
+                Res{arg(c, 0).append(arg(r, 0)), arg(r, 1), arg(r, 2).rest()}
+            } else {
+                s := spill(arg(c, 2), () -> noisy(term('Do, branches), arg(c, 2), hist))
+                m := materialize(arg(s, 1), branches.concat_map(assigned))
+                env2 := arg(m, 1)
+                inner := into_branch(hist)
+                t := ev(arg(e, 1), [] :: env2, inner)
+                u := ev(arg(e, 2), [] :: env2, inner)
+                Res{arg(c, 0).append(arg(s, 0)).append(arg(m, 0)),
+                    Dyn{term('If, [expr(cv), value_of(t), value_of(u)])}, env2}
+            }
+        }
+
+        residual_while(e, env, hist) := {
+            grabbing := noisy(e, env, hist)
+            s := spill(env, () -> grabbing)
+            m := materialize(arg(s, 1), assigned(e))
+            env2 := arg(m, 1)
+            inner := into_loop(hist)
+            if (grabbing) grabs = grabs + 1 else 0
+            c := before([e], () -> ev(arg(e, 0), [] :: env2, inner))
+            b := before([e], () -> ev(arg(e, 1), [] :: env2, inner))
+            body := arg(b, 0).append(dropped(arg(b, 1)))
+            Res{arg(s, 0).append(arg(m, 0)),
+                Dyn{term('While, [value_of(c),
+                    if (body == []) none else term('Do, body)])},
+                env2}
+        }
+
+        ev_while(e, env, hist) := {
+            acc := []
+            cur := env
+            out := none
+            inside := captured(e)
+            own := defined(e)
+            shares := own.any(x -> arg(info_of(hist), 2).member(x))
+            unrolls := not(own.any(x -> inside.member(x))) and not(shares and rough.member(e))
+            while (out == none) {
+                start := (grabs, size)
+                c := if (unrolls and steps < max_steps and size < limit) before([e], () -> ev(arg(e, 0), [] :: cur, hist))
+                    else none
+                if (c != none and arg(c, 1) == Static{true}) {
+                    steps = steps + 1
+                    b := before([e], () -> ev(arg(e, 1), [] :: arg(c, 2).rest(), hist))
+                    if (shares and grabs > arg(start, 0)) {
+                        rough = e :: rough
+                        unrolls = false
+                        grabs = arg(start, 0)
+                        size = arg(start, 1)
+                    } else {
+                        acc = push_all(push_all(acc, arg(c, 0)), arg(b, 0).append(dropped(arg(b, 1))))
+                        cur = arg(b, 2).rest()
+                    }
+                } else if (c != none and arg(c, 1) == Static{false})
+                    out = Res{reverse(push_all(acc, arg(c, 0))), Static{none}, arg(c, 2).rest()}
+                else {
+                    r := residual_while(e, cur, hist)
+                    out = Res{reverse(push_all(acc, arg(r, 0))), arg(r, 1), arg(r, 2)}
+                }
+            }
+            out
+        }
+
+        ev_def(e, env, hist) := {
+            x := arg(e, 0)
+            r := ev(arg(e, 1), env, hist)
+            v := arg(r, 1)
+            if (is_known(v) and not(arg(info_of(hist), 0).member(x)))
+                Res{arg(r, 0), v, define(arg(r, 2), x, v)}
+            else {
+                n := fresh(x)
+                first := variable(x, n, info_of(hist))
+                made := declare(n, x, expr(v), arg(r, 2), hist)
+                b := if (made.length() > 1 and is_head(first, 'Loc)) Mut{n} else first
+                if (reentered) guests = n :: guests else 0
+                Res{arg(r, 0).append(made), b, define(arg(r, 2), x, b)}
+            }
+        }
+
+        ev_set(e, env, hist) := {
+            x := arg(e, 0)
+            r := before([e], () -> ev(arg(e, 1), env, hist))
+            v := arg(r, 1)
+            cur := arg(r, 2)
+            b := lookup(cur, x)
+            if (b == none) Res{arg(r, 0), Dyn{term('Set, [x, expr(v)])}, cur}
+            else if (is_known(b) and is_known(v)) Res{arg(r, 0), v, rebind(cur, x, v)}
+            else if (is_known(b)) {
+                n := fresh(x)
+                Res{arg(r, 0).append(declare(n, x, expr(v), cur, hist)), Mut{n},
+                    rebind(cur, x, Mut{n})}
+            } else Res{arg(r, 0), Dyn{term('Set, [arg(b, 0), expr(v)])}, cur}
+        }
+
+        ev_args(xs, env, hist) := {
+            stmts := []
+            vals := []
+            cur := env
+            rest := xs
+            for (a in xs) {
+                rest = rest.rest()
+                r := before(rest, () -> ev(a, cur, hist))
+                v := arg(r, 1)
+                if (arg(r, 0).all(quiet) and not(is_head(v, 'Dyn) and assigned(arg(v, 0)) != []))
+                    stmts = stmts.append(arg(r, 0))
+                else {
+                    p := bind_pending(vals)
+                    stmts = stmts.append(arg(p, 0)).append(arg(r, 0))
+                    vals = arg(p, 1)
+                }
+                vals = v :: vals
+                cur = arg(r, 2)
+            }
+            Res{stmts, reverse(vals), cur}
+        }
+
+        in_frame(thunk) := {
+            outer := (ahead, reentered)
+            ahead = []
+            reentered = reentered or grabs > entered
+            r := thunk()
+            ahead = arg(outer, 0)
+            reentered = arg(outer, 1)
+            r
+        }
+
+        mixes_frames(a, m, cur, hist) := grabs > entered and is_head(m, 'Yes) and not(is_run(a)) and {
+            body := arg(a, 1)
+            sets := assigned(body)
+            shared := union(sets, read_in_lambdas(body))
+            own := defined(body).append(arg(m, 0).map(b -> arg(b, 0)))
+            held := captured(body)
+            own.any(x -> sets.member(x) and held.member(x)) or
+                (defined(body).any(x -> shared.member(x)) or arg(m, 0).any(b ->
+                    (if (is_known(arg(b, 1))) sets else shared).member(arg(b, 0)))) and noisy_alt(a, cur, hist)
+        }
+
+        enter(a, binds, cur, hist) := {
+            here := is_here(a)
+            info := if (here) info_of(hist) else arg(a, 5)
+            body := arg(a, 1)
+            copies := (if (here) assigned(body) != [] or closes(body) else closes(body)) or
+                binds.any(b -> is_head(arg(b, 1), 'Mut)) and
+                    (binds.any(b -> dropped(arg(b, 1)).any(e -> changes(e, none))) or noisy_alt(a, cur, hist))
+            s := if (here) Pending{[], cur} else spill(cur, () -> noisy_alt(a, cur, hist))
+            pre := []
+            frame := []
+            for (pv in binds) {
+                p := arg(pv, 0)
+                v := arg(pv, 1)
+                if (p == '_) pre = pre.append(dropped(v))
+                else if (is_known(v) and not(arg(info, 0).member(p))) frame = Bind{p, v} :: frame
+                else if (is_head(variable(p, p, info), 'Loc) and (is_head(v, 'Loc) or is_head(v, 'Mut) and not(copies)))
+                    frame = Bind{p, v} :: frame
+                else {
+                    n := fresh(p)
+                    pre = pre.append([term('Def, [n, expr(v)])])
+                    frame = Bind{p, variable(p, n, info)} :: frame
+                    if (not(here) and grabs > entered) guests = n :: guests else 0
+                }
+            }
+            r := if (here) ev(body, frame :: cur, hist)
+                else in_frame(() -> ev(body, frame :: env_of(a, hist), changed(hist, 4, info)))
+            Res{arg(s, 0).append(pre).append(arg(r, 0)), arg(r, 1), if (here) arg(r, 2).rest() else arg(s, 1)}
+        }
+
+        named(vals, copies) := {
+            stmts := []
+            out := []
+            for (v in vals) {
+                if (is_known(v) or is_head(v, 'Loc) or is_head(v, 'Mut) and not(copies)) out = v :: out
+                else {
+                    t := fresh('t)
+                    stmts = stmts.append([term('Def, [t, expr(v)])])
+                    out = Loc{t} :: out
+                }
+            }
+            Pending{stmts, reverse(out)}
+        }
+
+        fused_lambda(a, vals, cur, hist) := {
+            info := if (is_here(a)) info_of(hist) else arg(a, 5)
+            types := typed_for(a, cur, hist)
+            qs := []
+            frame := []
+            for (pv in arg(a, 0).zip(vals)) {
+                p := arg(pv, 0)
+                v := arg(pv, 1)
+                m := meet(p, v, types)
+                if (is_static(v) and is_head(m, 'Yes) and
+                        not(arg(m, 0).any(b -> arg(info, 0).member(arg(b, 0))))) {
+                    qs = '_ :: qs
+                    for (b in arg(m, 0)) frame = Bind{arg(b, 0), arg(b, 1)} :: frame
+                } else {
+                    q := renamed(p, info)
+                    qs = arg(q, 0) :: qs
+                    frame = arg(q, 1).append(frame)
+                }
+            }
+            body_of(a, reverse(qs), frame, cur, hist)
+        }
+
+        fused(alts, vals, tail, cur, hist) := {
+            g := if (tail == none) none else lookup(cur, tail)
+            shares := is_head(g, 'Part) and alts.any(a -> is_here(a) and free(arg(a, 1)).member(tail))
+            pre := []
+            env := cur
+            rest := alts
+            if (shares) {
+                n := fresh('rest)
+                pre = [term('Def, [n, expr(g)])]
+                env = rebind(cur, tail, Loc{n})
+                rest = alts.filter(is_here).append([Run{Loc{n}}])
+            } else 0
+            fs := []
+            done := false
+            for (a in rest) if (not(done)) {
+                if (is_run(a)) {
+                    fs = expr(arg(a, 0)) :: fs
+                    done = true
+                } else {
+                    m := meet_all(arg(a, 0), vals, typed_for(a, env, hist))
+                    if (not(is_head(m, 'No))) fs = fused_lambda(a, vals, env, hist) :: fs else 0
+                    done = is_head(m, 'Yes) and arg(m, 1) == []
+                }
+            } else 0
+            f := fs.rest().foldl((acc, g) -> term('Fusion, [g, acc]), fs.first())
+            Res{pre, Dyn{call(f, vals.map(expr))}, if (shares) rebind(env, tail, g) else env}
+        }
+
+        answers(ps, b) := term('Lambda, [term('Tuple, ps), term('Quote, [b])])
+
+        matches(ts) := call(term('Fusion, [answers(ts.map(t -> arg(t, 0)), true),
+            answers(ts.map(_ -> '_), false)]), ts.map(t -> expr(arg(t, 1))))
+
+        dispatch(alts, vals, tail, failure, cur, hist) := {
+            rest := alts
+            m := No{}
+            while (rest != [] and is_head(m, 'No)) {
+                a := rest.first()
+                m = if (is_run(a)) Yes{[], []}
+                    else meet_all(arg(a, 0), vals, typed_for(a, cur, hist))
+                if (is_head(m, 'No)) rest = rest.rest() else 0
+            }
+            if (rest == []) Res{[], Dyn{call(failure, vals.map(expr))}, cur}
+            else if (is_run(rest.first())) grab(call(expr(arg(rest.first(), 0)), vals.map(expr)), cur)
+            else {
+                a := rest.first()
+                kept := in_loop(hist) and closes(arg(a, 1)) or mixes_frames(a, m, cur, hist)
+                if (not(kept) and is_head(m, 'Yes) and arg(m, 1) == []) enter(a, arg(m, 0), cur, hist)
+                else {
+                    sets := rest.filter(is_here).concat_map(a -> assigned(arg(a, 1)))
+                    p := named(vals, true)
+                    vs := arg(p, 1)
+                    grabbing := rest.any(a -> noisy_alt(a, cur, hist))
+                    s := spill(cur, () -> grabbing)
+                    k := materialize(arg(s, 1), sets)
+                    env := arg(k, 1)
+                    pre := arg(p, 0).append(arg(s, 0)).append(arg(k, 0))
+                    shares := tail != none and is_here(a) and free(arg(a, 1)).member(tail)
+                    if (kept or shares or is_head(m, 'Maybe)) {
+                        r := fused(rest, vs, tail, env, hist)
+                        if (grabbing) grabs = grabs + 1 else 0
+                        Res{pre.append(arg(r, 0)), arg(r, 1), arg(r, 2)}
+                    } else {
+                        h := into_branch(hist)
+                        n := meet_all(arg(a, 0), vs, typed_for(a, env, hist))
+                        t := enter(a, arg(n, 0), env, h)
+                        u := dispatch(rest.rest(), vs, tail, failure, env, h)
+                        Res{pre, Dyn{term('If, [matches(arg(n, 1)), value_of(t), value_of(u)])}, env}
+                    }
+                }
+            }
+        }
+
+        settle(cfg) := {
+            g := cfg
+            again := true
+            while (again) {
+                m := if (memo_of(g) == none) memo.find(c -> cfg_embeds(arg(c, 0), g, true))
+                    else none
+                if (m == none) again = false else g = generalize(arg(m, 0), g)
+            }
+            g
+        }
+
+        runtime_args(shapes, vals) := {
+            ps := shapes.zip(vals).filter(p -> is_head(arg(p, 0), 'Rt))
+            ps.map(p -> expr(arg(p, 1)))
+        }
+
+        residual_call(fn, cfg, vals, hist) := {
+            g := settle(runtime_functions(cfg))
+            if (memo_of(g) == none and memo.length() >= max_funs)
+                Dyn{call(arg(fn, 0), vals.map(expr))}
+            else Dyn{call(residual(fn, g, hist), runtime_args(arg(g, 1), vals))}
+        }
+
+        call_user(fn, vals, cur, hist) := {
+            name := arg(fn, 0)
+            cfg := Cfg{name, vals.map(shape)}
+            hit := memo_of(cfg)
+            kept(v) := if (asked(() -> noisy_function(name, hist))) grab(arg(v, 0), cur) else Res{[], v, cur}
+            if (not(arg(fn, 3)) or arg(fn, 2) != vals.length())
+                kept(Dyn{call(name, vals.map(expr))})
+            else if (hit != none) kept(Dyn{call(arg(hit, 1), runtime_args(arg(cfg, 1), vals))})
+            else if (steps >= max_steps) kept(residual_call(fn, all_runtime(cfg), vals, hist))
+            else {
+                loose := arg(hist, 2)
+                h := arg(hist, 0).find(c -> cfg_embeds(c, cfg, loose))
+                if (h == none and size >= limit) kept(residual_call(fn, cfg, vals, hist))
+                else if (h == none) {
+                    size = size + 1
+                    steps = steps + 1
+                    alts := clauses_functions(arg(fn, 1), [], none, arg(fn, 4), hist)
+                    meets(a) := meet_all(arg(a, 0), vals, typed_for(a, cur, hist))
+                    chosen := alts.find(a -> not(is_head(meets(a), 'No)))
+                    if (chosen != none and mixes_frames(chosen, meets(chosen), cur, hist))
+                        kept(residual_call(fn, cfg, vals, hist))
+                    else dispatch(alts, vals, none, name, cur, into_call(hist, cfg))
+                } else {
+                    g := generalize(h, cfg)
+                    last := arg(hist, 1).find(c -> arg(c, 0) == name)
+                    g2 := if (last != none and static_count(g) >= static_count(last))
+                        all_runtime(g) else g
+                    kept(residual_call(fn, g2, vals, hist))
+                }
+            }
+        }
+
+        call_function(f, vals, cur, hist) := if (is_head(f, 'Top)) call_user(fn_named(arg(f, 0)), vals, cur, hist)
+            else if (is_head(f, 'Part)) {
+                steps = steps + 1
+                dispatch(arg(f, 0), vals, none, '_nomatch, cur, hist)
+            } else {
+                cfg := Cfg{lambda_tag, shape(f) :: vals.map(shape)}
+                loose := arg(hist, 2)
+                if (steps >= max_steps or size >= limit or
+                        arg(hist, 0).any(c -> cfg_embeds(c, cfg, loose)))
+                    if (asked(() -> noisy_value(f, hist))) grab(call(expr(f), vals.map(expr)), cur)
+                    else Res{[], Dyn{call(expr(f), vals.map(expr))}, cur}
+                else {
+                    size = size + 1
+                    steps = steps + 1
+                    dispatch(arg(f, 0), vals, none, arg(f, 1), cur, into_call(hist, cfg))
+                }
+            }
+
+        after(stmts, r) := Res{stmts.append(arg(r, 0)), arg(r, 1), arg(r, 2)}
+
+        ev_here(fs, xs, env, hist) := {
+            a := ev_args(xs, env, hist)
+            cur := arg(a, 2)
+            last := fs.last()
+            tail := if (type(last) == Symbol) last else none
+            before := if (tail == none) Static{none} else read(env, tail)
+            early := if (is_known(before) or is_head(before, 'Loc) or
+                not(arg(a, 0).append(arg(a, 1).filter(v -> not(is_known(v))).map(v -> arg(v, 0))).any(e ->
+                    changes(e, arg(before, 0))))) none else fresh(tail)
+            here := fs.filter(f -> type(f) != Symbol).map(f -> Here{parts(arg(f, 0)), arg(f, 1)})
+            more := if (tail == none) [] else {
+                v := if (early == none) before else Loc{early}
+                alts := alternatives(v, hist)
+                if (alts == none) [Run{v}] else alts
+            }
+            steps = steps + 1
+            same_tail := if (xs.concat_map(assigned).member(tail)) none else tail
+            first := if (early == none) [] else [term('Def, [early, expr(before)])]
+            after(first.append(arg(a, 0)), dispatch(here.append(more), arg(a, 1), same_tail, '_nomatch, cur, hist))
+        }
+
+        ev_named(f, xs, env, hist) := {
+            a := ev_args(xs, env, hist)
+            vals := arg(a, 1)
+            cur := arg(a, 2)
+            fn := fn_named(f)
+            k := if (opaque.member(f)) none else fold(f, vals)
+            if (k == none and (fn == none or not(arg(fn, 3))) and
+                    (not(steady.member(f)) or opaque.member(f)) and arg(a, 0).any(s -> changes(s, f))) {
+                n := fresh(f)
+                after(term('Def, [n, f]) :: arg(a, 0), grab(call(n, vals.map(expr)), cur))
+            } else if (fn != none) after(arg(a, 0), call_user(fn, vals, cur, hist))
+            else if (k != none) Res{arg(a, 0), Static{arg(k, 0)}, cur}
+            else if (steady.member(f) and not(opaque.member(f)))
+                Res{arg(a, 0), Dyn{call(f, vals.map(expr))}, cur}
+            else after(arg(a, 0), grab(call(f, vals.map(expr)), cur))
+        }
+
+        ev_apply(f, xs, env, hist) := {
+            local := if (type(f) == Symbol) lookup(env, f) else Dyn{f}
+            fs := if (type(f) == Symbol) [] else here_parts(f)
+            if (local == none) ev_named(f, xs, env, hist)
+            else if (fs != []) ev_here(fs, xs, env, hist)
+            else if (is_static(local) or is_head(local, 'Loc)) {
+                a := ev_args(xs, env, hist)
+                after(arg(a, 0), grab(call(expr(local), arg(a, 1).map(expr)), arg(a, 2)))
+            } else {
+                a := ev_args(f :: xs, env, hist)
+                v := arg(a, 1).first()
+                vals := arg(a, 1).rest()
+                cur := arg(a, 2)
+                if (is_function(v)) after(arg(a, 0), call_function(v, vals, cur, hist))
+                else after(arg(a, 0), grab(call(expr(v), vals.map(expr)), cur))
+            }
+        }
+
+        ev_fusion(e, env, hist) := {
+            a := ev_args(parts(e), env, hist)
+            f := arg(a, 1).first()
+            g := arg(a, 1).rest().first()
+            fs := alternatives(f, hist)
+            gs := alternatives(g, hist)
+            if (f == Static{none}) Res{arg(a, 0), g, arg(a, 2)}
+            else if (g == Static{none}) Res{arg(a, 0), f, arg(a, 2)}
+            else if (fs == none or gs == none or fs.length() + gs.length() > max_clauses)
+                Res{arg(a, 0), Dyn{term('Fusion, [expr(f), expr(g)])}, arg(a, 2)}
+            else {
+                n := label('fn)
+                s := slot(n, [n], false, () -> [term('Def, [n, term('Fusion, [expr(f), expr(g)])])])
+                Res{arg(a, 0).append([s]), Clo{fs.append(gs), n}, arg(a, 2)}
+            }
+        }
+
+        ev = (e, env, hist) -> {
+            if (type(e) == Symbol) Res{[], read(env, e), env}
+            else if (type(e) != MExpr) Res{[], Static{e}, env}
+            else {
+                h := head(e)
+                if (h == 'Apply) ev_apply(arg(e, 0), parts(arg(e, 1)), env, hist)
+                else if (h == 'Quote) Res{[], Static{arg(e, 0)}, env}
+                else if (h == 'Do) ev_do(parts(e), env, hist)
+                else if (h == 'If) ev_if(e, env, hist)
+                else if (h == 'While) ev_while(e, env, hist)
+                else if (h == 'Def) ev_def(e, env, hist)
+                else if (h == 'Set) ev_set(e, env, hist)
+                else if (h == 'Lambda) ev_lambda(e, env, hist)
+                else if (h == 'Fusion) ev_fusion(e, env, hist)
+                else if (h == funs_tag) ev_funs(e, env, hist)
+                else if (h == float_tag) Res{[], Dyn{e}, env}
+                else {
+                    a := ev_args(parts(e), env, hist)
+                    Res{arg(a, 0), Dyn{term(h, arg(a, 1).map(expr))}, arg(a, 2)}
+                }
+            }
+        }
+
+        filled(body) := {
+            made := []
+            used := names_in(body, slots.concat_map(s -> arg(s, 1)))
+            again := true
+            while (again) {
+                again = false
+                for (s in slots) {
+                    if (not(made.any(m -> arg(m, 0) == arg(s, 0))) and
+                            (arg(s, 2) or arg(s, 1).any(n -> used.member(n)))) {
+                        make := arg(s, 3)
+                        stmts := make()
+                        names := slots.concat_map(s -> arg(s, 1))
+                        made = (arg(s, 0), stmts) :: made
+                        used = stmts.foldl((acc, t) -> union(names_in(t, names), acc), used)
+                        again = true
+                    } else 0
+                }
+            }
+            expand(body, made)
+        }
+
+        residual = (fn, cfg, hist) -> {
+            hit := memo_of(cfg)
+            if (hit != none) arg(hit, 1) else {
+                outer := size
+                outer_slots := slots
+                size = 0
+                slots = []
+                steps = steps + 1
+                n := fresh(arg(fn, 0))
+                memo = Memo{cfg, n} :: memo
+                info := arg(fn, 4)
+                params := []
+                frame := []
+                vals := []
+                pre := []
+                for (ps in param_names(fn).zip(arg(cfg, 1))) {
+                    p := arg(ps, 0)
+                    s := arg(ps, 1)
+                    if (is_head(s, 'Rt)) {
+                        q := fresh(p)
+                        params = params.append([q])
+                        frame = Bind{p, variable(p, q, info)} :: frame
+                        vals = vals.append([Loc{q}])
+                    } else if (simple(fn) and arg(info, 0).member(p)) {
+                        q := fresh(p)
+                        pre = pre.append([term('Def, [q, expr(s)])])
+                        frame = Bind{p, Cell{q}} :: frame
+                        vals = vals.append([s])
+                    } else {
+                        frame = Bind{p, s} :: frame
+                        vals = vals.append([s])
+                    }
+                }
+                inner := into_residual(hist, cfg, info)
+                body := if (not(arg(fn, 3))) call(arg(fn, 0), vals.map(expr))
+                    else {
+                        r := in_activation(() -> if (simple(fn)) ev(arg(arg(fn, 1).first(), 2), [frame], inner)
+                            else dispatch(clauses_functions(arg(fn, 1), [], none, info, inner),
+                                vals, none, arg(fn, 0), [[]], inner), [])
+                        filled(block(pre.append(arg(r, 0)), expr(arg(r, 1))))
+                    }
+                funs = Fun{n, params, body} :: funs
+                size = outer
+                slots = outer_slots
+                n
+            }
+        }
+
+        fn := fn_named(entry)
+        if (fn == none) panic(f"pe::specialize: no function {entry} in the section")
+        shapes := param_names(fn).map(p -> {
+            kv := statics.find(kv -> arg(kv, 0) == p)
+            if (kv == none) Rt{} else Static{arg(kv, 1)}
+        })
+        root := residual(fn, Cfg{entry, shapes}, Hist{[], [], false, false, arg(fn, 4)})
+        made := reverse(funs)
+        decls := made.map(d -> term('Def, [arg(d, 0), none]))
+        sets := made.map(d -> term('Set, [arg(d, 0),
+            term('Lambda, [term('Tuple, arg(d, 1)), arg(d, 2)])]))
+        closed(es) := call(term('Lambda, [term('Tuple, []), term('Do, es)]), [])
+        whole := closed(decls.append(sets).append([root]))
+        definitions := if (names == []) []
+            else definitions_for(made.map(d -> arg(d, 2)), items, names)
+        if (definitions == []) whole else closed(definitions.append([whole]))
+    }
+}
+
+peold ::= ds:toplevel* {
+    names := []
+    items := []
+    i := arity(ds)
+    while (i > 0) {
+        i = i - 1
+        d := arg(ds, i)
+        items = d :: items
+        if (type(d) == MExpr and head(d) == 'Defun and not(names.member(arg(d, 0))))
+            names = arg(d, 0) :: names
+    }
+    mexpr_new('Do, names.map(n -> `Def{!n, none}).append(items).list_to_array())
+}
