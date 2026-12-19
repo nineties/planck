@@ -178,6 +178,25 @@ module pe {
     captures(e) := type(e) == MExpr and head(e) != 'Quote and
         (head(e) == 'Perform and not(is_head(arg(e, 0), 'Return)) or parts(e).any(captures))
 
+    loop_exits := [('Break{}, 'Lambda{Tuple{Break{}, k}, none}), ('Continue{}, 'Lambda{Tuple{Continue{}, k}, none})]
+
+    fun without_loop_exits
+
+    called_without_loop_exits(f, closed) := if (type(f) == Symbol) f
+        else if (head(f) == 'Lambda) term('Lambda, [arg(f, 0), without_loop_exits(arg(f, 1), closed)])
+        else term(head(f), parts(f).map(g -> called_without_loop_exits(g, closed)))
+
+    without_loop_exits = (e, closed) -> if (type(e) != MExpr or head(e) == 'Quote) e
+        else if (head(e) == 'Perform and closed.member(arg(e, 0))) 0
+        else if (head(e) == 'Handle and arity(e) == 2) {
+            exits := loop_exits.filter(p -> arg(p, 1) == arg(e, 1)).map(p -> arg(p, 0))
+            term('Handle, [without_loop_exits(arg(e, 0), exits.append(closed)), without_loop_exits(arg(e, 1), closed)])
+        } else if (head(e) == 'Lambda or head(e) == funs_tag)
+            term(head(e), parts(e).map(a -> without_loop_exits(a, [])))
+        else if (head(e) == 'Apply and here_parts(arg(e, 0)) != [])
+            term('Apply, [called_without_loop_exits(arg(e, 0), closed), without_loop_exits(arg(e, 1), closed)])
+        else term(head(e), parts(e).map(a -> without_loop_exits(a, closed)))
+
     frames_below(env, n) := if (env.length() <= n) env else frames_below(env.rest(), n)
 
     closes(e) := if (type(e) != MExpr or head(e) == 'Quote) false
@@ -250,20 +269,29 @@ module pe {
         found
     }
 
-    hands_out(e, names) := {
-        inside(ps, body) := hands_out(body, minus(names, parts(ps).concat_map(pattern_names)))
+    bound(e) := if (type(e) != MExpr or head(e) == 'Quote) []
+        else if (head(e) == 'Lambda) parts(arg(e, 0)).concat_map(pattern_names).append(bound(arg(e, 1)))
+        else parts(e).concat_map(bound)
+
+    hands_out(e, names, hidden) := {
+        inside(ps, body) := hands_out(body, minus(names, parts(ps).concat_map(pattern_names)), hidden)
+        in_statement(s) := {
+            bs := if ((is_head(s, 'Def) or is_head(s, 'Defun)) and not(hidden.member(arg(s, 0))))
+                bodies_of(arg(s, 0), arg(s, 1)) else []
+            if (bs == []) hands_out(s, names, hidden) else bs.any(b -> inside(arg(b, 0), arg(b, 1)))
+        }
         if (type(e) == Symbol) names.member(e)
         else if (type(e) != MExpr or head(e) == 'Quote) false
-        else if (head(e) == 'Lambda) captures(e) or free(e).any(x -> names.member(x)) or inside(arg(e, 0), arg(e, 1))
-        else if (head(e) == 'Apply) hands_out(arg(e, 1), names) or {
+        else if (head(e) == 'Lambda) captures(e) or free(e).any(x -> names.member(x))
+        else if (head(e) == 'Do and arity(e) > 0) {
+            es := parts(e)
+            es.take(es.length() - 1).any(in_statement) or hands_out(es.last(), names, hidden)
+        } else if (head(e) == 'Apply) hands_out(arg(e, 1), names, hidden) or {
             fs := here_parts(arg(e, 0))
-            if (fs == []) type(arg(e, 0)) != Symbol and hands_out(arg(e, 0), names)
+            if (fs == []) type(arg(e, 0)) != Symbol and hands_out(arg(e, 0), names, hidden)
             else fs.any(f -> type(f) != Symbol and inside(arg(f, 0), arg(f, 1)))
-        } else if (head(e) == 'Set) hands_out(arg(e, 1), names)
-        else if (head(e) == 'Def or head(e) == 'Defun) {
-            bs := bodies_of(arg(e, 0), arg(e, 1))
-            if (bs == []) hands_out(arg(e, 1), names) else bs.any(b -> inside(arg(b, 0), arg(b, 1)))
-        } else parts(e).any(a -> hands_out(a, names))
+        } else if (head(e) == 'Def or head(e) == 'Defun or head(e) == 'Set) hands_out(arg(e, 1), names, hidden)
+        else parts(e).any(a -> hands_out(a, names, hidden))
     }
 
     function_statement(s) := type(s) == MExpr and (opening(s) or clause_in(s) != none)
@@ -831,8 +859,10 @@ module pe {
     export specialize(prog, entry, statics) := {
         items := parts(prog)
         section := section_names(items)
-        performers := if (captures(prog)) performing(function_values(prog)) else []
-        handed_out := captures(prog) and hands_out(prog, performers)
+        leaving := items.map(d -> without_loop_exits(d, []))
+        performs := leaving.any(captures)
+        performers := if (performs) performing(leaving.concat_map(function_values)) else []
+        handed_out := performs and leaving.any(d -> hands_out(term('Do, [d, none]), performers, bound(d)))
         replaced := union(items.concat_map(set_outside), [])
         names := if (is_module_body(items)) union(items.concat_map(visible), []) else []
         numbered := names.filter(x -> string::find_from(symbol::name(x), "%", 1) != none)
@@ -1145,7 +1175,7 @@ module pe {
         calls_from(e) := {
             known := calls_found.get(e, none)
             if (known != none) known else {
-                found := hide(calls_in(e), [], assigned(e))
+                found := hide(calls_in(without_loop_exits(e, [])), [], assigned(e))
                 calls_found.set(e, found)
                 found
             }
