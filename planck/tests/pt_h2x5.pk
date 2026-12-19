@@ -1,0 +1,50 @@
+import os
+import list
+import table
+import pe
+import pemain
+kids(e) := if (type(e) == List) e else if (type(e) == MExpr) list::range(0, arity(e)).map(i -> arg(e, i)) else []
+fun nodes
+nodes = e -> kids(e).foldl((acc, k) -> acc + nodes(k), 1)
+fun calls_to
+calls_to = (e, f) -> if (type(e) != MExpr or head(e) == 'Quote) 0
+    else kids(e).foldl((acc, k) -> acc + calls_to(k, f), if (head(e) == 'Apply and arg(e, 0) == f) 1 else 0)
+log := []
+note(n) := { log = n :: log; n }
+logged(th) := { log = []; v := th(); (v, log) }
+pts := [0, 1, 2, 5, 37, 1000, 12345, 99999, 1048575, 699050]
+one(name, tag, spec, g, f, statics, want) := {
+    t := os::time_ns()
+    r := spec(g, f, statics)
+    ms := (os::time_ns() - t) // 1000000
+    k := eval(r, env_global())
+    bad := pts.filter(x -> logged(() -> k(x)) != logged(() -> want(x)))
+    print(f"{name} {tag} {f}: ms {ms} nodes {nodes(r)} functions {arity(arg(arg(r, 0), 1)) // 2} calls_source {calls_to(r, f)} bad {bad}")
+}
+pair(tag, g, f, statics, want) := {
+    one("new", tag, pe::specialize, g, f, statics, want)
+    one("old", tag, pemain::specialize, g, f, statics, want)
+}
+print("START")
+g1 := pe{|
+zz([], ys, x) := 1
+zz(xs, [], x) := 2
+zz(a :: xs, b :: ys, x) := if (x % 2 == 0) zz(xs, b :: ys, x // 2) else zz(a :: xs, ys, x // 2)
+zz_start(p, x) := zz(p, p, x)
+|}
+eval(g1, env_global())
+g2 := pe{|
+zs([], n, x) := n + x
+zs(a :: xs, n, x) := zs(xs, n + a, x)
+zs_start(p, x) := zs(p, 0, x)
+|}
+eval(g2, env_global())
+for (n in [50, 100, 200, 400]) {
+    z := list::range(0, n).map(_ -> 0)
+    pair(n, g2, 'zs_start, [('p, z)], x -> zs(z, 0, x))
+}
+for (n in [12, 24]) {
+    z := list::range(0, n).map(_ -> 0)
+    pair(n, g1, 'zz_start, [('p, z)], x -> zz(z, z, x))
+}
+print("DONE")

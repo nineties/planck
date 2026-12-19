@@ -1,0 +1,59 @@
+import os
+import list
+import table
+import pe
+import pemain
+kids(e) := if (type(e) == List) e else if (type(e) == MExpr) list::range(0, arity(e)).map(i -> arg(e, i)) else []
+fun nodes
+nodes = e -> kids(e).foldl((acc, k) -> acc + nodes(k), 1)
+fun calls_to
+calls_to = (e, f) -> if (type(e) != MExpr or head(e) == 'Quote) 0
+    else kids(e).foldl((acc, k) -> acc + calls_to(k, f), if (head(e) == 'Apply and arg(e, 0) == f) 1 else 0)
+log := []
+note(n) := { log = n :: log; n }
+logged(th) := { log = []; v := th(); (v, log) }
+pts := [0, 1, 2, 5, 37, 1000, 12345, 99999, 1048575, 699050]
+one(name, tag, spec, g, f, statics, want) := {
+    t := os::time_ns()
+    r := spec(g, f, statics)
+    ms := (os::time_ns() - t) // 1000000
+    k := eval(r, env_global())
+    bad := pts.filter(x -> logged(() -> k(x)) != logged(() -> want(x)))
+    print(f"{name} {tag} {f}: ms {ms} nodes {nodes(r)} functions {arity(arg(arg(r, 0), 1)) // 2} calls_source {calls_to(r, f)} bad {bad}")
+}
+pair(tag, g, f, statics, want) := {
+    one("new", tag, pe::specialize, g, f, statics, want)
+    one("old", tag, pemain::specialize, g, f, statics, want)
+}
+print("START")
+g1 := pe{|
+ta(St{[], acc}, all, x) := acc
+ta(St{a :: xs, acc}, all, x) := if (x == 0) acc else if (x % 2 == 0) ta(St{xs, a :: acc}, all, x // 2) else ta(St{all, acc}, all, x // 2)
+ta_start(p, x) := ta(St{p, []}, p, x)
+|}
+eval(g1, env_global())
+g2 := pe{|
+tn(St{xs, n}, all, x) := if (x == 0) n else if (xs == []) tn(St{all, n + 1}, all, x - 1) else if (x % 2 == 0) tn(St{xs.rest(), n}, all, x // 2) else tn(St{xs.rest(), 0 - n}, all, x // 2)
+tn_start(p, x) := tn(St{p, 1}, p, x)
+|}
+eval(g2, env_global())
+g3 := pe{|
+tw(St{xs, ys}, k, x) := if (x == 0) k else if (xs == []) tw(St{ys, [k]}, S{k}, x // 2) else if (x % 2 == 0) tw(St{xs.rest(), ys}, k, x // 2) else tw(St{xs, xs}, S{S{k}}, x // 2)
+tw_start(p, x) := tw(St{p, p}, Z{}, x)
+|}
+eval(g3, env_global())
+g4 := pe{|
+tu(a, b, x) := if (x == 0) T{a, b} else if (a == []) tv(b, [x], x // 2) else if (x % 2 == 0) tv(a.rest(), b, x // 2) else tu(b, a.rest(), x // 2)
+tv(a, b, x) := if (x == 0) T{b, a} else if (b == []) tu(a, a, x // 2) else if (x % 2 == 0) tu(a, b.rest(), x // 2) else tv(b.rest(), 7 :: a, x // 2)
+tu_start(p, x) := tu(p, p, x)
+|}
+eval(g4, env_global())
+small := pts.filter(x -> x < 1000)
+for (n in [2, 4, 6]) {
+    a := list::range(0, n)
+    pair(n, g1, 'ta_start, [('p, a)], x -> ta(St{a, []}, a, x))
+    pair(n, g2, 'tn_start, [('p, a)], x -> tn(St{a, 1}, a, x))
+    pair(n, g3, 'tw_start, [('p, a)], x -> tw(St{a, a}, Z{}, x))
+    pair(n, g4, 'tu_start, [('p, a)], x -> tu(a, a, x))
+}
+print("DONE")

@@ -1,0 +1,60 @@
+import os
+import list
+import table
+import pe
+import pemain
+kids(e) := if (type(e) == List) e else if (type(e) == MExpr) list::range(0, arity(e)).map(i -> arg(e, i)) else []
+fun nodes
+nodes = e -> kids(e).foldl((acc, k) -> acc + nodes(k), 1)
+fun calls_to
+calls_to = (e, f) -> if (type(e) != MExpr or head(e) == 'Quote) 0
+    else kids(e).foldl((acc, k) -> acc + calls_to(k, f), if (head(e) == 'Apply and arg(e, 0) == f) 1 else 0)
+log := []
+note(n) := { log = n :: log; n }
+logged(th) := { log = []; v := th(); (v, log) }
+pts := [0, 1, 2, 5, 37, 1000, 12345, 99999, 1048575, 699050]
+one(name, tag, spec, g, f, statics, want) := {
+    t := os::time_ns()
+    r := spec(g, f, statics)
+    ms := (os::time_ns() - t) // 1000000
+    k := eval(r, env_global())
+    bad := pts.filter(x -> logged(() -> k(x)) != logged(() -> want(x)))
+    print(f"{name} {tag} {f}: ms {ms} nodes {nodes(r)} functions {arity(arg(arg(r, 0), 1)) // 2} calls_source {calls_to(r, f)} bad {bad}")
+}
+pair(tag, g, f, statics, want) := {
+    one("new", tag, pe::specialize, g, f, statics, want)
+    one("old", tag, pemain::specialize, g, f, statics, want)
+}
+print("START")
+g1 := pe{|
+ma([], ys, acc, x) := acc
+ma(a :: xs, ys, acc, x) := if (x % 2 == 0) mb(xs, ys, a :: acc, x // 2) else mc(a :: xs, ys, acc, x // 2)
+mb(xs, [], acc, x) := acc
+mb(xs, b :: ys, acc, x) := if (x % 2 == 0) mc(xs, ys, acc, x // 2) else ma(xs, b :: ys, acc, x // 2)
+mc([], ys, acc, x) := 0 :: acc
+mc(xs, [], acc, x) := 1 :: acc
+mc(a :: xs, b :: ys, acc, x) := if (x % 2 == 0) ma(xs, b :: ys, acc, x // 2) else mb(a :: xs, ys, b :: acc, x // 2)
+m_start(p, q, x) := ma(p, q, [], x)
+|}
+eval(g1, env_global())
+g2 := pe{|
+rv([], acc, x) := acc
+rv(a :: xs, acc, x) := if (x % 3 == 0) rv(xs, acc, x // 2) else if (x % 3 == 1) rv(xs, a :: acc, x // 2) else rv(xs, P{a, acc}, x // 2)
+rv_start(p, x) := rv(p, [], x)
+|}
+eval(g2, env_global())
+g3 := pe{|
+fp([], ys, x) := 1
+fp(xs, [], x) := 2
+fp(a :: xs, b :: ys, x) := if (x % 2 == 0) fp(ys, a :: xs, x // 2) else fp(b :: ys, xs, x // 2)
+fp_start(p, q, x) := fp(p, q, x)
+|}
+eval(g3, env_global())
+for (n in [3, 5, 8]) {
+    a := list::range(0, n)
+    b := list::range(20, 20 + n)
+    pair(n, g3, 'fp_start, [('p, a), ('q, b)], x -> fp(a, b, x))
+    pair(n, g2, 'rv_start, [('p, a)], x -> rv(a, [], x))
+    pair(n, g1, 'm_start, [('p, a), ('q, b)], x -> ma(a, b, [], x))
+}
+print("DONE")

@@ -1,0 +1,66 @@
+import os
+import list
+import table
+import pe
+import pemain
+kids(e) := if (type(e) == List) e else if (type(e) == MExpr) list::range(0, arity(e)).map(i -> arg(e, i)) else []
+fun nodes
+nodes = e -> kids(e).foldl((acc, k) -> acc + nodes(k), 1)
+fun calls_to
+calls_to = (e, f) -> if (type(e) != MExpr or head(e) == 'Quote) 0
+    else kids(e).foldl((acc, k) -> acc + calls_to(k, f), if (head(e) == 'Apply and arg(e, 0) == f) 1 else 0)
+log := []
+note(n) := { log = n :: log; n }
+logged(th) := { log = []; v := th(); (v, log) }
+pts := [0, 1, 2, 5, 37, 1000, 12345, 99999, 1048575, 699050]
+one(name, tag, spec, g, f, statics, want) := {
+    t := os::time_ns()
+    r := spec(g, f, statics)
+    ms := (os::time_ns() - t) // 1000000
+    k := eval(r, env_global())
+    bad := pts.filter(x -> logged(() -> k(x)) != logged(() -> want(x)))
+    print(f"{name} {tag} {f}: ms {ms} nodes {nodes(r)} functions {arity(arg(arg(r, 0), 1)) // 2} calls_source {calls_to(r, f)} bad {bad}")
+}
+pair(tag, g, f, statics, want) := {
+    one("new", tag, pe::specialize, g, f, statics, want)
+    one("old", tag, pemain::specialize, g, f, statics, want)
+}
+print("START")
+g1 := pe{|
+ps(St{[], ys, t}, n, x) := T{n, ys, t}
+ps(St{xs, [], t}, n, x) := T{xs, n, t}
+ps(St{a :: xs, b :: ys, t}, n, x) := { note(a); if (x % 2 == 0) ps(St{xs, b :: ys, t}, note(n + 1), x // 2) else ps(St{a :: xs, ys, t}, n, note(x // 2)) }
+ps_start(s, x) := ps(s, 0, x)
+|}
+eval(g1, env_global())
+g2 := pe{|
+pn(O{I{[], ys}, zs}, x) := 1
+pn(O{I{xs, []}, zs}, x) := 2
+pn(O{I{xs, ys}, []}, x) := 3
+pn(O{I{a :: xs, b :: ys}, c :: zs}, x) := if (x % 3 == 0) pn(O{I{xs, b :: ys}, c :: zs}, x // 2) else if (x % 3 == 1) pn(O{I{a :: xs, ys}, c :: zs}, x // 2) else pn(O{I{a :: xs, b :: ys}, zs}, x // 2)
+pn_start(s, x) := pn(s, x)
+|}
+eval(g2, env_global())
+g3 := pe{|
+pl([[], ys], x) := 1
+pl([xs, []], x) := 2
+pl([a :: xs, b :: ys], x) := if (x % 2 == 0) pl([xs, b :: ys], x // 2) else pl([a :: xs, ys], x // 2)
+pl_start(s, x) := pl(s, x)
+|}
+eval(g3, env_global())
+g4 := pe{|
+pf(St{[], ys}, f, x) := f(x)
+pf(St{xs, []}, f, x) := f(x + 1)
+pf(St{a :: xs, b :: ys}, f, x) := if (x % 2 == 0) pf(St{xs, b :: ys}, y -> f(y + a), x // 2) else pf(St{a :: xs, ys}, f, x // 2)
+pf_start(s, x) := pf(s, y -> note(y), x)
+|}
+eval(g4, env_global())
+tb := table::new()
+for (n in [3, 4, 6, 8]) {
+    a := list::range(0, n)
+    pair(n, g1, 'ps_start, [('s, St{a, a, [tb]})], x -> ps(St{a, a, [tb]}, 0, x))
+    pair(n, g3, 'pl_start, [('s, [a, a])], x -> pl([a, a], x))
+    pair(n, g4, 'pf_start, [('s, St{a, a})], x -> pf(St{a, a}, y -> note(y), x))
+    if (n < 6) pair(n, g2, 'pn_start, [('s, O{I{a, a}, a})], x -> pn(O{I{a, a}, a}, x)) else none
+}
+print("DONE")
