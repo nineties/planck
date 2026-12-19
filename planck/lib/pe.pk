@@ -386,7 +386,10 @@ module pe {
         if (known.any(c -> c == none)) none else {
             run := clauses_for(mine, f).map(grouped_clause)
             ps := run.map(c -> parts(arg(c, 1)))
-            n := arg_counts(run.first()).first()
+            n := run.foldl((acc, c) -> {
+                least := arg_counts(c).first()
+                if (least < acc) least else acc
+            }, ps.first().length())
             sets := run.concat_map(c -> assigned(arg(c, 2)))
             cells := run.foldl((acc, c) -> union(captured(arg(c, 2)), acc), []).filter(x -> sets.member(x))
             ok := not(set_names.member(f)) and (plain_guards or not(run.any(has_guard))) and
