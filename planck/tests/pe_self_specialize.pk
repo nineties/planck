@@ -1,0 +1,70 @@
+# Copyright (C) 2026 nineties
+
+import test (*)
+import os
+import string
+import pe
+
+run(r) := eval(r, env_global())
+last_part(e) := arg(e, arity(e) - 1)
+inner(r) := arg(arg(r, 0), 1)
+
+text := unwrap(os::read_file("planck/lib/pe.pk"))
+self := none
+while (self == none) {
+    t := parse(text)
+    d := arg(t, 0)
+    text = arg(t, 1)
+    if (type(d) == MExpr and head(d) == 'Def and arg(d, 0) == 'pe) self = arg(arg(arg(d, 1), 0), 1)
+}
+
+residual := pe::specialize(self, 'specialize, [])
+again := run(residual)
+
+agrees(prog, entry, statics, call, answer) := {
+    expected := pe::specialize(prog, entry, statics)
+    r := again(prog, entry, statics)
+    check(r == expected, true)
+    check(call(run(expected)), answer)
+    check(call(run(r)), answer)
+}
+
+section("the residual of the partial evaluator has its own definitions")
+check(type(last_part(inner(residual))), MExpr)
+
+section("recursion")
+powers := pe{|
+power(n, x) := if (n == 0) 1 else x * power(n - 1, x)
+|}
+agrees(powers, 'power, [('n, 3)], f -> f(2), 8)
+agrees(powers, 'power, [], f -> f(3, 2), 8)
+
+section("clauses with patterns")
+terms := pe{|
+value(Num{n}, x) := n
+value(Var{}, x) := x
+value(Add{a, b}, x) := value(a, x) + value(b, x)
+value(Mul{a, b}, x) := value(a, x) * value(b, x)
+start(e, x) := value(e, x)
+|}
+agrees(terms, 'start, [('e, 'Add{Mul{Num{3}, Var{}}, Num{4}})], f -> f(5), 19)
+agrees(terms, 'start, [], f -> f('Mul{Var{}, Num{3}}, 5), 15)
+
+section("lambdas")
+lambdas := pe{|
+twice(f, x) := f(f(x))
+shifted(n, x) := twice(y -> y + n, x)
+scaled(n, xs) := xs.map(x -> x * n)
+|}
+agrees(lambdas, 'shifted, [('n, 3)], f -> f(1), 7)
+agrees(lambdas, 'scaled, [('n, 3)], f -> f([1, 2]), [3, 6])
+
+section("the functions of a module")
+small := arg(arg(arg('(module small {
+    limit := 3
+    inc(x) := x + limit
+    export each(xs) := xs.map(inc)
+}), 1), 0), 1)
+agrees(small, 'each, [], f -> f([1, 2]), [4, 5])
+
+finish()
