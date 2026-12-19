@@ -3,6 +3,7 @@
 import list
 import string
 import symbol
+import table
 
 " Online partial evaluation of the functions written in a pe{| |} section. "
 " pe{| ... |} gives the section as the term Do{Def{f, none}, ..., "
@@ -38,6 +39,7 @@ module pe {
     funs_tag := symbol::intern("%funs")
     slot_tag := symbol::intern("%slot")
     lambda_tag := symbol::intern("%lambda")
+    module_tag := symbol::intern("%module")
     nil_name := symbol::intern("%list_new")
     cons_name := symbol::intern("%list_cons")
     empty_name := symbol::intern("%list_is_empty")
@@ -580,6 +582,105 @@ module pe {
         else if (type(e) != MExpr or head(e) == 'Quote or is_slot(e)) []
         else parts(e).foldl((acc, a) -> union(names_in(a, ns), acc), [])
 
+    defines(d) := (is_head(d, 'Def) or is_head(d, 'Defun)) and arity(d) == 2
+
+    assigns(d) := is_head(d, 'Set) and arity(d) == 2
+
+    owned(d) := if (assigns(d)) [arg(d, 0)] else visible(d)
+
+    is_module_body(items) := items.any(d -> defines(d) and arg(d, 0) == module_tag)
+
+    is_call_of(e, f) := is_head(e, 'Apply) and arity(e) == 2 and arg(e, 0) == f
+
+    registers(d) := is_call_of(d, '_module)
+
+    part_of_module(e) := is_call_of(e, 'arg) and is_head(arg(e, 1), 'Tuple) and
+        arity(arg(e, 1)) == 2 and arg(arg(e, 1), 0) == module_tag
+
+    exports_macro(d) := is_head(d, 'Export) and arity(d) == 1 and is_head(arg(d, 0), 'Macro)
+
+    macro_heads(m) := {
+        f := arg(m, 0)
+        p := if (lambda_form(f) and arity(arg(f, 0)) == 1) arg(arg(f, 0), 0) else none
+        if (type(p) == MExpr and constructor(head(p))) [head(p)] else ['Apply]
+    }
+
+    has_head(e, hs) := type(e) == MExpr and head(e) != 'Quote and
+        (hs.member(head(e)) or parts(e).any(a -> has_head(a, hs)))
+
+    quiet(d) := if (defines(d)) {
+        e := arg(d, 1)
+        head(d) == 'Defun or type(e) != MExpr or head(e) == 'Quote or lambda_form(e) or
+            part_of_module(e) or arg(d, 0) == module_tag and is_call_of(e, 'type_new)
+    } else assigns(d) and lambda_form(arg(d, 1))
+
+    mark(e, own, found) := if (type(e) == Symbol) {
+            if (own.get(e, false)) found.set(e, true) else none
+        } else if (type(e) != MExpr or head(e) == 'Quote) none
+        else parts(e).foldl((acc, a) -> mark(a, own, found), none)
+
+    table_of(names) := {
+        t := table::new()
+        names.foldl((acc, x) -> t.set(x, true), none)
+        t
+    }
+
+    defined_again(items) := {
+        seen := []
+        again := []
+        for (d in items) {
+            if (is_head(d, 'Def)) again = owned(d).filter(x -> seen.member(x)).append(again) else 0
+            if (defines(d)) seen = union(owned(d), seen) else 0
+        }
+        again
+    }
+
+    read_early(items, names) := {
+        moved := defined_again(items)
+        early := moved
+        all := table_of(names)
+        seen := []
+        for (d in items) {
+            own := owned(d)
+            found := table::new()
+            mark(d, all, found)
+            others := names.filter(x -> found.get(x, false) and not(own.member(x)) and
+                (moved.member(x) or not(seen.member(x))))
+            if (others != [] and free(d).any(x -> others.member(x))) early = union(own, early) else 0
+            seen = union(own, seen)
+        }
+        early
+    }
+
+    kept_whole(items, names) := {
+        macros := items.filter(d -> is_head(d, 'Macro) or exports_macro(d)).concat_map(d ->
+            macro_heads(if (exports_macro(d)) arg(d, 0) else d))
+        expanding := if (macros == []) [] else items.filter(d -> has_head(d, macros)).concat_map(owned)
+        changed := items.concat_map(d -> if (is_head(d, 'Defun)) []
+            else if (assigns(d)) assigned(arg(d, 1))
+            else assigned(d))
+        read_early(items, names).append(changed).append(expanding)
+    }
+
+    definitions_for(bodies, items, names) := {
+        own := table_of(names)
+        found := table::new()
+        bodies.foldl((acc, e) -> mark(e, own, found), none)
+        wanted(d) := if (type(d) != MExpr) false
+            else if (registers(d)) found.get(module_tag, false)
+            else not(quiet(d)) or not(names.member(arg(d, 0))) or found.get(arg(d, 0), false)
+        if (not(names.any(x -> found.get(x, false)))) [] else {
+            rest := items
+            more := rest.filter(wanted)
+            while (more != []) {
+                rest = rest.filter(d -> not(wanted(d)))
+                more.foldl((acc, d) -> mark(d, own, found), none)
+                more = rest.filter(wanted)
+            }
+            items.filter(wanted).map(d -> if (exports_macro(d)) arg(d, 0) else d)
+        }
+    }
+
     expand(e, made) := if (type(e) != MExpr or head(e) == 'Quote) e
         else if (head(e) == 'Do) {
             es := parts(e).concat_map(s -> if (is_slot(s)) {
@@ -592,11 +693,13 @@ module pe {
     export specialize(prog, entry, statics) := {
         items := parts(prog)
         section := section_names(items)
+        names := if (is_module_body(items)) union(items.filter(defines).concat_map(owned), []) else []
+        numbered := names.filter(x -> string::find_from(symbol::name(x), "%", 1) != none)
         opaque := union(items.concat_map(redefined), [])
         plain_guards := not(binds(prog, ['equal, 'none]))
         set_names := items.concat_map(d -> if (is_head(d, 'Defun)) assigned(d)
             else if (is_head(d, 'Def) or is_head(d, 'Set)) redefined(arg(d, 1))
-            else redefined(d))
+            else redefined(d)).append(if (names == []) [] else kept_whole(items, names))
         fns := []
         count := 0
         size := 0
@@ -610,7 +713,8 @@ module pe {
 
         label(base) := {
             count = count + 1
-            symbol::intern(f"{symbol::name(base)}%{count}")
+            n := symbol::intern(f"{symbol::name(base)}%{count}")
+            if (numbered.member(n)) label(base) else n
         }
 
         fresh(base) := {
@@ -1301,8 +1405,11 @@ module pe {
         decls := made.map(d -> term('Def, [arg(d, 0), none]))
         sets := made.map(d -> term('Set, [arg(d, 0),
             term('Lambda, [term('Tuple, arg(d, 1)), arg(d, 2)])]))
-        call(term('Lambda, [term('Tuple, []),
-            term('Do, decls.append(sets).append([root]))]), [])
+        closed(es) := call(term('Lambda, [term('Tuple, []), term('Do, es)]), [])
+        whole := closed(decls.append(sets).append([root]))
+        definitions := if (names == []) []
+            else definitions_for(made.map(d -> arg(d, 2)), items, names)
+        if (definitions == []) whole else closed(definitions.append([whole]))
     }
 }
 
