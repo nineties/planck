@@ -1,0 +1,156 @@
+import pe
+import string
+import list
+import table
+print("LOADED")
+dfs(f, vs) := handle { r := f(); [r] } with (Amb{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+out_call(f, v) := f(v)
+out_list(fs, v) := fs.first()(v)
+out_term(b, v) := arg(b, 0)(v)
+out_table(t, v) := t.get("a", none)(v)
+out_boxed(b, v) := arg(b, 0).get("a", none)(v)
+out_put(b, f) := { arg(b, 0).set("a", f); 0 }
+out_both(f, g) := f(g)
+out_first_both(fs, g) := fs.first()(g)
+kept_outside := table::new()
+out_keep(f) := { kept_outside.set("a", f); 0 }
+out_kept() := kept_outside.get("a", none)
+out_fire(v) := kept_outside.get("a", none)(v)
+run(r) := eval(r, env_global())
+whiles(e) := if (type(e) != MExpr) 0 else {
+    n := if (head(e) == 'While) 1 else 0
+    i := 0
+    while (i < arity(e)) { n = n + whiles(arg(e, i)); i = i + 1 }
+    n
+}
+nodes(e) := if (type(e) != MExpr) 1 else {
+    n := 1
+    i := 0
+    while (i < arity(e)) { n = n + nodes(arg(e, i)); i = i + 1 }
+    n
+}
+
+multi(p, f, y) := {
+    eval(p, env_global())
+    o := dfs(() -> eval(f, env_global())(1, y), [10, 20])
+    b := pe::specialize(p, f, [('x, 1)])
+    g := run(b)
+    n := dfs(() -> g(y), [10, 20])
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+plain(p, f, n, y) := {
+    eval(p, env_global())
+    o := eval(f, env_global())(n, y)
+    b := pe::specialize(p, f, [('n, n)])
+    r := run(b)(y)
+    print((if (o == r) "same" else "DIFF", f, o, r, ("while", whiles(b)), ("nodes", nodes(b))))
+}
+out_second(p, v) := arg(p, 1)(v)
+print("START")
+p0 := pe{|
+amb() := perform Amb{}
+mk() := { f := v -> v + amb(); f }
+m_ret(x, y) := { c := x; r := out_call(mk(), 0); c = c + r; c }
+|}
+multi(p0, 'm_ret, 3)
+p1 := pe{|
+amb() := perform Amb{}
+m_arg(x, y) := { c := x; r := out_call((f := v -> v + amb()), 0); c = c + r; c }
+|}
+multi(p1, 'm_arg, 3)
+p2 := pe{|
+amb() := perform Amb{}
+m_arr(x, y) := { h := (0, (f := v -> v + amb())); c := x; r := out_second(h, 0); c = c + r; c }
+|}
+multi(p2, 'm_arr, 3)
+p3 := pe{|
+amb() := perform Amb{}
+m_rhs(x, y) := { g := (f := v -> v + amb()); c := x; r := out_call(g, 0); c = c + r; c }
+|}
+multi(p3, 'm_rhs, 3)
+p4 := pe{|
+amb() := perform Amb{}
+m_setrhs(x, y) := { g := 0; g = (f := v -> v + amb()); c := x; r := out_call(g, 0); c = c + r; c }
+|}
+multi(p4, 'm_setrhs, 3)
+p5 := pe{|
+amb() := perform Amb{}
+m_arm(x, y) := { g := match y { 0 -> 0 | n -> { f := v -> v + amb() } }; c := x; r := out_call(g, 0); c = c + r; c }
+|}
+multi(p5, 'm_arm, 3)
+p6 := pe{|
+amb() := perform Amb{}
+m_block(x, y) := { g := { 0; { f := v -> v + amb() } }; c := x; r := out_call(g, 0); c = c + r; c }
+|}
+multi(p6, 'm_block, 3)
+p7 := pe{|
+amb() := perform Amb{}
+mk(f) := { g := () -> { f := v -> v + amb(); [f] }; g() }
+m_outerparam(x, y) := { h := mk(0); c := x; r := out_list(h, 0); c = c + r; c }
+|}
+multi(p7, 'm_outerparam, 3)
+p8 := pe{|
+amb() := perform Amb{}
+m_localfun(x, y) := { f(v) := v + amb(); c := x; r := out_call(f, 0); c = c + r; c }
+|}
+multi(p8, 'm_localfun, 3)
+p9 := pe{|
+amb() := perform Amb{}
+m_localguard(x, y) := { f(v) if (v > 5) := 0; f(v) := v + amb(); c := x; r := out_call(f, 0); c = c + r; c }
+|}
+multi(p9, 'm_localguard, 3)
+p10 := pe{|
+amb() := perform Amb{}
+mk(f) := { fun f; f = v -> v + amb(); [f] }
+m_paramguard(x, y) := { h := mk(0); c := x; r := out_list(h, 0); c = c + r; c }
+|}
+multi(p10, 'm_paramguard, 3)
+p11 := pe{|
+amb() := perform Amb{}
+m_armvar(x, y) := { c := x; r := match (v -> v + amb()) { f -> out_list([f], 0) }; c = c + r; c }
+|}
+multi(p11, 'm_armvar, 3)
+p12 := pe{|
+amb() := perform Amb{}
+mk(f = v -> v + amb()) := [f]
+m_defaultv(x, y) := { h := mk(); c := x; r := out_list(h, 0); c = c + r; c }
+|}
+multi(p12, 'm_defaultv, 3)
+p13 := pe{|
+amb() := perform Amb{}
+m_viahelper(x, y) := { f := v -> v + amb(); g := v -> f(v); c := x; r := out_list([g], 0); c = c + r; c }
+|}
+multi(p13, 'm_viahelper, 3)
+p14 := pe{|
+amb() := perform Amb{}
+pick(v) := { while (true) { v = v + amb(); if (v > 3) break }; v }
+m_loopamb(x, y) := { c := x; r := pick(0); c = c + r; c }
+|}
+multi(p14, 'm_loopamb, 3)
+p15 := pe{|
+amb() := perform Amb{}
+pick(v) := { while (true) { v = v + amb(); if (v > 3) break }; v }
+m_loopout(x, y) := { c := x; r := out_list([pick], 0); c = c + r; c }
+|}
+multi(p15, 'm_loopout, 3)
+out_catch(f) := handle { r := f(0); [r] } with (Break{}, k) -> k(10).append(k(20))
+caught(p, f, y) := {
+    eval(p, env_global())
+    o := eval(f, env_global())(1, y)
+    n := run(pe::specialize(p, f, [('x, 1)]))(y)
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+q1 := pe{|
+k1(x, y) := { rs := []; while (y > 0) { y = y - 1; rs = out_catch(v -> { c := x; if (y >= 0) break; c = c + 1; c }) }; rs }
+|}
+caught(q1, 'k1, 1)
+q2 := pe{|
+leave(v) := v + (perform Break{})
+k2(x, y) := { while (y > 5) { y = y - 1; if (y == 7) break }; out_catch(v -> { c := x; r := out_list([leave], 0); c = c + r; c }) }
+|}
+caught(q2, 'k2, 9)
+q3 := pe{|
+k3(x, y) := { rs := 0; while (y > 0) { f := v -> { if (v == 0) break; v }; y = y - 1; rs = out_catch(w -> { c := x; r := out_call(v -> f(v), 0); c = c + 1; c }) }; rs }
+|}
+caught(q3, 'k3, 1)
+print("END")
