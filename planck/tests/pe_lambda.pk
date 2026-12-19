@@ -1,0 +1,396 @@
+# Copyright (C) 2026 nineties
+
+import test (*)
+import list
+import symbol
+import pe
+
+log := []
+emit(v) := {
+    log = v :: log
+    v
+}
+
+prog := pe{|
+length_of([]) := 0
+length_of(x :: xs) := 1 + length_of(xs)
+twice_length(xs) := length_of(xs) * 2
+sum_of([]) := 0
+sum_of(x :: xs) := x + sum_of(xs)
+value(Num{v}, x) := v
+value(Var{}, x) := x
+value(Add{a, b}, x) := value(a, x) + value(b, x)
+value(Mul{a, b}, x) := value(a, x) * value(b, x)
+fact(n) := n * fact(n - 1)
+fact(0) := 1
+kind(x) := "other"
+kind("a") := "letter"
+kind(7) := "seven"
+kind('b) := "symbol"
+kind((a, b)) := a + b
+kind(n @ List) := "list"
+skip(_, y) := y
+skips(x) := skip(emit(x), emit(x + 1))
+swap((a, b)) := (b, a)
+swapped(x, y) := swap((x, y))
+swapped_twice(p) := swap(swap(p))
+guarded(n, y) := match n { x -> y * 2 | 3 -> y | 4 -> emit(y) }
+
+in_place(y) := (x -> x * 3)(y + 1)
+in_variable(y) := { z := 3; f := x -> x + z; f(y) * f(2) }
+apply_to(f, x) := f(x)
+passed(y) := apply_to(x -> x + y, 4)
+returned(y) := x -> x + y * 2
+adder(a) := b -> a + b
+curried(a, b) := adder(a)(b)
+compose(f, g) := x -> f(g(x))
+composed(y) := compose(x -> x + 1, x -> x * 2)(y)
+mapped(xs, y) := xs.map(x -> x * y)
+folded(xs) := xs.foldl((acc, x) -> acc * 2 + x, 0)
+my_map(f, []) := []
+my_map(f, x :: xs) := f(x) :: my_map(f, xs)
+my_mapped(xs, y) := my_map(x -> x * y, xs)
+chosen(b, y) := { f := if (b) (x -> x + y) else (x -> x - y); f(10) }
+ignores(x) := (y -> 1)(emit(x))
+ignores_by_name(x) := { f := y -> 1; f(emit(x)); f(emit(x + 1)) }
+order(x) := ((a, b, c) -> a * 100 + b * 10 + c)(emit(x), emit(x + 1), emit(x + 2))
+function_first(x) := { f := (y -> { emit(1); z -> y + z }); f(emit(x))(emit(5)) }
+same_function(y) := { f := x -> x + y; g := x -> x + y; (f == f, f == g) }
+kept_in_list(y) := { f := x -> x + y; [f, f] }
+
+later(x) := { f := () -> x; x = x + 1; a := f(); x = 10; (a, f(), x) }
+inside(x) := { f := () -> { x = x + 1; x }; a := f(); b := f(); (a, b, x) }
+redefined(y) := { x := y; g := () -> x; a := g(); x = 2; b := g(); x := 3; (a, b, g(), x) }
+in_branch(y, b) := { x := y; f := () -> x; if (b) { x = 5 } else { x := 9; x = 8 }; (f(), x) }
+counter(n) := { c := n; () -> { c = c + 1; c } }
+counted(n) := { f := counter(n); g := counter(n); f(); f(); (f(), g()) }
+adds_x(f, x) := f(x) + x
+names(x) := { y := x + 1; adds_x(z -> z * x + y, 7) }
+names_again(x) := { f := y -> y + x; { x := 100; f(x) } }
+kept_names(x) := { f := y -> y + x; x2 := f(1); g := x -> f(x) + x2; g }
+argument_changed(x) := { f := y -> { y = y + 1; y }; (f(x), x) }
+
+inner_function(y) := { go(n) := go(n - 1) + 1; go(0) := y; go(3) }
+inner_recursion(n, y) := { go(i) := if (i == 0) y else go(i - 1) * 2; go(n) }
+inner_assigned(y) := { fun go; go = n -> if (n == 0) y else go(n - 1) + n; go(4) }
+inner_mutual(n) := {
+    fun even
+    fun odd
+    even = i -> if (i == 0) true else odd(i - 1)
+    odd = i -> if (i == 0) false else even(i - 1)
+    even(n)
+}
+inner_lists(xs) := { go([], acc) := acc; go(y :: ys, acc) := go(ys, y :: acc); go(xs, []) }
+inner_kept(xs, y) := { f(x) := x * y; xs.map(f) }
+
+for_sum(xs) := { r := 0; for (x in xs) r = r + x; r }
+for_scaled(xs, n) := { r := 0; for (x in xs) { y := x * (n * n); r = r + y }; r }
+for_nested(xs) := { r := 0; for (x in xs) for (y in xs) r = r + x * y; r }
+for_closures(xs) := { fs := []; for (x in xs) fs = (() -> x) :: fs; fs.map(f -> f()) }
+while_closures(n) := {
+    fs := []
+    i := 0
+    while (i < n) { y := i * 10; fs = (() -> y) :: fs; i = i + 1 }
+    fs.map(f -> f())
+}
+while_calls(n) := {
+    fs := []
+    i := 0
+    while (i < n) { fs = adder(i) :: fs; i = i + 1 }
+    fs.map(f -> f(100))
+}
+while_static(y) := { r := []; i := 0; while (i < 3) { r = (x -> x + y)(i) :: r; i = i + 1 }; r }
+
+methods(xs) := xs.first() + xs.rest().first()
+member_call(s) := symbol::name(symbol::intern(s))
+
+self_apply(f) := f(f)
+omega(x) := self_apply(self_apply)
+omega_in_place(x) := (f -> f(f))(f -> f(f))
+growing_omega(x) := (f -> f(f)(f))(f -> f(f)(f))
+grow(f, n) := if (n == 0) f(0) else grow(x -> f(x) + 1, n - 1)
+grown(n) := grow(x -> x, n)
+tower(n) := if (n == 0) (x -> x) else { g := tower(n - 1); x -> g(x) + 1 }
+towered(n, x) := tower(n)(x)
+lambda_forever(x) := { fun g; g = f -> g(y -> f(y) + 1); g(y -> y) }
+inner_forever(x) := { go(n) := go(n + 1); go(0) }
+fix(f) := (x -> f(v -> x(x)(v)))(x -> f(v -> x(x)(v)))
+fixed_fact(n) := fix(self -> n -> if (n == 0) 1 else n * self(n - 1))(n)
+two(f) := x -> f(f(x))
+tetration(x) := two(two)(two)(two)(y -> y + 1)(x)
+
+partial([]) := 0
+partial(Foo{a}) := a
+partial(1) := 10
+missing(x) := partial(x)
+missing_lambda(x) := { f := (1 -> 2 | 3 -> 4); emit(0); f(x) }
+missing_inner(x) := { go(0) := 1; go(x) }
+missing_if(b, x) := { emit(1); if (b) { emit(2); partial(emit(x)) } else emit(3) }
+missing_if_lambda(b, x) := { f := (1 -> 2 | 3 -> 4); if (b) f(emit(x)) else emit(3) }
+missing_if_inner(b, x) := { go(0) := 1; go(1) := 2; if (b) go(emit(x)) else emit(3) }
+missing_while(n, x) := { while (n > 0) { emit(n); partial(x); n = n - 1 }; n }
+missing_argument(x) := emit(1) + partial(emit(x)) + emit(2)
+|}
+
+eval(prog, env_global())
+
+run(r) := eval(r, env_global())
+
+observe(thunk) := {
+    log = []
+    v := thunk()
+    (v, reverse(log))
+}
+
+agree(f, statics, original, residual) := {
+    r := pe::specialize(prog, f, statics)
+    g := run(r)
+    check(observe(() -> residual(g)), observe(original))
+    r
+}
+
+count(e, p) := {
+    n := if (p(e)) 1 else 0
+    if (type(e) == MExpr) {
+        i := 0
+        while (i < arity(e)) {
+            n = n + count(arg(e, i), p)
+            i = i + 1
+        }
+    }
+    n
+}
+uses(e, x) := count(e, y -> y == x)
+lambdas(e) := count(e, x -> type(x) == MExpr and head(x) == 'Lambda)
+functions(r) := (arity(arg(arg(r, 0), 1)) - 1) // 2
+gone(r, names) := for (x in names) check((x, uses(r, x)), (x, 0))
+inspections := ['type, 'head, 'arity, 'arg, 'equal,
+    symbol::intern("%list_is_empty"), symbol::intern("%list_head"), symbol::intern("%list_tail")]
+
+section("a static list chooses the clauses")
+r := agree('twice_length, [('xs, [5, 6, 7])], () -> twice_length([5, 6, 7]), f -> f())
+gone(r, 'length_of :: 'If :: inspections)
+r = agree('sum_of, [], () -> sum_of([1, 2, 3]), f -> f([1, 2, 3]))
+
+section("a run-time list keeps the tests")
+r = agree('twice_length, [], () -> twice_length([5, 6, 7]), f -> f([5, 6, 7]))
+gone(r, ['length_of])
+check(uses(r, symbol::intern("%list_is_empty")) > 0, true)
+check(functions(r), 2)
+
+section("a static term chooses the clauses")
+program := Add{Mul{Var{}, Num{3}}, Add{Num{1}, Var{}}}
+r = agree('value, [('a, program)], () -> value(program, 5), f -> f(5))
+value_of := pe{|
+interpret(e, x) := value(e, x)
+value(Num{v}, x) := v
+value(Var{}, x) := x
+value(Add{a, b}, x) := value(a, x) + value(b, x)
+value(Mul{a, b}, x) := value(a, x) * value(b, x)
+|}
+r = pe::specialize(value_of, 'interpret, [('e, program)])
+gone(r, 'value :: 'If :: inspections)
+check(functions(r), 1)
+check([0, 5, -7].map(run(r)), [0, 5, -7].map(x -> value(program, x)))
+
+section("constants")
+r = agree('fact, [('n, 5)], () -> fact(5), f -> f())
+gone(r, ['fact, 'If, 'equal])
+r = agree('fact, [], () -> fact(5), f -> f(5))
+gone(r, ['fact])
+for (v in ["a", 7, 'b, (1, 2), [], 8, "c"])
+    r = agree('kind, [], () -> kind(v), f -> f(v))
+for (v in [3, 4, 5]) {
+    r = agree('guarded, [('n, v)], () -> guarded(v, 10), f -> f(10))
+    gone(r, ['If, 'equal])
+    r = agree('guarded, [], () -> guarded(v, 10), f -> f(v, 10))
+}
+
+section("an argument without a name is still evaluated")
+r = agree('skips, [], () -> skips(4), f -> f(4))
+gone(r, ['skip])
+
+section("a tuple taken apart")
+r = agree('swapped, [], () -> swapped(1, 2), f -> f(1, 2))
+gone(r, ['swap])
+r = agree('swapped_twice, [('p, (1, 2))], () -> swapped_twice((1, 2)), f -> f())
+
+section("lambdas called where they are known")
+r = agree('in_place, [], () -> in_place(4), f -> f(4))
+check(lambdas(r), 2)
+r = agree('in_variable, [], () -> in_variable(4), f -> f(4))
+check(lambdas(r), 2)
+r = agree('passed, [], () -> passed(4), f -> f(4))
+gone(r, ['apply_to])
+check(lambdas(r), 2)
+r = agree('curried, [], () -> curried(4, 5), f -> f(4, 5))
+gone(r, ['adder])
+check(lambdas(r), 2)
+r = agree('composed, [], () -> composed(4), f -> f(4))
+gone(r, ['compose])
+check(lambdas(r), 2)
+r = agree('my_mapped, [('xs, [1, 2])], () -> my_mapped([1, 2], 3), f -> f(3))
+gone(r, ['my_map, 'If])
+check(lambdas(r), 2)
+
+section("lambdas left in the residual")
+r = agree('returned, [], () -> returned(4)(1), f -> f(4)(1))
+gone(r, ['returned])
+r = agree('returned, [('y, 4)], () -> returned(4)(1), f -> f()(1))
+gone(r, ['int_mul])
+r = agree('mapped, [], () -> mapped([1, 2], 3), f -> f([1, 2], 3))
+gone(r, ['mapped])
+r = agree('folded, [], () -> folded([1, 2, 3]), f -> f([1, 2, 3]))
+gone(r, ['folded])
+r = agree('my_mapped, [], () -> my_mapped([1, 2], 3), f -> f([1, 2], 3))
+r = agree('chosen, [], () -> (chosen(true, 1), chosen(false, 1)), f -> (f(true, 1), f(false, 1)))
+gone(r, ['chosen])
+r = agree('chosen, [('b, false)], () -> chosen(false, 1), f -> f(1))
+gone(r, ['If])
+check(lambdas(r), 2)
+
+section("the arguments of lambdas")
+r = agree('ignores, [], () -> ignores(4), f -> f(4))
+gone(r, ['ignores])
+r = agree('ignores_by_name, [], () -> ignores_by_name(4), f -> f(4))
+gone(r, ['ignores_by_name])
+r = agree('order, [], () -> order(4), f -> f(4))
+gone(r, ['order])
+r = agree('function_first, [], () -> function_first(4), f -> f(4))
+gone(r, ['function_first])
+
+section("the identity of functions")
+r = agree('same_function, [], () -> same_function(4), f -> f(4))
+gone(r, ['same_function])
+r = agree('kept_in_list, [],
+    () -> { fs := kept_in_list(4); (fs.first() == fs.last(), fs.first()(1)) },
+    f -> { fs := f(4); (fs.first() == fs.last(), fs.first()(1)) })
+gone(r, ['kept_in_list])
+
+section("assignments to captured variables")
+r = agree('later, [], () -> later(4), f -> f(4))
+gone(r, ['later])
+r = agree('inside, [], () -> inside(4), f -> f(4))
+r = agree('inside, [('x, 4)], () -> inside(4), f -> f())
+gone(r, ['inside])
+r = agree('redefined, [], () -> redefined(4), f -> f(4))
+gone(r, ['redefined])
+r = agree('in_branch, [], () -> (in_branch(4, true), in_branch(4, false)),
+    f -> (f(4, true), f(4, false)))
+r = agree('in_branch, [('b, true)], () -> in_branch(4, true), f -> f(4))
+gone(r, ['in_branch])
+r = agree('counted, [], () -> counted(4), f -> f(4))
+gone(r, ['counted])
+r = agree('counted, [('n, 4)], () -> counted(4), f -> f())
+r = agree('argument_changed, [], () -> argument_changed(4), f -> f(4))
+
+section("variables of the same name")
+r = agree('names, [], () -> names(4), f -> f(4))
+gone(r, ['names, 'adds_x])
+r = agree('names_again, [], () -> names_again(4), f -> f(4))
+gone(r, ['names_again])
+r = agree('kept_names, [], () -> kept_names(4)(9), f -> f(4)(9))
+gone(r, ['kept_names])
+
+section("functions inside a function")
+r = agree('inner_function, [], () -> inner_function(4), f -> f(4))
+check(lambdas(r), 2)
+r = agree('inner_recursion, [('n, 3)], () -> inner_recursion(3, 4), f -> f(4))
+check(lambdas(r), 2)
+r = agree('inner_recursion, [], () -> inner_recursion(3, 4), f -> f(3, 4))
+gone(r, ['inner_recursion])
+r = agree('inner_assigned, [], () -> inner_assigned(4), f -> f(4))
+check(lambdas(r), 2)
+r = agree('inner_mutual, [], () -> (inner_mutual(7), inner_mutual(8)), f -> (f(7), f(8)))
+gone(r, ['inner_mutual])
+r = agree('inner_mutual, [('n, 7)], () -> inner_mutual(7), f -> f())
+check(lambdas(r), 2)
+r = agree('inner_lists, [], () -> inner_lists([1, 2, 3]), f -> f([1, 2, 3]))
+gone(r, ['inner_lists])
+r = agree('inner_lists, [('xs, [1, 2, 3])], () -> inner_lists([1, 2, 3]), f -> f())
+gone(r, ['If])
+r = agree('inner_kept, [], () -> inner_kept([1, 2], 3), f -> f([1, 2], 3))
+gone(r, ['inner_kept])
+
+section("for")
+r = agree('for_sum, [], () -> for_sum([1, 2, 3]), f -> f([1, 2, 3]))
+gone(r, ['for_sum])
+check(uses(r, 'planck_for), 1)
+r = agree('for_scaled, [('n, 3)], () -> for_scaled([1, 2], 3), f -> f([1, 2]))
+check(uses(r, 9), 1)
+r = agree('for_nested, [], () -> for_nested([1, 2, 3]), f -> f([1, 2, 3]))
+gone(r, ['for_nested])
+r = agree('for_closures, [], () -> for_closures([1, 2, 3]), f -> f([1, 2, 3]))
+gone(r, ['for_closures])
+
+section("closures made in a loop")
+r = agree('while_closures, [], () -> while_closures(3), f -> f(3))
+gone(r, ['while_closures])
+r = agree('while_closures, [('n, 3)], () -> while_closures(3), f -> f())
+r = agree('while_calls, [], () -> while_calls(3), f -> f(3))
+gone(r, ['while_calls])
+r = agree('while_calls, [('n, 3)], () -> while_calls(3), f -> f())
+gone(r, ['While])
+r = agree('while_static, [], () -> while_static(5), f -> f(5))
+check(lambdas(r), 2)
+
+section("methods and members")
+r = agree('methods, [], () -> methods([1, 2]), f -> f([1, 2]))
+gone(r, ['methods])
+r = agree('member_call, [], () -> member_call("abc"), f -> f("abc"))
+gone(r, ['member_call])
+
+section("specialization stops")
+for (f in ['omega, 'omega_in_place, 'growing_omega, 'lambda_forever, 'inner_forever])
+    check(type(pe::specialize(prog, f, [])), MExpr)
+r = agree('grown, [], () -> grown(20), f -> f(20))
+r = agree('grown, [('n, 5)], () -> grown(5), f -> f())
+r = agree('grown, [('n, 100)], () -> grown(100), f -> f())
+r = agree('towered, [], () -> towered(20, 1), f -> f(20, 1))
+r = agree('towered, [('n, 5)], () -> towered(5, 1), f -> f(1))
+r = agree('towered, [('n, 100)], () -> towered(100, 1), f -> f(1))
+r = agree('fixed_fact, [], () -> fixed_fact(5), f -> f(5))
+r = agree('fixed_fact, [('n, 5)], () -> fixed_fact(5), f -> f())
+r = agree('tetration, [], () -> tetration(3), f -> f(3))
+
+section("a call without a matching clause in a branch that is not taken")
+for (f in ['missing_if, 'missing_if_lambda, 'missing_if_inner]) {
+    original := eval(f, env_global())
+    r = agree(f, [], () -> original(false, 5), g -> g(false, 5))
+    gone(r, [f])
+    r = agree(f, [('x, 5)], () -> original(false, 5), g -> g(false))
+    gone(r, [f])
+    r = agree(f, [('b, false), ('x, 5)], () -> original(false, 5), g -> g())
+}
+r = agree('missing_while, [('x, 5)], () -> missing_while(0, 5), f -> f(0))
+gone(r, ['missing_while])
+
+section("no clause matches")
+mismatch_of(thunk) := {
+    log = []
+    xs := handle { thunk(); "no error" } with (MatchingFailed{_, xs, _}, k) -> xs
+    (xs, reverse(log))
+}
+fails(f, statics, original, residual) := {
+    g := run(pe::specialize(prog, f, statics))
+    check(mismatch_of(() -> residual(g)), mismatch_of(original))
+}
+fails('missing, [], () -> missing(5), f -> f(5))
+fails('missing, [], () -> missing(Foo{1, 2}), f -> f(Foo{1, 2}))
+fails('missing, [], () -> missing(1), f -> f(1))
+fails('missing, [('x, 5)], () -> missing(5), f -> f())
+fails('missing_lambda, [], () -> missing_lambda(5), f -> f(5))
+fails('missing_lambda, [('x, 5)], () -> missing_lambda(5), f -> f())
+fails('missing_inner, [], () -> missing_inner(5), f -> f(5))
+fails('missing_inner, [('x, 5)], () -> missing_inner(5), f -> f())
+for (f in ['missing_if, 'missing_if_lambda, 'missing_if_inner]) {
+    original := eval(f, env_global())
+    fails(f, [], () -> original(true, 5), g -> g(true, 5))
+    fails(f, [('x, 5)], () -> original(true, 5), g -> g(true))
+    fails(f, [('b, true), ('x, 5)], () -> original(true, 5), g -> g())
+}
+fails('missing_while, [('x, 5)], () -> missing_while(2, 5), f -> f(2))
+fails('missing_argument, [], () -> missing_argument(5), f -> f(5))
+fails('missing_argument, [('x, 5)], () -> missing_argument(5), f -> f())
+
+finish()
