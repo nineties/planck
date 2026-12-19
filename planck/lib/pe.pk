@@ -303,6 +303,15 @@ module pe {
     has_guard(e) := type(e) == MExpr and head(e) != 'Quote and
         (head(e) == 'Clause and arity(e) == 3 and arg(e, 0) != none or parts(e).any(has_guard))
 
+    arg_counts(c) := {
+        n := arity(arg(c, 1))
+        b := arg(c, 2)
+        check := if (is_head(b, 'Do) and arity(b) > 0) arg(b, 0) else none
+        if (is_head(check, 'Apply) and arg(check, 0) == '_kwcheck)
+            list::range(n - 1, n + arity(arg(arg(arg(check, 1), 1), 0)))
+        else [n]
+    }
+
     fn_of(f, items, set_names, opaque, plain_guards) := {
         mine := items.filter(d -> type(d) == MExpr and arity(d) == 2 and
             (head(d) == 'Def or head(d) == 'Set or head(d) == 'Defun) and arg(d, 0) == f and
@@ -312,7 +321,7 @@ module pe {
         if (known.any(c -> c == none)) none else {
             run := clauses_for(mine, f).map(grouped_clause)
             ps := run.map(c -> parts(arg(c, 1)))
-            n := ps.first().length()
+            n := arg_counts(run.first()).first()
             sets := run.concat_map(c -> assigned(arg(c, 2)))
             cells := run.foldl((acc, c) -> union(captured(arg(c, 2)), acc), []).filter(x -> sets.member(x))
             ok := not(set_names.member(f)) and ps.all(p -> p.length() == n and params(p)) and
@@ -1545,6 +1554,15 @@ module pe {
             expand(body, made)
         }
 
+        passing_on(fn, params, vals) := {
+            counts := arg(fn, 1).foldl((acc, c) -> union(arg_counts(c), acc), [])
+            fs := counts.map(k -> {
+                more := list::range(arg(fn, 2), k).map(_ -> fresh('more))
+                term('Lambda, [term('Tuple, params.append(more)), call(arg(fn, 0), vals.map(expr).append(more))])
+            })
+            fs.rest().foldl((acc, g) -> term('Fusion, [g, acc]), fs.first())
+        }
+
         residual = (fn, cfg, hist) -> {
             hit := memo_of(cfg)
             if (hit != none) arg(hit, 1) else {
@@ -1579,14 +1597,15 @@ module pe {
                     }
                 }
                 inner := into_residual(hist, cfg, info)
-                body := if (not(arg(fn, 3))) call(arg(fn, 0), vals.map(expr))
+                made := if (not(arg(fn, 3))) passing_on(fn, params, vals)
                     else {
                         r := if (simple(fn)) ev(arg(arg(fn, 1).first(), 2), [frame], inner)
                             else dispatch(clauses_functions(arg(fn, 1), [], none, info, inner),
                                 vals, none, arg(fn, 0), [[]], inner)
-                        filled(block(pre.append(arg(r, 0)), expr(arg(r, 1))))
+                        body := filled(block(pre.append(arg(r, 0)), expr(arg(r, 1))))
+                        term('Lambda, [term('Tuple, params), body])
                     }
-                funs = Fun{n, params, body} :: funs
+                funs = Fun{n, made} :: funs
                 size = outer
                 slots = outer_slots
                 n
@@ -1602,12 +1621,11 @@ module pe {
         root := residual(fn, Cfg{entry, shapes}, Hist{[], [], false, false, arg(fn, 4)})
         made := reverse(funs)
         decls := made.map(d -> term('Def, [arg(d, 0), none]))
-        sets := made.map(d -> term('Set, [arg(d, 0),
-            term('Lambda, [term('Tuple, arg(d, 1)), arg(d, 2)])]))
+        sets := made.map(d -> term('Set, [arg(d, 0), arg(d, 1)]))
         closed(es) := call(term('Lambda, [term('Tuple, []), term('Do, es)]), [])
         whole := closed(decls.append(sets).append([root]))
         definitions := if (names == []) []
-            else definitions_for(made.map(d -> arg(d, 2)), items, names)
+            else definitions_for(made.map(d -> arg(d, 1)), items, names)
         if (definitions == []) whole else closed(definitions.append([whole]))
     }
 }

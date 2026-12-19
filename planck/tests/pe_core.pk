@@ -39,6 +39,7 @@ argset4(x) := { a := x; g2(a, if (x > 0) { a = 5 } else 0) }
 argset5(x) := { a := x; g2(a, while (a < 3) { a = a + 1 }) }
 pa(x, n) := { i := 0; while (i < 20) { y1 := x + i; y2 := x + i; y3 := x + i; y4 := x + i; y5 := x + i; y6 := x + i; y7 := x + i; y8 := x + i; i = i + 1 }; if (n == 0) 0 else if (x > 0) pb(x - 1, n - 1) else n }
 pb(x, n) := { i := 0; while (i < 20) { y1 := x + i; y2 := x + i; y3 := x + i; y4 := x + i; y5 := x + i; y6 := x + i; y7 := x + i; y8 := x + i; i = i + 1 }; if (n == 0) 0 else if (x > 0) pa(x - 1, n - 1) else n }
+scaled(x, k = 10, b = 1) := x * k + b
 |}
 
 eval(prog, env_global())
@@ -181,6 +182,19 @@ check(run(r)(-1), argset4(-1))
 r = pe::specialize(prog, 'argset5, [])
 check(run(r)(0), argset5(0))
 check(run(r)(7), argset5(7))
+
+section("arguments that a call may omit")
+r = pe::specialize(prog, 'scaled, [])
+check(run(r)(3), 31)
+check(run(r)(3, 2), 7)
+check(run(r)(3, 2, 4), 10)
+check(run(r)(3, b = 5), 35)
+check(run(r)(3, b = 5, k = 2), 11)
+check(mismatch_of(() -> run(r)()), mismatch_of(() -> scaled()))
+r = pe::specialize(prog, 'scaled, [('x, 3)])
+check(run(r)(), 31)
+check(run(r)(2), 7)
+check(run(r)(b = 5), 35)
 
 section("many residual functions")
 hop(i) := symbol::intern(f"hop{i}")
