@@ -180,15 +180,27 @@ module pe {
         else if (head(e) == 'Set or head(e) == 'Def and not(defines_lambda(e))) arg(e, 0) :: bound_values(arg(e, 1))
         else parts(e).concat_map(bound_values)
 
+    set_anywhere(e) := if (type(e) != MExpr or head(e) == 'Quote) []
+        else if (head(e) == 'Def or head(e) == 'Defun or head(e) == 'Set) arg(e, 0) :: set_anywhere(arg(e, 1))
+        else parts(e).concat_map(set_anywhere)
+
+    member_name(f) := if (is_head(f, 'Apply) and (arg(f, 0) == '_member or arg(f, 0) == '_method) and
+            is_head(arg(arg(f, 1), 1), 'Quote)) arg(arg(arg(f, 1), 1), 0)
+        else none
+
     fun called_outside
 
     called_in_call(f, xs, values) := {
         fs := here_parts(f)
+        name := member_name(f)
+        passed := if (steady.member(f)) []
+            else parts(xs).filter(x -> type(x) == Symbol).map(x -> Passed{x})
         inner := if (type(f) == Symbol) [f]
+            else if (name != none) [Member{name}]
             else if (fs == []) union([none], called_outside(f, values))
             else if (type(fs.last()) == Symbol) union([fs.last()], called_outside(f, values))
             else called_outside(f, values)
-        union(inner, called_outside(xs, values))
+        union(passed, union(inner, called_outside(xs, values)))
     }
 
     called_outside = (e, values) -> if (type(e) != MExpr or head(e) == 'Quote) []
@@ -197,7 +209,7 @@ module pe {
             names := if (defines_lambda(s)) [arg(s, 0)]
                 else if (is_head(s, funs_tag)) parts(arg(s, 0))
                 else []
-            hidden := minus(names, values)
+            hidden := minus(names, values).concat_map(x -> [x, Passed{x}])
             if (is_head(s, funs_tag)) minus(union(called_outside(s, values), acc), hidden)
             else union(called_outside(s, values), minus(acc, hidden))
         }, [])
@@ -788,6 +800,11 @@ module pe {
         names := if (is_module_body(items)) union(items.concat_map(visible), []) else []
         numbered := names.filter(x -> string::find_from(symbol::name(x), "%", 1) != none)
         opaque := union(items.concat_map(redefined), [])
+        own_names := union(set_anywhere(prog), [])
+        shows := if (opaque.member('show)) ['_to_text, 'print]
+            else if (['write_text, 'line_text, 'text].any(x -> opaque.member(x))) ['print]
+            else []
+        loud := none :: shows.append(opaque)
         plain_guards := not(binds(prog, ['equal, 'none]))
         set_names := items.concat_map(d -> if (is_head(d, 'Defun)) assigned(d)
             else if (is_head(d, 'Def) or is_head(d, 'Set)) redefined(arg(d, 1))
@@ -1026,9 +1043,21 @@ module pe {
             }
 
         fun noisy_call
+        fun noisy_function
+        fun noisy_value
 
-        noisy_calls(e, values, env, hist) := called_outside(e, values).any(f ->
-            values.member(f) or noisy_call(f, env, hist))
+        loud_member(name) := loud.member(name) or own_names.member(name)
+
+        noisy_passed(x, env, hist) := {
+            v := lookup(env, x)
+            if (v == none) section.member(x) and noisy_function(x, hist)
+            else is_function(v) and noisy_value(v, hist)
+        }
+
+        noisy_calls(e, values, env, hist) := called_outside(e, values).any(c ->
+            if (is_head(c, 'Member)) loud_member(arg(c, 0))
+            else if (is_head(c, 'Passed)) not(values.member(arg(c, 0))) and noisy_passed(arg(c, 0), env, hist)
+            else values.member(c) or noisy_call(c, env, hist))
 
         noisy_body(ps, body, env, hist) := {
             e := term('Lambda, [term('Tuple, ps), body])
@@ -1037,13 +1066,13 @@ module pe {
 
         noisy_alts(alts, hist) := alts.any(a -> noisy_body(arg(a, 0), arg(a, 1), env_of(a, hist), hist))
 
-        noisy_function(f, hist) := {
+        noisy_function = (f, hist) -> {
             fn := fn_named(f)
             if (fn == none or set_names.member(f) or not(arg(fn, 3))) true
             else noisy_key(f, () -> arg(fn, 1).any(c -> noisy_body(parts(arg(c, 1)), arg(c, 2), [], hist)))
         }
 
-        noisy_value(v, hist) := if (is_head(v, 'Top)) noisy_function(arg(v, 0), hist)
+        noisy_value = (v, hist) -> if (is_head(v, 'Top)) noisy_function(arg(v, 0), hist)
             else if (is_head(v, 'Clo)) noisy_key(arg(v, 1), () -> noisy_alts(arg(v, 0), hist))
             else if (is_head(v, 'Part)) noisy_alts(arg(v, 0), arg(v, 1))
             else true
@@ -1052,7 +1081,7 @@ module pe {
             v := lookup(env, f)
             if (v != none) noisy_value(v, hist)
             else if (section.member(f)) noisy_function(f, hist)
-            else opaque.member(f) or not(steady.member(f))
+            else loud.member(f)
         }
 
         asked(look) := {
@@ -1441,10 +1470,11 @@ module pe {
             here := is_here(a)
             info := if (here) info_of(hist) else arg(a, 5)
             body := arg(a, 1)
+            grabbing := () -> noisy(body, binds :: (if (here) cur else env_of(a, hist)), hist)
             copies := (if (here) assigned(body) != [] or closes(body) else closes(body)) or
                 binds.any(b -> is_head(arg(b, 1), 'Mut)) and
-                    (binds.any(b -> dropped(arg(b, 1)).any(e -> changes(e, none))) or noisy_alt(a, cur, hist))
-            s := if (here) Pending{[], cur} else spill(cur, () -> noisy_alt(a, cur, hist))
+                    (binds.any(b -> dropped(arg(b, 1)).any(e -> changes(e, none))) or grabbing())
+            s := if (here) Pending{[], cur} else spill(cur, grabbing)
             pre := []
             frame := []
             for (pv in binds) {
@@ -1676,6 +1706,13 @@ module pe {
             after(first.append(arg(a, 0)), dispatch(here.append(more), arg(a, 1), same_tail, '_nomatch, cur, hist))
         }
 
+        call_outside(f, quiet_call, vals, cur, hist) := {
+            e := call(f, vals.map(expr))
+            if (quiet_call and not(vals.any(v -> is_function(v) and asked(() -> noisy_value(v, hist)))))
+                Res{[], Dyn{e}, cur}
+            else grab(e, cur)
+        }
+
         ev_named(f, xs, env, hist) := {
             a := ev_args(xs, env, hist)
             vals := arg(a, 1)
@@ -1691,7 +1728,7 @@ module pe {
             else if (k != none) Res{arg(a, 0), Static{arg(k, 0)}, cur}
             else if (steady.member(f) and not(opaque.member(f)))
                 Res{arg(a, 0), Dyn{call(f, vals.map(expr))}, cur}
-            else after(arg(a, 0), grab(call(f, vals.map(expr)), cur))
+            else after(arg(a, 0), call_outside(f, not(loud.member(f)), vals, cur, hist))
         }
 
         ev_apply(f, xs, env, hist) := {
@@ -1708,7 +1745,10 @@ module pe {
                 vals := arg(a, 1).rest()
                 cur := arg(a, 2)
                 if (is_function(v)) after(arg(a, 0), call_function(v, vals, cur, hist))
-                else after(arg(a, 0), grab(call(expr(v), vals.map(expr)), cur))
+                else {
+                    name := member_name(expr(v))
+                    after(arg(a, 0), call_outside(expr(v), name != none and not(loud_member(name)), vals, cur, hist))
+                }
             }
         }
 

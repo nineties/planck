@@ -116,4 +116,57 @@ check(depth_first(g, [10, 20]), [11, 31])
 g = run(pe::specialize(resumed, 'calls_one_in_block, [('x, 1)]))
 check(depth_first(g, [10, 20]), [11, 31])
 
+section("a static loop that calls functions outside the program")
+loops := pe{|
+amb() := perform Amb{}
+printing(n, x) := { s := 0; i := 0; while (i < n) { s = s + x * i; print(s); i = i + 1 }; s }
+texts(n, x) := { s := ""; i := 0; while (i < n) { s = f"{s} {i + x}"; i = i + 1 }; s }
+products(n, a, b) := { s := 0; i := 0; while (i < n) { s = s + a[i] * b[i]; i = i + 1 }; s }
+sums(n, a, b) := { t := 0; j := 0; while (j < n) { t = t + products(2, a, b); j = j + 1 }; t }
+stores(n, a, x) := { i := 0; while (i < n) { a[i] = x + i; i = i + 1 }; a[0] + a[1] }
+same_key(n, a, k) := { s := 0; i := 0; while (i < n) { s = s + a[k] * i; i = i + 1 }; s }
+lengths(n, a) := { s := 0; i := 0; while (i < n) { s = s + a.length() * i; i = i + 1 }; s }
+mapped(x, xs) := { c := x; ys := xs.map(v -> v + amb()); c = c + ys.first(); c }
+mapped_by_name(x, xs) := { c := x; ys := xs.map(one_more); c = c + ys.first(); c }
+one_more(v) := v + amb()
+|}
+eval(loops, env_global())
+
+has_while(e) := type(e) == MExpr and {
+    found := head(e) == 'While
+    i := 0
+    while (i < arity(e) and not(found)) { found = has_while(arg(e, i)); i = i + 1 }
+    found
+}
+for (f in ['printing, 'texts, 'products, 'sums, 'stores, 'same_key, 'lengths])
+    check((f, has_while(pe::specialize(loops, f, [('n, 3)]))), (f, false))
+check(run(pe::specialize(loops, 'texts, [('n, 3)]))(5), " 5 6 7")
+check(run(pe::specialize(loops, 'products, [('n, 3)]))((1, 2, 3), (4, 5, 6)), 32)
+check(run(pe::specialize(loops, 'sums, [('n, 3)]))((1, 2), (4, 5)), 42)
+check(run(pe::specialize(loops, 'stores, [('n, 2)]))(array_new(2), 5), 11)
+check(run(pe::specialize(loops, 'same_key, [('n, 3)]))((4, 5), 1), 15)
+check(run(pe::specialize(loops, 'lengths, [('n, 3)]))([4, 5]), 6)
+
+section("a function outside the program that calls one of the program resumed more than once")
+same_twice(program, f, y) := {
+    original := eval(f, env_global())
+    g := run(pe::specialize(program, f, [('x, 1)]))
+    for (order in [depth_first, breadth_first])
+        check((f, order(() -> g(y), [10, 20])), (f, order(() -> original(1, y), [10, 20])))
+}
+same_twice(loops, 'mapped, [0])
+same_twice(loops, 'mapped_by_name, [0])
+extended := pe{|
+amb() := perform Amb{}
+_index_get = (Matrix{_}, _) -> amb() | _index_get
+show = (Box{_}) -> { amb(); "box" } | show
+first_of(x, a) := { c := x; r := a[0]; c = c + r; c }
+shown(x, a) := { c := x; r := f"{a}"; c = c + 1; if (r == "") 0 else c }
+printed(x, a) := { c := x; print([a]); c = c + 1; c }
+|}
+eval(extended, env_global())
+same_twice(extended, 'first_of, Matrix{0})
+same_twice(extended, 'shown, Box{0})
+same_twice(extended, 'printed, Box{0})
+
 finish()
