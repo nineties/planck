@@ -1,0 +1,71 @@
+import os
+import list
+import table
+import pe
+kids(e) := if (type(e) == List) e else if (type(e) == MExpr) list::range(0, arity(e)).map(i -> arg(e, i)) else []
+fun nodes
+nodes = e -> kids(e).foldl((acc, k) -> acc + nodes(k), 1)
+log := []
+note(n) := { log = n :: log; n }
+logged(th) := { log = []; v := th(); (v, log) }
+pts := [0, 1, 2, 3, 5, 6, 37, 1000, 12345, 99999]
+one(tag, g, f, statics, want) := {
+    t := os::time_ns()
+    r := pe::specialize(g, f, statics)
+    ms := (os::time_ns() - t) // 1000000
+    k := eval(r, env_global())
+    bad := pts.filter(x -> logged(() -> k(x)) != logged(() -> want(x)))
+    print(f"{tag} {f}: ms {ms} nodes {nodes(r)} functions {arity(arg(arg(r, 0), 1)) // 2} bad {bad}")
+}
+print("START")
+g_1 := pe{|
+g1(St{[], k}, on, p, x) := if (on == 0) x else if (k == 1) x + 1000 else x + 1
+g1(St{a :: xs, k}, on, p, x) := if (x % 2 == 0) g1(St{xs, k}, on, p, x // 2) else g1(St{xs, k}, 0, p, x // 2)
+c_start(p, q, x) := g1(St{p, 0}, 1, p, x)
+|}
+eval(g_1, env_global())
+one("hg_chain 1", g_1, 'c_start, [('p, [7, 8]), ('q, [7, 8])], x -> c_start([7, 8], [7, 8], x))
+g_2 := pe{|
+g1(St{[], k}, on, p, x) := if (on == 0) x else if (k == 1) g2(St{p, 0}, 1, p, x) else x + 1
+g1(St{a :: xs, k}, on, p, x) := if (x % 2 == 0) g1(St{xs, k}, on, p, x // 2) else g1(St{xs, k}, 0, p, x // 2)
+g2(St{[], k}, on, p, x) := if (on == 0) x else if (k == 1) x + 1000 else x + 2
+g2(St{a :: xs, k}, on, p, x) := if (x % 2 == 0) g2(St{xs, k}, on, p, x // 2) else g2(St{xs, k}, 0, p, x // 2)
+c_start(p, q, x) := g1(St{p, 0}, 1, p, x)
+|}
+eval(g_2, env_global())
+one("hg_chain 2", g_2, 'c_start, [('p, [7, 8]), ('q, [7, 8])], x -> c_start([7, 8], [7, 8], x))
+g_4 := pe{|
+g1(St{[], k}, on, p, x) := if (on == 0) x else if (k == 1) g2(St{p, 0}, 1, p, x) else x + 1
+g1(St{a :: xs, k}, on, p, x) := if (x % 2 == 0) g1(St{xs, k}, on, p, x // 2) else g1(St{xs, k}, 0, p, x // 2)
+g2(St{[], k}, on, p, x) := if (on == 0) x else if (k == 1) g3(St{p, 0}, 1, p, x) else x + 2
+g2(St{a :: xs, k}, on, p, x) := if (x % 2 == 0) g2(St{xs, k}, on, p, x // 2) else g2(St{xs, k}, 0, p, x // 2)
+g3(St{[], k}, on, p, x) := if (on == 0) x else if (k == 1) g4(St{p, 0}, 1, p, x) else x + 3
+g3(St{a :: xs, k}, on, p, x) := if (x % 2 == 0) g3(St{xs, k}, on, p, x // 2) else g3(St{xs, k}, 0, p, x // 2)
+g4(St{[], k}, on, p, x) := if (on == 0) x else if (k == 1) x + 1000 else x + 4
+g4(St{a :: xs, k}, on, p, x) := if (x % 2 == 0) g4(St{xs, k}, on, p, x // 2) else g4(St{xs, k}, 0, p, x // 2)
+c_start(p, q, x) := g1(St{p, 0}, 1, p, x)
+|}
+eval(g_4, env_global())
+one("hg_chain 4", g_4, 'c_start, [('p, [7, 8]), ('q, [7, 8])], x -> c_start([7, 8], [7, 8], x))
+g_8 := pe{|
+g1(St{[], k}, on, p, x) := if (on == 0) x else if (k == 1) g2(St{p, 0}, 1, p, x) else x + 1
+g1(St{a :: xs, k}, on, p, x) := if (x % 2 == 0) g1(St{xs, k}, on, p, x // 2) else g1(St{xs, k}, 0, p, x // 2)
+g2(St{[], k}, on, p, x) := if (on == 0) x else if (k == 1) g3(St{p, 0}, 1, p, x) else x + 2
+g2(St{a :: xs, k}, on, p, x) := if (x % 2 == 0) g2(St{xs, k}, on, p, x // 2) else g2(St{xs, k}, 0, p, x // 2)
+g3(St{[], k}, on, p, x) := if (on == 0) x else if (k == 1) g4(St{p, 0}, 1, p, x) else x + 3
+g3(St{a :: xs, k}, on, p, x) := if (x % 2 == 0) g3(St{xs, k}, on, p, x // 2) else g3(St{xs, k}, 0, p, x // 2)
+g4(St{[], k}, on, p, x) := if (on == 0) x else if (k == 1) g5(St{p, 0}, 1, p, x) else x + 4
+g4(St{a :: xs, k}, on, p, x) := if (x % 2 == 0) g4(St{xs, k}, on, p, x // 2) else g4(St{xs, k}, 0, p, x // 2)
+g5(St{[], k}, on, p, x) := if (on == 0) x else if (k == 1) g6(St{p, 0}, 1, p, x) else x + 5
+g5(St{a :: xs, k}, on, p, x) := if (x % 2 == 0) g5(St{xs, k}, on, p, x // 2) else g5(St{xs, k}, 0, p, x // 2)
+g6(St{[], k}, on, p, x) := if (on == 0) x else if (k == 1) g7(St{p, 0}, 1, p, x) else x + 6
+g6(St{a :: xs, k}, on, p, x) := if (x % 2 == 0) g6(St{xs, k}, on, p, x // 2) else g6(St{xs, k}, 0, p, x // 2)
+g7(St{[], k}, on, p, x) := if (on == 0) x else if (k == 1) g8(St{p, 0}, 1, p, x) else x + 7
+g7(St{a :: xs, k}, on, p, x) := if (x % 2 == 0) g7(St{xs, k}, on, p, x // 2) else g7(St{xs, k}, 0, p, x // 2)
+g8(St{[], k}, on, p, x) := if (on == 0) x else if (k == 1) x + 1000 else x + 8
+g8(St{a :: xs, k}, on, p, x) := if (x % 2 == 0) g8(St{xs, k}, on, p, x // 2) else g8(St{xs, k}, 0, p, x // 2)
+c_start(p, q, x) := g1(St{p, 0}, 1, p, x)
+|}
+eval(g_8, env_global())
+one("hg_chain 8", g_8, 'c_start, [('p, [7, 8]), ('q, [7, 8])], x -> c_start([7, 8], [7, 8], x))
+print("DONE")

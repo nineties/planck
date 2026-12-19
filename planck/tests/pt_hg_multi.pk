@@ -1,0 +1,40 @@
+import os
+import list
+import table
+import pe
+kids(e) := if (type(e) == List) e else if (type(e) == MExpr) list::range(0, arity(e)).map(i -> arg(e, i)) else []
+fun nodes
+nodes = e -> kids(e).foldl((acc, k) -> acc + nodes(k), 1)
+log := []
+note(n) := { log = n :: log; n }
+logged(th) := { log = []; v := th(); (v, log) }
+pts := [0, 1, 2, 3, 5, 6, 37, 1000, 12345, 99999]
+one(tag, g, f, statics, want) := {
+    t := os::time_ns()
+    r := pe::specialize(g, f, statics)
+    ms := (os::time_ns() - t) // 1000000
+    k := eval(r, env_global())
+    bad := pts.filter(x -> logged(() -> k(x)) != logged(() -> want(x)))
+    print(f"{tag} {f}: ms {ms} nodes {nodes(r)} functions {arity(arg(arg(r, 0), 1)) // 2} bad {bad}")
+}
+dfs(f) := handle { r := f(); [r] } with (Amb{}, k) -> [10, 20].foldl((acc, v) -> acc.append(k(v)), [])
+shots(tag, g, f, statics, want) := {
+    r := pe::specialize(g, f, statics)
+    k := eval(r, env_global())
+    bad := [0, 1, 2, 3, 5, 6].filter(x -> logged(() -> dfs(() -> k(x))) != logged(() -> dfs(() -> want(x))))
+    print(f"{tag} {f}: nodes {nodes(r)} functions {arity(arg(arg(r, 0), 1)) // 2} bad {bad}")
+}
+print("START")
+g := pe{|
+amb() := perform Amb{}
+ms(St{[], k}, x) := k
+ms(St{a :: xs, k}, x) := { c := a; r := amb(); c = c + r; note(c); if (x % 2 == 0) ms(St{xs, k}, x // 2) + c else ms(St{xs, a}, x // 2) * 2 + c }
+ms_start(p, x) := ms(St{p, 1}, x)
+mp(St{[], k}, x) := k + amb()
+mp(St{a :: xs, k}, x) := if (x % 2 == 0) note(mp(St{xs, k}, x // 2)) else mp(St{xs, a}, x // 2) + a
+mp_start(p, x) := mp(St{p, 1}, x)
+|}
+eval(g, env_global())
+shots("hg_multi", g, 'ms_start, [('p, [3, 4, 5])], x -> ms_start([3, 4, 5], x))
+shots("hg_multi", g, 'mp_start, [('p, [3, 4, 5, 6])], x -> mp_start([3, 4, 5, 6], x))
+print("DONE")
