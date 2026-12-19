@@ -1,0 +1,77 @@
+import symbol
+import os
+import pe
+import list
+parts(e) := list::range(0, arity(e)).map(i -> arg(e, i))
+functions(r) := arg(arg(r, 0), 1)
+residual_of(r) := eval(r, env_global())
+kids(e) := if (type(e) == List) e else if (type(e) == MExpr) parts(e) else []
+fun heads_in
+heads_in = (e, acc) -> {
+    r := if (type(e) == MExpr and not(acc.member(head(e)))) head(e) :: acc else acc
+    for (k in kids(e)) r = heads_in(k, r)
+    r
+}
+fun called
+called = (e, acc) -> {
+    r := if (type(e) == MExpr and head(e) == 'Apply and type(arg(e, 0)) == Symbol and not(acc.member(arg(e, 0)))) arg(e, 0) :: acc else acc
+    if (type(e) == MExpr and head(e) == 'Quote) r else {
+        for (k in kids(e)) r = called(k, r)
+        r
+    }
+}
+fun nodes
+nodes = e -> kids(e).foldl((acc, k) -> acc + nodes(k), 1)
+fun quotes
+quotes = (e, acc) -> if (type(e) == MExpr and head(e) == 'Quote) { if (type(arg(e, 0)) == Symbol) acc else nodes(arg(e, 0)) :: acc }
+    else kids(e).foldl((a, k) -> quotes(k, a), acc)
+report(title, r) := {
+    n := nodes(r)
+    cs := called(r, [])
+    qs := quotes(r, [])
+    print(f"== {title}: nodes {n} calls {cs} quoted sizes {qs}")
+}
+g_region := pe{|
+h_sub([], acc, x) := acc
+h_sub(y :: ys, acc, x) := if (x % 2 == 0) h_sub(ys, y :: acc, x // 2) else h_sub(ys, acc, x // 2)
+h_sub_start(xs, x) := h_sub(xs, [], x)
+h_f([], ys, x) := ys
+h_f(xs, [], x) := xs
+h_f(a :: xs, ys, x) := if (x % 5 == 0) x else h_g(xs, ys, x // 2)
+h_g([], ys, x) := ys
+h_g(xs, [], x) := xs
+h_g(xs, b :: ys, x) := if (x % 2 == 0) h_f(xs, ys, x // 2) else h_f(xs, b :: ys, x // 2)
+h_f_start(xs, ys, x) := h_f(xs, ys, x)
+h_next(y, z :: w :: zs) := if (y == z) w else h_next(y, w :: zs)
+h_next(y, [z]) := 'a
+h_state(s, t, all, x) := if (x < 2) Pair{s, t} else if (x % 2 == 0) h_state(h_next(s, all), t, all, x // 2) else h_state(s, h_next(t, all), all, x // 2)
+h_state_start(all, x) := h_state('a, 'a, all, x)
+h_count([], n, x) := n
+h_count(y :: ys, n, x) := if (x % 2 == 0) h_count(ys, n + y, x // 2) else h_count(ys, n, x // 2)
+h_count_start(xs, x) := h_count(xs, 0, x)
+|}
+eval(g_region, env_global())
+alike(a, b) := a == b or f"{a}" == f"{b}"
+g_names := parts(g_region).filter(d -> head(d) == 'Def).map(d -> arg(d, 0))
+section_of(c) := g_names.member(c)
+try_g(f, statics, g, xs) := {
+    t := os::time_ns() // 1000000
+    r := pe::specialize(g_region, f, statics)
+    ms := os::time_ns() // 1000000 - t
+    n := nodes(r)
+    fs := arity(functions(r))
+    ok := if (xs == []) "not run" else {
+        h := residual_of(r)
+        xs.all(x -> alike(h(x), g(x)))
+    }
+    cs := called(r, []).filter(c -> section_of(c))
+    print(f"G {f}: ms {ms} nodes {n} parts {fs} same {ok} left {cs}")
+    r
+}
+few := [0, 1, 2, 5, 30]
+up_to(n) := list::range(0, n)
+fs := ['a, 'b, 'c, 'd, 'e, 'f]
+syms(n) := fs.take(n)
+some := [0, 1, 2, 5, 77, 12345]
+try_g('h_state_start, [('all, syms(5))], x -> h_state_start(syms(5), x), some)
+print("finished")
