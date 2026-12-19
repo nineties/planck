@@ -118,7 +118,6 @@ check(depth_first(g, [10, 20]), [11, 31])
 
 section("a static loop that calls functions outside the program")
 loops := pe{|
-amb() := perform Amb{}
 printing(n, x) := { s := 0; i := 0; while (i < n) { s = s + x * i; print(s); i = i + 1 }; s }
 texts(n, x) := { s := ""; i := 0; while (i < n) { s = f"{s} {i + x}"; i = i + 1 }; s }
 products(n, a, b) := { s := 0; i := 0; while (i < n) { s = s + a[i] * b[i]; i = i + 1 }; s }
@@ -126,9 +125,6 @@ sums(n, a, b) := { t := 0; j := 0; while (j < n) { t = t + products(2, a, b); j 
 stores(n, a, x) := { i := 0; while (i < n) { a[i] = x + i; i = i + 1 }; a[0] + a[1] }
 same_key(n, a, k) := { s := 0; i := 0; while (i < n) { s = s + a[k] * i; i = i + 1 }; s }
 lengths(n, a) := { s := 0; i := 0; while (i < n) { s = s + a.length() * i; i = i + 1 }; s }
-mapped(x, xs) := { c := x; ys := xs.map(v -> v + amb()); c = c + ys.first(); c }
-mapped_by_name(x, xs) := { c := x; ys := xs.map(one_more); c = c + ys.first(); c }
-one_more(v) := v + amb()
 |}
 eval(loops, env_global())
 
@@ -154,8 +150,15 @@ same_twice(program, f, y) := {
     for (order in [depth_first, breadth_first])
         check((f, order(() -> g(y), [10, 20])), (f, order(() -> original(1, y), [10, 20])))
 }
-same_twice(loops, 'mapped, [0])
-same_twice(loops, 'mapped_by_name, [0])
+mapping := pe{|
+amb() := perform Amb{}
+mapped(x, xs) := { c := x; ys := xs.map(v -> v + amb()); c = c + ys.first(); c }
+mapped_by_name(x, xs) := { c := x; ys := xs.map(one_more); c = c + ys.first(); c }
+one_more(v) := v + amb()
+|}
+eval(mapping, env_global())
+same_twice(mapping, 'mapped, [0])
+same_twice(mapping, 'mapped_by_name, [0])
 extended := pe{|
 amb() := perform Amb{}
 _index_get = (Matrix{_}, _) -> amb() | _index_get
@@ -198,6 +201,76 @@ eval(carried, env_global())
 for (f in ['in_list, 'in_list_lambda, 'in_term, 'in_tuple, 'picked, 'bound_in_arm, 'fused, 'bound_in_match,
         'bound_in_loop, 'bound_in_called, 'made_by_call, 'passed_down])
     same_twice(carried, f, 1)
+
+section("a function of the program kept in a table, a variable or a closure")
+from_table(t, v) := t.get("a", none)(v)
+from_boxed(b, v) := arg(b, 0).get("a", none)(v)
+put_into(b, f) := { arg(b, 0).set("a", f); 0 }
+apply_both(f, g) := f(g)
+first_to_both(fs, g) := fs.first()(g)
+outside_table := table::new()
+keep_outside(f) := { outside_table.set("a", f); 0 }
+kept_there() := outside_table.get("a", none)
+fire_kept(v) := outside_table.get("a", none)(v)
+stored := pe{|
+amb() := perform Amb{}
+one(v) := v + amb()
+set_by_method(x, y) := { c := x; t := table::new(); t.set("a", one); r := from_table(t, 0); c = c + r; c }
+set_by_index(x, y) := { c := x; t := table::new(); t["a"] = one; r := from_table(t, 0); c = c + r; c }
+put_in_term(x, y) := { c := x; t := table::new(); put_into(Box{t}, one); r := from_table(t, 0); c = c + r; c }
+set_in_matched(x, y) := { c := x; b := Box{table::new()}; match b { Box{t} -> { t.set("a", one); 0 } }; r := from_boxed(b, 0); c = c + r; c }
+made(x) := f -> { d := x; s := apply_to(f, 0); d = d + s; d }
+made_lambda(x, y) := { c := x; r := apply_both(made(x), one); c = c + r; c }
+made_in_list(x, y) := { c := x; r := first_to_both([made(x)], one); c = c + r; c }
+made_picked(x, y) := { c := x; g := if (y > 0) made(x) else made(x + 1); r := g(one); c = c + r; c }
+kept_outside(x, y) := { c := x; keep_outside(one); g := kept_there(); r := apply_to(g, 0); c = c + r; c }
+fired(x, y) := { c := x; keep_outside(one); r := fire_kept(0); c = c + r; c }
+later := []
+keep() := { later = [one]; 0 }
+section_set(x, y) := { c := x; keep(); r := first_to(later, 0); c = c + r; c }
+by_default(v, f = one) := apply_to(f, v)
+defaulted(x, y) := { c := x; r := by_default(0); c = c + r; c }
+|}
+eval(stored, env_global())
+for (f in ['set_by_method, 'set_by_index, 'put_in_term, 'set_in_matched, 'made_lambda, 'made_in_list, 'made_picked,
+        'kept_outside, 'fired, 'section_set, 'defaulted])
+    same_twice(stored, f, 1)
+
+section("a function given when the residual program runs")
+outside_amb(v) := v + perform Amb{}
+given := pe{|
+app(g, v) := g(v)
+app_twice(g, v) := app(g, app(g, v))
+called(x, f, y) := { c := x; r := 0; if (y > 0) { r = f(0) } else 0; c = c + r; c }
+passed_twice(x, f, y) := { c := x; r := 0; if (y > 0) { r = app_twice(f, 0) } else 0; c = c + r; c }
+in_lambda(x, f, y) := { c := x; r := 0; if (y > 0) { r = [0].map(v -> f(v)).first() } else 0; c = c + r; c }
+|}
+eval(given, env_global())
+for (f in ['called, 'passed_twice, 'in_lambda]) {
+    original := eval(f, env_global())
+    g := run(pe::specialize(given, f, [('x, 1)]))
+    check((f, depth_first(() -> g(outside_amb, 1), [10, 20])),
+        (f, depth_first(() -> original(1, outside_amb, 1), [10, 20])))
+}
+
+section("a static loop that passes functions that never perform")
+quiet := pe{|
+twice(v) := v * 2
+app(g, v) := g(v)
+app_twice(g, v) := app(g, app(g, v))
+early(v) := { if (v > 3) return 0; v }
+both(f, g) := v -> f(g(v))
+lam_app(n, xs) := { s := 0; i := 0; while (i < n) { s = s + xs.map(v -> app(twice, v)).first() * i; i = i + 1 }; s }
+composed(n, xs) := { h := both(twice, twice); s := 0; i := 0; while (i < n) { s = s + xs.map(h).first() * i; i = i + 1 }; s }
+returning(n, xs) := { s := 0; i := 0; while (i < n) { s = s + xs.map(early).first() * i; i = i + 1 }; s }
+folded(n, xs) := { s := 0; i := 0; while (i < n) { s = s + xs.foldl((a, v) -> app(w -> w + a, v), 0) * i; i = i + 1 }; s }
+applied_twice(n, xs) := { s := 0; i := 0; while (i < n) { s = s + app_twice(twice, xs.first()) * i; i = i + 1 }; s }
+|}
+eval(quiet, env_global())
+for (f in ['lam_app, 'composed, 'returning, 'folded, 'applied_twice]) {
+    r = pe::specialize(quiet, f, [('n, 3)])
+    check((f, has_while(r), run(r)([4, 5])), (f, false, eval(f, env_global())(3, [4, 5])))
+}
 
 section("a static loop that names a method or a keyword like something of the program")
 report(v, end = "") := v
