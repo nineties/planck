@@ -1,0 +1,71 @@
+import list
+import symbol
+import pe
+
+log := []
+note(v) := { log = v :: log; v }
+outcome(thunk) := {
+    log = []
+    r := handle { thunk() } with (e, k) -> if (type(e) == MExpr and head(e) == 'MatchingFailed) Stopped{arg(e, 1)} else Performed{e}
+    (r, log)
+}
+size_of(e) := if (type(e) != MExpr) 1 else {
+    n := 1
+    i := 0
+    while (i < arity(e)) { n = n + size_of(arg(e, i)); i = i + 1 }
+    n
+}
+run(r) := eval(r, env_global())
+made(spec) := handle { Made{spec()} } with (e, k) -> NotMade{e}
+try_all(tag, r, orig, calls) := if (head(r) == 'NotMade) print(f"{tag}: specialize stopped {r}") else {
+    g := run(arg(r, 0))
+    i := 0
+    for (c in calls) {
+        want := outcome(() -> c(orig))
+        got := outcome(() -> c(g))
+        print(f"{tag} call {i}: {if (want == got) \"ok\" else \"DIFF\"} original {want} residual {got}")
+        i = i + 1
+    }
+}
+prog := pe{|
+scaled(x, k = 10, b = 1) := x * k + b
+early(x, k = 10) := { if (x < 0) return 0; x * k }
+reads(x, k = note(x + 1), b = note(k * 2)) := [x, k, b]
+asks(x, k = perform Ask{x}) := x + k
+zero() := 7
+zero(a, k = 2) := a * k
+alld(k = 1, b = 2) := k * 10 + b
+ovl(a, k = 5) := [a, k]
+ovl(1, b) := [99, b]
+ovl(a, b, c) := [a, b, c]
+picky([a, b], k = 3) := a + b + k
+picky('none_here) := 5
+grd(a) := [a]
+grd(a, b) if (a > b) := [a, b, 1]
+grd(a, b, c) if (a > c) := [a, b, c, 2]
+tail_of(a) := [a]
+tail_of(a, b, xs...) := [a, b, xs]
+sum(xs) := sum(xs, 0)
+sum([], acc) := acc
+sum(x :: xs, acc) := sum(xs, acc + x)
+pow(x, n = 3) := if (n == 0) 1 else x * pow(x, n - 1)
+|}
+eval(prog, env_global())
+go(title, f, orig, calls) := {
+    print(f"== {title}")
+    try_all("new ", made(() -> pe::specialize(prog, f, [])), orig, calls)
+}
+print("START")
+go("scaled", 'scaled, scaled, [g -> g(3), g -> g(3, 2), g -> g(3, b = 5), g -> g(3, b = 5, k = 2), g -> g(3, 4, b = 7), g -> g()])
+go("early", 'early, early, [g -> g(3), g -> g(-1), g -> g(3, 2), g -> g(3, k = 4)])
+go("reads", 'reads, reads, [g -> g(3), g -> g(3, 9), g -> g(3, b = 9), g -> g(note(1), b = note(2), k = note(3))])
+go("asks", 'asks, asks, [g -> g(3), g -> g(3, 1), g -> handle g(3) with (Ask{v}, k) -> k(v * 100)])
+go("zero", 'zero, zero, [g -> g(), g -> g(4), g -> g(4, 5), g -> g(4, k = 5)])
+go("alld", 'alld, alld, [g -> g(), g -> g(4), g -> g(4, 5), g -> g(b = 5), g -> g(b = 5, k = 6)])
+go("ovl", 'ovl, ovl, [g -> g(1), g -> g(1, 2), g -> g(2, 2), g -> g(1, k = 7), g -> g(2, k = 7), g -> g(1, 2, 3)])
+go("picky", 'picky, picky, [g -> g([1, 2]), g -> g('none_here), g -> g(5), g -> g([1, 2], k = 1)])
+go("grd", 'grd, grd, [g -> g(1), g -> g(2, 1), g -> g(1, 2), g -> g(3, 1, 1), g -> g(1, 2, 3)])
+go("tail_of", 'tail_of, tail_of, [g -> g(1), g -> g(1, 2), g -> g(1, 2, 3), g -> g(1, 2, 3, 4)])
+go("sum", 'sum, sum, [g -> g([1, 2, 3]), g -> g([1, 2, 3], 10), g -> g(5)])
+go("pow", 'pow, pow, [g -> g(2), g -> g(2, 5)])
+print("DONE")
