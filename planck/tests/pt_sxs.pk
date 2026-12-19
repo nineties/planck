@@ -1,0 +1,105 @@
+import list
+import symbol
+module pe { export specialize(p, f, s) := f }
+module emit { export program(rs) := Err{0} }
+
+log := []
+note(v) := { log = v :: log; v }
+outcome(thunk) := {
+    log = []
+    r := handle { thunk() } with (e, k) -> if (type(e) == MExpr and head(e) == 'MatchingFailed) Stopped{arg(e, 1)} else Performed{e}
+    (r, log)
+}
+run(r) := eval(r, env_global())
+names2 := 'Tuple{k}
+prog := 0
+early(x, k = 10) := { if (x < 0) return 0; x * k }
+both1(x, k = 10) := handle { if (x < 0) return 0; x * k + perform Ask{k} } with (Ask{v}, q) -> q(v + 1)
+ownret(x, k = 10) := handle { if (x < 0) perform Return{5}; x * k } with (Return{v}, q) -> v + 1
+hnodef(x) := handle { if (x < 0) return 0; x + perform Ask{x} } with (Ask{v}, q) -> q(v + 1)
+hlike(x, rest...) := handle { _kwcheck(rest, 'Tuple{k}); x + perform Ask{1} } with (Ask{v}, q) -> q(v + 1)
+hsame(x, rest...) := handle { _kwcheck(rest, 'Tuple{k}); x + arity(rest) } with (Return{v}, k) -> v
+hvar(x, rest...) := handle { _kwcheck(rest, names2); x + arity(rest) } with (Return{v}, k) -> v
+nestret(x, k = 10) := { g := y -> { if (y < 0) return 1; y }; g(x) * k }
+loopret(x, k = 3) := { i := 0; while (true) { if (i == k) return i * x; i = i + 1; if (i > 5) break }; 0 - x }
+retdef(x, k = { if (x < 0) return 99; 5 }) := x * k
+multi(a) := { if (a < 0) return 0; a }
+multi(a, b, c = 3) := { if (a < 0) return 0 - b; a + b + c }
+typed(x @ Int, k = 2) := { if (x < 0) return 0; x * k }
+pickr(Pt{a, b}, k = 3) := { if (a < 0) return b; a + b + k }
+effects(x, k = note(x + 1), b = note(k * 2)) := { note(0); if (x < 0) return k; b }
+plainret(x, y) := { if (x < y) return 0; x }
+ranked(x, n = 3) := { if (n == 0) return 1; x * ranked(x, n - 1) }
+scaled(x, k = 10, b = 1) := x * k + b
+
+plain_panic := panic
+guarded(thunk) := {
+    panic = msg -> perform Panicked{msg}
+    r := handle { Made{thunk()} } with (e, k) -> NotMade{e}
+    panic = plain_panic
+    r
+}
+try_all(tag, r, orig, calls) := if (head(r) == 'NotMade) print(f"{tag}: specialize stopped {r}") else {
+    g := run(arg(r, 0))
+    i := 0
+    for (c in calls) {
+        want := outcome(() -> c(orig))
+        got := outcome(() -> c(g))
+        verdict := if (want == got) "ok" else "DIFF"
+        print(f"{tag} call {i}: {verdict} original {want} residual {got}")
+        i = i + 1
+    }
+}
+go(tag, f, statics, orig, calls) := try_all(tag, guarded(() -> pe::specialize(prog, f, statics)), orig, calls)
+some := [g -> g(3), g -> g(-3), g -> g(3, 4), g -> g(-3, 4), g -> g(3, k = 4), g -> g(-3, k = 4), g -> g()]
+print("START")
+go("early", 'early, [], early, some)
+go("both1", 'both1, [], both1, some)
+go("ownret", 'ownret, [], ownret, some)
+go("hnodef", 'hnodef, [], hnodef, [g -> g(3), g -> g(-3), g -> g()])
+go("hlike", 'hlike, [], hlike, [g -> g(3), g -> g(3, 4), g -> g(3, k = 4)])
+go("hsame", 'hsame, [], hsame, [g -> g(3), g -> g(3, 4), g -> g(3, k = 4)])
+go("nestret", 'nestret, [], nestret, some)
+go("loopret", 'loopret, [], loopret, [g -> g(3), g -> g(3, 1), g -> g(3, 9), g -> g(3, k = 2)])
+go("retdef", 'retdef, [], retdef, some)
+go("multi", 'multi, [], multi, [g -> g(3), g -> g(-3), g -> g(3, 4), g -> g(-3, 4), g -> g(3, 4, 5), g -> g(3, 4, c = 5), g -> g()])
+go("typed", 'typed, [], typed, [g -> g(3), g -> g(-3), g -> g(3, 4), g -> g("a"), g -> g(3, k = 4)])
+go("pickr", 'pickr, [], pickr, [g -> g(Pt{1, 2}), g -> g(Pt{-1, 2}), g -> g(Pt{1, 2}, 4), g -> g(5), g -> g(Pt{1, 2}, k = 4)])
+go("effects", 'effects, [], effects, [g -> g(3), g -> g(-3), g -> g(3, 4), g -> g(3, 4, 5), g -> g(3, b = 5), g -> g(note(1), b = note(2), k = note(3))])
+go("plainret", 'plainret, [], plainret, [g -> g(3, 4), g -> g(4, 3), g -> g(3)])
+go("ranked", 'ranked, [], ranked, [g -> g(2), g -> g(2, 5), g -> g(2, n = 4)])
+go("early 3", 'early, [('x, 3)], early, [g -> if (g == early) g(3) else g(), g -> if (g == early) g(3, 4) else g(4), g -> if (g == early) g(3, k = 5) else g(k = 5)])
+go("multi 3", 'multi, [('a, 3)], multi, [g -> if (g == multi) g(3) else g(), g -> if (g == multi) g(3, 4) else g(4), g -> if (g == multi) g(3, 4, 5) else g(4, 5), g -> if (g == multi) g(3, 4, c = 6) else g(4, c = 6)])
+print("STATICS")
+stop(f, p) := {
+    r := guarded(() -> pe::specialize(prog, f, [(p, 3)]))
+    if (head(r) == 'Made) print(f"static {f} {p}: made") else print(f"static {f} {p}: {r}")
+}
+stop('early, 'k)
+stop('early, 'x)
+stop('both1, 'k)
+stop('ownret, 'k)
+stop('nestret, 'k)
+stop('retdef, 'k)
+stop('multi, 'b)
+stop('multi, 'c)
+stop('typed, 'k)
+stop('typed, 'x)
+stop('effects, 'b)
+stop('plainret, 'y)
+print("EMIT")
+emitted(tag, rs) := {
+    r := guarded(() -> emit::program(rs()))
+    s := if (head(r) == 'Made and head(arg(r, 0)) == 'Prog) "Prog" else r
+    print(f"emit {tag}: {s}")
+}
+one(f, statics) := () -> [pe::specialize(prog, f, statics)]
+emitted("scaled closure", one('scaled, [('x, y -> y)]))
+emitted("scaled list of closure", one('scaled, [('x, [1, y -> y])]))
+emitted("scaled type", one('scaled, [('x, Int)]))
+emitted("scaled term", one('scaled, [('x, Pt{1, 'a})]))
+emitted("early and last bad", () -> [pe::specialize(prog, 'early, []), pe::specialize(prog, 'both1, [('x, y -> y)])])
+emitted("scaled array", one('scaled, [('x, array_new(2))]))
+print("VAR")
+go("hvar", 'hvar, [], hvar, [g -> g(3, 4)])
+print("DONE")
