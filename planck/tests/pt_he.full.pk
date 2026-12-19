@@ -1,0 +1,54 @@
+import pe
+import string
+import list
+import table
+print("LOADED")
+dfs(f, vs) := handle { r := f(); [r] } with (Amb{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+out_call(f, v) := f(v)
+out_list(fs, v) := fs.first()(v)
+out_term(b, v) := arg(b, 0)(v)
+out_table(t, v) := t.get("a", none)(v)
+out_boxed(b, v) := arg(b, 0).get("a", none)(v)
+out_put(b, f) := { arg(b, 0).set("a", f); 0 }
+out_both(f, g) := f(g)
+out_first_both(fs, g) := fs.first()(g)
+kept_outside := table::new()
+out_keep(f) := { kept_outside.set("a", f); 0 }
+out_kept() := kept_outside.get("a", none)
+out_fire(v) := kept_outside.get("a", none)(v)
+run(r) := eval(r, env_global())
+whiles(e) := if (type(e) != MExpr) 0 else {
+    n := if (head(e) == 'While) 1 else 0
+    i := 0
+    while (i < arity(e)) { n = n + whiles(arg(e, i)); i = i + 1 }
+    n
+}
+nodes(e) := if (type(e) != MExpr) 1 else {
+    n := 1
+    i := 0
+    while (i < arity(e)) { n = n + nodes(arg(e, i)); i = i + 1 }
+    n
+}
+prog := pe{|
+amb() := perform Amb{}
+one(v) := v + amb()
+set_method(x, y) := { t := table::new(); t.set("a", one); c := x; r := out_table(t, 0); c = c + r; c }
+set_index(x, y) := { t := table::new(); t["a"] = one; c := x; r := out_table(t, 0); c = c + r; c }
+put_in_term(x, y) := { t := table::new(); out_put(Box{t}, one); c := x; r := out_table(t, 0); c = c + r; c }
+set_matched(x, y) := { b := Box{table::new()}; match b { Box{t} -> { t.set("a", one); 0 } }; c := x; r := out_boxed(b, 0); c = c + r; c }
+fill(t) := { t.set("a", one); 0 }
+set_in_called(x, y) := { t := table::new(); fill(t); c := x; r := out_table(t, 0); c = c + r; c }
+set_control(x, y) := { t := table::new(); c := x; t.set("a", one); r := out_table(t, 0); c = c + r; c }
+kept_outside(x, y) := { out_keep(one); c := x; g := out_kept(); r := out_call(g, 0); c = c + r; c }
+fired(x, y) := { out_keep(one); c := x; r := out_fire(0); c = c + r; c }
+|}
+eval(prog, env_global())
+print("START")
+for (f in ['set_method, 'set_index, 'put_in_term, 'set_matched, 'set_in_called, 'set_control, 'kept_outside, 'fired]) {
+    o := dfs(() -> eval(f, env_global())(1, 3), [10, 20])
+    b := pe::specialize(prog, f, [('x, 1)])
+    g := run(b)
+    n := dfs(() -> g(3), [10, 20])
+    print((if (o == n) 1 else 0, f, o, n))
+}
+print("END")
