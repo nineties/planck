@@ -1,0 +1,301 @@
+# Copyright (C) 2026 nineties
+
+import test (*)
+import asm
+import asm::x86_64
+import asm::elf
+import asm::linker
+import native
+import native::bignum
+import native::fm
+import native::heap
+import vm::num
+import vm::obj
+import vm::gc
+import vm::env
+import vm::verify
+import vm::builtin
+import vm::prim_str
+import vm::prim_array
+import vm::sys
+import vm::interp
+import vm::compile
+import vm::reader
+import vm::print
+import os
+import string
+import pe
+import pe::emit
+
+exe := "tmp-pe-emit.bin"
+
+prog := pe{|
+asks(x, k = 10) := { c := x; r := perform Amb{}; c = c + r; c + k }
+early(x, k = 10) := { c := x; r := perform Amb{}; if (r > 15) return c; c = c + r; c + k }
+two(a) := { c := a; r := perform Amb{}; c = c + r; c }
+two(a, b) := { c := a; r := perform Amb{}; c = c + r * b; c }
+plain(x) := x + perform Amb{}
+c0(x) := { c := x; r := asks(c); c = c + r; c }
+c1(x) := { c := x; r := asks(c, 1); c = c + r; c }
+c2(x) := { c := x; r := early(c, 1); c = c + r; c }
+c3(x) := { c := x; r := two(c, 2); c = c + r; c }
+c4(x) := { c := x; i := 0; while (i < 2) { c = c + two(i); i = i + 1 }; c }
+c5(x) := { c := x; r := plain(c); c = c + r; c }
+|}
+
+residuals := [
+    pe::specialize(prog, 'asks, []),
+    pe::specialize(prog, 'early, []),
+    pe::specialize(prog, 'two, []),
+    pe::specialize(prog, 'c0, []),
+    pe::specialize(prog, 'c1, []),
+    pe::specialize(prog, 'c2, []),
+    pe::specialize(prog, 'c3, []),
+    pe::specialize(prog, 'c4, []),
+    pe::specialize(prog, 'c5, [])
+]
+for (r in residuals) print(r)
+direct := pe::specialize(pe{| d(x) := { c := x; r := perform Amb{}; c = c + r; c } |}, 'd, [])
+print(("direct", direct, emit::program([direct])))
+entry := native{| import "planck/lib/vm/types.native";
+    extern fn alloc(n: u64) -> *u8;
+    extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
+    extern fn alloc_obj(h: *Heap, kind: Kind, size: u64) -> u64;
+    extern fn mk_int(n: i64) -> u64;
+    extern fn new_string(h: *Heap, n: u64) -> u64;
+    extern fn set_byte(h: *Heap, s: u64, i: u64, b: u64) -> i64;
+    extern fn fin_string(h: *Heap, s: u64) -> u64;
+    extern fn intern_sym(h: *Heap, s: u64) -> u64;
+    extern fn new_mexpr(h: *Heap, head: u64, n: u64) -> u64;
+    extern fn set_arg(h: *Heap, m: u64, i: u64, v: u64) -> i64;
+    extern fn fin_mexpr(h: *Heap, m: u64) -> u64;
+    extern fn mexpr_arity(h: *Heap, m: u64) -> u64;
+    extern fn mexpr_arg(h: *Heap, m: u64, i: u64) -> u64;
+    extern fn mexpr_head(h: *Heap, m: u64) -> u64;
+    extern fn str_len(h: *Heap, s: u64) -> u64;
+    extern fn str_byte(h: *Heap, s: u64, i: u64) -> u64;
+    extern fn parse_one(h: *Heap, s: *u8, n: u64, at: *u64) -> u64;
+    extern fn etab_new(h: *Heap, tty: u64, cap: u64) -> u64;
+    extern fn etab_define(h: *Heap, t: u64, cty: u64, sym: u64) -> u64;
+    extern fn cell_set(h: *Heap, c: u64, v: u64) -> i64;
+    extern fn new_builtin(h: *Heap, id: u64, arity: u64, ref: u64) -> u64;
+    extern fn obj_put(h: *Heap, o: u64, j: u64, v: u64) -> i64;
+    extern fn compile_expr(h: *Heap, scope: u64, global: u64, cty: u64, kty: u64, e: u64) -> u64;
+    extern fn vm_run(h: *Heap, f: u64, rcap: u64, fcap: u64) -> u64;
+    extern fn die(m: [u8]) -> i64;
+
+    fn sym(h: *Heap, t: [u8]) -> u64 {
+        let s = new_string(h, t.len);
+        let mut i = 0 as u64;
+        while i < t.len {
+            set_byte(h, s, i, t[i] as u64);
+            i = i + 1;
+        }
+        intern_sym(h, fin_string(h, s))
+    }
+
+    fn fail_value(h: *Heap, msg: [u8], v: u64) -> i64 {
+        let s = new_string(h, msg.len);
+        let mut i = 0 as u64;
+        while i < msg.len {
+            set_byte(h, s, i, msg[i] as u64);
+            i = i + 1;
+        }
+        let e = new_mexpr(h, sym(h, "Error"), 2);
+        set_arg(h, e, 0, sym(h, "none"));
+        set_arg(h, e, 1, fin_string(h, s));
+        h.pending = fin_mexpr(h, e);
+        0
+    }
+
+    fn define(h: *Heap, name: [u8], id: u64, arity: u64) -> i64 {
+        cell_set(h, etab_define(h, h.w[0], h.w[1], sym(h, name)), new_builtin(h, id, arity, sym(h, name)))
+    }
+
+    fn run_text(h: *Heap, t: [u8]) -> u64 { run_at(h, t, 64) }
+
+    fn run_at(h: *Heap, t: [u8], frames: u64) -> u64 {
+        let at = alloc(8) as *u64;
+        at[0] = 0;
+        let l = alloc_obj(h, Kind::Lambda, 3);
+        obj_put(h, l, 2, compile_expr(h, 0, h.w[0], h.w[1], h.w[4], parse_one(h, t.ptr, t.len, at)));
+        obj_put(h, l, 3, sym(h, "none"));
+        vm_run(h, l, 64 * frames, frames)
+    }
+
+    fn new_vm(words: u64, nursery: u64) -> *Heap {
+        let h = heap_new(words, nursery, 16384, 4096, 4096);
+        h.w[7] = alloc_obj(h, Kind::Type, 4);
+        h.w[1] = alloc_obj(h, Kind::Type, 4);
+        h.w[2] = alloc_obj(h, Kind::Type, 4);
+        h.w[4] = alloc_obj(h, Kind::Type, 4);
+        h.w[0] = etab_new(h, h.w[2], 64);
+        define(h, "call_residual", BuiltinId::CallResidual as u64, 2);
+        define(h, "int_add", BuiltinId::NumAdd as u64, 2);
+        define(h, "int_sub", BuiltinId::NumSub as u64, 2);
+        define(h, "int_mul", BuiltinId::NumMul as u64, 2);
+        define(h, "int_lt", BuiltinId::NumLt as u64, 2);
+        define(h, "equal", BuiltinId::Equal as u64, 2);
+        define(h, "list_new", BuiltinId::ListNew as u64, 0);
+        define(h, "list_cons", BuiltinId::ListCons as u64, 2);
+        define(h, "ftobits", BuiltinId::Ftobits as u64, 1);
+        run_text(h, "Do{Def{_kwcheck, none}, Set{_kwcheck, Lambda{Tuple{r, n}, none}}}");
+        run_text(h, "Do{Def{_kwarg, none}, Set{_kwarg, Fusion{Lambda{Tuple{Tuple{}, i, n, t}, Apply{t, Tuple{}}}, Fusion{Lambda{Tuple{Tuple{_Kw{m, v}}, i, n, t}, If{Apply{equal, Tuple{m, n}}, v, Apply{t, Tuple{}}}}, Fusion{Lambda{Tuple{Tuple{_Kw{m, v}, _Kw{p, w}}, i, n, t}, If{Apply{equal, Tuple{m, n}}, v, If{Apply{equal, Tuple{p, n}}, w, Apply{t, Tuple{}}}}}, Fusion{Lambda{Tuple{Tuple{a, _Kw{m, v}}, i, n, t}, If{Apply{equal, Tuple{m, n}}, v, If{Apply{equal, Tuple{i, 0}}, a, Apply{t, Tuple{}}}}}, Fusion{Lambda{Tuple{Tuple{a}, i, n, t}, If{Apply{equal, Tuple{i, 0}}, a, Apply{t, Tuple{}}}}, Lambda{Tuple{Tuple{a, b}, i, n, t}, If{Apply{equal, Tuple{i, 0}}, a, b}}}}}}}}}");
+        run_text(h, "Do{Def{asks, none}, Set{asks, Lambda{Tuple{x, Rest{_kwrest}}, Do{Apply{_kwcheck, Tuple{_kwrest, Quote{Tuple{k}}}}, Def{k, Apply{_kwarg, Tuple{_kwrest, 0, Quote{k}, Lambda{Tuple{}, 10}}}}, Do{Def{c, x}, Def{r, Perform{Amb{}}}, Set{c, Apply{int_add, Tuple{c, r}}}, Apply{int_add, Tuple{c, k}}}}}}}");
+        run_text(h, "Do{Def{early, none}, Set{early, Lambda{Tuple{x, Rest{_kwrest}}, Handle{Do{Apply{_kwcheck, Tuple{_kwrest, Quote{Tuple{k}}}}, Def{k, Apply{_kwarg, Tuple{_kwrest, 0, Quote{k}, Lambda{Tuple{}, 10}}}}, Do{Def{c, x}, Def{r, Perform{Amb{}}}, If{Apply{int_lt, Tuple{15, r}}, Perform{Return{c}}, none}, Set{c, Apply{int_add, Tuple{c, r}}}, Apply{int_add, Tuple{c, k}}}}, Lambda{Tuple{Return{v}, k}, v}}}}}");
+        run_text(h, "Do{Def{two, none}, Set{two, Fusion{Lambda{Tuple{a, b}, Do{Def{c, a}, Def{r, Perform{Amb{}}}, Set{c, Apply{int_add, Tuple{c, Apply{int_mul, Tuple{r, b}}}}}, c}}, Lambda{Tuple{a}, Do{Def{c, a}, Def{r, Perform{Amb{}}}, Set{c, Apply{int_add, Tuple{c, r}}}, c}}}}}");
+        run_text(h, "Do{Def{plain, none}, Set{plain, Lambda{Tuple{x}, Apply{int_add, Tuple{x, Perform{Amb{}}}}}}}");
+        run_text(h, "Do{Def{c0, none}, Set{c0, Lambda{Tuple{x}, Do{Def{c, x}, Def{r, Apply{asks, Tuple{c}}}, Set{c, Apply{int_add, Tuple{c, r}}}, c}}}}");
+        run_text(h, "Do{Def{c1, none}, Set{c1, Lambda{Tuple{x}, Do{Def{c, x}, Def{r, Apply{asks, Tuple{c, 1}}}, Set{c, Apply{int_add, Tuple{c, r}}}, c}}}}");
+        run_text(h, "Do{Def{c2, none}, Set{c2, Lambda{Tuple{x}, Do{Def{c, x}, Def{r, Apply{early, Tuple{c, 1}}}, Set{c, Apply{int_add, Tuple{c, r}}}, c}}}}");
+        run_text(h, "Do{Def{c3, none}, Set{c3, Lambda{Tuple{x}, Do{Def{c, x}, Def{r, Apply{two, Tuple{c, 2}}}, Set{c, Apply{int_add, Tuple{c, r}}}, c}}}}");
+        run_text(h, "Do{Def{c4, none}, Set{c4, Lambda{Tuple{x}, Do{Def{c, x}, Def{i, 0}, While{Apply{int_lt, Tuple{i, 2}}, Do{Set{c, Apply{int_add, Tuple{c, Apply{two, Tuple{i}}}}}, Set{i, Apply{int_add, Tuple{i, 1}}}}}, c}}}}");
+        run_text(h, "Do{Def{c5, none}, Set{c5, Lambda{Tuple{x}, Do{Def{c, x}, Def{r, Apply{plain, Tuple{c}}}, Set{c, Apply{int_add, Tuple{c, r}}}, c}}}}");
+        h
+    }
+
+    fn holds(h: *Heap, t: [u8]) -> u64 {
+        if run_text(h, t) == sym(h, "true") { return 1; }
+        0
+    }
+
+    fn same_text(h: *Heap, s: u64, t: [u8]) -> u64 {
+        if str_len(h, s) != t.len { return 0; }
+        let mut i = 0 as u64;
+        while i < t.len {
+            if str_byte(h, s, i) != t[i] as u64 { return 0; }
+            i = i + 1;
+        }
+        1
+    }
+
+    fn caught(h: *Heap, t: [u8], msg: [u8]) -> i64 {
+        let e = run_text(h, t);
+        if mexpr_head(h, e) != sym(h, "Error") { return 1; }
+        if same_text(h, mexpr_arg(h, e, 1), msg) == 0 { return 2; }
+        0
+    }
+
+    fn gives(h: *Heap, t: [u8], n: i64) -> i64 {
+        if run_text(h, t) == mk_int(n) { return 0; }
+        1
+    }
+
+    fn line(n: i64, ok: i64) -> i64 {
+        let b = alloc(8);
+        let c = n as u64;
+        b[0] = (48 + c / 100) as u8;
+        b[1] = (48 + (c / 10) % 10) as u8;
+        b[2] = (48 + c % 10) as u8;
+        b[3] = 32;
+        b[4] = 78;
+        if ok == 1 { b[4] = 89; }
+        b[5] = 10;
+        syscall(1, 1, b as u64, 6);
+        0
+    }
+
+    fn ck(h: *Heap, n: i64, t: [u8]) -> i64 {
+        if holds(h, t) == 1 { return line(n, 1); }
+        line(n, 0)
+    }
+
+    fn wr(h: *Heap, n: i64, t: [u8]) -> i64 {
+        if caught(h, t, "call_residual: wrong arguments: ") == 0 { return line(n, 1); }
+        line(n, 0)
+    }
+
+    fn part0() -> i64 {
+        let h = new_vm(1048576, 262144);
+        ck(h, 100, "Apply{equal, Tuple{Handle{Apply{call_residual, Tuple{0, Tuple{3}}}, Lambda{Tuple{Amb{}, q}, Apply{q, Tuple{10}}}}, Handle{Apply{asks, Tuple{3}}, Lambda{Tuple{Amb{}, q}, Apply{q, Tuple{10}}}}}}");
+        ck(h, 101, "Apply{equal, Tuple{Handle{Apply{call_residual, Tuple{0, Tuple{3}}}, Lambda{Tuple{Amb{}, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{1000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}, Handle{Apply{asks, Tuple{3}}, Lambda{Tuple{Amb{}, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{1000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}}}");
+        ck(h, 102, "Apply{equal, Tuple{Handle{Apply{call_residual, Tuple{0, Tuple{3, 4}}}, Lambda{Tuple{Amb{}, q}, Apply{q, Tuple{10}}}}, Handle{Apply{asks, Tuple{3, 4}}, Lambda{Tuple{Amb{}, q}, Apply{q, Tuple{10}}}}}}");
+        ck(h, 103, "Apply{equal, Tuple{Handle{Apply{call_residual, Tuple{0, Tuple{3, 4}}}, Lambda{Tuple{Amb{}, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{1000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}, Handle{Apply{asks, Tuple{3, 4}}, Lambda{Tuple{Amb{}, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{1000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}}}");
+        ck(h, 104, "Apply{equal, Tuple{Handle{Apply{call_residual, Tuple{0, Tuple{3, _Kw{Quote{k}, 4}}}}, Lambda{Tuple{Amb{}, q}, Apply{q, Tuple{10}}}}, Handle{Apply{asks, Tuple{3, _Kw{Quote{k}, 4}}}, Lambda{Tuple{Amb{}, q}, Apply{q, Tuple{10}}}}}}");
+        ck(h, 105, "Apply{equal, Tuple{Handle{Apply{call_residual, Tuple{0, Tuple{3, _Kw{Quote{k}, 4}}}}, Lambda{Tuple{Amb{}, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{1000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}, Handle{Apply{asks, Tuple{3, _Kw{Quote{k}, 4}}}, Lambda{Tuple{Amb{}, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{1000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}}}");
+        0
+    }
+
+    fn part1() -> i64 {
+        let h = new_vm(1048576, 262144);
+        ck(h, 106, "Apply{equal, Tuple{Handle{Apply{call_residual, Tuple{1, Tuple{3}}}, Lambda{Tuple{Amb{}, q}, Apply{q, Tuple{10}}}}, Handle{Apply{early, Tuple{3}}, Lambda{Tuple{Amb{}, q}, Apply{q, Tuple{10}}}}}}");
+        ck(h, 107, "Apply{equal, Tuple{Handle{Apply{call_residual, Tuple{1, Tuple{3}}}, Lambda{Tuple{Amb{}, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{1000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}, Handle{Apply{early, Tuple{3}}, Lambda{Tuple{Amb{}, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{1000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}}}");
+        ck(h, 108, "Apply{equal, Tuple{Handle{Apply{call_residual, Tuple{1, Tuple{3, 4}}}, Lambda{Tuple{Amb{}, q}, Apply{q, Tuple{10}}}}, Handle{Apply{early, Tuple{3, 4}}, Lambda{Tuple{Amb{}, q}, Apply{q, Tuple{10}}}}}}");
+        ck(h, 109, "Apply{equal, Tuple{Handle{Apply{call_residual, Tuple{1, Tuple{3, 4}}}, Lambda{Tuple{Amb{}, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{1000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}, Handle{Apply{early, Tuple{3, 4}}, Lambda{Tuple{Amb{}, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{1000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}}}");
+        0
+    }
+
+    fn part2() -> i64 {
+        let h = new_vm(1048576, 262144);
+        ck(h, 110, "Apply{equal, Tuple{Handle{Apply{call_residual, Tuple{2, Tuple{3}}}, Lambda{Tuple{Amb{}, q}, Apply{q, Tuple{10}}}}, Handle{Apply{two, Tuple{3}}, Lambda{Tuple{Amb{}, q}, Apply{q, Tuple{10}}}}}}");
+        ck(h, 111, "Apply{equal, Tuple{Handle{Apply{call_residual, Tuple{2, Tuple{3}}}, Lambda{Tuple{Amb{}, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{1000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}, Handle{Apply{two, Tuple{3}}, Lambda{Tuple{Amb{}, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{1000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}}}");
+        ck(h, 112, "Apply{equal, Tuple{Handle{Apply{call_residual, Tuple{2, Tuple{3, 4}}}, Lambda{Tuple{Amb{}, q}, Apply{q, Tuple{10}}}}, Handle{Apply{two, Tuple{3, 4}}, Lambda{Tuple{Amb{}, q}, Apply{q, Tuple{10}}}}}}");
+        ck(h, 113, "Apply{equal, Tuple{Handle{Apply{call_residual, Tuple{2, Tuple{3, 4}}}, Lambda{Tuple{Amb{}, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{1000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}, Handle{Apply{two, Tuple{3, 4}}, Lambda{Tuple{Amb{}, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{1000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}}}");
+        0
+    }
+
+    fn part3() -> i64 {
+        let h = new_vm(1048576, 262144);
+        ck(h, 114, "Apply{equal, Tuple{Handle{Apply{call_residual, Tuple{3, Tuple{3}}}, Lambda{Tuple{Amb{}, q}, Apply{q, Tuple{10}}}}, Handle{Apply{c0, Tuple{3}}, Lambda{Tuple{Amb{}, q}, Apply{q, Tuple{10}}}}}}");
+        ck(h, 115, "Apply{equal, Tuple{Handle{Apply{call_residual, Tuple{3, Tuple{3}}}, Lambda{Tuple{Amb{}, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{1000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}, Handle{Apply{c0, Tuple{3}}, Lambda{Tuple{Amb{}, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{1000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}}}");
+        0
+    }
+
+    fn part4() -> i64 {
+        let h = new_vm(1048576, 262144);
+        ck(h, 116, "Apply{equal, Tuple{Handle{Apply{call_residual, Tuple{4, Tuple{3}}}, Lambda{Tuple{Amb{}, q}, Apply{q, Tuple{10}}}}, Handle{Apply{c1, Tuple{3}}, Lambda{Tuple{Amb{}, q}, Apply{q, Tuple{10}}}}}}");
+        ck(h, 117, "Apply{equal, Tuple{Handle{Apply{call_residual, Tuple{4, Tuple{3}}}, Lambda{Tuple{Amb{}, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{1000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}, Handle{Apply{c1, Tuple{3}}, Lambda{Tuple{Amb{}, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{1000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}}}");
+        0
+    }
+
+    fn part5() -> i64 {
+        let h = new_vm(1048576, 262144);
+        ck(h, 118, "Apply{equal, Tuple{Handle{Apply{call_residual, Tuple{5, Tuple{3}}}, Lambda{Tuple{Amb{}, q}, Apply{q, Tuple{10}}}}, Handle{Apply{c2, Tuple{3}}, Lambda{Tuple{Amb{}, q}, Apply{q, Tuple{10}}}}}}");
+        ck(h, 119, "Apply{equal, Tuple{Handle{Apply{call_residual, Tuple{5, Tuple{3}}}, Lambda{Tuple{Amb{}, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{1000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}, Handle{Apply{c2, Tuple{3}}, Lambda{Tuple{Amb{}, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{1000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}}}");
+        0
+    }
+
+    fn part6() -> i64 {
+        let h = new_vm(1048576, 262144);
+        ck(h, 120, "Apply{equal, Tuple{Handle{Apply{call_residual, Tuple{6, Tuple{3}}}, Lambda{Tuple{Amb{}, q}, Apply{q, Tuple{10}}}}, Handle{Apply{c3, Tuple{3}}, Lambda{Tuple{Amb{}, q}, Apply{q, Tuple{10}}}}}}");
+        ck(h, 121, "Apply{equal, Tuple{Handle{Apply{call_residual, Tuple{6, Tuple{3}}}, Lambda{Tuple{Amb{}, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{1000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}, Handle{Apply{c3, Tuple{3}}, Lambda{Tuple{Amb{}, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{1000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}}}");
+        0
+    }
+
+    fn part7() -> i64 {
+        let h = new_vm(1048576, 262144);
+        ck(h, 122, "Apply{equal, Tuple{Handle{Apply{call_residual, Tuple{7, Tuple{3}}}, Lambda{Tuple{Amb{}, q}, Apply{q, Tuple{10}}}}, Handle{Apply{c4, Tuple{3}}, Lambda{Tuple{Amb{}, q}, Apply{q, Tuple{10}}}}}}");
+        ck(h, 123, "Apply{equal, Tuple{Handle{Apply{call_residual, Tuple{7, Tuple{3}}}, Lambda{Tuple{Amb{}, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{1000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}, Handle{Apply{c4, Tuple{3}}, Lambda{Tuple{Amb{}, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{1000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}}}");
+        0
+    }
+
+    fn part8() -> i64 {
+        let h = new_vm(1048576, 262144);
+        ck(h, 124, "Apply{equal, Tuple{Handle{Apply{call_residual, Tuple{8, Tuple{3}}}, Lambda{Tuple{Amb{}, q}, Apply{q, Tuple{10}}}}, Handle{Apply{c5, Tuple{3}}, Lambda{Tuple{Amb{}, q}, Apply{q, Tuple{10}}}}}}");
+        ck(h, 125, "Apply{equal, Tuple{Handle{Apply{call_residual, Tuple{8, Tuple{3}}}, Lambda{Tuple{Amb{}, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{1000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}, Handle{Apply{c5, Tuple{3}}, Lambda{Tuple{Amb{}, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{1000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}}}");
+        0
+    }
+
+    fn main() -> i64 {
+        part0();
+        part1();
+        part2();
+        part3();
+        part4();
+        part5();
+        part6();
+        part7();
+        part8();
+        0
+    }
+|}
+
+results := (() -> {
+    lib_object := asm::assemble_object(x86_64::machine, asm::link([interp::program, compile::program, reader::program, printer::program, verify::program, env::program, prim_str::program, prim_array::program, sys::program, builtin::program, num::program, gc::program, obj::program, bignum::program, fm::program, heap::program]))
+    tests_object := asm::assemble_object(x86_64::machine, asm::link([entry, emit::program(residuals)]))
+    os::write_bytes(exe, elf::x86_64_executable(linker::link([tests_object, lib_object], [], "main", elf::code_address), "main"))
+    os::chmod(exe, 493)
+    unwrap(os::run(f"./{exe}", (), "", ""))
+})()
+print(results[1])
+print("DONE")
