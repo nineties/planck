@@ -1,0 +1,280 @@
+# Copyright (C) 2026 nineties
+
+import test (*)
+import list
+import pe
+
+region := pe{|
+interp(prog, x, y) := interp_first(prog, x, y, prog)
+interp_first(fn :: _, x, y, prog) := interp_fn(fn, x, y, prog)
+interp_fn(Fun{f, p, q, body}, x, y, prog) := run(body, p, q, x, y, prog)
+run(Num{n}, p, q, x, y, prog) := n
+run(Ref{v}, p, q, x, y, prog) := if (v == p) x else y
+run(Add{a, b}, p, q, x, y, prog) := run(a, p, q, x, y, prog) + run(b, p, q, x, y, prog)
+run(Sub{a, b}, p, q, x, y, prog) := run(a, p, q, x, y, prog) - run(b, p, q, x, y, prog)
+run(Mul{a, b}, p, q, x, y, prog) := run(a, p, q, x, y, prog) * run(b, p, q, x, y, prog)
+run(Eq{a, b}, p, q, x, y, prog) := run(a, p, q, x, y, prog) == run(b, p, q, x, y, prog)
+run(Cond{c, a, b}, p, q, x, y, prog) := if (run(c, p, q, x, y, prog)) run(a, p, q, x, y, prog) else run(b, p, q, x, y, prog)
+run(Call{f, a, b}, p, q, x, y, prog) := interp_fn(named(f, prog), run(a, p, q, x, y, prog), run(b, p, q, x, y, prog), prog)
+named(f, d :: ds) := if (f == arg(d, 0)) d else named(f, ds)
+
+go(Ref{}, k, x) := back(k, x, x)
+go(Num{n}, k, x) := back(k, n, x)
+go(Add{a, b}, k, x) := go(a, AddR{b, k}, x)
+go(Mul{a, b}, k, x) := go(a, MulR{b, k}, x)
+go(Zero{c, a, b}, k, x) := go(c, Pick{a, b, k}, x)
+back(Done{}, v, x) := v
+back(AddR{b, k}, v, x) := go(b, AddV{k}, x) + v
+back(MulR{b, k}, v, x) := go(b, MulV{k}, x) * v
+back(AddV{k}, v, x) := back(k, v, x)
+back(MulV{k}, v, x) := back(k, v, x)
+back(Pick{a, b, k}, v, x) := if (v == 0) go(a, k, x) else go(b, k, x)
+start(e, x) := go(e, Done{}, x)
+
+size([]) := 0
+size(_ :: xs) := 1 + size(xs)
+two([], ys, x) := size(ys)
+two(xs, [], x) := 0 - size(xs)
+two(a :: xs, b :: ys, x) := if (x % 2 == 0) two(xs, b :: ys, x // 2) else two(a :: xs, ys, x // 2)
+three([], ys, zs, x) := 1
+three(xs, [], zs, x) := 2
+three(xs, ys, [], x) := 3
+three(a :: xs, b :: ys, c :: zs, x) := if (x % 3 == 0) three(xs, b :: ys, c :: zs, x // 3)
+    else if (x % 3 == 1) three(a :: xs, ys, c :: zs, x // 3)
+    else three(a :: xs, b :: ys, zs, x // 3)
+two_start(xs, ys, x) := two(xs, ys, x)
+three_start(xs, ys, zs, x) := three(xs, ys, zs, x)
+both([], ys, x) := 1
+both(xs, [], x) := 2
+both(a :: xs, b :: ys, x) := if (x % 2 == 0) both(xs, ys, x // 2) else both(a :: xs, ys, x // 2)
+both_start(xs, ys, x) := both(xs, ys, x)
+left([], ys, x) := ys
+left(xs, [], x) := xs
+left(a :: xs, ys, x) := if (x % 5 == 0) x else right(xs, ys, x // 2)
+right([], ys, x) := ys
+right(xs, [], x) := xs
+right(xs, b :: ys, x) := if (x % 2 == 0) left(xs, ys, x // 2) else left(xs, b :: ys, x // 2)
+left_start(xs, ys, x) := left(xs, ys, x)
+total([], n, x) := n
+total(y :: ys, n, x) := if (x % 2 == 0) total(ys, n + y, x // 2) else total(ys, n, x // 2)
+total_start(xs, x) := total(xs, 0, x)
+some_of([], acc, x) := acc
+some_of(y :: ys, acc, x) := if (x % 2 == 0) some_of(ys, y :: acc, x // 2) else some_of(ys, acc, x // 2)
+some_start(xs, x) := some_of(xs, [], x)
+packed(St{[], ys}, x) := 1
+packed(St{xs, []}, x) := 2
+packed(St{a :: xs, b :: ys}, x) := if (x % 2 == 0) packed(St{xs, b :: ys}, x // 2) else packed(St{a :: xs, ys}, x // 2)
+packed_start(s, x) := packed(s, x)
+gather(St{[], acc}, all, x) := acc
+gather(St{a :: xs, acc}, all, x) := if (x == 0) acc else if (x % 2 == 0) gather(St{xs, a :: acc}, all, x // 2) else gather(St{xs, acc}, all, x // 2)
+gather_start(all, x) := gather(St{all, []}, all, x)
+
+show(Num{n}, x) := n + x
+made(n, x) := show(Num{n}, x)
+pair(n, x) := Pair{Num{n}, x}
+typed(x) := Pair{Int, 1}
+noted(n, x) := show(Num{note(n)}, x)
+
+longer(xs, x) := if (x == 0) size(xs) else longer(1 :: xs, x - 1)
+deeper(t, x) := if (x == 0) t else deeper(S{t}, x - 1)
+doubled(t, n, x) := if (n == 0) x else doubled(P{t, t}, n - 1, x)
+around(t, x) := if (x == 0) t else if (t == S{S{S{Z{}}}}) around(Z{}, x - 1) else around(S{t}, x - 1)
+around_start(all, x) := around(Z{}, x)
+cycle([], all, x) := cycle(all, all, x)
+cycle(y :: ys, all, x) := if (x == 0) y else cycle(ys, all, x - 1)
+cycle_start(all, x) := cycle(all, all, x)
+tower(t, n, x) := if (n == 0) height(t, x) else tower(S{t}, n - 1, x)
+height(S{t}, x) := 1 + height(t, x)
+height(Z{}, x) := x
+forever_list(xs) := forever_list(1 :: xs)
+forever_term(t) := forever_term(S{t})
+forever_cycle([], all) := forever_cycle(all, all)
+forever_cycle(x :: xs, all) := forever_cycle(xs, all)
+forever_start(all) := forever_cycle(all, all)
+|}
+
+mixer := pe{|
+mix(prog, entry, vs) := mix_all((entry :: vs) :: [], [], prog)
+mix_all([], done, prog) := []
+mix_all(t :: todo, done, prog) := if (mix_in(t, done)) mix_all(todo, done, prog) else mix_more(mix_fn(t, prog), todo, done, prog)
+mix_more(Fn{key, ds, body}, todo, done, prog) := Fn{key, ds, body} :: mix_all(mix_calls(body, todo), key :: done, prog)
+mix_fn(name :: vs, prog) := mix_fn_in(name, vs, prog, prog)
+mix_fn_in(name, vs, [], prog) := 'no_such_function
+mix_fn_in(name, vs, Fn{f, ps, all, ds, body, how} :: fns, prog) := if (how == 'Unfold) mix_fn_in(name, vs, fns, prog)
+    else if (name == f) Fn{name :: vs, ds, mix_red(body, all, mix_vars(ds, vs), prog)}
+    else mix_fn_in(name, vs, fns, prog)
+mix_vars([], vs) := vs
+mix_vars(p :: ps, vs) := Var{p} :: mix_vars(ps, vs)
+mix_red(Cst{v}, names, vs, prog) := v
+mix_red(Var{x}, names, vs, prog) := mix_value(x, names, vs)
+mix_red(Lift{e}, names, vs, prog) := Cst{mix_red(e, names, vs, prog)}
+mix_red(Cond{c, a, b}, names, vs, prog) := if (mix_red(c, names, vs, prog)) mix_red(a, names, vs, prog) else mix_red(b, names, vs, prog)
+mix_red(DCond{c, a, b}, names, vs, prog) := Cond{mix_red(c, names, vs, prog), mix_red(a, names, vs, prog), mix_red(b, names, vs, prog)}
+mix_red(Op{f, es}, names, vs, prog) := mix_prim(f, mix_each(es, names, vs, prog))
+mix_red(DOp{f, es}, names, vs, prog) := Op{f, mix_each(es, names, vs, prog)}
+mix_red(Unfold{f, es}, names, vs, prog) := mix_unfold(mix_named(f, prog), mix_each(es, names, vs, prog), prog)
+mix_red(Spec{f, ss, ds}, names, vs, prog) := Call{f :: mix_each(ss, names, vs, prog), mix_each(ds, names, vs, prog)}
+mix_unfold(Fn{f, ps, all, ds, body, how}, vs, prog) := mix_red(body, ps, vs, prog)
+mix_each([], names, vs, prog) := []
+mix_each(e :: es, names, vs, prog) := mix_red(e, names, vs, prog) :: mix_each(es, names, vs, prog)
+mix_value(x, n :: names, v :: vs) := if (x == n) v else mix_value(x, names, vs)
+mix_named(name, fn :: fns) := if (name == arg(fn, 0)) fn else mix_named(name, fns)
+mix_prim('first, [a]) := list_first(a)
+mix_prim('rest, [a]) := list_rest(a)
+mix_prim('head, [a]) := head(a)
+mix_prim('equal, [a, b]) := a == b
+mix_prim('arg, [a, b]) := arg(a, b)
+mix_prim('cons, [a, b]) := a :: b
+mix_prim('int_add, [a, b]) := a + b
+mix_prim('int_sub, [a, b]) := a - b
+mix_prim('int_mul, [a, b]) := a * b
+list_first(x :: _) := x
+list_rest(_ :: xs) := xs
+mix_in(x, []) := false
+mix_in(x, y :: ys) := if (x == y) true else mix_in(x, ys)
+mix_calls(Cond{c, a, b}, todo) := mix_calls(c, mix_calls(a, mix_calls(b, todo)))
+mix_calls(Op{f, es}, todo) := mix_calls_each(es, todo)
+mix_calls(Call{key, es}, todo) := key :: mix_calls_each(es, todo)
+mix_calls(Var{x}, todo) := todo
+mix_calls(Cst{v}, todo) := todo
+mix_calls_each([], todo) := todo
+mix_calls_each(e :: es, todo) := mix_calls(e, mix_calls_each(es, todo))
+|}
+
+notes := []
+note(n) := {
+    notes = n :: notes
+    n
+}
+
+eval(region, env_global())
+eval(mixer, env_global())
+
+residual(f, statics) := pe::specialize(region, f, statics)
+run_residual(r) := eval(r, env_global())
+elements(e) := if (type(e) == List) e
+    else if (type(e) == MExpr) list::range(0, arity(e)).map(i -> arg(e, i))
+    else []
+fun nodes
+nodes = e -> elements(e).foldl((acc, a) -> acc + nodes(a), 1)
+own := list::range(0, arity(region)).map(i -> arg(region, i)).filter(d -> head(d) == 'Def).map(d -> arg(d, 0))
+fun calls_own
+calls_own = e -> type(e) == MExpr and head(e) != 'Quote and
+    (head(e) == 'Apply and own.member(arg(e, 0)) or elements(e).any(calls_own))
+fun holds
+holds = (e, h) -> type(e) == MExpr and (head(e) == h or elements(e).any(a -> holds(a, h))) or
+    type(e) == List and e.any(a -> holds(a, h))
+fun tells_apart
+tells_apart = (e, h) -> type(e) == MExpr and head(e) != 'Quote and (head(e) == h or elements(e).any(a -> tells_apart(a, h))) or
+    type(e) == List and e.any(a -> tells_apart(a, h))
+
+section("an interpreter and a program of two functions")
+fact := [`Fun{first, n, k, Call{fact, Ref{n}, Add{Ref{k}, Num{1}}}},
+    `Fun{fact, n, acc, Cond{Eq{Ref{n}, Num{0}}, Ref{acc},
+        Call{fact, Sub{Ref{n}, Num{1}}, Mul{Ref{n}, Ref{acc}}}}}]
+r := residual('interp, [('prog, fact)])
+check(calls_own(r), false)
+check(holds(r, 'Fun), false)
+check(nodes(r) < 150, true)
+check([0, 1, 5].map(n -> run_residual(r)(n, 0)), [1, 1, 120])
+
+section("an interpreter and a program of four functions")
+poly := [`Fun{main, x, y, Add{Call{sq, Ref{x}, Ref{y}}, Call{sum, Call{sq, Ref{y}, Ref{x}}, Ref{x}}}},
+    `Fun{sq, a, b, Add{Mul{Ref{a}, Ref{a}}, Mul{Num{2}, Mul{Ref{a}, Ref{b}}}}},
+    `Fun{sum, n, acc, Cond{Eq{Ref{n}, Num{0}}, Ref{acc}, Call{sum2, Sub{Ref{n}, Num{1}}, Add{Ref{acc}, Ref{n}}}}},
+    `Fun{sum2, n, acc, Cond{Eq{Ref{n}, Num{0}}, Ref{acc}, Call{sum, Sub{Ref{n}, Num{1}}, Add{Ref{acc}, Mul{Num{2}, Ref{n}}}}}}]
+r = residual('interp, [('prog, poly)])
+check(holds(r, 'Fun), false)
+check(nodes(r) < 400, true)
+check(run_residual(r)(2, 1), interp(poly, 2, 1))
+check(run_residual(r)(1, 3), interp(poly, 1, 3))
+
+section("a small partial evaluator and a program")
+power := [Fn{'power_of, ['n, 'x], ['x, 'n], ['x], Unfold{'power_loop, [Var{'x}, Var{'n}]}, 'Spec},
+    Fn{'power_loop, ['x, 'n], ['x, 'n], ['x], Cond{Op{'equal, [Var{'n}, Cst{0}]}, Lift{Cst{1}},
+        DOp{'int_mul, [Var{'x}, Unfold{'power_loop, [Var{'x}, Op{'int_sub, [Var{'n}, Cst{1}]}]}]}}, 'Unfold}]
+r = pe::specialize(mixer, 'mix, [('prog, power), ('entry, 'power_of)])
+check(['Unfold, 'Lift, 'DOp].filter(h -> tells_apart(r, h)), [])
+check(nodes(r) < 5000, true)
+check(run_residual(r)([3]), mix(power, 'power_of, [3]))
+
+section("an interpreter that keeps the rest of the work in a term")
+e := Add{Num{1}, Zero{Ref{}, Add{Ref{}, Num{3}}, Mul{Num{2}, Zero{Add{Ref{}, Num{-1}}, Num{7}, Mul{Ref{}, Ref{}}}}}}
+r = residual('start, [('e, e)])
+check(calls_own(r), false)
+check(nodes(r) < 100, true)
+check([0, 1, 2, 9].map(x -> run_residual(r)(x)), [0, 1, 2, 9].map(x -> start(e, x)))
+
+section("recursion that goes down its static arguments one at a time")
+xs := list::range(0, 4)
+r = residual('three_start, [('xs, xs), ('ys, xs), ('zs, xs)])
+check(nodes(r) < 1700, true)
+check([0, 1, 2, 77, 12345].map(x -> run_residual(r)(x)), [0, 1, 2, 77, 12345].map(x -> three(xs, xs, xs, x)))
+ys := list::range(0, 6)
+r = residual('two_start, [('xs, ys), ('ys, ys)])
+check(nodes(r) < 2500, true)
+check([0, 1, 2, 77, 12345].map(x -> run_residual(r)(x)), [0, 1, 2, 77, 12345].map(x -> two(ys, ys, x)))
+
+section("recursion that goes down a list and changes another argument in some branches only")
+points := [0, 1, 2, 5, 77, 12345]
+r = residual('both_start, [('xs, list::range(0, 8)), ('ys, list::range(0, 8))])
+check(nodes(r) < 1150, true)
+check(points.map(x -> run_residual(r)(x)), points.map(x -> both_start(list::range(0, 8), list::range(0, 8), x)))
+r = residual('left_start, [('xs, list::range(0, 8)), ('ys, list::range(0, 8))])
+check(nodes(r) < 1850, true)
+check(points.map(x -> run_residual(r)(x)), points.map(x -> left_start(list::range(0, 8), list::range(0, 8), x)))
+r = residual('total_start, [('xs, [3, 1, 4, 1, 5, 9, 2, 6])])
+check(nodes(r) < 1000, true)
+check(points.map(x -> run_residual(r)(x)), points.map(x -> total_start([3, 1, 4, 1, 5, 9, 2, 6], x)))
+r = residual('some_start, [('xs, ['a, 'b, 'c, 'd, 'e, 'f])])
+check(nodes(r) < 2200, true)
+check(points.map(x -> run_residual(r)(x)), points.map(x -> some_start(['a, 'b, 'c, 'd, 'e, 'f], x)))
+r = residual('packed_start, [('s, St{ys, ys})])
+check(nodes(r) < 850, true)
+check(points.map(x -> run_residual(r)(x)), points.map(x -> packed_start(St{ys, ys}, x)))
+eight := list::range(0, 8)
+r = residual('packed_start, [('s, St{eight, eight})])
+check(nodes(r) < 400, true)
+check(points.map(x -> run_residual(r)(x)), points.map(x -> packed_start(St{eight, eight}, x)))
+r = residual('gather_start, [('all, eight)])
+check(nodes(r) < 300, true)
+check(points.map(x -> run_residual(r)(x)), points.map(x -> gather_start(eight, x)))
+ten := list::range(0, 10)
+r = residual('gather_start, [('all, ten)])
+check(nodes(r) < 300, true)
+check(points.map(x -> run_residual(r)(x)), points.map(x -> gather_start(ten, x)))
+
+section("a term of static values is static")
+r = residual('made, [('n, 3)])
+check(holds(r, 'Num), false)
+check(run_residual(r)(4), 7)
+r = residual('pair, [('n, 3)])
+check(holds(r, 'Pair), true)
+check(run_residual(r)(4), Pair{Num{3}, 4})
+check(run_residual(residual('typed, []))(0), typed(0))
+r = residual('noted, [('n, 3)])
+check(notes, [])
+check(run_residual(r)(4), 7)
+check(notes, [3])
+
+section("static values that grow")
+check([0, 1, 5].map(x -> run_residual(residual('longer, [('xs, [])]))(x)), [0, 1, 5])
+check([0, 1, 5].map(x -> run_residual(residual('deeper, [('t, Z{})]))(x)), [0, 1, 5].map(x -> deeper(Z{}, x)))
+check(type(residual('doubled, [('t, Z{}), ('n, 60)])), MExpr)
+check(run_residual(residual('tower, [('t, Z{}), ('n, 1500)]))(2), 1502)
+
+section("static values that come back")
+all := [S{S{Z{}}}, Z{}]
+check([0, 1, 2, 3, 4, 30].map(x -> run_residual(residual('around_start, [('all, all)]))(x)),
+    [0, 1, 2, 3, 4, 30].map(x -> around(Z{}, x)))
+check([0, 1, 5, 12].map(x -> run_residual(residual('cycle_start, [('all, list::range(0, 5))]))(x)), [0, 1, 0, 2])
+
+section("recursion that never stops")
+check(type(residual('forever_list, [('xs, [])])), MExpr)
+check(type(residual('forever_term, [('t, Z{})])), MExpr)
+check(type(residual('forever_start, [('all, list::range(0, 5))])), MExpr)
+
+section("the same arguments give the same residual")
+check(residual('interp, [('prog, fact)]), residual('interp, [('prog, fact)]))
+
+finish()
