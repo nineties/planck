@@ -4,6 +4,7 @@ import test (*)
 import list
 import os
 import string
+import symbol
 import table
 import pe
 
@@ -209,6 +210,73 @@ same(named, 'nots, f -> f([1, 2]))
 same(named, 'texts, f -> f(["a", 2]))
 same(named, 'digits, f -> f([1, 2]))
 same(named, 'later, f -> f(9))
+
+section("definitions inside blocks and arguments")
+v := "the global v"
+blocks := body_of('(module blocks {
+    { { u := 5 } }
+    note({ v := 6; v })
+    w := { { part := 7 }; 8 }
+    { { scaled(x) := x * u } }
+    late() := v
+    export first_block() := u
+    export argument() := v
+    export all(x) := (u, v, w, part, late(), [x].map(y -> y + u))
+    export scale(x) := (scaled(x), [x].map(scaled))
+}))
+check(run(pe::specialize(blocks, 'first_block, []))(), 5)
+check(run(pe::specialize(blocks, 'argument, []))(), 6)
+same(blocks, 'first_block, f -> f())
+same(blocks, 'argument, f -> f())
+same(blocks, 'all, f -> f(3))
+same(blocks, 'scale, f -> f(3))
+
+section("a module of a type that is already loaded")
+spot_type := type_new('Spot)
+Spot := arg(spot_type, 0)
+a_spot := arg(spot_type, 1)(0)
+Inner := arg(type_new('Inner), 0)
+spot_module := '(module spot @ Spot {
+    n := 0
+    bump(x) := { n = n + x; n }
+    export next() := bump(1)
+    export step(self) := bump(10)
+    export all(xs) := xs.map(bump)
+    export by_name(xs) := (xs.map(bump), spot::next(), n, spot == Spot)
+    export by_method(s) := (bump(1), s.step(), n)
+})
+holder_module := '(module holder {
+    unit := 1
+    module inner @ Inner {
+        k := 0
+        export tick() := { k = k + 1; k }
+    }
+    export ticks(x) := (x + unit, [x].map(y -> y + unit), inner::tick(), inner == Inner)
+})
+spot := run(arg(spot_module, 1))
+holder := run(arg(holder_module, 1))
+check((spot::next(), spot::next()), (1, 2))
+check(run(pe::specialize(body_of(spot_module), 'all, []))([5, 6]), [5, 11])
+check(spot::next(), 3)
+check(run(pe::specialize(body_of(spot_module), 'by_name, []))([5, 6]), ([5, 11], 12, 12, true))
+check(spot::next(), 4)
+check(run(pe::specialize(body_of(spot_module), 'by_method, []))(a_spot), (1, 11, 11))
+check((spot::next(), a_spot.step()), (5, 15))
+check(holder::ticks(1), (2, [2], 1, true))
+check(holder::ticks(1), (2, [2], 2, true))
+check(run(pe::specialize(body_of(holder_module), 'ticks, []))(1), (2, [2], 1, true))
+check(holder::ticks(1), (2, [2], 3, true))
+
+section("names of the module that look like the names of the residual")
+renamed(e, from, to) := if (e == from) to else if (type(e) != MExpr) e
+    else mexpr_new(head(e), elements(e).map(a -> renamed(a, from, to)).list_to_array())
+numbered := body_of('(module numbered {
+    limit := 3
+    over(x) := x + limit
+    export each(xs) := (xs.map(over), { x := xs.length(); x + limit })
+}))
+for (name in ["each%1", "xs%2", "x%3"])
+    same(renamed(numbered, 'limit, symbol::intern(name)), 'each, f -> f([1, 2]))
 
 section("a small partial evaluator")
 tiny := body_of('(module tiny {
