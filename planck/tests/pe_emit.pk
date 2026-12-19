@@ -397,3 +397,17 @@ check(string::parse_int(codes.nth(15)), 0)
 section("send with a closure constant gives Err instead of a program")
 check(emit::program([closed]), Err{"pe::emit: the residual 0 has a closure in a constant"})
 check(emit::program(residuals.append([closed])), Err{"pe::emit: the residual 9 has a closure in a constant"})
+
+section("a residual with a function or a term to build gives Err instead of a program")
+kept := pe{|
+scaled(xs, y) := xs.map(x -> x * y)
+pair(x, y) := (x, y)
+tested(v) := v
+tested((a, b)) := a
+called(y) := { f := x -> x + y; f(2) }
+|}
+left(f) := emit::program([residuals.first(), pe::specialize(kept, f, [])])
+check(left('scaled), Err{"pe::emit: the residual 1 has Lambda in the body of a function"})
+check(left('pair), Err{"pe::emit: the residual 1 has Tuple in the body of a function"})
+check(left('tested), Err{"pe::emit: the residual 1 has Fusion in the body of a function"})
+check(head(left('called)), 'Prog)
