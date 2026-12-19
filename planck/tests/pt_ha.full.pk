@@ -1,0 +1,60 @@
+import pe
+import string
+import list
+import table
+print("LOADED")
+dfs(f, vs) := handle { r := f(); [r] } with (Amb{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+out_call(f, v) := f(v)
+out_list(fs, v) := fs.first()(v)
+out_term(b, v) := arg(b, 0)(v)
+out_table(t, v) := t.get("a", none)(v)
+out_boxed(b, v) := arg(b, 0).get("a", none)(v)
+out_put(b, f) := { arg(b, 0).set("a", f); 0 }
+out_both(f, g) := f(g)
+out_first_both(fs, g) := fs.first()(g)
+kept_outside := table::new()
+out_keep(f) := { kept_outside.set("a", f); 0 }
+out_kept() := kept_outside.get("a", none)
+out_fire(v) := kept_outside.get("a", none)(v)
+run(r) := eval(r, env_global())
+whiles(e) := if (type(e) != MExpr) 0 else {
+    n := if (head(e) == 'While) 1 else 0
+    i := 0
+    while (i < arity(e)) { n = n + whiles(arg(e, i)); i = i + 1 }
+    n
+}
+nodes(e) := if (type(e) != MExpr) 1 else {
+    n := 1
+    i := 0
+    while (i < arity(e)) { n = n + nodes(arg(e, i)); i = i + 1 }
+    n
+}
+prog := pe{|
+amb() := perform Amb{}
+one(v) := v + amb()
+basic(x, y) := { c := x; r := amb(); c = c + r; c }
+list_call(x, y) := { c := x; r := out_list([one], 0); c = c + r; c }
+set_method(x, y) := { c := x; t := table::new(); t.set("a", one); r := out_table(t, 0); c = c + r; c }
+set_index(x, y) := { c := x; t := table::new(); t["a"] = one; r := out_table(t, 0); c = c + r; c }
+put_in_term(x, y) := { c := x; t := table::new(); out_put(Box{t}, one); r := out_table(t, 0); c = c + r; c }
+set_matched(x, y) := { c := x; b := Box{table::new()}; match b { Box{t} -> { t.set("a", one); 0 } }; r := out_boxed(b, 0); c = c + r; c }
+made(x) := f -> { d := x; s := out_call(f, 0); d = d + s; d }
+made_lambda(x, y) := { c := x; r := out_both(made(x), one); c = c + r; c }
+made_in_list(x, y) := { c := x; r := out_first_both([made(x)], one); c = c + r; c }
+made_picked(x, y) := { c := x; g := if (y > 0) made(x) else made(x + 1); r := g(one); c = c + r; c }
+nested_list(x, y) := { c := x; r := out_list([[one]].first(), 0); c = c + r; c }
+relay(f) := { g := f; h := [g]; out_list(h, 0) }
+rebound(x, y) := { c := x; r := relay(one); c = c + r; c }
+set_in_loop(x, y) := { c := x; f := 0; i := y; while (i > 0) { f = one; i = i - 1 }; r := out_call(f, 0); c = c + r; c }
+matched(x, y) := { c := x; r := match Box{[one, 1]} { Box{[f, n]} -> out_call(f, 0) }; c = c + r; c }
+|}
+eval(prog, env_global())
+print("START")
+for (f in ['basic, 'list_call, 'set_method, 'set_index, 'put_in_term, 'set_matched, 'made_lambda, 'made_in_list, 'made_picked, 'nested_list, 'rebound, 'set_in_loop, 'matched]) {
+    o := dfs(() -> eval(f, env_global())(1, 3), [10, 20])
+    b := pe::specialize(prog, f, [('x, 1)])
+    g := run(b)
+    n := dfs(() -> g(3), [10, 20])
+    print((if (o == n) 1 else 0, f, o, n))
+}
+print("END")
