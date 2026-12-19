@@ -1,0 +1,96 @@
+import pe
+import string
+import list
+import table
+print("LOADED")
+dfs(f, vs) := handle { r := f(); [r] } with (Amb{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+out_call(f, v) := f(v)
+out_list(fs, v) := fs.first()(v)
+out_term(b, v) := arg(b, 0)(v)
+out_table(t, v) := t.get("a", none)(v)
+out_boxed(b, v) := arg(b, 0).get("a", none)(v)
+out_put(b, f) := { arg(b, 0).set("a", f); 0 }
+out_both(f, g) := f(g)
+out_first_both(fs, g) := fs.first()(g)
+kept_outside := table::new()
+out_keep(f) := { kept_outside.set("a", f); 0 }
+out_kept() := kept_outside.get("a", none)
+out_fire(v) := kept_outside.get("a", none)(v)
+run(r) := eval(r, env_global())
+whiles(e) := if (type(e) != MExpr) 0 else {
+    n := if (head(e) == 'While) 1 else 0
+    i := 0
+    while (i < arity(e)) { n = n + whiles(arg(e, i)); i = i + 1 }
+    n
+}
+nodes(e) := if (type(e) != MExpr) 1 else {
+    n := 1
+    i := 0
+    while (i < arity(e)) { n = n + nodes(arg(e, i)); i = i + 1 }
+    n
+}
+
+multi(p, f, y) := {
+    eval(p, env_global())
+    o := dfs(() -> eval(f, env_global())(1, y), [10, 20])
+    b := pe::specialize(p, f, [('x, 1)])
+    g := run(b)
+    n := dfs(() -> g(y), [10, 20])
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+plain(p, f, n, y) := {
+    eval(p, env_global())
+    o := eval(f, env_global())(n, y)
+    b := pe::specialize(p, f, [('n, n)])
+    r := run(b)(y)
+    print((if (o == r) "same" else "DIFF", f, o, r, ("while", whiles(b)), ("nodes", nodes(b))))
+}
+print("START")
+w1 := pe{|
+find_pos(xs, v) := { i := 0; while (true) { if (i >= 4) break; if (xs[i] == v) break; i = i + 1 }; i }
+l1(n, xs) := { s := 0; i := 0; while (i < n) { s = s + find_pos(xs, i + 4); i = i + 1 }; s }
+|}
+plain(w1, 'l1, 3, (4, 5, 6, 7))
+w2 := pe{|
+find_pos(xs, v) := { i := 0; while (true) { if (i >= 4) break; if (xs[i] == v) break; i = i + 1 }; i }
+l2(n, xs) := { s := 0; i := 0; while (i < n) { t := find_pos(xs, i + 4); t = t * 2; s = s + t; i = i + 1 }; s }
+|}
+plain(w2, 'l2, 3, (4, 5, 6, 7))
+w3 := pe{|
+checked(v) := if (v < 0) perform Error{none, "negative"} else v
+l3(n, xs) := { s := 0; i := 0; while (i < n) { s = s + checked(xs[i]); i = i + 1 }; s }
+|}
+plain(w3, 'l3, 3, (4, 5, 6, 7))
+w4 := pe{|
+checked(v) := if (v < 0) perform Error{none, "negative"} else v
+l4(n, xs) := { s := 0; i := 0; while (i < n) { t := checked(xs[i]); t = t * 2; s = s + t; i = i + 1 }; s }
+|}
+plain(w4, 'l4, 3, (4, 5, 6, 7))
+w5 := pe{|
+checked(v) := if (v < 0) perform Error{none, "negative"} else v
+square(v) := { t := checked(v); t = t * t; t }
+l5(n, xs) := { s := 0; i := 0; while (i < n) { s = s + square(xs[i]); i = i + 1 }; s }
+|}
+plain(w5, 'l5, 3, (4, 5, 6, 7))
+w6 := pe{|
+l6(n, xs) := { s := 0; i := 0; while (i < n) { t := xs[i]; t = t * 2; s = s + t; i = i + 1 }; s }
+|}
+plain(w6, 'l6, 3, (4, 5, 6, 7))
+w7 := pe{|
+checked(v) := if (v < 0) perform Error{none, "negative"} else v
+all_checked(ys) := ys.map(checked)
+l7(n, xs) := { s := 0; i := 0; while (i < n) { t := xs[i]; t = t * 2; s = s + t; i = i + 1 }; s }
+|}
+plain(w7, 'l7, 3, (4, 5, 6, 7))
+w8 := pe{|
+checked(v) := if (v < 0) perform Error{none, "negative"} else v
+all_checked(ys) := ys.map(checked)
+l8(n, xs) := { s := 0; i := 0; while (i < n) { s = s + xs[i] * i; i = i + 1 }; s }
+|}
+plain(w8, 'l8, 3, (4, 5, 6, 7))
+w9 := pe{|
+early(v) := { if (v > 5) return 0; v }
+l9(n, xs) := { s := 0; i := 0; while (i < n) { t := early(xs[i]); t = t * 2; s = s + t; i = i + 1 }; s }
+|}
+plain(w9, 'l9, 3, (4, 5, 6, 7))
+print("END")
