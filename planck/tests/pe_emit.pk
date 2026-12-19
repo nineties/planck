@@ -47,6 +47,11 @@ place(x, y) := x
 place(1, "a") := 7
 fact(n) := n * fact(n - 1)
 fact(0) := 1
+scaled(x, k = 10, b = 1) := x * k + b
+two(a) := a * 100
+two(a, b) := a * 10 + b
+none_or_three() := 42
+none_or_three(a, b, c) := a * b + c
 |}
 
 residuals := [
@@ -63,7 +68,11 @@ residuals := [
     pe::specialize(prog, 'code, []),
     pe::specialize(prog, 'step, []),
     pe::specialize(prog, 'place, []),
-    pe::specialize(prog, 'fact, [])
+    pe::specialize(prog, 'fact, []),
+    pe::specialize(prog, 'scaled, []),
+    pe::specialize(prog, 'two, []),
+    pe::specialize(prog, 'none_or_three, []),
+    pe::specialize(prog, 'two, [('a, 4)])
 ]
 
 entry := native{| import "planck/lib/vm/types.native";
@@ -158,6 +167,9 @@ entry := native{| import "planck/lib/vm/types.native";
         run_text(h, "Do{Def{ask, none}, Set{ask, Lambda{Tuple{x}, Apply{int_add, Tuple{x, limit}}}}}");
         run_text(h, "Do{Def{send, none}, Set{send, Lambda{Tuple{f, xs}, Apply{f, Tuple{xs}}}}}");
         run_text(h, "Do{Def{both, none}, Set{both, Lambda{Tuple{f, a, b}, Apply{f, Tuple{a, b}}}}}");
+        run_text(h, "Do{Def{scaled, none}, Set{scaled, Fusion{Lambda{Tuple{x, k, b}, Apply{int_add, Tuple{Apply{int_mul, Tuple{x, k}}, b}}}, Fusion{Lambda{Tuple{x, k}, Apply{scaled, Tuple{x, k, 1}}}, Lambda{Tuple{x}, Apply{scaled, Tuple{x, 10, 1}}}}}}}");
+        run_text(h, "Do{Def{two, none}, Set{two, Fusion{Lambda{Tuple{a}, Apply{int_mul, Tuple{a, 100}}}, Lambda{Tuple{a, b}, Apply{int_add, Tuple{Apply{int_mul, Tuple{a, 10}}, b}}}}}}");
+        run_text(h, "Do{Def{none_or_three, none}, Set{none_or_three, Fusion{Lambda{Tuple{}, 42}, Lambda{Tuple{a, b, c}, Apply{int_add, Tuple{Apply{int_mul, Tuple{a, b}}, c}}}}}}");
         h
     }
 
@@ -340,6 +352,29 @@ entry := native{| import "planck/lib/vm/types.native";
         0
     }
 
+    fn omitted_arguments() -> i64 {
+        let h = new_vm(1048576, 262144);
+        if gives(h, "Apply{call_residual, Tuple{14, Tuple{3, 4, 7}}}", 19) != 0 { return 1; }
+        if gives(h, "Apply{call_residual, Tuple{14, Tuple{3, 2}}}", 7) != 0 { return 2; }
+        if gives(h, "Apply{call_residual, Tuple{14, Tuple{3}}}", 31) != 0 { return 3; }
+        if caught(h, "Handle{Apply{call_residual, Tuple{14, Tuple{}}}, Lambda{Tuple{e, k}, e}}", "call_residual: wrong arguments: ") != 0 { return 4; }
+        if caught(h, "Handle{Apply{call_residual, Tuple{14, Tuple{1, 2, 3, 4}}}, Lambda{Tuple{e, k}, e}}", "call_residual: wrong arguments: ") != 0 { return 5; }
+        0
+    }
+
+    fn counted_clauses() -> i64 {
+        let h = new_vm(1048576, 262144);
+        if gives(h, "Apply{call_residual, Tuple{15, Tuple{4}}}", 400) != 0 { return 1; }
+        if gives(h, "Apply{call_residual, Tuple{15, Tuple{4, 3}}}", 43) != 0 { return 2; }
+        if gives(h, "Apply{call_residual, Tuple{16, Tuple{}}}", 42) != 0 { return 3; }
+        if gives(h, "Apply{call_residual, Tuple{16, Tuple{1, 2, 3}}}", 5) != 0 { return 4; }
+        if caught(h, "Handle{Apply{call_residual, Tuple{16, Tuple{1}}}, Lambda{Tuple{e, k}, e}}", "call_residual: wrong arguments: ") != 0 { return 5; }
+        if gives(h, "Apply{call_residual, Tuple{17, Tuple{}}}", 400) != 0 { return 6; }
+        if gives(h, "Apply{call_residual, Tuple{17, Tuple{3}}}", 43) != 0 { return 7; }
+        if gives(h, "Handle{Apply{call_residual, Tuple{15, Tuple{none, 3}}}, Lambda{Tuple{e, k}, Apply{k, Tuple{50}}}}", 53) != 0 { return 8; }
+        0
+    }
+
     fn report(code: i64) -> i64 {
         let b = alloc(3);
         let c = code as u64;
@@ -369,6 +404,8 @@ entry := native{| import "planck/lib/vm/types.native";
         report(list_values());
         report(float_values());
         report(constant_clauses());
+        report(omitted_arguments());
+        report(counted_clauses());
         0
     }
 |}
@@ -435,9 +472,15 @@ check(string::parse_int(codes.nth(15)), 0)
 section("clauses with constants give the values of the functions")
 check(string::parse_int(codes.nth(16)), 0)
 
+section("scaled with one, two and three arguments, and with a number that it does not take")
+check(string::parse_int(codes.nth(17)), 0)
+
+section("clauses that take different numbers of arguments")
+check(string::parse_int(codes.nth(18)), 0)
+
 section("send with a closure constant gives Err instead of a program")
 check(emit::program([closed]), Err{"pe::emit: the residual 0 has a closure in a constant"})
-check(emit::program(residuals.append([closed])), Err{"pe::emit: the residual 14 has a closure in a constant"})
+check(emit::program(residuals.append([closed])), Err{"pe::emit: the residual 18 has a closure in a constant"})
 
 section("a residual with a function or a term to build gives Err instead of a program")
 kept := pe{|
@@ -452,6 +495,9 @@ check(left('scaled), Err{"pe::emit: the residual 1 has Lambda in the body of a f
 check(left('pair), Err{"pe::emit: the residual 1 has Tuple in the body of a function"})
 check(left('tested), Err{"pe::emit: the residual 1 has Fusion in the body of a function"})
 check(head(left('called)), 'Prog)
+no_lambda(f) := `Apply{Lambda{Tuple{}, Do{Def{g, none}, Set{g, !f}, g}}, Tuple{}}
+check(emit::program([residuals.first(), no_lambda(5)]), Err{"pe::emit: the residual 1 has no lambda for the function g"})
+check(emit::program([no_lambda('Fusion{Lambda{Tuple{x}, x}, h})]), Err{"pe::emit: the residual 0 has no lambda for the function g"})
 defining := arg(arg(arg('(module defining {
     shift(x) := x + 1
     export mapped(xs) := xs.map(shift)
