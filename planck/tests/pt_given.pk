@@ -1,0 +1,47 @@
+import pe
+import list
+print("LOADED")
+dfs(f, vs) := handle { r := f(); [r] } with (Amb{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+outer_amb(v) := v + perform Amb{}
+run(r) := eval(r, env_global())
+whiles(e) := if (type(e) != MExpr) 0 else {
+    n := if (head(e) == 'While) 1 else 0
+    i := 0
+    while (i < arity(e)) { n = n + whiles(arg(e, i)); i = i + 1 }
+    n
+}
+prog := pe{|
+app(g, v) := g(v)
+app_twice(g, v) := app(g, app(g, v))
+applied_in(g) := v -> g(v)
+direct(x, f) := { c := x; r := 0; if (x > 0) { r = f(0) } else 0; c = c + r; c }
+branched(x, f, y) := { c := x; r := 0; if (y > 0) { r = f(0) } else 0; c = c + r; c }
+passed(x, f, y) := { c := x; r := 0; if (y > 0) { r = app(f, 0) } else 0; c = c + r; c }
+passed_twice(x, f, y) := { c := x; r := 0; if (y > 0) { r = app_twice(f, 0) } else 0; c = c + r; c }
+in_lambda(x, f, y) := { c := x; r := 0; if (y > 0) { r = [0].map(v -> f(v)).first() } else 0; c = c + r; c }
+in_made(x, f, y) := { c := x; r := 0; if (y > 0) { r = [0].map(applied_in(f)).first() } else 0; c = c + r; c }
+aliased(x, f, y) := { c := x; r := 0; if (y > 0) { g := f; r = app(g, 0) } else 0; c = c + r; c }
+from_list(x, fs, y) := { c := x; r := 0; if (y > 0) { r = fs.first()(0) } else 0; c = c + r; c }
+listed(x, f, y) := { c := x; r := 0; if (y > 0) { r = app([f].first(), 0) } else 0; c = c + r; c }
+later := none
+keep(f) := { later = f; 0 }
+kept(x, f, y) := { keep(f); c := x; r := 0; if (y > 0) { r = later(0) } else 0; c = c + r; c }
+maker(i) := v -> v + i
+made_in_loop(n, x) := { s := 0; i := 0; while (i < n) { s = s + maker(i)(x); i = i + 1 }; s }
+bump(v) := v + 1
+twice_in_loop(n, x) := { s := 0; i := 0; while (i < n) { s = s + app_twice(bump, x) * i; i = i + 1 }; s }
+|}
+eval(prog, env_global())
+print("START")
+for (f in ['branched, 'passed, 'passed_twice, 'in_lambda, 'in_made, 'aliased, 'listed, 'kept, 'from_list]) {
+    h := if (f == 'from_list) [outer_amb] else outer_amb
+    o := dfs(() -> eval(f, env_global())(1, h, 3), [10, 20])
+    g := run(pe::specialize(prog, f, [('x, 1)]))
+    n := dfs(() -> g(h, 3), [10, 20])
+    print((if (o == n) 1 else 0, f, o, n))
+}
+for (f in ['made_in_loop, 'twice_in_loop]) {
+    b := pe::specialize(prog, f, [('n, 3)])
+    print((f, eval(f, env_global())(3, 5), run(b)(5), ("while", whiles(b))))
+}
+print("END")
