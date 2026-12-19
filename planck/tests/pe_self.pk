@@ -164,6 +164,52 @@ same(shapes, 'as_values, f -> f(3))
 same(shapes, 'direct, f -> f(3))
 same(shapes, 'object, f -> f(3))
 
+section("true, false and none as patterns in the definitions")
+constants := body_of('(module constants {
+    flag(x) := "other"
+    flag(true) := "true"
+    flag(false) := "false"
+    flag(none) := "none"
+    second(_) := 0
+    second(Box{true, x}) := x
+    export each(xs) := xs.map(flag)
+    export seconds(xs) := xs.map(second)
+    export one(x) := (flag(x), [x].map(flag))
+    export known() := (flag(true), flag(none), flag(7), [true].map(flag))
+}))
+r = same(constants, 'each, f -> f([true, false, none, 5]))
+check(has_definitions(r), true)
+check(run(r)([true, false, none, 5]), ["true", "false", "none", "other"])
+same(constants, 'seconds, f -> f([Box{true, 3}, Box{false, 4}, 1]))
+same(constants, 'one, f -> (f(true), f(none), f(2)))
+same(constants, 'known, f -> f())
+agree(constants, 'one, [('x, false)], f -> f(false), f -> f())
+
+section("definitions with the names of builtins and types")
+named := body_of('(module named {
+    head := 5
+    equal := 7
+    arity(x) := x + head
+    not(x) := x * 2
+    Int := String
+    text(_) := "no"
+    text(n @ Int) := "string"
+    digit(_) := "many"
+    digit(1) := "one"
+    export heads(xs) := xs.map(arity)
+    export nots(xs) := (xs.map(not), not(3), head, equal)
+    export texts(xs) := (xs.map(text), text(xs.first()), text(4))
+    export digits(xs) := (xs.map(digit), digit(xs.first()), digit(1))
+    export later(x) := { head := x; (head, [1].map(arity), arity(1)) }
+}))
+r = same(named, 'heads, f -> f([1, 2]))
+check(has_definitions(r), true)
+check(run(r)([1, 2]), [6, 7])
+same(named, 'nots, f -> f([1, 2]))
+same(named, 'texts, f -> f(["a", 2]))
+same(named, 'digits, f -> f([1, 2]))
+same(named, 'later, f -> f(9))
+
 section("a small partial evaluator")
 tiny := body_of('(module tiny {
     ops := ['Add, 'Mul]
