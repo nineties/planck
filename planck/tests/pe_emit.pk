@@ -39,6 +39,14 @@ depth(n) := if (n == 0) 0 else 1 + depth(n - 1)
 ask(x) := x + limit
 send(f, xs) := f(xs)
 both(f, a, b) := f(a, b)
+digit(v) := match v { 1 -> 10 | _ -> 20 }
+code(v) := match v { "a" -> 1 | 'b -> 2 | true -> 3 | none -> 4 | 100000000000000000000 -> 5 | _ -> 6 }
+step(_) := 3
+step(1) := 2
+place(x, y) := x
+place(1, "a") := 7
+fact(n) := n * fact(n - 1)
+fact(0) := 1
 |}
 
 residuals := [
@@ -50,7 +58,12 @@ residuals := [
     pe::specialize(prog, 'depth, []),
     pe::specialize(prog, 'ask, []),
     pe::specialize(prog, 'send, [('xs, [1, [2, 3], 100000000000000000000, stof("2.5"), stof("0.0")])]),
-    pe::specialize(prog, 'both, [('a, stof("1.5")), ('b, stof("0.0") * (0 - 1))])
+    pe::specialize(prog, 'both, [('a, stof("1.5")), ('b, stof("0.0") * (0 - 1))]),
+    pe::specialize(prog, 'digit, []),
+    pe::specialize(prog, 'code, []),
+    pe::specialize(prog, 'step, []),
+    pe::specialize(prog, 'place, []),
+    pe::specialize(prog, 'fact, [])
 ]
 
 entry := native{| import "planck/lib/vm/types.native";
@@ -303,6 +316,30 @@ entry := native{| import "planck/lib/vm/types.native";
         0
     }
 
+    fn gives(h: *Heap, t: [u8], n: i64) -> i64 {
+        if run_text(h, t) == mk_int(n) { return 0; }
+        1
+    }
+
+    fn constant_clauses() -> i64 {
+        let h = new_vm(1048576, 262144);
+        if gives(h, "Apply{call_residual, Tuple{9, Tuple{1}}}", 10) != 0 { return 1; }
+        if gives(h, "Apply{call_residual, Tuple{9, Tuple{2}}}", 20) != 0 { return 2; }
+        if gives(h, "Apply{call_residual, Tuple{10, Tuple{\"a\"}}}", 1) != 0 { return 3; }
+        if gives(h, "Apply{call_residual, Tuple{10, Tuple{Quote{b}}}}", 2) != 0 { return 4; }
+        if gives(h, "Apply{call_residual, Tuple{10, Tuple{true}}}", 3) != 0 { return 5; }
+        if gives(h, "Apply{call_residual, Tuple{10, Tuple{none}}}", 4) != 0 { return 6; }
+        if gives(h, "Apply{call_residual, Tuple{10, Tuple{100000000000000000000}}}", 5) != 0 { return 7; }
+        if gives(h, "Apply{call_residual, Tuple{10, Tuple{false}}}", 6) != 0 { return 8; }
+        if gives(h, "Apply{call_residual, Tuple{11, Tuple{1}}}", 2) != 0 { return 9; }
+        if gives(h, "Apply{call_residual, Tuple{11, Tuple{2}}}", 3) != 0 { return 10; }
+        if gives(h, "Apply{call_residual, Tuple{12, Tuple{1, \"a\"}}}", 7) != 0 { return 11; }
+        if gives(h, "Apply{call_residual, Tuple{12, Tuple{1, \"b\"}}}", 1) != 0 { return 12; }
+        if gives(h, "Apply{call_residual, Tuple{12, Tuple{5, \"a\"}}}", 5) != 0 { return 13; }
+        if gives(h, "Apply{call_residual, Tuple{13, Tuple{5}}}", 120) != 0 { return 14; }
+        0
+    }
+
     fn report(code: i64) -> i64 {
         let b = alloc(3);
         let c = code as u64;
@@ -331,6 +368,7 @@ entry := native{| import "planck/lib/vm/types.native";
         report(deep_stops());
         report(list_values());
         report(float_values());
+        report(constant_clauses());
         0
     }
 |}
@@ -394,9 +432,12 @@ check(string::parse_int(codes.nth(14)), 0)
 section("both with the float constants 1.5 and -0.0 gives the floats of both")
 check(string::parse_int(codes.nth(15)), 0)
 
+section("clauses with constants give the values of the functions")
+check(string::parse_int(codes.nth(16)), 0)
+
 section("send with a closure constant gives Err instead of a program")
 check(emit::program([closed]), Err{"pe::emit: the residual 0 has a closure in a constant"})
-check(emit::program(residuals.append([closed])), Err{"pe::emit: the residual 9 has a closure in a constant"})
+check(emit::program(residuals.append([closed])), Err{"pe::emit: the residual 14 has a closure in a constant"})
 
 section("a residual with a function or a term to build gives Err instead of a program")
 kept := pe{|
