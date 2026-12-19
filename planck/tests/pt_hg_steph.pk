@@ -1,0 +1,88 @@
+import os
+import list
+import table
+import pe
+kids(e) := if (type(e) == List) e else if (type(e) == MExpr) list::range(0, arity(e)).map(i -> arg(e, i)) else []
+fun nodes
+nodes = e -> kids(e).foldl((acc, k) -> acc + nodes(k), 1)
+log := []
+note(n) := { log = n :: log; n }
+logged(th) := { log = []; v := th(); (v, log) }
+pts := [0, 1, 2, 3, 5, 6, 37, 1000, 12345, 99999]
+one(tag, g, f, statics, want) := {
+    t := os::time_ns()
+    r := pe::specialize(g, f, statics)
+    ms := (os::time_ns() - t) // 1000000
+    k := eval(r, env_global())
+    bad := pts.filter(x -> logged(() -> k(x)) != logged(() -> want(x)))
+    print(f"{tag} {f}: ms {ms} nodes {nodes(r)} functions {arity(arg(arg(r, 0), 1)) // 2} bad {bad}")
+}
+print("START")
+g_1 := pe{|
+ma([], ys, acc, x) := acc
+ma(a :: xs, ys, acc, x) := if (x % 2 == 0) mb(xs, ys, a :: acc, x // 2) else mc(a :: xs, ys, acc, x // 2)
+mb(xs, [], acc, x) := acc
+mb(xs, b :: ys, acc, x) := if (x % 2 == 0) mc(xs, ys, acc, x // 2) else ma(xs, b :: ys, acc, x // 2)
+mc([], ys, acc, x) := 0 :: acc
+mc(xs, [], acc, x) := 1 :: acc
+mc(a :: xs, b :: ys, acc, x) := if (x % 2 == 0) ma(xs, b :: ys, acc, x // 2) else mb(a :: xs, ys, b :: acc, x // 2)
+tl(a :: xs) := xs
+g1(s, on, p, x) := if (on == 0) x else if (arg(s, 0) == []) { if (arg(s, 1) == 1) x + 1000 else x + 1 } else if (x % 2 == 0) g1(St{tl(arg(s, 0)), arg(s, 1)}, on, p, x // 2) else g1(St{tl(arg(s, 0)), arg(s, 1)}, 0, p, x // 2)
+c_start(p, q, x) := (ma(p, q, [], x), g1(St{p, 0}, 1, p, x))
+|}
+eval(g_1, env_global())
+one("hg_steph 1", g_1, 'c_start, [('p, [7, 8, 9]), ('q, [7, 8, 9])], x -> c_start([7, 8, 9], [7, 8, 9], x))
+g_2 := pe{|
+ma([], ys, acc, x) := acc
+ma(a :: xs, ys, acc, x) := if (x % 2 == 0) mb(xs, ys, a :: acc, x // 2) else mc(a :: xs, ys, acc, x // 2)
+mb(xs, [], acc, x) := acc
+mb(xs, b :: ys, acc, x) := if (x % 2 == 0) mc(xs, ys, acc, x // 2) else ma(xs, b :: ys, acc, x // 2)
+mc([], ys, acc, x) := 0 :: acc
+mc(xs, [], acc, x) := 1 :: acc
+mc(a :: xs, b :: ys, acc, x) := if (x % 2 == 0) ma(xs, b :: ys, acc, x // 2) else mb(a :: xs, ys, b :: acc, x // 2)
+tl(a :: xs) := xs
+g1(s, on, p, x) := if (on == 0) x else if (arg(s, 0) == []) { if (arg(s, 1) == 1) g2(St{p, 0}, 1, p, x) else x + 1 } else if (x % 2 == 0) g1(St{tl(arg(s, 0)), arg(s, 1)}, on, p, x // 2) else g1(St{tl(arg(s, 0)), arg(s, 1)}, 0, p, x // 2)
+g2(s, on, p, x) := if (on == 0) x else if (arg(s, 0) == []) { if (arg(s, 1) == 1) x + 1000 else x + 2 } else if (x % 2 == 0) g2(St{tl(arg(s, 0)), arg(s, 1)}, on, p, x // 2) else g2(St{tl(arg(s, 0)), arg(s, 1)}, 0, p, x // 2)
+c_start(p, q, x) := (ma(p, q, [], x), g1(St{p, 0}, 1, p, x))
+|}
+eval(g_2, env_global())
+one("hg_steph 2", g_2, 'c_start, [('p, [7, 8, 9]), ('q, [7, 8, 9])], x -> c_start([7, 8, 9], [7, 8, 9], x))
+g_4 := pe{|
+ma([], ys, acc, x) := acc
+ma(a :: xs, ys, acc, x) := if (x % 2 == 0) mb(xs, ys, a :: acc, x // 2) else mc(a :: xs, ys, acc, x // 2)
+mb(xs, [], acc, x) := acc
+mb(xs, b :: ys, acc, x) := if (x % 2 == 0) mc(xs, ys, acc, x // 2) else ma(xs, b :: ys, acc, x // 2)
+mc([], ys, acc, x) := 0 :: acc
+mc(xs, [], acc, x) := 1 :: acc
+mc(a :: xs, b :: ys, acc, x) := if (x % 2 == 0) ma(xs, b :: ys, acc, x // 2) else mb(a :: xs, ys, b :: acc, x // 2)
+tl(a :: xs) := xs
+g1(s, on, p, x) := if (on == 0) x else if (arg(s, 0) == []) { if (arg(s, 1) == 1) g2(St{p, 0}, 1, p, x) else x + 1 } else if (x % 2 == 0) g1(St{tl(arg(s, 0)), arg(s, 1)}, on, p, x // 2) else g1(St{tl(arg(s, 0)), arg(s, 1)}, 0, p, x // 2)
+g2(s, on, p, x) := if (on == 0) x else if (arg(s, 0) == []) { if (arg(s, 1) == 1) g3(St{p, 0}, 1, p, x) else x + 2 } else if (x % 2 == 0) g2(St{tl(arg(s, 0)), arg(s, 1)}, on, p, x // 2) else g2(St{tl(arg(s, 0)), arg(s, 1)}, 0, p, x // 2)
+g3(s, on, p, x) := if (on == 0) x else if (arg(s, 0) == []) { if (arg(s, 1) == 1) g4(St{p, 0}, 1, p, x) else x + 3 } else if (x % 2 == 0) g3(St{tl(arg(s, 0)), arg(s, 1)}, on, p, x // 2) else g3(St{tl(arg(s, 0)), arg(s, 1)}, 0, p, x // 2)
+g4(s, on, p, x) := if (on == 0) x else if (arg(s, 0) == []) { if (arg(s, 1) == 1) x + 1000 else x + 4 } else if (x % 2 == 0) g4(St{tl(arg(s, 0)), arg(s, 1)}, on, p, x // 2) else g4(St{tl(arg(s, 0)), arg(s, 1)}, 0, p, x // 2)
+c_start(p, q, x) := (ma(p, q, [], x), g1(St{p, 0}, 1, p, x))
+|}
+eval(g_4, env_global())
+one("hg_steph 4", g_4, 'c_start, [('p, [7, 8, 9]), ('q, [7, 8, 9])], x -> c_start([7, 8, 9], [7, 8, 9], x))
+g_8 := pe{|
+ma([], ys, acc, x) := acc
+ma(a :: xs, ys, acc, x) := if (x % 2 == 0) mb(xs, ys, a :: acc, x // 2) else mc(a :: xs, ys, acc, x // 2)
+mb(xs, [], acc, x) := acc
+mb(xs, b :: ys, acc, x) := if (x % 2 == 0) mc(xs, ys, acc, x // 2) else ma(xs, b :: ys, acc, x // 2)
+mc([], ys, acc, x) := 0 :: acc
+mc(xs, [], acc, x) := 1 :: acc
+mc(a :: xs, b :: ys, acc, x) := if (x % 2 == 0) ma(xs, b :: ys, acc, x // 2) else mb(a :: xs, ys, b :: acc, x // 2)
+tl(a :: xs) := xs
+g1(s, on, p, x) := if (on == 0) x else if (arg(s, 0) == []) { if (arg(s, 1) == 1) g2(St{p, 0}, 1, p, x) else x + 1 } else if (x % 2 == 0) g1(St{tl(arg(s, 0)), arg(s, 1)}, on, p, x // 2) else g1(St{tl(arg(s, 0)), arg(s, 1)}, 0, p, x // 2)
+g2(s, on, p, x) := if (on == 0) x else if (arg(s, 0) == []) { if (arg(s, 1) == 1) g3(St{p, 0}, 1, p, x) else x + 2 } else if (x % 2 == 0) g2(St{tl(arg(s, 0)), arg(s, 1)}, on, p, x // 2) else g2(St{tl(arg(s, 0)), arg(s, 1)}, 0, p, x // 2)
+g3(s, on, p, x) := if (on == 0) x else if (arg(s, 0) == []) { if (arg(s, 1) == 1) g4(St{p, 0}, 1, p, x) else x + 3 } else if (x % 2 == 0) g3(St{tl(arg(s, 0)), arg(s, 1)}, on, p, x // 2) else g3(St{tl(arg(s, 0)), arg(s, 1)}, 0, p, x // 2)
+g4(s, on, p, x) := if (on == 0) x else if (arg(s, 0) == []) { if (arg(s, 1) == 1) g5(St{p, 0}, 1, p, x) else x + 4 } else if (x % 2 == 0) g4(St{tl(arg(s, 0)), arg(s, 1)}, on, p, x // 2) else g4(St{tl(arg(s, 0)), arg(s, 1)}, 0, p, x // 2)
+g5(s, on, p, x) := if (on == 0) x else if (arg(s, 0) == []) { if (arg(s, 1) == 1) g6(St{p, 0}, 1, p, x) else x + 5 } else if (x % 2 == 0) g5(St{tl(arg(s, 0)), arg(s, 1)}, on, p, x // 2) else g5(St{tl(arg(s, 0)), arg(s, 1)}, 0, p, x // 2)
+g6(s, on, p, x) := if (on == 0) x else if (arg(s, 0) == []) { if (arg(s, 1) == 1) g7(St{p, 0}, 1, p, x) else x + 6 } else if (x % 2 == 0) g6(St{tl(arg(s, 0)), arg(s, 1)}, on, p, x // 2) else g6(St{tl(arg(s, 0)), arg(s, 1)}, 0, p, x // 2)
+g7(s, on, p, x) := if (on == 0) x else if (arg(s, 0) == []) { if (arg(s, 1) == 1) g8(St{p, 0}, 1, p, x) else x + 7 } else if (x % 2 == 0) g7(St{tl(arg(s, 0)), arg(s, 1)}, on, p, x // 2) else g7(St{tl(arg(s, 0)), arg(s, 1)}, 0, p, x // 2)
+g8(s, on, p, x) := if (on == 0) x else if (arg(s, 0) == []) { if (arg(s, 1) == 1) x + 1000 else x + 8 } else if (x % 2 == 0) g8(St{tl(arg(s, 0)), arg(s, 1)}, on, p, x // 2) else g8(St{tl(arg(s, 0)), arg(s, 1)}, 0, p, x // 2)
+c_start(p, q, x) := (ma(p, q, [], x), g1(St{p, 0}, 1, p, x))
+|}
+eval(g_8, env_global())
+one("hg_steph 8", g_8, 'c_start, [('p, [7, 8, 9]), ('q, [7, 8, 9])], x -> c_start([7, 8, 9], [7, 8, 9], x))
+print("DONE")
