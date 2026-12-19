@@ -1,0 +1,82 @@
+import pe
+import string
+import list
+import table
+print("LOADED")
+dfs(f, vs) := handle { r := f(); [r] } with (Amb{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+out_call(f, v) := f(v)
+out_list(fs, v) := fs.first()(v)
+out_term(b, v) := arg(b, 0)(v)
+out_table(t, v) := t.get("a", none)(v)
+out_boxed(b, v) := arg(b, 0).get("a", none)(v)
+out_put(b, f) := { arg(b, 0).set("a", f); 0 }
+out_both(f, g) := f(g)
+out_first_both(fs, g) := fs.first()(g)
+kept_outside := table::new()
+out_keep(f) := { kept_outside.set("a", f); 0 }
+out_kept() := kept_outside.get("a", none)
+out_fire(v) := kept_outside.get("a", none)(v)
+run(r) := eval(r, env_global())
+whiles(e) := if (type(e) != MExpr) 0 else {
+    n := if (head(e) == 'While) 1 else 0
+    i := 0
+    while (i < arity(e)) { n = n + whiles(arg(e, i)); i = i + 1 }
+    n
+}
+nodes(e) := if (type(e) != MExpr) 1 else {
+    n := 1
+    i := 0
+    while (i < arity(e)) { n = n + nodes(arg(e, i)); i = i + 1 }
+    n
+}
+
+multi(p, f, y) := {
+    eval(p, env_global())
+    o := dfs(() -> eval(f, env_global())(1, y), [10, 20])
+    b := pe::specialize(p, f, [('x, 1)])
+    g := run(b)
+    n := dfs(() -> g(y), [10, 20])
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+plain(p, f, n, y) := {
+    eval(p, env_global())
+    o := eval(f, env_global())(n, y)
+    b := pe::specialize(p, f, [('n, n)])
+    r := run(b)(y)
+    print((if (o == r) "same" else "DIFF", f, o, r, ("while", whiles(b)), ("nodes", nodes(b))))
+}
+print("START")
+
+given(p, f, st, args, all) := {
+    eval(p, env_global())
+    o := dfs(() -> all(eval(f, env_global())), [10, 20])
+    g := run(pe::specialize(p, f, st))
+    n := dfs(() -> args(g), [10, 20])
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+outer_one(v) := v + perform Amb{}
+q1 := pe{| u1(x, fs, y) := { c := x; r := out_list(fs, 0); c = c + r; c }
+|}
+given(q1, 'u1, [('x, 1), ('fs, [outer_one])], g -> g(3), h -> h(1, [outer_one], 3))
+given(q1, 'u1, [('x, 1)], g -> g([outer_one], 3), h -> h(1, [outer_one], 3))
+q2 := pe{| u2(x, f, y) := { c := x; r := out_call(f, 0); c = c + r; c }
+|}
+given(q2, 'u2, [('x, 1)], g -> g(outer_one, 3), h -> h(1, outer_one, 3))
+given(q2, 'u2, [('x, 1), ('f, outer_one)], g -> g(3), h -> h(1, outer_one, 3))
+q3 := pe{| u3(x, f, y) := { c := x; r := [0].map(f).first(); c = c + r; c }
+|}
+given(q3, 'u3, [('x, 1)], g -> g(outer_one, 3), h -> h(1, outer_one, 3))
+q4 := pe{| u4(x, f, y) := { h := [v -> f(v)]; c := x; r := out_list(h, 0); c = c + r; c }
+|}
+given(q4, 'u4, [('x, 1)], g -> g(outer_one, 3), h -> h(1, outer_one, 3))
+q5 := pe{| u5(x, f, y) := { c := x; r := f(0); c = c + r; c }
+|}
+given(q5, 'u5, [('x, 1)], g -> g(outer_one, 3), h -> h(1, outer_one, 3))
+call_back(v) := back_one(v)
+q6 := pe{|
+amb() := perform Amb{}
+back_one(v) := v + amb()
+u6(x, y) := { c := x; r := call_back(0); c = c + r; c }
+|}
+given(q6, 'u6, [('x, 1)], g -> g(3), h -> h(1, 3))
+print("END")
