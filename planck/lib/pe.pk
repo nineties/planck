@@ -168,30 +168,10 @@ module pe {
             parts(cs).foldl((acc, c) -> union(read_in_lambdas(arg(c, 2)), acc), acc), funs_free(e))
         else parts(e).foldl((acc, a) -> union(read_in_lambdas(a), acc), [])
 
-    called_names(e) := if (type(e) != MExpr or head(e) == 'Quote) []
-        else {
-            inner := parts(e).foldl((acc, a) -> union(called_names(a), acc), [])
-            f := if (head(e) == 'Apply) arg(e, 0) else e
-            fs := here_parts(f)
-            if (head(e) != 'Apply) inner
-            else if (type(f) == Symbol) union([f], inner)
-            else if (fs == []) union([none], inner)
-            else if (type(fs.last()) == Symbol) union([fs.last()], inner)
-            else inner
-        }
-
     defines_lambda(e) := is_head(e, 'Def) and {
         fs := here_parts(arg(e, 1))
         fs != [] and type(fs.last()) != Symbol
     }
-
-    bound_functions(e) := if (type(e) != MExpr or head(e) == 'Quote) []
-        else {
-            inner := parts(e).concat_map(bound_functions)
-            if (head(e) == funs_tag) parts(arg(e, 0)).append(inner)
-            else if (defines_lambda(e)) arg(e, 0) :: inner
-            else inner
-        }
 
     bound_values(e) := if (type(e) != MExpr or head(e) == 'Quote) []
         else if (head(e) == 'Lambda) parts(arg(e, 0)).concat_map(pattern_names).append(bound_values(arg(e, 1)))
@@ -199,6 +179,31 @@ module pe {
             parts(arg(c, 1)).concat_map(pattern_names).append(bound_values(arg(c, 2)))))
         else if (head(e) == 'Set or head(e) == 'Def and not(defines_lambda(e))) arg(e, 0) :: bound_values(arg(e, 1))
         else parts(e).concat_map(bound_values)
+
+    fun called_outside
+
+    called_in_call(f, xs, values) := {
+        fs := here_parts(f)
+        inner := if (type(f) == Symbol) [f]
+            else if (fs == []) union([none], called_outside(f, values))
+            else if (type(fs.last()) == Symbol) union([fs.last()], called_outside(f, values))
+            else called_outside(f, values)
+        union(inner, called_outside(xs, values))
+    }
+
+    called_outside = (e, values) -> if (type(e) != MExpr or head(e) == 'Quote) []
+        else if (head(e) == 'Apply) called_in_call(arg(e, 0), arg(e, 1), values)
+        else if (head(e) == 'Do) reverse(parts(e)).foldl((acc, s) -> {
+            names := if (defines_lambda(s)) [arg(s, 0)]
+                else if (is_head(s, funs_tag)) parts(arg(s, 0))
+                else []
+            hidden := minus(names, values)
+            if (is_head(s, funs_tag)) minus(union(called_outside(s, values), acc), hidden)
+            else union(called_outside(s, values), minus(acc, hidden))
+        }, [])
+        else parts(e).foldl((acc, a) -> union(called_outside(a, values), acc), [])
+
+    frames_below(env, n) := if (env.length() <= n) env else frames_below(env.rest(), n)
 
     closes(e) := if (type(e) != MExpr or head(e) == 'Quote) false
         else if (head(e) == 'Lambda or head(e) == funs_tag) true
@@ -876,11 +881,12 @@ module pe {
 
         fun noisy_call
 
+        noisy_calls(e, values, env, hist) := called_outside(e, values).any(f ->
+            values.member(f) or noisy_call(f, env, hist))
+
         noisy_body(ps, body, env, hist) := {
             e := term('Lambda, [term('Tuple, ps), body])
-            values := bound_values(e)
-            own := bound_functions(e)
-            called_names(e).any(f -> values.member(f) or not(own.member(f)) and noisy_call(f, env, hist))
+            noisy_calls(e, bound_values(e), env, hist)
         }
 
         noisy_alts(alts, hist) := alts.any(a -> noisy_body(arg(a, 0), arg(a, 1), env_of(a, hist), hist))
@@ -912,6 +918,11 @@ module pe {
 
         noisy(e, env, hist) := asked(() -> noisy_body([], e, env, hist))
 
+        noisy_ahead(env, hist) := {
+            values := ahead.concat_map(l -> bound_values(arg(l, 0)))
+            asked(() -> ahead.any(l -> noisy_calls(arg(l, 0), values, frames_below(env, arg(l, 1)), hist)))
+        }
+
         noisy_alt(a, cur, hist) := asked(() -> if (is_run(a)) noisy_value(arg(a, 0), hist)
             else noisy_body(arg(a, 0), arg(a, 1), if (is_here(a)) cur else env_of(a, hist), hist))
 
@@ -942,9 +953,9 @@ module pe {
             union(guests_in(arg(a, 2)), if (rec == none) [] else guests_in(arg(rec, 1)))
         }
 
-        before(es, thunk) := {
+        before(e, env, thunk) := {
             outer := ahead
-            ahead = es.append(outer)
+            ahead = Later{e, env.length()} :: outer
             r := thunk()
             ahead = outer
             r
@@ -1084,7 +1095,7 @@ module pe {
         }
 
         spill(env, grabbing) := {
-            later := union(ahead.concat_map(assigned), [])
+            later := union(ahead.concat_map(l -> assigned(arg(l, 0))), [])
             moves(b) := later.member(arg(b, 0)) and is_known(arg(b, 1))
             if (later == [] or not(env.any(f -> f.any(moves))) or not(grabbing())) Pending{[], env}
             else {
@@ -1106,7 +1117,7 @@ module pe {
         }
 
         declare(n, x, e, env, hist) := if (grabs > entered and arg(info_of(hist), 2).member(x) and
-                noisy(term('Do, ahead), env, hist))
+                noisy_ahead(env, hist))
                 [term('Def, [n, none]), term('Set, [n, e])]
             else [term('Def, [n, e])]
 
@@ -1124,7 +1135,7 @@ module pe {
             rest := es
             for (e in es) {
                 rest = rest.rest()
-                r := before(rest, () -> ev(e, cur, hist))
+                r := before(term('Do, rest), cur, () -> ev(e, cur, hist))
                 i = i + 1
                 acc = push_all(acc, arg(r, 0))
                 if (i == n) val = arg(r, 1)
@@ -1137,16 +1148,16 @@ module pe {
         value_of(r) := block(arg(r, 0), expr(arg(r, 1)))
 
         ev_if(e, env, hist) := {
-            branches := [arg(e, 1), arg(e, 2)]
-            c := before(branches, () -> ev(arg(e, 0), env, hist))
+            branches := term('Tuple, [arg(e, 1), arg(e, 2)])
+            c := before(branches, env, () -> ev(arg(e, 0), env, hist))
             cv := arg(c, 1)
             if (cv == Static{true} or cv == Static{false}) {
                 a := if (cv == Static{true}) arg(e, 1) else arg(e, 2)
                 r := ev(a, [] :: arg(c, 2), hist)
                 Res{arg(c, 0).append(arg(r, 0)), arg(r, 1), arg(r, 2).rest()}
             } else {
-                s := spill(arg(c, 2), () -> noisy(term('Do, branches), arg(c, 2), hist))
-                m := materialize(arg(s, 1), branches.concat_map(assigned))
+                s := spill(arg(c, 2), () -> noisy(branches, arg(c, 2), hist))
+                m := materialize(arg(s, 1), assigned(branches))
                 env2 := arg(m, 1)
                 inner := into_branch(hist)
                 t := ev(arg(e, 1), [] :: env2, inner)
@@ -1163,8 +1174,8 @@ module pe {
             env2 := arg(m, 1)
             inner := into_loop(hist)
             if (grabbing) grabs = grabs + 1 else 0
-            c := before([e], () -> ev(arg(e, 0), [] :: env2, inner))
-            b := before([e], () -> ev(arg(e, 1), [] :: env2, inner))
+            c := before(e, env2, () -> ev(arg(e, 0), [] :: env2, inner))
+            b := before(e, env2, () -> ev(arg(e, 1), [] :: env2, inner))
             body := arg(b, 0).append(dropped(arg(b, 1)))
             Res{arg(s, 0).append(arg(m, 0)),
                 Dyn{term('While, [value_of(c),
@@ -1182,11 +1193,11 @@ module pe {
             unrolls := not(own.any(x -> inside.member(x))) and not(shares and rough.member(e))
             while (out == none) {
                 start := (grabs, size)
-                c := if (unrolls and steps < max_steps and size < limit) before([e], () -> ev(arg(e, 0), [] :: cur, hist))
+                c := if (unrolls and steps < max_steps and size < limit) before(e, cur, () -> ev(arg(e, 0), [] :: cur, hist))
                     else none
                 if (c != none and arg(c, 1) == Static{true}) {
                     steps = steps + 1
-                    b := before([e], () -> ev(arg(e, 1), [] :: arg(c, 2).rest(), hist))
+                    b := before(e, cur, () -> ev(arg(e, 1), [] :: arg(c, 2).rest(), hist))
                     if (shares and grabs > arg(start, 0)) {
                         rough = e :: rough
                         unrolls = false
@@ -1215,7 +1226,7 @@ module pe {
             else {
                 n := fresh(x)
                 first := variable(x, n, info_of(hist))
-                made := declare(n, x, expr(v), arg(r, 2), hist)
+                made := declare(n, x, expr(v), define(arg(r, 2), x, first), hist)
                 b := if (made.length() > 1 and is_head(first, 'Loc)) Mut{n} else first
                 if (reentered) guests = n :: guests else 0
                 Res{arg(r, 0).append(made), b, define(arg(r, 2), x, b)}
@@ -1224,7 +1235,7 @@ module pe {
 
         ev_set(e, env, hist) := {
             x := arg(e, 0)
-            r := before([e], () -> ev(arg(e, 1), env, hist))
+            r := before(e, env, () -> ev(arg(e, 1), env, hist))
             v := arg(r, 1)
             cur := arg(r, 2)
             b := lookup(cur, x)
@@ -1232,8 +1243,8 @@ module pe {
             else if (is_known(b) and is_known(v)) Res{arg(r, 0), v, rebind(cur, x, v)}
             else if (is_known(b)) {
                 n := fresh(x)
-                Res{arg(r, 0).append(declare(n, x, expr(v), cur, hist)), Mut{n},
-                    rebind(cur, x, Mut{n})}
+                after_set := rebind(cur, x, Mut{n})
+                Res{arg(r, 0).append(declare(n, x, expr(v), after_set, hist)), Mut{n}, after_set}
             } else Res{arg(r, 0), Dyn{term('Set, [arg(b, 0), expr(v)])}, cur}
         }
 
@@ -1244,7 +1255,7 @@ module pe {
             rest := xs
             for (a in xs) {
                 rest = rest.rest()
-                r := before(rest, () -> ev(a, cur, hist))
+                r := before(term('Tuple, rest), cur, () -> ev(a, cur, hist))
                 v := arg(r, 1)
                 if (arg(r, 0).all(quiet) and not(is_head(v, 'Dyn) and assigned(arg(v, 0)) != []))
                     stmts = stmts.append(arg(r, 0))
@@ -1494,23 +1505,24 @@ module pe {
         after(stmts, r) := Res{stmts.append(arg(r, 0)), arg(r, 1), arg(r, 2)}
 
         ev_here(fs, xs, env, hist) := {
-            a := ev_args(xs, env, hist)
+            arms := fs.filter(f -> type(f) != Symbol)
+            a := before(term('Tuple, arms), env, () -> ev_args(xs, env, hist))
             cur := arg(a, 2)
             last := fs.last()
             tail := if (type(last) == Symbol) last else none
-            before := if (tail == none) Static{none} else read(env, tail)
-            early := if (is_known(before) or is_head(before, 'Loc) or
+            joined := if (tail == none) Static{none} else read(env, tail)
+            early := if (is_known(joined) or is_head(joined, 'Loc) or
                 not(arg(a, 0).append(arg(a, 1).filter(v -> not(is_known(v))).map(v -> arg(v, 0))).any(e ->
-                    changes(e, arg(before, 0))))) none else fresh(tail)
-            here := fs.filter(f -> type(f) != Symbol).map(f -> Here{parts(arg(f, 0)), arg(f, 1)})
+                    changes(e, arg(joined, 0))))) none else fresh(tail)
+            here := arms.map(f -> Here{parts(arg(f, 0)), arg(f, 1)})
             more := if (tail == none) [] else {
-                v := if (early == none) before else Loc{early}
+                v := if (early == none) joined else Loc{early}
                 alts := alternatives(v, hist)
                 if (alts == none) [Run{v}] else alts
             }
             steps = steps + 1
             same_tail := if (xs.concat_map(assigned).member(tail)) none else tail
-            first := if (early == none) [] else [term('Def, [early, expr(before)])]
+            first := if (early == none) [] else [term('Def, [early, expr(joined)])]
             after(first.append(arg(a, 0)), dispatch(here.append(more), arg(a, 1), same_tail, '_nomatch, cur, hist))
         }
 
