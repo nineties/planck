@@ -204,10 +204,9 @@ module emit {
             if is_kind(h, args, Kind::MExpr) == 1 {
                 if mexpr_head(h, args) == x[3] && mexpr_arity(h, args) == n { return 1; }
             }
+            fail_value(h, "call_residual: wrong arguments: ", args);
             0
         }
-
-        fn pe_wrong(h: *Heap, args: u64) -> u64 { fail_value(h, "call_residual: wrong arguments: ", args) as u64 }
 
         fn pe_no_key(h: *Heap, key: u64) -> u64 { fail_value(h, "call_residual: no residual program: ", key) as u64 }
 
@@ -319,8 +318,6 @@ module emit {
 
     is_form(e, h, n) := type(e) == MExpr and head(e) == h and arity(e) == n
 
-    is_tuple(e) := type(e) == MExpr and head(e) == 'Tuple
-
     has_closure(e) := type(e) == Function
         or (type(e) == List and e.any(p -> has_closure(p)))
         or (type(e) == MExpr and (has_closure(head(e)) or term_parts(e).any(p -> has_closure(p))))
@@ -392,7 +389,6 @@ module emit {
         ExternDef{"pe_far", word_params.append(u64_params(["rs"])), "u64"},
         ExternDef{"pe_hop", word_params.append(u64_params(["s", "key", "t"])), "u64"},
         ExternDef{"pe_takes", word_params.append(u64_params(["args", "n"])), "u64"},
-        ExternDef{"pe_wrong", heap_params(["args"]), "u64"},
         ExternDef{"pe_no_key", heap_params(["key"]), "u64"},
         ExternDef{"pe_new", heap_params(["head", "n"]), "u64"},
         ExternDef{"pe_float", heap_params(["hi", "lo"]), "u64"},
@@ -405,22 +401,17 @@ module emit {
 
     shape_error() := panic("pe::emit: a residual is Apply{Lambda{Tuple{}, Do{Def{f, none}, ..., Set{f, Lambda{Tuple{x, ...}, e}}, ..., f}}, Tuple{}}")
 
-    lambdas_of(f, l) := if (is_form(l, 'Lambda, 2) and is_tuple(arg(l, 0)) and term_parts(arg(l, 0)).all(p -> type(p) == Symbol))
-            [Fun{f, term_parts(arg(l, 0)), arg(l, 1)}]
-        else if (is_form(l, 'Fusion, 2)) {
-            a := lambdas_of(f, arg(l, 0))
-            b := lambdas_of(f, arg(l, 1))
-            if (a == [] or b == []) [] else a.append(b)
-        } else []
-
     residual_functions(r) := {
         lam := if (is_form(r, 'Apply, 2)) arg(r, 0) else none
         body := if (is_form(lam, 'Lambda, 2)) arg(lam, 1) else none
         if (not(type(body) == MExpr and head(body) == 'Do and arity(body) > 0)) shape_error()
         es := term_parts(body)
-        sets := es.filter(d -> is_form(d, 'Set, 2))
-        unknown := sets.filter(d -> lambdas_of(arg(d, 0), arg(d, 1)) == [])
-        Residual{sets.concat_map(d -> lambdas_of(arg(d, 0), arg(d, 1))), es.last(), unknown.map(d -> arg(d, 0))}
+        fns := es.filter(d -> is_form(d, 'Set, 2)).map(d -> {
+            l := arg(d, 1)
+            if (not(is_form(l, 'Lambda, 2) and type(arg(l, 0)) == MExpr and head(arg(l, 0)) == 'Tuple)) shape_error()
+            Fun{arg(d, 0), term_parts(arg(l, 0)), arg(l, 1)}
+        })
+        Residual{fns, es.last()}
     }
 
     gen_function(name, params, fbody, callee, konst) := {
@@ -578,7 +569,7 @@ module emit {
             else if (type(e) == Symbol) {
                 i := local(e)
                 if (i >= 0) slot_var(i)
-                else if (callee(e) != []) panic(f"pe::emit: the residual function {e} is used as a value")
+                else if (callee(e) != none) panic(f"pe::emit: the residual function {e} is used as a value")
                 else global(e)
             } else if (type(e) != MExpr) panic(f"pe::emit: {e} of the residual cannot be emitted")
             else {
@@ -642,10 +633,9 @@ module emit {
                 else if (h == 'Apply) {
                     f := arg(e, 0)
                     xs := term_parts(arg(e, 1))
-                    gs := if (type(f) == Symbol and local(f) < 0) callee(f) else []
-                    if (gs != []) {
-                        g := gs.find(m -> arg(m, 2) == xs.length())
-                        if (g == none) panic(f"pe::emit: {f} does not take {xs.length()} arguments")
+                    g := if (type(f) == Symbol and local(f) < 0) callee(f) else none
+                    if (g != none) {
+                        if (arg(g, 2) != xs.length()) panic(f"pe::emit: {f} takes {arg(g, 2)} arguments")
                         direct(arg(g, 1), arg(g, 3), args_of(xs))
                     } else {
                         fo := copied(f)
@@ -721,10 +711,6 @@ module emit {
             return Err{f"pe::emit: the residual {held.first()} has the definition of {definition_held(residuals.nth(held.first()))}"}
         closed := upto(residuals.length()).filter(i -> has_closure(residuals.nth(i)))
         if (closed.length() > 0) return Err{f"pe::emit: the residual {closed.first()} has a closure in a constant"}
-        unknown := residuals.map(r -> arg(residual_functions(r), 2))
-        odd := upto(unknown.length()).filter(i -> unknown.nth(i) != [])
-        if (odd.length() > 0)
-            return Err{f"pe::emit: the residual {odd.first()} has no lambda for the function {unknown.nth(odd.first()).first()}"}
         kept := residuals.map(r -> unwritten_in(arg(residual_functions(r), 0).map(f -> arg(f, 2))))
         left := upto(kept.length()).filter(i -> kept.nth(i) != none)
         if (left.length() > 0)
@@ -758,22 +744,22 @@ module emit {
                 names = names.append([Name{arg(f, 0), f"pe_r{k}_{j}", arg(f, 1).length(), key}])
                 j = j + 1
             }
-            callee := s -> names.filter(m -> arg(m, 0) == s)
-            for (q in arg(res, 0).zip(names)) {
-                f := arg(q, 0)
-                items = items.append(gen_function(arg(arg(q, 1), 1), arg(f, 1), arg(f, 2), callee, konst))
+            callee := s -> names.find(m -> arg(m, 0) == s)
+            for (f in arg(res, 0)) {
+                g := callee(arg(f, 0))
+                items = items.append(gen_function(arg(g, 1), arg(f, 1), arg(f, 2), callee, konst))
             }
             root := callee(arg(res, 1))
-            if (root == []) shape_error()
-            roots = roots.append([Root{k, root}])
-            hops = hops.append(names.map(m -> Root{arg(m, 3), [m]}))
+            if (root == none) shape_error()
+            roots = roots.append([Root{k, arg(root, 1), arg(root, 2)}])
+            hops = hops.append(names.map(m -> Root{arg(m, 3), arg(m, 1), arg(m, 2)}))
             k = k + 1
         }
         run := FnDef{"pe_run", word_params.append(u64_params(["key", "args", "s", "r"])), "u64",
-            Block{roots.append(hops).map(t -> when(same(VarE{"key"}, int_word(arg(t, 0))),
-                arg(t, 1).map(m -> when(differ(CallE{"pe_takes", [heap_var, ctx_var, VarE{"args"}, word(arg(m, 2))]}, zero), [
-                    ReturnS{CallE{arg(m, 1), [heap_var, ctx_var, VarE{"s"}, VarE{"r"}].append(upto(arg(m, 2)).map(i -> CallE{"pe_arg", [heap_var, VarE{"args"}, word(i)]}))}}
-                ])).append([ReturnS{CallE{"pe_wrong", [heap_var, VarE{"args"}]}}]))), CallE{"pe_no_key", [heap_var, VarE{"key"}]}}}
+            Block{roots.append(hops).map(t -> when(same(VarE{"key"}, int_word(arg(t, 0))), [
+                when(same(CallE{"pe_takes", [heap_var, ctx_var, VarE{"args"}, word(arg(t, 2))]}, zero), [ReturnS{zero}]),
+                ReturnS{CallE{arg(t, 1), [heap_var, ctx_var, VarE{"s"}, VarE{"r"}].append(upto(arg(t, 2)).map(i -> CallE{"pe_arg", [heap_var, VarE{"args"}, word(i)]}))}}
+            ])), CallE{"pe_no_key", [heap_var, VarE{"key"}]}}}
         const_at(c) := ctx_at(const_base + const_position(consts, c))
         fills := upto(consts.length()).concat_map(i -> {
             c := consts.nth(i)

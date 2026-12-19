@@ -303,11 +303,8 @@ module pe {
     has_guard(e) := type(e) == MExpr and head(e) != 'Quote and
         (head(e) == 'Clause and arity(e) == 3 and arg(e, 0) != none or parts(e).any(has_guard))
 
-    without_return_handler(b) := if (is_head(b, 'Handle) and arity(b) == 2 and
-        arg(b, 1) == 'Lambda{Tuple{Return{v}, k}, v}) arg(b, 0) else b
-
     names_with_defaults(c) := {
-        b := without_return_handler(arg(c, 2))
+        b := arg(c, 2)
         check := if (is_head(b, 'Do) and arity(b) > 0) arg(b, 0) else none
         if (is_head(check, 'Apply) and arg(check, 0) == '_kwcheck)
             parts(arg(arg(arg(check, 1), 1), 0))
