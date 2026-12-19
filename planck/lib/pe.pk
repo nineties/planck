@@ -1599,9 +1599,7 @@ module pe {
             kv := statics.find(kv -> arg(kv, 0) == p)
             if (kv == none) Rt{} else Static{arg(kv, 1)}
         })
-        fun specialized
-        specialized = () -> {
-            known := uneven
+        specialized() := {
             count = 0
             size = 0
             steps = 0
@@ -1611,10 +1609,10 @@ module pe {
             crossed = []
             first_steps = []
             jumped = []
-            r := residual(fn, Cfg{entry, shapes}, Hist{[], [], false, false, arg(fn, 4)})
-            if (uneven == known) r else specialized()
+            residual(fn, Cfg{entry, shapes}, Hist{[], [], false, false, arg(fn, 4)})
         }
-        root := specialized()
+        first := specialized()
+        root := if (uneven == []) first else specialized()
         made := reverse(funs)
         decls := made.map(d -> term('Def, [arg(d, 0), none]))
         sets := made.map(d -> term('Set, [arg(d, 0),

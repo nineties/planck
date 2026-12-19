@@ -1,0 +1,64 @@
+import os
+import list
+import table
+import pe
+kids(e) := if (type(e) == List) e else if (type(e) == MExpr) list::range(0, arity(e)).map(i -> arg(e, i)) else []
+fun nodes
+nodes = e -> kids(e).foldl((acc, k) -> acc + nodes(k), 1)
+log := []
+note(n) := { log = n :: log; n }
+logged(th) := { log = []; v := th(); (v, log) }
+pts := [0, 1, 2, 3, 5, 6, 37, 1000, 12345, 99999]
+one(tag, g, f, statics, want) := {
+    t := os::time_ns()
+    r := pe::specialize(g, f, statics)
+    ms := (os::time_ns() - t) // 1000000
+    k := eval(r, env_global())
+    bad := pts.filter(x -> logged(() -> k(x)) != logged(() -> want(x)))
+    print(f"{tag} {f}: ms {ms} nodes {nodes(r)} functions {arity(arg(arg(r, 0), 1)) // 2} bad {bad}")
+}
+print("START")
+g_2 := pe{|
+t1(St{[], acc}, x) := acc
+t1(St{a :: xs, acc}, x) := if (x == 1) acc else if (x % 2 == 0) t1(St{xs, a :: acc}, x // 2) else t1(St{xs, acc}, x // 2)
+t2(St{[], acc}, x) := acc
+t2(St{a :: xs, acc}, x) := if (x == 2) acc else if (x % 2 == 0) t2(St{xs, a :: acc}, x // 2) else t2(St{xs, acc}, x // 2)
+f_start(p, q, x) := [t1(St{p, []}, x), t2(St{p, []}, x)]
+|}
+eval(g_2, env_global())
+one("hg_flat 2", g_2, 'f_start, [('p, [1, 2, 3, 4, 5, 6]), ('q, [1, 2, 3, 4, 5, 6])], x -> f_start([1, 2, 3, 4, 5, 6], [1, 2, 3, 4, 5, 6], x))
+g_4 := pe{|
+t1(St{[], acc}, x) := acc
+t1(St{a :: xs, acc}, x) := if (x == 1) acc else if (x % 2 == 0) t1(St{xs, a :: acc}, x // 2) else t1(St{xs, acc}, x // 2)
+t2(St{[], acc}, x) := acc
+t2(St{a :: xs, acc}, x) := if (x == 2) acc else if (x % 2 == 0) t2(St{xs, a :: acc}, x // 2) else t2(St{xs, acc}, x // 2)
+t3(St{[], acc}, x) := acc
+t3(St{a :: xs, acc}, x) := if (x == 3) acc else if (x % 2 == 0) t3(St{xs, a :: acc}, x // 2) else t3(St{xs, acc}, x // 2)
+t4(St{[], acc}, x) := acc
+t4(St{a :: xs, acc}, x) := if (x == 4) acc else if (x % 2 == 0) t4(St{xs, a :: acc}, x // 2) else t4(St{xs, acc}, x // 2)
+f_start(p, q, x) := [t1(St{p, []}, x), t2(St{p, []}, x), t3(St{p, []}, x), t4(St{p, []}, x)]
+|}
+eval(g_4, env_global())
+one("hg_flat 4", g_4, 'f_start, [('p, [1, 2, 3, 4, 5, 6]), ('q, [1, 2, 3, 4, 5, 6])], x -> f_start([1, 2, 3, 4, 5, 6], [1, 2, 3, 4, 5, 6], x))
+g_8 := pe{|
+t1(St{[], acc}, x) := acc
+t1(St{a :: xs, acc}, x) := if (x == 1) acc else if (x % 2 == 0) t1(St{xs, a :: acc}, x // 2) else t1(St{xs, acc}, x // 2)
+t2(St{[], acc}, x) := acc
+t2(St{a :: xs, acc}, x) := if (x == 2) acc else if (x % 2 == 0) t2(St{xs, a :: acc}, x // 2) else t2(St{xs, acc}, x // 2)
+t3(St{[], acc}, x) := acc
+t3(St{a :: xs, acc}, x) := if (x == 3) acc else if (x % 2 == 0) t3(St{xs, a :: acc}, x // 2) else t3(St{xs, acc}, x // 2)
+t4(St{[], acc}, x) := acc
+t4(St{a :: xs, acc}, x) := if (x == 4) acc else if (x % 2 == 0) t4(St{xs, a :: acc}, x // 2) else t4(St{xs, acc}, x // 2)
+t5(St{[], acc}, x) := acc
+t5(St{a :: xs, acc}, x) := if (x == 5) acc else if (x % 2 == 0) t5(St{xs, a :: acc}, x // 2) else t5(St{xs, acc}, x // 2)
+t6(St{[], acc}, x) := acc
+t6(St{a :: xs, acc}, x) := if (x == 6) acc else if (x % 2 == 0) t6(St{xs, a :: acc}, x // 2) else t6(St{xs, acc}, x // 2)
+t7(St{[], acc}, x) := acc
+t7(St{a :: xs, acc}, x) := if (x == 7) acc else if (x % 2 == 0) t7(St{xs, a :: acc}, x // 2) else t7(St{xs, acc}, x // 2)
+t8(St{[], acc}, x) := acc
+t8(St{a :: xs, acc}, x) := if (x == 8) acc else if (x % 2 == 0) t8(St{xs, a :: acc}, x // 2) else t8(St{xs, acc}, x // 2)
+f_start(p, q, x) := [t1(St{p, []}, x), t2(St{p, []}, x), t3(St{p, []}, x), t4(St{p, []}, x), t5(St{p, []}, x), t6(St{p, []}, x), t7(St{p, []}, x), t8(St{p, []}, x)]
+|}
+eval(g_8, env_global())
+one("hg_flat 8", g_8, 'f_start, [('p, [1, 2, 3, 4, 5, 6]), ('q, [1, 2, 3, 4, 5, 6])], x -> f_start([1, 2, 3, 4, 5, 6], [1, 2, 3, 4, 5, 6], x))
+print("DONE")
