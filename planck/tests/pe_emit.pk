@@ -411,3 +411,11 @@ check(left('scaled), Err{"pe::emit: the residual 1 has Lambda in the body of a f
 check(left('pair), Err{"pe::emit: the residual 1 has Tuple in the body of a function"})
 check(left('tested), Err{"pe::emit: the residual 1 has Fusion in the body of a function"})
 check(head(left('called)), 'Prog)
+defining := arg(arg(arg('(module defining {
+    shift(x) := x + 1
+    export mapped(xs) := xs.map(shift)
+    export plain(x) := shift(x)
+}), 1), 0), 1)
+check(emit::program([residuals.first(), pe::specialize(defining, 'mapped, [])]),
+    Err{"pe::emit: the residual 1 has the definition of shift"})
+check(head(emit::program([pe::specialize(defining, 'plain, [])])), 'Prog)

@@ -668,7 +668,20 @@ module emit {
         [entry, save]
     }
 
+    definition_in(e) := if (is_form(e, 'Def, 2) or is_form(e, 'Defun, 2)) arg(e, 0)
+        else if (type(e) != MExpr) none
+        else term_parts(e).foldl((acc, a) -> if (acc == none) definition_in(a) else acc, none)
+
+    definition_held(r) := {
+        body := if (is_form(r, 'Apply, 2) and is_form(arg(r, 0), 'Lambda, 2)) arg(arg(r, 0), 1) else none
+        es := if (type(body) == MExpr and head(body) == 'Do) term_parts(body) else []
+        if (es == [] or not(is_form(es.last(), 'Apply, 2))) none else definition_in(body)
+    }
+
     export program(residuals) := {
+        held := upto(residuals.length()).filter(i -> definition_held(residuals.nth(i)) != none)
+        if (held.length() > 0)
+            return Err{f"pe::emit: the residual {held.first()} has the definition of {definition_held(residuals.nth(held.first()))}"}
         closed := upto(residuals.length()).filter(i -> has_closure(residuals.nth(i)))
         if (closed.length() > 0) return Err{f"pe::emit: the residual {closed.first()} has a closure in a constant"}
         kept := residuals.map(r -> unwritten_in(arg(residual_functions(r), 0).map(f -> arg(f, 2))))
