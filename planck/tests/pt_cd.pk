@@ -1,0 +1,180 @@
+import pe
+import list
+run(r) := eval(r, env_global())
+import table
+prog := pe{|
+plain(n, x) := { s := 0; i := 0; while (i < n) { s = s + x * i; i = i + 1 }; s }
+printed(n, x) := { s := 0; i := 0; while (i < n) { s = s + x * i; print(s); i = i + 1 }; s }
+local_length(n, xs) := { length := xs.length(); s := length; i := 0; while (i < n) { s = s + xs.length() * i; i = i + 1 }; s }
+elsewhere(a) := { count := a; count }
+method_named(n, xs) := { s := 0; i := 0; while (i < n) { s = s + xs.drop(i).length(); i = i + 1 }; s }
+lookups(n, t) := { s := 0; i := 0; while (i < n) { s = s + t.get(i, 0); i = i + 1 }; s }
+say(v) := print(v, end = " ")
+uses_kw(n, x) := { s := 0; i := 0; while (i < n) { s = s + x * i; say(s); i = i + 1 }; s }
+mapping(n, xs) := { s := 0; i := 0; while (i < n) { s = s + xs.map(v -> v * i).first(); i = i + 1 }; s }
+twice(v) := v * 2
+passing(n, xs) := { s := 0; i := 0; while (i < n) { s = s + xs.map(twice).first(); i = i + 1 }; s }
+over(ks, x) := { s := 0; for (k in ks) { s = s + k * x; print(s) }; s }
+|}
+prog2 := pe{|
+get(t, i) := t.get(i, 0)
+lookups2(n, t) := { s := 0; i := 0; while (i < n) { s = s + t.get(i, 0); i = i + 1 }; s }
+|}
+eval(prog, env_global())
+whiles(e) := if (type(e) != MExpr) 0 else {
+    n := if (head(e) == 'While) 1 else 0
+    i := 0
+    while (i < arity(e)) { n = n + whiles(arg(e, i)); i = i + 1 }
+    n
+}
+print("START")
+tab := table::new()
+tab.set(1, 5)
+show_one(p, f, s, v) := {
+    b := pe::specialize(p, f, s)
+    print((f, whiles(b)))
+    print((f, eval(f, env_global())(arg(s.first(), 1), v), run(b)(v)))
+}
+for (f in ['plain, 'printed, 'uses_kw]) show_one(prog, f, [('n, 3)], 4)
+for (f in ['local_length, 'method_named, 'mapping, 'passing]) show_one(prog, f, [('n, 3)], [4, 5, 6, 7])
+show_one(prog, 'lookups, [('n, 3)], tab)
+show_one(prog, 'over, [('ks, [1, 2, 3])], 4)
+eval(prog2, env_global())
+show_one(prog2, 'lookups2, [('n, 3)], tab)
+print("CEND")
+chain4 := pe{|
+pick4(x, y) := {
+ c := x
+ f(v) := 0
+ f(v) if (v > 1) := 1
+ f(v) if (v > 2) := 2
+ f(v) if (v > 3) := 3
+ f(v) if (v > 4) := 4
+ r := 0
+ if (y > 0) { r = f(y) } else 0
+ c = c + r
+ c
+}
+|}
+eval(chain4, env_global())
+print(("chain", 4))
+rb := pe::specialize(chain4, 'pick4, [('x, 1)]); print((pick4(1, 5), run(rb)(5)))
+chain8 := pe{|
+pick8(x, y) := {
+ c := x
+ f(v) := 0
+ f(v) if (v > 1) := 1
+ f(v) if (v > 2) := 2
+ f(v) if (v > 3) := 3
+ f(v) if (v > 4) := 4
+ f(v) if (v > 5) := 5
+ f(v) if (v > 6) := 6
+ f(v) if (v > 7) := 7
+ f(v) if (v > 8) := 8
+ r := 0
+ if (y > 0) { r = f(y) } else 0
+ c = c + r
+ c
+}
+|}
+eval(chain8, env_global())
+print(("chain", 8))
+rb := pe::specialize(chain8, 'pick8, [('x, 1)]); print((pick8(1, 5), run(rb)(5)))
+chain11 := pe{|
+pick11(x, y) := {
+ c := x
+ f(v) := 0
+ f(v) if (v > 1) := 1
+ f(v) if (v > 2) := 2
+ f(v) if (v > 3) := 3
+ f(v) if (v > 4) := 4
+ f(v) if (v > 5) := 5
+ f(v) if (v > 6) := 6
+ f(v) if (v > 7) := 7
+ f(v) if (v > 8) := 8
+ f(v) if (v > 9) := 9
+ f(v) if (v > 10) := 10
+ f(v) if (v > 11) := 11
+ r := 0
+ if (y > 0) { r = f(y) } else 0
+ c = c + r
+ c
+}
+|}
+eval(chain11, env_global())
+print(("chain", 11))
+rb := pe::specialize(chain11, 'pick11, [('x, 1)]); print((pick11(1, 5), run(rb)(5)))
+chain14 := pe{|
+pick14(x, y) := {
+ c := x
+ f(v) := 0
+ f(v) if (v > 1) := 1
+ f(v) if (v > 2) := 2
+ f(v) if (v > 3) := 3
+ f(v) if (v > 4) := 4
+ f(v) if (v > 5) := 5
+ f(v) if (v > 6) := 6
+ f(v) if (v > 7) := 7
+ f(v) if (v > 8) := 8
+ f(v) if (v > 9) := 9
+ f(v) if (v > 10) := 10
+ f(v) if (v > 11) := 11
+ f(v) if (v > 12) := 12
+ f(v) if (v > 13) := 13
+ f(v) if (v > 14) := 14
+ r := 0
+ if (y > 0) { r = f(y) } else 0
+ c = c + r
+ c
+}
+|}
+eval(chain14, env_global())
+print(("chain", 14))
+rb := pe::specialize(chain14, 'pick14, [('x, 1)]); print((pick14(1, 5), run(rb)(5)))
+deep4 := pe{|
+e0(v) := v + 1
+e1(v) := if (v > 1) e0(v) + e0(v + 1) else e0(v - 1)
+e2(v) := if (v > 2) e1(v) + e1(v + 1) else e1(v - 1)
+e3(v) := if (v > 3) e2(v) + e2(v + 1) else e2(v - 1)
+e4(v) := if (v > 4) e3(v) + e3(v + 1) else e3(v - 1)
+go4(x, y) := { c := x; r := 0; if (y > 0) { r = e4(y) } else 0; c = c + r; c }
+|}
+print(("deep", 4))
+rd := pe::specialize(deep4, 'go4, [('x, 1)]); print("done")
+deep8 := pe{|
+e0(v) := v + 1
+e1(v) := if (v > 1) e0(v) + e0(v + 1) else e0(v - 1)
+e2(v) := if (v > 2) e1(v) + e1(v + 1) else e1(v - 1)
+e3(v) := if (v > 3) e2(v) + e2(v + 1) else e2(v - 1)
+e4(v) := if (v > 4) e3(v) + e3(v + 1) else e3(v - 1)
+e5(v) := if (v > 5) e4(v) + e4(v + 1) else e4(v - 1)
+e6(v) := if (v > 6) e5(v) + e5(v + 1) else e5(v - 1)
+e7(v) := if (v > 7) e6(v) + e6(v + 1) else e6(v - 1)
+e8(v) := if (v > 8) e7(v) + e7(v + 1) else e7(v - 1)
+go8(x, y) := { c := x; r := 0; if (y > 0) { r = e8(y) } else 0; c = c + r; c }
+|}
+print(("deep", 8))
+rd := pe::specialize(deep8, 'go8, [('x, 1)]); print("done")
+deep16 := pe{|
+e0(v) := v + 1
+e1(v) := if (v > 1) e0(v) + e0(v + 1) else e0(v - 1)
+e2(v) := if (v > 2) e1(v) + e1(v + 1) else e1(v - 1)
+e3(v) := if (v > 3) e2(v) + e2(v + 1) else e2(v - 1)
+e4(v) := if (v > 4) e3(v) + e3(v + 1) else e3(v - 1)
+e5(v) := if (v > 5) e4(v) + e4(v + 1) else e4(v - 1)
+e6(v) := if (v > 6) e5(v) + e5(v + 1) else e5(v - 1)
+e7(v) := if (v > 7) e6(v) + e6(v + 1) else e6(v - 1)
+e8(v) := if (v > 8) e7(v) + e7(v + 1) else e7(v - 1)
+e9(v) := if (v > 9) e8(v) + e8(v + 1) else e8(v - 1)
+e10(v) := if (v > 10) e9(v) + e9(v + 1) else e9(v - 1)
+e11(v) := if (v > 11) e10(v) + e10(v + 1) else e10(v - 1)
+e12(v) := if (v > 12) e11(v) + e11(v + 1) else e11(v - 1)
+e13(v) := if (v > 13) e12(v) + e12(v + 1) else e12(v - 1)
+e14(v) := if (v > 14) e13(v) + e13(v + 1) else e13(v - 1)
+e15(v) := if (v > 15) e14(v) + e14(v + 1) else e14(v - 1)
+e16(v) := if (v > 16) e15(v) + e15(v + 1) else e15(v - 1)
+go16(x, y) := { c := x; r := 0; if (y > 0) { r = e16(y) } else 0; c = c + r; c }
+|}
+print(("deep", 16))
+rd := pe::specialize(deep16, 'go16, [('x, 1)]); print("done")
+print("END")
