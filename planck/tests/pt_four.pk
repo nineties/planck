@@ -1,0 +1,52 @@
+import os
+import list
+import pe
+kids(e) := if (type(e) == List) e else if (type(e) == MExpr) list::range(0, arity(e)).map(i -> arg(e, i)) else []
+fun nodes
+nodes = e -> kids(e).foldl((acc, k) -> acc + nodes(k), 1)
+g := pe{|
+wt(St{[], ys}, x) := 1
+wt(St{xs, []}, x) := 2
+wt(St{a :: xs, b :: ys}, x) := if (x % 2 == 0) wt(St{xs, b :: ys}, x // 2) else wt(St{a :: xs, ys}, x // 2)
+wt_start(s, x) := wt(s, x)
+tri([], ys, x) := 1
+tri(xs, [], x) := 2
+tri(a :: xs, b :: ys, x) := if (x % 2 == 0) tri(xs, ys, x // 2) else tri(a :: xs, ys, x // 2)
+tri_start(a, b, x) := tri(a, b, x)
+h_f([], ys, x) := ys
+h_f(xs, [], x) := xs
+h_f(a :: xs, ys, x) := if (x % 5 == 0) x else h_g(xs, ys, x // 2)
+h_g([], ys, x) := ys
+h_g(xs, [], x) := xs
+h_g(xs, b :: ys, x) := if (x % 2 == 0) h_f(xs, ys, x // 2) else h_f(xs, b :: ys, x // 2)
+h_f_start(xs, ys, x) := h_f(xs, ys, x)
+h_count([], n, x) := n
+h_count(y :: ys, n, x) := if (x % 2 == 0) h_count(ys, n + y, x // 2) else h_count(ys, n, x // 2)
+h_count_start(xs, x) := h_count(xs, 0, x)
+h_sub([], acc, x) := acc
+h_sub(y :: ys, acc, x) := if (x % 2 == 0) h_sub(ys, y :: acc, x // 2) else h_sub(ys, acc, x // 2)
+h_sub_start(xs, x) := h_sub(xs, [], x)
+lp([], ys, zs, all, x) := x
+lp(a :: xs, [], zs, all, x) := lp(xs, all, all, all, x)
+lp(xs, b :: ys, [], all, x) := lp(xs, ys, all, all, x)
+lp(xs, ys, c :: zs, all, x) := if (x == 0) c else lp(xs, ys, zs, all, x - 1)
+lp_start(all, x) := lp(all, all, all, all, x)
+|}
+eval(g, env_global())
+some := [0, 1, 2, 5, 37, 77, 12345, 99999]
+try(title, f, statics, want) := {
+    t := os::time_ns()
+    r := pe::specialize(g, f, statics)
+    ms := (os::time_ns() - t) // 1000000
+    k := eval(r, env_global())
+    print(f"{title}: ms {ms} nodes {nodes(r)} functions {arity(arg(arg(r, 0), 1))} same {some.all(x -> k(x) == want(x))}")
+}
+u(n) := list::range(0, n)
+print("START")
+for (n in [3, 8]) try(f"count {n}", 'h_count_start, [('xs, [3, 1, 4, 1, 5, 9, 2, 6].take(n))], x -> h_count_start([3, 1, 4, 1, 5, 9, 2, 6].take(n), x))
+for (n in [3, 5, 8]) try(f"tri {n}", 'tri_start, [('a, u(n)), ('b, u(n))], x -> tri(u(n), u(n), x))
+for (n in [3, 4, 6, 8]) try(f"wt {n}", 'wt_start, [('s, St{u(n), u(n)})], x -> wt(St{u(n), u(n)}, x))
+for (n in [4, 8]) try(f"f {n}", 'h_f_start, [('xs, u(n)), ('ys, u(n))], x -> h_f_start(u(n), u(n), x))
+for (n in [4, 6]) try(f"sub {n}", 'h_sub_start, [('xs, ['a, 'b, 'c, 'd, 'e, 'f].take(n))], x -> h_sub_start(['a, 'b, 'c, 'd, 'e, 'f].take(n), x))
+try("lp 3", 'lp_start, [('all, u(3))], x -> lp(u(3), u(3), u(3), u(3), x))
+print("DONE")
