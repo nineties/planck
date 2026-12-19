@@ -40,6 +40,7 @@ module pe {
     slot_tag := symbol::intern("%slot")
     lambda_tag := symbol::intern("%lambda")
     module_tag := symbol::intern("%module")
+    tables_tag := symbol::intern("%tables")
     nil_name := symbol::intern("%list_new")
     cons_name := symbol::intern("%list_cons")
     empty_name := symbol::intern("%list_is_empty")
@@ -586,13 +587,48 @@ module pe {
 
     assigns(d) := is_head(d, 'Set) and arity(d) == 2
 
-    owned(d) := if (assigns(d)) [arg(d, 0)] else visible(d)
+    owned(d) := if (assigns(d)) arg(d, 0) :: visible(arg(d, 1)) else visible(d)
 
     is_module_body(items) := items.any(d -> defines(d) and arg(d, 0) == module_tag)
 
     is_call_of(e, f) := is_head(e, 'Apply) and arity(e) == 2 and arg(e, 0) == f
 
     registers(d) := is_call_of(d, '_module)
+
+    extends_type(d) := defines(d) and arg(d, 0) == module_tag and is_head(arg(d, 1), 'Tuple)
+
+    extends_types(e) := if (type(e) != MExpr or head(e) == 'Quote or head(e) == 'Lambda) false
+        else extends_type(e) or parts(e).any(extends_types) or
+            head(e) == 'Apply and lambda_form(arg(e, 0)) and extends_types(arg(arg(e, 0), 1))
+
+    own_tables := '((() -> {
+        place := t -> none
+        register := (t, names, values, new) -> if (_module_members(t) == none) _module(t, names, values, new) else {
+            own := arg(type_new('Module), 0)
+            before := place
+            _module(own, names, values, new)
+            place = u -> if (u == t) own else before(u)
+            t
+        }
+        member := (t, name) -> {
+            own := place(t)
+            _member(if (own == none) t else own, name)
+        }
+        method := (v, name) -> {
+            own := place(type(v))
+            if (own == none) _method(v, name) else _member(own, name)
+        }
+        (register, member, method)
+    })())
+
+    with_own_tables(ds) := if (not(ds.any(extends_types))) ds else {
+        part(x, i) := `Def{!x, Apply{arg, Tuple{!tables_tag, !i}}}
+        [`Def{!tables_tag, !own_tables}, part('_module, 0), part('_member, 1), part('_method, 2)].append(ds)
+    }
+
+    selects(e, names) := type(e) == MExpr and head(e) != 'Quote and
+        ((is_call_of(e, '_member) or is_call_of(e, '_method)) and names.member(arg(arg(arg(e, 1), 1), 0)) or
+            parts(e).any(a -> selects(a, names)))
 
     part_of_module(e) := is_call_of(e, 'arg) and is_head(arg(e, 1), 'Tuple) and
         arity(arg(e, 1)) == 2 and arg(arg(e, 1), 0) == module_tag
@@ -611,7 +647,7 @@ module pe {
     quiet(d) := if (defines(d)) {
         e := arg(d, 1)
         head(d) == 'Defun or type(e) != MExpr or head(e) == 'Quote or lambda_form(e) or
-            part_of_module(e) or arg(d, 0) == module_tag and is_call_of(e, 'type_new)
+            part_of_module(e) or arg(d, 0) == module_tag and (is_call_of(e, 'type_new) or extends_type(d))
     } else assigns(d) and lambda_form(arg(d, 1))
 
     mark(e, own, found) := if (type(e) == Symbol) {
@@ -629,8 +665,9 @@ module pe {
         seen := []
         again := []
         for (d in items) {
-            if (is_head(d, 'Def)) again = owned(d).filter(x -> seen.member(x)).append(again) else 0
-            if (defines(d)) seen = union(owned(d), seen) else 0
+            found := visible(d)
+            if (not(is_head(d, 'Defun))) again = found.filter(x -> seen.member(x)).append(again) else 0
+            seen = union(found, seen)
         }
         again
     }
@@ -665,19 +702,25 @@ module pe {
     definitions_for(bodies, items, names) := {
         own := table_of(names)
         found := table::new()
+        exported := if (items.any(extends_type)) items.filter(registers).concat_map(d -> arg(arg(arg(d, 1), 1), 0)) else []
+        use(e) := {
+            mark(e, own, found)
+            if (exported != [] and selects(e, exported)) found.set(module_tag, true) else none
+        }
         bodies.foldl((acc, e) -> mark(e, own, found), none)
         wanted(d) := if (type(d) != MExpr) false
             else if (registers(d)) found.get(module_tag, false)
             else not(quiet(d)) or not(names.member(arg(d, 0))) or found.get(arg(d, 0), false)
         if (not(names.any(x -> found.get(x, false)))) [] else {
+            bodies.foldl((acc, e) -> use(e), none)
             rest := items
             more := rest.filter(wanted)
             while (more != []) {
                 rest = rest.filter(d -> not(wanted(d)))
-                more.foldl((acc, d) -> mark(d, own, found), none)
+                more.foldl((acc, d) -> use(d), none)
                 more = rest.filter(wanted)
             }
-            items.filter(wanted).map(d -> if (exports_macro(d)) arg(d, 0) else d)
+            with_own_tables(items.filter(wanted).map(d -> if (exports_macro(d)) arg(d, 0) else d))
         }
     }
 
@@ -693,7 +736,7 @@ module pe {
     export specialize(prog, entry, statics) := {
         items := parts(prog)
         section := section_names(items)
-        names := if (is_module_body(items)) union(items.filter(defines).concat_map(owned), []) else []
+        names := if (is_module_body(items)) union(items.concat_map(visible), []) else []
         numbered := names.filter(x -> string::find_from(symbol::name(x), "%", 1) != none)
         opaque := union(items.concat_map(redefined), [])
         plain_guards := not(binds(prog, ['equal, 'none]))
