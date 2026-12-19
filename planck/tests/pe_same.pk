@@ -67,6 +67,15 @@ counted(x) := { a := amb(); f := counter(x); r := amb(); emit(f()); f() + a + r 
 maker(x) := y -> x + y
 escaped(x) := { f := maker(amb()); r := amb(); emit(kept_function(f)(r)); f(r) }
 matched(x) := { a := amb(); match x { 1 -> a | n -> { c := n; r := amb(); c = c + a + r; c } } }
+add(a, b) := a + b
+set_in_arm(x) := { c := x; match amb() { 0 -> 0 | n -> { c = c + n; 0 } }; c }
+set_in_arm_of_call(x) := { c := x; add(match add(1, amb()) { 0 -> 0 | n -> { c = c + n; 0 } }, c) }
+set_in_nested_arm(x) := { c := x; match amb() { 0 -> 0 | n -> match amb() { m -> { c = c + n + m; 0 } } }; c }
+set_in_arm_of_arm(x) := { c := x; match match amb() { n -> { c = c + n; n } } { 0 -> 0 | m -> { c = c * 2 + m; 0 } }; c }
+set_in_arm_with_guard(x) := { c := x; match amb() { n if (n > c) -> { c = c + n; 0 } | n -> { c = c + 100; 0 } }; c }
+one_in_block(x) := { r := amb(); if (x > 100) { amb := () -> 1; r = r + amb() } else 0; r }
+calls_one_in_block(x) := { c := x; r := one_in_block(x); c = c + r; c }
+one_in_branch(x) := { c := 1; d := if (x > 100) { amb := () -> 1; amb() } else amb(); c = c + d; c }
 |}
 eval(resumed, env_global())
 
@@ -87,7 +96,9 @@ breadth_first(thunk, vs) := {
     reverse(done)
 }
 
-for (f in ['basic, 'looped, 'branch, 'called, 'called_in_loop, 'counted, 'escaped, 'matched]) {
+for (f in ['basic, 'looped, 'branch, 'called, 'called_in_loop, 'counted, 'escaped, 'matched,
+        'set_in_arm, 'set_in_arm_of_call, 'set_in_nested_arm, 'set_in_arm_of_arm, 'set_in_arm_with_guard,
+        'calls_one_in_block, 'one_in_branch]) {
     original := eval(f, env_global())
     for (c in [([], g -> g(3)), ([('x, 3)], g -> g())]) {
         g := run(pe::specialize(resumed, f, arg(c, 0)))
@@ -99,6 +110,10 @@ for (f in ['basic, 'looped, 'branch, 'called, 'called_in_loop, 'counted, 'escape
     }
 }
 g := run(pe::specialize(resumed, 'basic, [('x, 1)]))
+check(depth_first(g, [10, 20]), [11, 31])
+g = run(pe::specialize(resumed, 'set_in_arm, [('x, 1)]))
+check(depth_first(g, [10, 20]), [11, 31])
+g = run(pe::specialize(resumed, 'calls_one_in_block, [('x, 1)]))
 check(depth_first(g, [10, 20]), [11, 31])
 
 finish()
