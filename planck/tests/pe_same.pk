@@ -52,4 +52,53 @@ section("side effects in an unfolded recursion")
 r = pe::specialize(prog, 'pow_emit, [('n, 4)])
 check(observe(() -> run(r)(2)), observe(() -> pow_emit(2, 4)))
 
+section("a continuation resumed more than once")
+kept_function(f) := f
+resumed := pe{|
+amb() := perform Amb{}
+basic(x) := { c := x; r := amb(); c = c + r; c }
+looped(x) := { s := 0; i := 0; while (i < 2) { a := amb(); s = s * 3 + a; i = i + 1 }; s + x }
+branch(x) := { c := 1; if (x > 0) { r := amb(); c = c + r } else { c = 2 }; c = c + 1; c }
+add_amb(x) := { c := x; r := amb(); c = c + r; c }
+called(x) := { c := x; y := add_amb(c); c = c + y; z := add_amb(c); c + z }
+called_in_loop(x) := { s := x; i := 0; while (i < 2) { s = s + add_amb(i); i = i + 1 }; s }
+counter(x) := { c := x; () -> { c = c + 1; c } }
+counted(x) := { a := amb(); f := counter(x); r := amb(); emit(f()); f() + a + r }
+maker(x) := y -> x + y
+escaped(x) := { f := maker(amb()); r := amb(); emit(kept_function(f)(r)); f(r) }
+matched(x) := { a := amb(); match x { 1 -> a | n -> { c := n; r := amb(); c = c + a + r; c } } }
+|}
+eval(resumed, env_global())
+
+depth_first(thunk, vs) := handle { v := thunk(); [v] } with (Amb{}, k) ->
+    vs.foldl((acc, v) -> acc.append(k(v)), [])
+breadth_first(thunk, vs) := {
+    queue := []
+    done := []
+    handle { v := thunk(); done = v :: done; 0 } with (Amb{}, k) -> {
+        queue = queue.append(vs.map(v -> (k, v)))
+        0
+    }
+    while (queue != []) {
+        next := queue.first()
+        queue = queue.rest()
+        arg(next, 0)(arg(next, 1))
+    }
+    reverse(done)
+}
+
+for (f in ['basic, 'looped, 'branch, 'called, 'called_in_loop, 'counted, 'escaped, 'matched]) {
+    original := eval(f, env_global())
+    for (c in [([], g -> g(3)), ([('x, 3)], g -> g())]) {
+        g := run(pe::specialize(resumed, f, arg(c, 0)))
+        call_residual := arg(c, 1)
+        for (order in [depth_first, breadth_first])
+            for (vs in [[], [10], [10, 20]])
+                check((f, vs, observe(() -> order(() -> call_residual(g), vs))),
+                    (f, vs, observe(() -> order(() -> original(3), vs))))
+    }
+}
+g := run(pe::specialize(resumed, 'basic, [('x, 1)]))
+check(depth_first(g, [10, 20]), [11, 31])
+
 finish()
