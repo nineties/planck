@@ -29,6 +29,9 @@ import symbol
 "   The calls under it count in h.room of the new frame, so that the "
 "   residual stops with stack overflow at the depth where the VM does. A quoted constant must be an integer, "
 "   a float, a string, a symbol, true, false, none, or a list or an M-expression of them. "
+"   A variable that a residual function sets is shared by the calls of a "
+"   continuation that holds the function, as in the VM, and the other "
+"   variables are copied for each call. "
 " When a residual has a closure in a constant, or a function or a term to "
 "   build in its body, program gives Err{message} "
 "   instead of a program, and the caller runs the original program in the VM. "
@@ -55,6 +58,7 @@ module emit {
         extern fn etab_find(h: *Heap, t: u64, sym: u64) -> u64;
         extern fn cell_value(h: *Heap, c: u64) -> u64;
         extern fn cell_set(h: *Heap, c: u64, v: u64) -> i64;
+        extern fn cell_new(h: *Heap, cty: u64, name: u64) -> u64;
         extern fn fail_value(h: *Heap, msg: [u8], v: u64) -> i64;
         extern fn die(m: [u8]) -> i64;
         extern fn p_str_to_int(h: *Heap, s: u64) -> u64;
@@ -199,6 +203,15 @@ module emit {
             x[2] = fin_mexpr(h, t);
             0
         }
+
+        fn pe_keep(h: *Heap, x: *u64, c: u64, t: u64) -> u64 {
+            let mut k = c;
+            if k == 1 { k = cell_new(h, h.w[1], x[4]); }
+            cell_set(h, k, fin_mexpr(h, t));
+            k
+        }
+
+        fn pe_kept(h: *Heap, c: u64, i: u64) -> u64 { mexpr_arg(h, cell_value(h, c), i) }
 
         fn pe_takes(h: *Heap, x: *u64, args: u64, n: u64) -> u64 {
             if is_kind(h, args, Kind::MExpr) == 1 {
@@ -384,6 +397,8 @@ module emit {
         ExternDef{"pe_bounce", word_params.append(u64_params(["f", "a"])), "u64"},
         ExternDef{"pe_ask", word_params.append(u64_params(["s"])), "u64"},
         ExternDef{"pe_push", word_params.append(u64_params(["frame"])), "u64"},
+        ExternDef{"pe_keep", word_params.append(u64_params(["c", "t"])), "u64"},
+        ExternDef{"pe_kept", heap_params(["c", "i"]), "u64"},
         ExternDef{"pe_failed", heap_params([]), "u64"},
         ExternDef{"pe_deep", heap_params([]), "u64"},
         ExternDef{"pe_far", word_params.append(u64_params(["rs"])), "u64"},
@@ -413,6 +428,12 @@ module emit {
         })
         Residual{fns, es.last()}
     }
+
+    assigned(e) := if (type(e) != MExpr or head(e) == 'Quote) []
+        else if (is_form(e, 'Set, 2)) arg(e, 0) :: assigned(arg(e, 1))
+        else term_parts(e).concat_map(assigned)
+
+    has_call(e) := type(e) == MExpr and head(e) != 'Quote and (head(e) == 'Apply or term_parts(e).any(has_call))
 
     gen_function(name, params, fbody, callee, konst) := {
         slots := params
@@ -444,7 +465,7 @@ module emit {
             put(jump(l))
             start(l)
         }
-        bail(d) := put(when(same(slot_var(d), zero), [ReturnS{zero}]))
+        bail(d) := put(when(same(slot_var(d), zero), [Leave{zero}]))
         konst_word(v) := ctx_at(const_base + konst(v))
         integer(n) := if (small_int(n)) int_word(n) else konst_word(n)
         collect_point() := {
@@ -480,9 +501,14 @@ module emit {
 
         fun gx
 
+        names_slot(e) := if (type(e) == Symbol) local(e) >= 0
+            else if (is_form(e, 'Def, 2)) true
+            else if (is_form(e, 'Set, 2)) local(arg(e, 0)) >= 0
+            else type(e) == MExpr and head(e) == 'Do and arity(e) > 0 and names_slot(arg(e, arity(e) - 1))
+
         copied(e) := {
             o := gx(e)
-            if (type(e) == Symbol and local(e) >= 0) {
+            if (names_slot(e)) {
                 d := temp()
                 put(AssignS{slot_name(d), o})
                 slot_var(d)
@@ -531,7 +557,7 @@ module emit {
                 AssignS{"y", CallE{g, [heap_var, ctx_var, VarE{"rs"}, VarE{"r"}].append(os)}},
                 AssignS{"rs", zero},
                 when(same(VarE{"y"}, zero), [
-                    when(differ(CallE{"pe_failed", [heap_var]}, zero), [ReturnS{zero}]),
+                    when(differ(CallE{"pe_failed", [heap_var]}, zero), [Leave{zero}]),
                     Save{p},
                     ReturnS{zero}
                 ])
@@ -539,7 +565,7 @@ module emit {
             fill := upto(n).map(i -> ExprS{CallE{"pe_put", [heap_var, VarE{"t"}, word(i), os.nth(i)]}})
             send := [
                 AssignS{"t", CallE{"pe_fin", [heap_var, VarE{"t"}]}},
-                when(same(CallE{"pe_hop", [heap_var, ctx_var, konst_word('call_residual), int_word(key), VarE{"t"}]}, zero), [ReturnS{zero}]),
+                when(same(CallE{"pe_hop", [heap_var, ctx_var, konst_word('call_residual), int_word(key), VarE{"t"}]}, zero), [Leave{zero}]),
                 Save{p},
                 ReturnS{zero}
             ]
@@ -648,16 +674,25 @@ module emit {
         put(AssignS{"y", gx(fbody)})
         put(StoreF{heap_var, "room", BinE{"add", room, one}})
         put(StoreS{ctx_var, IntE{7}, BinE{"sub", depth, one}})
-        put(ReturnS{VarE{"y"}})
+        put(Leave{VarE{"y"}})
         start(0 - 1)
         n := slots.length()
         np := params.length()
         save_name := f"{name}_save"
-        slot_vars := upto(n).map(slot_var)
+        keep_name := f"{name}_keep"
+        kept := VarE{"kept"}
+        sets := if (has_call(fbody)) assigned(fbody) else []
+        is_shared(i) := type(slots.nth(i)) == Symbol and sets.member(slots.nth(i))
+        shared := upto(n).filter(is_shared)
+        own := upto(n).filter(i -> not(is_shared(i)))
+        saved := own.map(slot_var).append(if (shared == []) [] else [kept])
+        keep := if (shared == []) [] else [AssignS{"kept", CallE{keep_name, [heap_var, ctx_var, kept].append(shared.map(slot_var))}}]
+        leaving := if (shared == []) [] else [when(differ(kept, one), keep)]
 
         fun expand
         expand = ss -> ss.concat_map(s -> if (head(s) == 'Save)
-                [ExprS{CallE{save_name, [heap_var, ctx_var, word(2 * arg(s, 0) + 1)].append(slot_vars)}}]
+                keep.append([ExprS{CallE{save_name, [heap_var, ctx_var, word(2 * arg(s, 0) + 1)].append(saved)}}])
+            else if (head(s) == 'Leave) leaving.append([ReturnS{arg(s, 0)}])
             else if (head(s) == 'IfS)
                 [IfS{arg(s, 0), stmt_block(expand(arg(arg(s, 1), 0))),
                     if (arg(s, 2) == none) none else stmt_block(expand(arg(arg(s, 2), 0)))}]
@@ -669,30 +704,35 @@ module emit {
             LetS{"rest", CallE{"pe_arg", [heap_var, VarE{"rc"}, one]}},
             AssignS{"pc", BinE{"shr", CallE{"pe_arg", [heap_var, VarE{"fr"}, zero]}, one}}
         ]
-        loads := upto(n).map(i -> AssignS{slot_name(i), CallE{"pe_arg", [heap_var, VarE{"fr"}, word(i + 1)]}})
+        load_own := saved.zip(upto(saved.length())).map(q -> AssignS{arg(arg(q, 0), 0), CallE{"pe_arg", [heap_var, VarE{"fr"}, word(arg(q, 1) + 1)]}})
+        load_shared := shared.zip(upto(shared.length())).map(q -> AssignS{slot_name(arg(q, 0)), CallE{"pe_kept", [heap_var, kept, word(arg(q, 1))]}})
         resume := either(same(VarE{"rest"}, one), [AssignS{"back", one}], [AssignS{"rs", VarE{"rest"}}])
-        restore := pops.append(loads).append([resume])
+        restore := pops.append(load_own).append(load_shared).append([resume])
         chain := blocks.map(b -> when(same(VarE{"pc"}, word(arg(b, 0))), expand(arg(b, 1))))
         locals := ["pc", "back", "rs", "y", "t"].map(v -> MutS{v, zero})
         entry := FnDef{name,
             word_params.append(u64_params(["rc", "r"])).append(u64_params(upto(np).map(i -> f"a{i}"))),
             "u64",
-            Block{locals.append(decls).append([
+            Block{locals.append(decls).append(if (shared == []) [] else [MutS{"kept", one}]).append([
                 when(same(room, zero), [ExprS{CallE{"pe_deep", [heap_var]}}]),
                 StoreF{heap_var, "room", BinE{"sub", room, one}},
                 StoreS{ctx_var, IntE{7}, BinE{"add", depth, one}},
                 when(differ(VarE{"rc"}, zero), restore),
                 WhileS{same(one, one), stmt_block(chain)}
             ]), zero}}
-        puts := upto(n).map(i -> ExprS{CallE{"pe_put", [heap_var, VarE{"t"}, word(i + 1), slot_var(i)]}})
-        opening := [LetS{"t", CallE{"pe_tuple", [heap_var, ctx_var, word(n + 1)]}},
-            ExprS{CallE{"pe_put", [heap_var, VarE{"t"}, zero, VarE{"pc"}]}}]
+        filled(values, at) := upto(values.length()).map(i -> ExprS{CallE{"pe_put", [heap_var, VarE{"t"}, word(i + at), values.nth(i)]}})
+        tuple_of(count) := LetS{"t", CallE{"pe_tuple", [heap_var, ctx_var, word(count)]}}
+        opening := [tuple_of(saved.length() + 1), ExprS{CallE{"pe_put", [heap_var, VarE{"t"}, zero, VarE{"pc"}]}}]
         closing := [ExprS{CallE{"pe_push", [heap_var, ctx_var, CallE{"pe_fin", [heap_var, VarE{"t"}]}]}}]
         save := FnDef{save_name,
-            word_params.append(u64_params(["pc"])).append(u64_params(upto(n).map(slot_name))),
+            word_params.append(u64_params(["pc"])).append(u64_params(saved.map(v -> arg(v, 0)))),
             "u64",
-            Block{opening.append(puts).append(closing), zero}}
-        [entry, save]
+            Block{opening.append(filled(saved, 1)).append(closing), zero}}
+        keeping := if (shared == []) [] else [FnDef{keep_name,
+            word_params.append(u64_params(["kept"])).append(u64_params(shared.map(slot_name))),
+            "u64",
+            Block{[tuple_of(shared.length())].append(filled(shared.map(slot_var), 0)), CallE{"pe_keep", [heap_var, ctx_var, kept, VarE{"t"}]}}}]
+        [entry, save].append(keeping)
     }
 
     definition_in(e) := if (is_form(e, 'Def, 2) or is_form(e, 'Defun, 2)) arg(e, 0)

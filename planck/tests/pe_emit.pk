@@ -81,7 +81,8 @@ deep(n) := if (n == 0) asks(0) else { c := n; r := deep(n - 1); c = c + r; c }
 |}, 'deep, []),
     pe::specialize(pe{|
 fails(x) := { c := x; r := c + none; c = c + r; c }
-|}, 'fails, [])
+|}, 'fails, []),
+    'Apply{Lambda{Tuple{}, Do{Def{moves, none}, Set{moves, Lambda{Tuple{x}, Do{Def{c, x}, Apply{int_add, Tuple{Apply{int_mul, Tuple{Apply{minus, Tuple{Set{c, Apply{int_add, Tuple{c, 1}}}, Do{Set{c, Apply{int_add, Tuple{c, 10}}}, c}}}, 100}}, c}}}}}, moves}}, Tuple{}}
 ]
 
 entry := native{| import "planck/lib/vm/types.native";
@@ -183,6 +184,8 @@ entry := native{| import "planck/lib/vm/types.native";
         run_text(h, "Do{Def{again, none}, Set{again, Lambda{Tuple{x}, Do{Def{c, x}, Set{c, Apply{int_add, Tuple{c, Apply{asks, Tuple{0}}}}}, Set{c, Apply{int_add, Tuple{c, Apply{asks, Tuple{c}}}}}, c}}}}");
         run_text(h, "Do{Def{deep, none}, Set{deep, Lambda{Tuple{n}, If{Apply{equal, Tuple{n, 0}}, Apply{asks, Tuple{0}}, Do{Def{c, n}, Def{r, Apply{deep, Tuple{Apply{int_sub, Tuple{n, 1}}}}}, Set{c, Apply{int_add, Tuple{c, r}}}, c}}}}}");
         run_text(h, "Do{Def{fails, none}, Set{fails, Lambda{Tuple{x}, Do{Def{c, x}, Def{r, Apply{int_add, Tuple{c, none}}}, Set{c, Apply{int_add, Tuple{c, r}}}, c}}}}");
+        run_text(h, "Do{Def{minus, none}, Set{minus, Lambda{Tuple{x, y}, Apply{int_sub, Tuple{x, y}}}}}");
+        run_text(h, "Do{Def{moves, none}, Set{moves, Lambda{Tuple{x}, Do{Def{c, x}, Apply{int_add, Tuple{Apply{int_mul, Tuple{Apply{minus, Tuple{Set{c, Apply{int_add, Tuple{c, 1}}}, Do{Set{c, Apply{int_add, Tuple{c, 10}}}, c}}}, 100}}, c}}}}}}");
         h
     }
 
@@ -389,6 +392,13 @@ entry := native{| import "planck/lib/vm/types.native";
         0
     }
 
+    fn arguments_set() -> i64 {
+        let h = new_vm(1048576, 262144);
+        if gives(h, "Apply{moves, Tuple{3}}", 0 - 986) != 0 { return 1; }
+        if gives(h, "Apply{call_residual, Tuple{20, Tuple{3}}}", 0 - 986) != 0 { return 2; }
+        0
+    }
+
     fn report(code: i64) -> i64 {
         let b = alloc(3);
         let c = code as u64;
@@ -419,6 +429,7 @@ entry := native{| import "planck/lib/vm/types.native";
         report(float_values());
         report(constant_clauses());
         report(resumed_twice());
+        report(arguments_set());
         0
     }
 |}
@@ -488,9 +499,12 @@ check(string::parse_int(codes.nth(16)), 0)
 section("a continuation resumed twice shares the variables that a function sets after the Perform")
 check(string::parse_int(codes.nth(17)), 0)
 
+section("an argument keeps its value when a later argument sets the variable")
+check(string::parse_int(codes.nth(18)), 0)
+
 section("send with a closure constant gives Err instead of a program")
 check(emit::program([closed]), Err{"pe::emit: the residual 0 has a closure in a constant"})
-check(emit::program(residuals.append([closed])), Err{"pe::emit: the residual 20 has a closure in a constant"})
+check(emit::program(residuals.append([closed])), Err{"pe::emit: the residual 21 has a closure in a constant"})
 
 section("a residual with a function or a term to build gives Err instead of a program")
 kept := pe{|
