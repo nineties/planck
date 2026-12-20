@@ -481,6 +481,59 @@ break_by_added_clause(x, y) := { keeps(y); c := x; r := fire_kept(0); c = c + r;
 same_resumed(break_first, for_clause_added, 'break_by_added_clause)
 planck_for = usual_for
 
+section("a function the program relies on that an import brings in again, one form in each program")
+module for_brought {
+    export planck_for(ys, f) := if (ys == [77]) { keep_outside(f); 0 } else usual_for(ys, f)
+}
+module listed_brought {
+    export range(a, b) := [a + perform Amb{}]
+    export print(v) := v + perform Amb{}
+}
+usual_print := print
+once_and_twice(program, f, y) := {
+    eval(program, env_global())
+    original := eval(f, env_global())
+    g := run(pe::specialize(program, f, [('x, 1)]))
+    [[10], [10, 20]].map(vs -> [[f, vs, depth_first(() -> g(y), vs)], [f, vs, depth_first(() -> original(1, y), vs)]])
+}
+eval(_import_defs(for_brought, []), env_global())
+for_by_import_all := pe{|
+keeps(y) := { for (w in [77]) { break }; 0 }
+break_by_import_all(x, y) := { keeps(y); c := x; r := fire_kept(0); c = c + r; c }
+|}
+same_resumed(break_first, for_by_import_all, 'break_by_import_all)
+planck_for := usual_for
+planck_for = usual_for
+planck_for := _member(for_brought, 'planck_for)
+for_by_import_name := pe{|
+keeps(y) := { for (w in [77]) { break }; 0 }
+break_by_import_name(x, y) := { keeps(y); c := x; r := fire_kept(0); c = c + r; c }
+|}
+same_resumed(break_first, for_by_import_name, 'break_by_import_name)
+planck_for := usual_for
+planck_for = usual_for
+listed_by_import := pe{|
+ranged_by_import(x, y) := { c := y; i := 0; while (i < 2) { r := list::first(range(i, 9)); c = c + r; i = i + 1 }; c }
+printed_by_import(x, y) := { c := y; i := 0; while (i < 2) { r := print(i); c = c + r; i = i + 1 }; c }
+|}
+eval(_import_defs(listed_brought, []), env_global())
+by_import_all := once_and_twice(listed_by_import, 'ranged_by_import, 3).append(
+    once_and_twice(listed_by_import, 'printed_by_import, 3))
+print := usual_print
+print = usual_print
+range := usual_range
+range = usual_range
+for (pair in by_import_all) check(list::first(pair), list::first(list::rest(pair)))
+range := _member(listed_brought, 'range)
+print := _member(listed_brought, 'print)
+by_import_name := once_and_twice(listed_by_import, 'ranged_by_import, 3).append(
+    once_and_twice(listed_by_import, 'printed_by_import, 3))
+print := usual_print
+print = usual_print
+range := usual_range
+range = usual_range
+for (pair in by_import_name) check(list::first(pair), list::first(list::rest(pair)))
+
 section("a return resumed after its function has ended, one form in each program")
 return_first(thunk, vs) := handle { v := thunk(); [v] } with (Return{w}, k) ->
     vs.foldl((acc, v) -> acc.append(k(v)), [])
