@@ -1067,13 +1067,12 @@ module pe {
         listed(arg(arg(d, 1), 2)) != none and arg(arg(arg(d, 1), 1), 0) == listed(arg(arg(d, 1), 2)) and
         (arg(arg(d, 1), 3) == none or lambda_form(arg(arg(d, 1), 3)))
 
-    guards(d) := if (not(is_head(d, 'Defun)) or arity(d) != 2) false else {
-        e := arg(d, 1)
-        f := if (is_head(e, 'Apply) and arity(e) == 2) arg(e, 0) else none
-        p := if (lambda_form(f) and arity(arg(f, 0)) == 1) arg(arg(f, 0), 0) else none
-        type(p) == Symbol and is_head(arg(f, 1), 'Fusion) and arity(arg(f, 1)) == 2 and
-            lambda_form(arg(arg(f, 1), 0)) and arg(arg(f, 1), 1) == p and arg(e, 1) == previous(arg(d, 0))
-    }
+    guards(d) := is_head(d, 'Defun) and arity(d) == 2 and is_head(arg(d, 1), 'Apply) and arity(arg(d, 1)) == 2 and
+        lambda_form(arg(arg(d, 1), 0)) and one_symbol(arg(arg(arg(d, 1), 0), 0)) and
+        is_head(arg(arg(arg(d, 1), 0), 1), 'Fusion) and arity(arg(arg(arg(d, 1), 0), 1)) == 2 and
+        lambda_form(arg(arg(arg(arg(d, 1), 0), 1), 0)) and
+        arg(arg(arg(arg(d, 1), 0), 1), 1) == arg(arg(arg(arg(d, 1), 0), 0), 0) and
+        arg(arg(d, 1), 1) == previous(arg(d, 0))
 
     rewriting := ['Macro, 'Export, 'At]
 
