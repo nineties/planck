@@ -1048,4 +1048,20 @@ calls_moved_in_hole(x, y) := { moves_standard_in_hole(); c := x; r := range(y, y
 same_once_and_twice(quoted_set_in_hole, 'calls_moved_in_hole, 3)
 range = usual_range
 
+section("a definition in the condition of a loop or an if, read in the body and after")
+defined_in_conditions := pe{|
+and_right_body(x, y) := { s := 0; i := 0; while (i < y and { t := outside_amb(i); 0 < t }) { s = s + t; i = i + 1 }; s + x }
+block_condition_body(x, y) := { s := 0; i := 0; while ({ t := outside_amb(i); i < y }) { s = s + t; i = i + 1 }; s + x }
+or_right_body(x, y) := { s := 0; i := 0; while (i < y and (i < 0 or { t := outside_amb(i); 0 < t })) { s = s + t; i = i + 1 }; s + x }
+and_right_set(x, y) := { s := 0; i := 0; while (i < y and { t := outside_amb(i); 0 < t }) { t = t + 1; s = s + t; i = i + 1 }; s + x }
+block_condition_after(x, y) := { i := 0; while ({ t := outside_amb(i); i < y }) { i = i + 1 }; t + x }
+if_and_right_after(x, y) := { u := if (0 < y and { v := outside_amb(1); 0 < v }) v + 1 else 0; u * 100 + v + x }
+static_condition_after(x, y) := { s := 0; i := 0; while ({ t := i * 2; i < x + 2 }) { s = s + t + outside_amb(i); i = i + 1 }; s + t + y }
+read_before_in_condition(x, y) := { t := 100; i := 0; s := 0; while ({ s = s + t; t := outside_amb(i); i < y }) { i = i + 1 }; s + x }
+captured_in_condition(x, y) := { i := 0; fs := []; while ({ t := outside_amb(i); i < y }) { fs = (() -> t) :: fs; i = i + 1 }; fs.map(f -> f()).foldl((a, b) -> a * 1000 + b, x) }
+|}
+for (f in ['and_right_body, 'block_condition_body, 'or_right_body, 'and_right_set, 'block_condition_after,
+        'if_and_right_after, 'static_condition_after, 'read_before_in_condition, 'captured_in_condition])
+    same_once_and_twice(defined_in_conditions, f, 3)
+
 finish()

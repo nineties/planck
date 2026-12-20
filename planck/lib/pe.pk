@@ -293,6 +293,69 @@ module pe {
         else if (head(e) == 'Def or head(e) == 'Defun) arg(e, 0) :: visible(arg(e, 1))
         else parts(e).concat_map(visible)
 
+    and_form(e) := is_head(e, 'If) and arity(e) == 3 and arg(e, 2) == false
+
+    or_form(e) := is_head(e, 'If) and arity(e) == 3 and not(and_form(e)) and arg(e, 1) == true
+
+    fun placed
+
+    placed_by_test(c) := if (and_form(c)) placed_by_test(arg(c, 0)).append(placed_by_test(arg(c, 1)))
+        else if (or_form(c)) placed_by_test(arg(c, 0)).append(placed_by_test(arg(c, 2)))
+        else placed(c)
+
+    placed = e -> if (type(e) != MExpr or head(e) == 'Quote or head(e) == 'Lambda or head(e) == 'Handle) []
+        else if (head(e) == 'Def) arg(e, 0) :: placed(arg(e, 1))
+        else if (head(e) == funs_tag) parts(arg(e, 0))
+        else if (head(e) == 'If or head(e) == 'While) placed_by_test(arg(e, 0))
+        else parts(e).concat_map(placed)
+
+    reads_skipped_definition(body) := {
+        found := false
+        fun walk
+        tested(c, unset) := if (and_form(c)) {
+                a := tested(arg(c, 0), unset)
+                b := tested(arg(c, 1), arg(a, 0))
+                (arg(b, 0), union(union(placed_by_test(arg(c, 1)), arg(a, 1)), arg(b, 1)))
+            } else if (or_form(c)) {
+                a := tested(arg(c, 0), unset)
+                b := tested(arg(c, 2), arg(a, 1))
+                (union(union(placed_by_test(arg(c, 2)), arg(a, 0)), arg(b, 0)), arg(b, 1))
+            } else {
+                after := walk(c, unset)
+                (after, after)
+            }
+        walk = (e, unset) -> if (type(e) == Symbol) {
+                if (unset.member(e)) found = true else 0
+                unset
+            } else if (type(e) != MExpr or head(e) == 'Quote) unset
+            else if (head(e) == 'Def) minus(walk(arg(e, 1), unset), [arg(e, 0)])
+            else if (head(e) == 'Set) {
+                after := walk(arg(e, 1), unset)
+                if (after.member(arg(e, 0))) found = true else 0
+                after
+            } else if (head(e) == 'If and arity(e) == 3) {
+                c := tested(arg(e, 0), unset)
+                walk(arg(e, 1), arg(c, 0))
+                walk(arg(e, 2), arg(c, 1))
+                union(arg(c, 0), arg(c, 1))
+            } else if (head(e) == 'While and arity(e) == 2) {
+                c := tested(arg(e, 0), union(placed_by_test(arg(e, 0)), unset))
+                walk(arg(e, 1), arg(c, 0))
+                arg(c, 1)
+            } else if (lambda_form(e)) {
+                walk(arg(e, 1), minus(unset, parts(arg(e, 0)).concat_map(pattern_names)))
+                unset
+            } else if (head(e) == funs_tag) {
+                parts(arg(e, 1)).concat_map(parts).map(c -> walk(arg(c, 2), unset))
+                minus(unset, parts(arg(e, 0)))
+            } else if (head(e) == 'Handle) {
+                parts(e).map(a -> walk(a, unset))
+                unset
+            } else parts(e).foldl((acc, a) -> walk(a, acc), unset)
+        walk(body, [])
+        found
+    }
+
     selector(a) := is_head(a, 'Quote) and arity(a) == 1 and type(arg(a, 0)) == Symbol
 
     selects(e) := is_member_call(e) and arity(e) == 2 and is_head(arg(e, 1), 'Tuple)
@@ -609,7 +672,8 @@ module pe {
             ok := not(set_names.member(f)) and (plain_guards or not(run.any(has_guard))) and
                 (types == [] or not(mine.any(d -> binds(d, types)))) and
                 not(ps.concat().concat_map(pattern_types).any(t -> opaque.member(t))) and
-                ps.all(p -> p.length() == n and params(p)) and run.all(c -> supported(arg(c, 2)))
+                ps.all(p -> p.length() == n and params(p)) and run.all(c -> supported(arg(c, 2))) and
+                not(run.any(c -> reads_skipped_definition(arg(c, 2))))
             shared := run.foldl((acc, c) -> union(read_in_lambdas(arg(c, 2)), acc), union(sets, []))
             wholes := run.map(c -> whole_numbers(parts(arg(c, 1)), arg(c, 2), calm))
             whole := union(wholes.concat(), []).filter(x -> list::range(0, run.length()).all(i ->
@@ -1743,25 +1807,32 @@ module pe {
 
         value_of(r) := block(arg(r, 0), expr(arg(r, 1)))
 
-        ev_if(e, env, hist) := {
+        fun ev_test
+
+        ev_choice(e, env, hist, in_test) := {
             branches := term('Tuple, [arg(e, 1), arg(e, 2)])
-            c := before(branches, env, () -> ev(arg(e, 0), env, hist))
+            c := before(branches, env, () -> ev_test(arg(e, 0), env, hist))
             cv := arg(c, 1)
             if (cv == Static{true} or cv == Static{false}) {
                 a := if (cv == Static{true}) arg(e, 1) else arg(e, 2)
-                r := ev(a, [] :: arg(c, 2), hist)
-                Res{arg(c, 0).append(arg(r, 0)), arg(r, 1), arg(r, 2).rest()}
+                r := if (in_test) ev_test(a, arg(c, 2), hist) else ev(a, [] :: arg(c, 2), hist)
+                Res{arg(c, 0).append(arg(r, 0)), arg(r, 1), if (in_test) arg(r, 2) else arg(r, 2).rest()}
             } else {
                 s := spill(arg(c, 2), () -> noisy(branches, arg(info_of(hist), 3), arg(c, 2), hist))
                 m := materialize(arg(s, 1), assigned(branches))
                 env2 := arg(m, 1)
                 inner := into_branch(hist)
-                t := ev(arg(e, 1), [] :: env2, inner)
-                u := ev(arg(e, 2), [] :: env2, inner)
+                t := if (in_test) ev_test(arg(e, 1), env2, inner) else ev(arg(e, 1), [] :: env2, inner)
+                u := if (in_test) ev_test(arg(e, 2), arg(t, 2), inner) else ev(arg(e, 2), [] :: env2, inner)
                 Res{arg(c, 0).append(arg(s, 0)).append(arg(m, 0)),
-                    Dyn{term('If, [expr(cv), value_of(t), value_of(u)])}, env2}
+                    Dyn{term('If, [expr(cv), value_of(t), value_of(u)])}, if (in_test) arg(u, 2) else env2}
             }
         }
+
+        ev_test = (c, env, hist) -> if (and_form(c) or or_form(c)) ev_choice(c, env, hist, true)
+            else ev(c, env, hist)
+
+        ev_if(e, env, hist) := ev_choice(e, env, hist, false)
 
         residual_while(e, env, hist) := {
             grabbing := noisy(e, arg(info_of(hist), 3), env, hist)
@@ -1770,13 +1841,13 @@ module pe {
             env2 := arg(m, 1)
             inner := into_loop(hist)
             if (grabbing) grabs = grabs + 1 else 0
-            c := before(e, env2, () -> ev(arg(e, 0), [] :: env2, inner))
-            b := before(e, env2, () -> ev(arg(e, 1), [] :: env2, inner))
+            c := before(e, env2, () -> ev_test(arg(e, 0), env2, inner))
+            b := before(e, env2, () -> ev(arg(e, 1), [] :: arg(c, 2), inner))
             body := arg(b, 0).append(dropped(arg(b, 1)))
             Res{arg(s, 0).append(arg(m, 0)),
                 Dyn{term('While, [value_of(c),
                     if (body == []) none else term('Do, body)])},
-                env2}
+                arg(c, 2)}
         }
 
         ev_while(e, env, hist) := {
@@ -1789,11 +1860,11 @@ module pe {
             unrolls := not(own.any(x -> inside.member(x))) and not(shares and rough.member(e))
             while (out == none) {
                 start := (grabs, size)
-                c := if (unrolls and steps < max_steps and size < limit) before(e, cur, () -> ev(arg(e, 0), [] :: cur, hist))
+                c := if (unrolls and steps < max_steps and size < limit) before(e, cur, () -> ev_test(arg(e, 0), cur, hist))
                     else none
                 if (c != none and arg(c, 1) == Static{true}) {
                     steps = steps + 1
-                    b := before(e, cur, () -> ev(arg(e, 1), [] :: arg(c, 2).rest(), hist))
+                    b := before(e, cur, () -> ev(arg(e, 1), [] :: arg(c, 2), hist))
                     if (shares and grabs > arg(start, 0)) {
                         rough = e :: rough
                         unrolls = false
@@ -1804,7 +1875,7 @@ module pe {
                         cur = arg(b, 2).rest()
                     }
                 } else if (c != none and arg(c, 1) == Static{false})
-                    out = Res{reverse(push_all(acc, arg(c, 0))), Static{none}, arg(c, 2).rest()}
+                    out = Res{reverse(push_all(acc, arg(c, 0))), Static{none}, arg(c, 2)}
                 else {
                     r := residual_while(e, cur, hist)
                     out = Res{reverse(push_all(acc, arg(r, 0))), arg(r, 1), arg(r, 2)}
