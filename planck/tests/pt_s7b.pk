@@ -1,0 +1,89 @@
+import pe
+import list
+import string
+import os
+import symbol
+
+sw_parts(e) := {
+    r := []
+    i := arity(e) - 1
+    while (i >= 0) {
+        r = arg(e, i) :: r
+        i = i - 1
+    }
+    r
+}
+sw_all_names(e) := if (type(e) == List) e.concat_map(sw_all_names)
+    else if (type(e) != MExpr) []
+    else if (head(e) == 'Quote) []
+    else if (head(e) == 'Apply and type(arg(e, 0)) == Symbol) arg(e, 0) :: sw_all_names(arg(e, 1))
+    else sw_parts(e).concat_map(sw_all_names)
+sw_nodes(x) := if (type(x) == List) 1 + x.map(sw_nodes).sum() else if (type(x) == MExpr) 1 + sw_parts(x).map(sw_nodes).sum() else 1
+sw_count(e, p) := if (type(e) == List) e.map(x -> sw_count(x, p)).sum()
+    else if (type(e) != MExpr) 0
+    else if (head(e) == 'Quote) 0
+    else (if (p(e)) 1 else 0) + sw_parts(e).map(x -> sw_count(x, p)).sum()
+sw_uniq(xs) := { r := []; for (x in xs) if (not(r.member(x))) r = x :: r; reverse(r) }
+sw_report(title, r) := {
+    print(f"=== {title}: nodes {sw_nodes(r)}, Set {sw_count(r, x -> head(x) == 'Set)}, Def {sw_count(r, x -> head(x) == 'Def)}, Defun {sw_count(r, x -> head(x) == 'Defun)}, Lambda {sw_count(r, x -> head(x) == 'Lambda)}, While {sw_count(r, x -> head(x) == 'While)}, Apply {sw_count(r, x -> head(x) == 'Apply)}, If {sw_count(r, x -> head(x) == 'If)}")
+    print(f"different names called: {sw_uniq(sw_all_names(r)).length()}")
+}
+sw_timed(title, f) := {
+    t0 := os::time_ns()
+    r := f()
+    print(f"{title}: {(os::time_ns() - t0) // 1000000} ms")
+    r
+}
+sw_run(r) := eval(r, env_global())
+
+text := unwrap(os::read_file("planck/lib/pe.pk"))
+self := none
+while (self == none) {
+    t := parse(text)
+    d := arg(t, 0)
+    text = arg(t, 1)
+    if (type(d) == MExpr and head(d) == 'Def and arg(d, 0) == 'pe) self = arg(arg(arg(d, 1), 0), 1)
+}
+print(f"nodes of the partial evaluator: {sw_nodes(self)}, statements {arity(self)}")
+
+int_interp := pe{|
+int_step(code, acc) := if (code == 0) acc else {
+    v := int_step(code // 16, acc)
+    op := code % 4
+    k := (code // 4) % 4 + 1
+    if (op == 0) v + k
+    else if (op == 1) v * k
+    else if (op == 2) v - k
+    else v * v % 1000003
+}
+int_run(code, x) := int_step(code, x)
+|}
+eval(int_interp, env_global())
+term_interp := pe{|
+term_run(e, x) := if (head(e) == 'Num) arg(e, 0)
+    else if (head(e) == 'Var) x
+    else if (head(e) == 'Add) term_run(arg(e, 0), x) + term_run(arg(e, 1), x)
+    else term_run(arg(e, 0), x) * term_run(arg(e, 1), x)
+|}
+eval(term_interp, env_global())
+program := Add{Mul{Var{}, Num{3}}, Num{1}}
+try_compiler(title, compile) := {
+    for (c in [("int", int_interp, 'int_run, [('code, 2134)], 2134), ("term", term_interp, 'term_run, [('e, program)], program)]) {
+        expected := pe::specialize(arg(c, 1), arg(c, 2), arg(c, 3))
+        t := sw_timed(f"{title} {arg(c, 0)}", () -> compile(arg(c, 1), arg(c, 2), arg(c, 3)))
+        print(f"{title} {arg(c, 0)}: target same as pe::specialize: {t == expected}")
+        print(t)
+        f := sw_run(t)
+        g := sw_run(expected)
+        o := eval(arg(c, 2), env_global())
+        for (x in [0, 5, -7, 1000]) print(f"{title} {arg(c, 0)}: target({x}) = {f(x)}, first projection = {g(x)}, interpreter = {o(arg(c, 4), x)}, same = {f(x) == g(x) and f(x) == o(arg(c, 4), x)}")
+    }
+}
+print("START s7b")
+r := sw_timed("pe(pe, pe)", () -> pe::specialize(self, 'specialize, [('prog, self), ('entry, 'specialize)]))
+sw_report("pe(pe, pe)", r)
+generate := sw_run(r)
+again := sw_timed("generator(nothing static)", () -> generate([]))
+sw_report("pe made by the generator", again)
+try_compiler("pe made by the generator", sw_run(again))
+print("END s7b")
