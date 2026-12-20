@@ -1,0 +1,84 @@
+import pe
+import string
+import list
+import table
+print("LOADED")
+dfs(f, vs) := handle { r := f(); [r] } with (Amb{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+out_call(f, v) := f(v)
+out_list(fs, v) := fs.first()(v)
+out_term(b, v) := arg(b, 0)(v)
+out_table(t, v) := t.get("a", none)(v)
+out_boxed(b, v) := arg(b, 0).get("a", none)(v)
+out_put(b, f) := { arg(b, 0).set("a", f); 0 }
+out_both(f, g) := f(g)
+out_first_both(fs, g) := fs.first()(g)
+kept_outside := table::new()
+out_keep(f) := { kept_outside.set("a", f); 0 }
+out_kept() := kept_outside.get("a", none)
+out_fire(v) := kept_outside.get("a", none)(v)
+run(r) := eval(r, env_global())
+whiles(e) := if (type(e) != MExpr) 0 else {
+    n := if (head(e) == 'While) 1 else 0
+    i := 0
+    while (i < arity(e)) { n = n + whiles(arg(e, i)); i = i + 1 }
+    n
+}
+nodes(e) := if (type(e) != MExpr) 1 else {
+    n := 1
+    i := 0
+    while (i < arity(e)) { n = n + nodes(arg(e, i)); i = i + 1 }
+    n
+}
+
+multi(p, f, y) := {
+    eval(p, env_global())
+    o := dfs(() -> eval(f, env_global())(1, y), [10, 20])
+    b := pe::specialize(p, f, [('x, 1)])
+    g := run(b)
+    n := dfs(() -> g(y), [10, 20])
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+plain(p, f, n, y) := {
+    eval(p, env_global())
+    o := eval(f, env_global())(n, y)
+    b := pe::specialize(p, f, [('n, n)])
+    r := run(b)(y)
+    print((if (o == r) "same" else "DIFF", f, o, r, ("while", whiles(b)), ("nodes", nodes(b))))
+}
+print("START")
+w100 := pe{|
+q(xs, v) := { i := 0; c := 0; while (i < 4) { i = i + 1; match xs[i - 1] { w if (w > 6) -> { break } | w if (w == 5) -> { continue } | 4 -> { c = c + 1 } | _ -> 0 }; c = c + 1 }; c }
+w_guards0(n, xs) := { s := 0; i := 0; while (i < n) { s = s + q(xs, i) * i; i = i + 1 }; s }
+|}
+plain(w100, 'w_guards0, 3, (4, 5, 6, 7))
+w110 := pe{|
+q(xs, v) := { c := 0; for (w in [4, 5, 6]) { match w { u if (u > 5) -> { break } | 4 -> { continue } | _ -> 0 }; c = c + w }; c }
+w_forguard0(n, xs) := { s := 0; i := 0; while (i < n) { s = s + q(xs, i) * i; i = i + 1 }; s }
+|}
+plain(w110, 'w_forguard0, 3, (4, 5, 6, 7))
+w120 := pe{|
+q(xs, v) := { c := 0; for (w in [1, 2, 3]) { for (u in [1, 2, 3]) { if (u > w) break; if (u == 2) continue; c = c + u }; if (w == 2) break }; c }
+w_fornest0(n, xs) := { s := 0; i := 0; while (i < n) { s = s + q(xs, i) * i; i = i + 1 }; s }
+|}
+plain(w120, 'w_fornest0, 3, (4, 5, 6, 7))
+w130 := pe{|
+q(xs, v) := { i := 0; while (true) { i = i + 1; match i { a if (a > 5) -> { break } | a if (a > 2) -> { match v { y if (y > 1) -> { break } | _ -> 0 } } | _ -> 0 } }; i }
+w_guardnest0(n, xs) := { s := 0; i := 0; while (i < n) { s = s + q(xs, i) * i; i = i + 1 }; s }
+|}
+plain(w130, 'w_guardnest0, 3, (4, 5, 6, 7))
+w140 := pe{|
+q(xs, v) := { planck_for := (ys, f) -> { f(ys[0]); 0 }; c := 0; for (w in (4, 5)) { c = c + w; if (w == 4) break }; c }
+w_ownfor0(n, xs) := { s := 0; i := 0; while (i < n) { s = s + q(xs, i) * i; i = i + 1 }; s }
+|}
+plain(w140, 'w_ownfor0, 3, (4, 5, 6, 7))
+w150 := pe{|
+q(xs, v) := { c := 0; while (true) { c = c + 1; [1].map(w -> { break }) }; c }
+w_mapbreak0(n, xs) := { s := 0; i := 0; while (i < n) { s = s + q(xs, i) * i; i = i + 1 }; s }
+|}
+plain(w150, 'w_mapbreak0, 3, (4, 5, 6, 7))
+w160 := pe{|
+q(xs, v) := { c := 0; while (true) { c = c + 1; (h -> [0].map(h))(w -> { break }) }; c }
+w_kept0(n, xs) := { s := 0; i := 0; while (i < n) { s = s + q(xs, i) * i; i = i + 1 }; s }
+|}
+plain(w160, 'w_kept0, 3, (4, 5, 6, 7))
+print("END")

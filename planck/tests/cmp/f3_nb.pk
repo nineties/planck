@@ -1,0 +1,162 @@
+import pe
+import string
+import list
+import table
+print("LOADED")
+dfs(f, vs) := handle { r := f(); [r] } with (Amb{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+out_call(f, v) := f(v)
+out_list(fs, v) := fs.first()(v)
+out_term(b, v) := arg(b, 0)(v)
+out_table(t, v) := t.get("a", none)(v)
+out_boxed(b, v) := arg(b, 0).get("a", none)(v)
+out_put(b, f) := { arg(b, 0).set("a", f); 0 }
+out_both(f, g) := f(g)
+out_first_both(fs, g) := fs.first()(g)
+kept_outside := table::new()
+out_keep(f) := { kept_outside.set("a", f); 0 }
+out_kept() := kept_outside.get("a", none)
+out_fire(v) := kept_outside.get("a", none)(v)
+run(r) := eval(r, env_global())
+whiles(e) := if (type(e) != MExpr) 0 else {
+    n := if (head(e) == 'While) 1 else 0
+    i := 0
+    while (i < arity(e)) { n = n + whiles(arg(e, i)); i = i + 1 }
+    n
+}
+nodes(e) := if (type(e) != MExpr) 1 else {
+    n := 1
+    i := 0
+    while (i < arity(e)) { n = n + nodes(arg(e, i)); i = i + 1 }
+    n
+}
+
+multi(p, f, y) := {
+    eval(p, env_global())
+    o := dfs(() -> eval(f, env_global())(1, y), [10, 20])
+    b := pe::specialize(p, f, [('x, 1)])
+    g := run(b)
+    n := dfs(() -> g(y), [10, 20])
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+plain(p, f, n, y) := {
+    eval(p, env_global())
+    o := eval(f, env_global())(n, y)
+    b := pe::specialize(p, f, [('n, n)])
+    r := run(b)(y)
+    print((if (o == r) "same" else "DIFF", f, o, r, ("while", whiles(b)), ("nodes", nodes(b))))
+}
+print("START")
+w00 := pe{|
+q(xs, v) := { i := 0; c := 0; while (i < 4) { j := 0; i = i + 1; while (true) { j = j + 1; if (j > 3) break; if (xs[j] == v) continue; c = c + 1 }; if (i > 2) break; if (c == 2) continue; c = c + 1 }; c }
+w_nested0(n, xs) := { s := 0; i := 0; while (i < n) { s = s + q(xs, i) * i; i = i + 1 }; s }
+|}
+plain(w00, 'w_nested0, 3, (4, 5, 6, 7))
+w01 := pe{|
+q(xs, v) := { i := 0; c := 0; while (i < 4) { j := 0; i = i + 1; while (true) { j = j + 1; if (j > 3) break; if (xs[j] == v) continue; c = c + 1 }; if (i > 2) break; if (c == 2) continue; c = c + 1 }; c }
+w_nested1(n, xs) := { s := 0; i := 0; while (i < n) { s = s + xs[i] * i; i = i + 1 }; s }
+|}
+plain(w01, 'w_nested1, 3, (4, 5, 6, 7))
+w10 := pe{|
+q(xs, v) := { i := 0; while (true) { match xs[i] { 5 -> { break } | _ -> 0 }; i = i + 1 }; i }
+w_arm0(n, xs) := { s := 0; i := 0; while (i < n) { s = s + q(xs, i) * i; i = i + 1 }; s }
+|}
+plain(w10, 'w_arm0, 3, (4, 5, 6, 7))
+w11 := pe{|
+q(xs, v) := { i := 0; while (true) { match xs[i] { 5 -> { break } | _ -> 0 }; i = i + 1 }; i }
+w_arm1(n, xs) := { s := 0; i := 0; while (i < n) { s = s + xs[i] * i; i = i + 1 }; s }
+|}
+plain(w11, 'w_arm1, 3, (4, 5, 6, 7))
+w20 := pe{|
+q(xs, v) := { i := 0; while (true) { match xs[i] { w if (w > 4) -> { break } | _ -> 0 }; i = i + 1 }; i }
+w_guardarm0(n, xs) := { s := 0; i := 0; while (i < n) { s = s + q(xs, i) * i; i = i + 1 }; s }
+|}
+plain(w20, 'w_guardarm0, 3, (4, 5, 6, 7))
+w21 := pe{|
+q(xs, v) := { i := 0; while (true) { match xs[i] { w if (w > 4) -> { break } | _ -> 0 }; i = i + 1 }; i }
+w_guardarm1(n, xs) := { s := 0; i := 0; while (i < n) { s = s + xs[i] * i; i = i + 1 }; s }
+|}
+plain(w21, 'w_guardarm1, 3, (4, 5, 6, 7))
+w30 := pe{|
+q(xs, v) := { c := 0; for (w in [4, 5, 6]) { if (w == 5) continue; c = c + w }; c }
+w_forcont0(n, xs) := { s := 0; i := 0; while (i < n) { s = s + q(xs, i) * i; i = i + 1 }; s }
+|}
+plain(w30, 'w_forcont0, 3, (4, 5, 6, 7))
+w31 := pe{|
+q(xs, v) := { c := 0; for (w in [4, 5, 6]) { if (w == 5) continue; c = c + w }; c }
+w_forcont1(n, xs) := { s := 0; i := 0; while (i < n) { s = s + xs[i] * i; i = i + 1 }; s }
+|}
+plain(w31, 'w_forcont1, 3, (4, 5, 6, 7))
+w40 := pe{|
+q(xs, v) := { c := 0; for (w in [4, 5, 6]) { if (w == 5) break; c = c + w }; c }
+w_forbreak0(n, xs) := { s := 0; i := 0; while (i < n) { s = s + q(xs, i) * i; i = i + 1 }; s }
+|}
+plain(w40, 'w_forbreak0, 3, (4, 5, 6, 7))
+w41 := pe{|
+q(xs, v) := { c := 0; for (w in [4, 5, 6]) { if (w == 5) break; c = c + w }; c }
+w_forbreak1(n, xs) := { s := 0; i := 0; while (i < n) { s = s + xs[i] * i; i = i + 1 }; s }
+|}
+plain(w41, 'w_forbreak1, 3, (4, 5, 6, 7))
+w50 := pe{|
+q(xs, v) := { i := 0; while (if (i > 2) break else true) { i = i + 1 }; i }
+w_cond0(n, xs) := { s := 0; i := 0; while (i < n) { s = s + q(xs, i) * i; i = i + 1 }; s }
+|}
+plain(w50, 'w_cond0, 3, (4, 5, 6, 7))
+w51 := pe{|
+q(xs, v) := { i := 0; while (if (i > 2) break else true) { i = i + 1 }; i }
+w_cond1(n, xs) := { s := 0; i := 0; while (i < n) { s = s + xs[i] * i; i = i + 1 }; s }
+|}
+plain(w51, 'w_cond1, 3, (4, 5, 6, 7))
+w60 := pe{|
+q(xs, v) := { i := 0; while (true) { i = i + 1; handle { if (i > 2) break; i } with (Amb{}, k) -> k(0) }; i }
+w_handled0(n, xs) := { s := 0; i := 0; while (i < n) { s = s + q(xs, i) * i; i = i + 1 }; s }
+|}
+plain(w60, 'w_handled0, 3, (4, 5, 6, 7))
+w61 := pe{|
+q(xs, v) := { i := 0; while (true) { i = i + 1; handle { if (i > 2) break; i } with (Amb{}, k) -> k(0) }; i }
+w_handled1(n, xs) := { s := 0; i := 0; while (i < n) { s = s + xs[i] * i; i = i + 1 }; s }
+|}
+plain(w61, 'w_handled1, 3, (4, 5, 6, 7))
+w70 := pe{|
+q(xs, v) := { i := 0; while (true) { i = i + 1; handle { perform Amb{} } with (Amb{}, k) -> { if (i > 2) break; 0 } }; i }
+w_inclause0(n, xs) := { s := 0; i := 0; while (i < n) { s = s + q(xs, i) * i; i = i + 1 }; s }
+|}
+plain(w70, 'w_inclause0, 3, (4, 5, 6, 7))
+w71 := pe{|
+q(xs, v) := { i := 0; while (true) { i = i + 1; handle { perform Amb{} } with (Amb{}, k) -> { if (i > 2) break; 0 } }; i }
+w_inclause1(n, xs) := { s := 0; i := 0; while (i < n) { s = s + xs[i] * i; i = i + 1 }; s }
+|}
+plain(w71, 'w_inclause1, 3, (4, 5, 6, 7))
+w80 := pe{|
+q(xs, v) := { f := w -> { while (true) { if (w > 3) break; w = w + 1 }; w }; xs[0] + f(0) }
+w_localloop0(n, xs) := { s := 0; i := 0; while (i < n) { s = s + q(xs, i) * i; i = i + 1 }; s }
+|}
+plain(w80, 'w_localloop0, 3, (4, 5, 6, 7))
+w81 := pe{|
+q(xs, v) := { f := w -> { while (true) { if (w > 3) break; w = w + 1 }; w }; xs[0] + f(0) }
+w_localloop1(n, xs) := { s := 0; i := 0; while (i < n) { s = s + xs[i] * i; i = i + 1 }; s }
+|}
+plain(w81, 'w_localloop1, 3, (4, 5, 6, 7))
+w90 := pe{|
+q(xs, v) := [1, 2].map(w -> { while (true) { if (w > 3) break; w = w + 1 }; w }).first()
+w_inlambda0(n, xs) := { s := 0; i := 0; while (i < n) { s = s + q(xs, i) * i; i = i + 1 }; s }
+|}
+plain(w90, 'w_inlambda0, 3, (4, 5, 6, 7))
+w91 := pe{|
+q(xs, v) := [1, 2].map(w -> { while (true) { if (w > 3) break; w = w + 1 }; w }).first()
+w_inlambda1(n, xs) := { s := 0; i := 0; while (i < n) { s = s + xs[i] * i; i = i + 1 }; s }
+|}
+plain(w91, 'w_inlambda1, 3, (4, 5, 6, 7))
+z0 := pe{|
+amb() := perform Amb{}
+q(y) := { f := v -> v + amb(); f(y) }
+s_stmt(n, xs) := { s := 0; i := 0; while (i < n) { s = s + xs[i] * i; i = i + 1 }; s }
+|}
+plain(z0, 's_stmt, 3, (4, 5, 6, 7))
+z1 := pe{|
+amb() := perform Amb{}
+q(f) := f
+t(y) := { g := v -> v + amb(); g(y) }
+s_shared(n, xs) := { s := 0; i := 0; while (i < n) { s = s + xs[i] * i; i = i + 1 }; s }
+|}
+plain(z1, 's_shared, 3, (4, 5, 6, 7))
+print("END")

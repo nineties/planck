@@ -1,0 +1,91 @@
+import pe
+import string
+import list
+import table
+print("LOADED")
+dfs(f, vs) := handle { r := f(); [r] } with (Amb{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+dfs_break(f, vs) := handle { r := f(); [r] } with (Break{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+dfs_continue(f, vs) := handle { r := f(); [r] } with (Continue{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+out_call(f, v) := f(v)
+out_call0(f) := f()
+out_list(fs, v) := fs.first()(v)
+out_term(b, v) := arg(b, 0)(v)
+kept_outside := table::new()
+out_keep(f) := { kept_outside.set("a", f); 0 }
+out_fire(v) := kept_outside.get("a", none)(v)
+out_fire0() := kept_outside.get("a", none)()
+out_pause() := perform Pause{}
+helper(v) := v + 1
+describe(v) := 5
+out_describe(v) := describe(v)
+out_loop(xs) := { s := 0; for (v in xs) { s = s + v }; s }
+run(r) := eval(r, env_global())
+whiles(e) := if (type(e) != MExpr) 0 else {
+    n := if (head(e) == 'While) 1 else 0
+    i := 0
+    while (i < arity(e)) { n = n + whiles(arg(e, i)); i = i + 1 }
+    n
+}
+nodes(e) := if (type(e) != MExpr) 1 else {
+    n := 1
+    i := 0
+    while (i < arity(e)) { n = n + nodes(arg(e, i)); i = i + 1 }
+    n
+}
+multi(d, p, f, y) := {
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(1, y), [10, 20])
+    b := pe::specialize(p, f, [('x, 1)])
+    g := run(b)
+    n := d(() -> g(y), [10, 20])
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+plain(p, f, n, y) := {
+    eval(p, env_global())
+    o := eval(f, env_global())(n, y)
+    b := pe::specialize(p, f, [('n, n)])
+    r := run(b)(y)
+    print((if (o == r) "same" else "DIFF", f, o, r, ("while", whiles(b)), ("nodes", nodes(b))))
+}
+print("START")
+p0 := pe{|
+q(y) := { g := 0; i := 0; while (i < 1) { i = i + 1; g = v -> { break }; if (y > 100) break }; g }
+ka1_assigned(x, y) := { 0; c := x; r := out_call(q(y), 0); c = c + r; c }
+|}
+multi(dfs_break, p0, 'ka1_assigned, 3)
+p1 := pe{|
+q(y) := { g := 0; i := 0; while (i < 1) { i = i + 1; g = [v -> { break }]; if (y > 100) break }; g }
+ka2_list(x, y) := { 0; c := x; r := out_list(q(y), 0); c = c + r; c }
+|}
+multi(dfs_break, p1, 'ka2_list, 3)
+p2 := pe{|
+q(y) := { g := 0; i := 0; while (i < 1) { i = i + 1; g = (p -> { p })(v -> { break }); if (y > 100) break }; g }
+ka3_returned_by_called(x, y) := { 0; c := x; r := out_call(q(y), 0); c = c + r; c }
+|}
+multi(dfs_break, p2, 'ka3_returned_by_called, 3)
+p3 := pe{|
+q(y) := { g := 0; i := 0; while (i < 1) { i = i + 1; (p -> { g = p; 0 })(v -> { break }); if (y > 100) break }; g }
+ka4_assigned_in_called(x, y) := { 0; c := x; r := out_call(q(y), 0); c = c + r; c }
+|}
+multi(dfs_break, p3, 'ka4_assigned_in_called, 3)
+p4 := pe{|
+q(y) := { g := 0; i := 0; while (i < 1) { i = i + 1; (p -> { g = w -> p(w); 0 })(v -> { break }); if (y > 100) break }; g }
+ka5_wrapped_in_called(x, y) := { 0; c := x; r := out_call(q(y), 0); c = c + r; c }
+|}
+multi(dfs_break, p4, 'ka5_wrapped_in_called, 3)
+p5 := pe{|
+q(y) := { g := 0; i := 0; while (i < 1) { i = i + 1; (p -> { z := p; g = z; 0 })(v -> { break }); if (y > 100) break }; g }
+ka6_two_names(x, y) := { 0; c := x; r := out_call(q(y), 0); c = c + r; c }
+|}
+multi(dfs_break, p5, 'ka6_two_names, 3)
+p6 := pe{|
+q(y) := { g := 0; i := 0; while (i < 1) { i = i + 1; (p -> { out_keep(p) })(v -> { break }); if (y > 100) break }; g }
+ka7_kept_outside(x, y) := { q(y); c := x; r := out_fire(0); c = c + r; c }
+|}
+multi(dfs_break, p6, 'ka7_kept_outside, 3)
+p7 := pe{|
+q(y) := { g := 0; i := 0; while (i < 1) { i = i + 1; g = (a -> b -> { break })(0); if (y > 100) break }; g }
+ka8_curried(x, y) := { 0; c := x; r := out_call(q(y), 0); c = c + r; c }
+|}
+multi(dfs_break, p7, 'ka8_curried, 3)
+print("END")

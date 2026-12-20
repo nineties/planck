@@ -1,0 +1,45 @@
+import pe
+import list
+print("LOADED")
+dfs(f, vs) := handle { r := f(); [r] } with (Amb{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+out_call(f, v) := f(v)
+out_list(fs, v) := fs.first()(v)
+out_term(b, v) := arg(b, 0)(v)
+out_table(t, v) := t.get("a", none)(v)
+out_twice(f, v) := f(v)
+run(r) := eval(r, env_global())
+say_same(p, f, args, g) := {
+    o := dfs(() -> args(eval(f, env_global()), true), [10, 20])
+    n := dfs(() -> args(g, false), [10, 20])
+    print((if (o == n) 1 else 0, f, o, n))
+}
+loops := pe{|
+amb() := perform Amb{}
+printing(n, x) := { s := 0; i := 0; while (i < n) { s = s + x * i; print(s); i = i + 1 }; s }
+texts(n, x) := { s := ""; i := 0; while (i < n) { s = f"{s} {i + x}"; i = i + 1 }; s }
+products(n, a, b) := { s := 0; i := 0; while (i < n) { s = s + a[i] * b[i]; i = i + 1 }; s }
+sums(n, a, b) := { t := 0; j := 0; while (j < n) { t = t + products(2, a, b); j = j + 1 }; t }
+stores(n, a, x) := { i := 0; while (i < n) { a[i] = x + i; i = i + 1 }; a[0] + a[1] }
+same_key(n, a, k) := { s := 0; i := 0; while (i < n) { s = s + a[k] * i; i = i + 1 }; s }
+lengths(n, a) := { s := 0; i := 0; while (i < n) { s = s + a.length() * i; i = i + 1 }; s }
+mapped(x, xs) := { c := x; ys := xs.map(v -> v + amb()); c = c + ys.first(); c }
+mapped_by_name(x, xs) := { c := x; ys := xs.map(one_more); c = c + ys.first(); c }
+one_more(v) := v + amb()
+|}
+eval(loops, env_global())
+print("START")
+say_same(loops, 'mapped, (h, whole) -> if (whole) h(1, [0]) else h([0]), run(pe::specialize(loops, 'mapped, [('x, 1)])))
+say_same(loops, 'mapped_by_name, (h, whole) -> if (whole) h(1, [0]) else h([0]), run(pe::specialize(loops, 'mapped_by_name, [('x, 1)])))
+extended := pe{|
+amb() := perform Amb{}
+_index_get = (Matrix{_}, _) -> amb() | _index_get
+show = (Box{_}) -> { amb(); "box" } | show
+first_of(x, a) := { c := x; r := a[0]; c = c + r; c }
+shown(x, a) := { c := x; r := f"{a}"; c = c + 1; if (r == "") 0 else c }
+printed(x, a) := { c := x; print([a]); c = c + 1; c }
+|}
+eval(extended, env_global())
+say_same(extended, 'first_of, (h, whole) -> if (whole) h(1, Matrix{0}) else h(Matrix{0}), run(pe::specialize(extended, 'first_of, [('x, 1)])))
+say_same(extended, 'shown, (h, whole) -> if (whole) h(1, Box{0}) else h(Box{0}), run(pe::specialize(extended, 'shown, [('x, 1)])))
+say_same(extended, 'printed, (h, whole) -> if (whole) h(1, Box{0}) else h(Box{0}), run(pe::specialize(extended, 'printed, [('x, 1)])))
+print("END")

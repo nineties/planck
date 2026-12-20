@@ -1,0 +1,96 @@
+import pe
+import string
+import list
+import table
+amb_one(v) := v + perform Amb{}
+run(r) := eval(r, env_global())
+dfs(f, vs) := handle { r := f(); [r] } with (Amb{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+bfs(thunk, vs) := {
+    queue := []
+    done := []
+    handle { v := thunk(); done = v :: done; 0 } with (Amb{}, k) -> {
+        queue = queue.append(vs.map(v -> (k, v)))
+        0
+    }
+    while (queue != []) {
+        next := queue.first()
+        queue = queue.rest()
+        arg(next, 0)(arg(next, 1))
+    }
+    reverse(done)
+}
+observe(thunk) := handle { thunk() } with (e, k) -> Performed{e}
+compare(tag, orig, g, calls, resid) := {
+    i := 0
+    for (c in calls) {
+        for (o in [("dfs", dfs), ("bfs", bfs)]) {
+            order := arg(o, 1)
+            want := observe(() -> order(() -> arg(c, 0)(orig), [10, 20]))
+            got := observe(() -> order(() -> arg(c, 1)(g), [10, 20]))
+            if (want == got) print(f"ok {tag} {i} {arg(o, 0)} {want}")
+            else print(f"DIFF {tag} {i} {arg(o, 0)} original {want} residual {got}")
+        }
+        i = i + 1
+    }
+}
+prog := pe{|
+amb() := perform Amb{}
+one(v) := v + amb()
+ap(f, v = 0) := f(v)
+dflt(v, f = one) := f(v)
+pick(f) := f(0)
+pick(f, v) := f(v)
+pick(f, g, v) := f(g(v))
+uses(f, v = f(0)) := v
+uses2(f, v = f(1)) := { d := f(0); d = d + v; d }
+many(f, rest...) := f(rest.length())
+relay(f, v) := pick(f, v)
+relay2(f) := ap(f)
+early(f, v = 1) := { if (v > 5) return 0; f(v) }
+in_list(fs, v = 0) := fs.first()(v)
+idf(f, unused = 0) := f
+p0(x, y) := { c := x; r := ap(one); c = c + r; c }
+p1(x, y) := { c := x; r := ap(one, 3); c = c + r; c }
+p2(x, y) := { c := x; r := ap(one, v = 3); c = c + r; c }
+p3(x, y) := { c := x; r := dflt(1); c = c + r; c }
+p4(x, y) := { c := x; r := dflt(1, one); c = c + r; c }
+p5(x, y) := { c := x; r := dflt(1, w -> w); c = c + r; c }
+p6(x, y) := { c := x; r := pick(one); c = c + r; c }
+p7(x, y) := { c := x; r := pick(one, 2); c = c + r; c }
+p8(x, y) := { c := x; r := pick(one, one, 2); c = c + r; c }
+p9(x, y) := { c := x; r := pick(w -> w, one, 2); c = c + r; c }
+p10(x, y) := { c := x; r := uses(one); c = c + r; c }
+p11(x, y) := { c := x; r := uses(one, 2); c = c + r; c }
+p12(x, y) := { c := x; r := uses2(one); c = c + r; c }
+|}
+eval(prog, env_global())
+print("START")
+both := [(h -> h(1, 3), h -> h(3))]
+full := [(h -> h(1, 3), h -> h(1, 3))]
+compare("p0 x=1", p0, run(pe::specialize(prog, 'p0, [('x, 1)])), both, none)
+compare("p0", p0, run(pe::specialize(prog, 'p0, [])), full, none)
+compare("p1 x=1", p1, run(pe::specialize(prog, 'p1, [('x, 1)])), both, none)
+compare("p1", p1, run(pe::specialize(prog, 'p1, [])), full, none)
+compare("p2 x=1", p2, run(pe::specialize(prog, 'p2, [('x, 1)])), both, none)
+compare("p2", p2, run(pe::specialize(prog, 'p2, [])), full, none)
+compare("p3 x=1", p3, run(pe::specialize(prog, 'p3, [('x, 1)])), both, none)
+compare("p3", p3, run(pe::specialize(prog, 'p3, [])), full, none)
+compare("p4 x=1", p4, run(pe::specialize(prog, 'p4, [('x, 1)])), both, none)
+compare("p4", p4, run(pe::specialize(prog, 'p4, [])), full, none)
+compare("p5 x=1", p5, run(pe::specialize(prog, 'p5, [('x, 1)])), both, none)
+compare("p5", p5, run(pe::specialize(prog, 'p5, [])), full, none)
+compare("p6 x=1", p6, run(pe::specialize(prog, 'p6, [('x, 1)])), both, none)
+compare("p6", p6, run(pe::specialize(prog, 'p6, [])), full, none)
+compare("p7 x=1", p7, run(pe::specialize(prog, 'p7, [('x, 1)])), both, none)
+compare("p7", p7, run(pe::specialize(prog, 'p7, [])), full, none)
+compare("p8 x=1", p8, run(pe::specialize(prog, 'p8, [('x, 1)])), both, none)
+compare("p8", p8, run(pe::specialize(prog, 'p8, [])), full, none)
+compare("p9 x=1", p9, run(pe::specialize(prog, 'p9, [('x, 1)])), both, none)
+compare("p9", p9, run(pe::specialize(prog, 'p9, [])), full, none)
+compare("p10 x=1", p10, run(pe::specialize(prog, 'p10, [('x, 1)])), both, none)
+compare("p10", p10, run(pe::specialize(prog, 'p10, [])), full, none)
+compare("p11 x=1", p11, run(pe::specialize(prog, 'p11, [('x, 1)])), both, none)
+compare("p11", p11, run(pe::specialize(prog, 'p11, [])), full, none)
+compare("p12 x=1", p12, run(pe::specialize(prog, 'p12, [('x, 1)])), both, none)
+compare("p12", p12, run(pe::specialize(prog, 'p12, [])), full, none)
+print("END")

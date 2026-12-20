@@ -1,0 +1,87 @@
+import pe
+import string
+import list
+import table
+amb_one(v) := v + perform Amb{}
+run(r) := eval(r, env_global())
+dfs(f, vs) := handle { r := f(); [r] } with (Amb{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+bfs(thunk, vs) := {
+    queue := []
+    done := []
+    handle { v := thunk(); done = v :: done; 0 } with (Amb{}, k) -> {
+        queue = queue.append(vs.map(v -> (k, v)))
+        0
+    }
+    while (queue != []) {
+        next := queue.first()
+        queue = queue.rest()
+        arg(next, 0)(arg(next, 1))
+    }
+    reverse(done)
+}
+observe(thunk) := handle { thunk() } with (e, k) -> Performed{e}
+compare(tag, orig, g, calls, resid) := {
+    i := 0
+    for (c in calls) {
+        for (o in [("dfs", dfs), ("bfs", bfs)]) {
+            order := arg(o, 1)
+            want := observe(() -> order(() -> arg(c, 0)(orig), [10, 20]))
+            got := observe(() -> order(() -> arg(c, 1)(g), [10, 20]))
+            if (want == got) print(f"ok {tag} {i} {arg(o, 0)} {want}")
+            else print(f"DIFF {tag} {i} {arg(o, 0)} original {want} residual {got}")
+        }
+        i = i + 1
+    }
+}
+prog := pe{|
+amb() := perform Amb{}
+one(v) := v + amb()
+ap(f, v = 0) := f(v)
+dflt(v, f = one) := f(v)
+pick(f) := f(0)
+pick(f, v) := f(v)
+pick(f, g, v) := f(g(v))
+uses(f, v = f(0)) := v
+uses2(f, v = f(1)) := { d := f(0); d = d + v; d }
+many(f, rest...) := f(arg(rest, 0))
+relay(f, v) := pick(f, v)
+relay2(f) := ap(f)
+early(f, v = 1) := { if (v > 5) return 0; f(v) }
+in_list(fs, v = 0) := fs.first()(v)
+idf(f, unused = 0) := f
+p13(x, y) := { c := x; r := many(one, 4, 5); c = c + r; c }
+p14(x, y) := { c := x; r := relay(one, 2); c = c + r; c }
+p15(x, y) := { c := x; r := relay2(one); c = c + r; c }
+p16(x, y) := { c := x; r := early(one); c = c + r; c }
+p17(x, y) := { c := x; r := early(one, 2); c = c + r; c }
+p18(x, y) := { c := x; r := in_list([one]); c = c + r; c }
+p19(x, y) := { c := x; r := idf(one)(1); c = c + r; c }
+g1(x, y) := { c := x; f := w -> w + amb(); r := pick(f, 1); c = c + r; c }
+g2(x, y) := { c := x; f := w -> { s := c; a := amb(); c = c + a; s + w }; r := ap(f); c = c + r; c }
+g3(x, y) := { c := x; g := idf(one); r := g(1); c = c + r; c }
+|}
+eval(prog, env_global())
+print("START")
+both := [(h -> h(1, 3), h -> h(3))]
+full := [(h -> h(1, 3), h -> h(1, 3))]
+compare("p13 x=1", p13, run(pe::specialize(prog, 'p13, [('x, 1)])), both, none)
+compare("p13", p13, run(pe::specialize(prog, 'p13, [])), full, none)
+compare("p14 x=1", p14, run(pe::specialize(prog, 'p14, [('x, 1)])), both, none)
+compare("p14", p14, run(pe::specialize(prog, 'p14, [])), full, none)
+compare("p15 x=1", p15, run(pe::specialize(prog, 'p15, [('x, 1)])), both, none)
+compare("p15", p15, run(pe::specialize(prog, 'p15, [])), full, none)
+compare("p16 x=1", p16, run(pe::specialize(prog, 'p16, [('x, 1)])), both, none)
+compare("p16", p16, run(pe::specialize(prog, 'p16, [])), full, none)
+compare("p17 x=1", p17, run(pe::specialize(prog, 'p17, [('x, 1)])), both, none)
+compare("p17", p17, run(pe::specialize(prog, 'p17, [])), full, none)
+compare("p18 x=1", p18, run(pe::specialize(prog, 'p18, [('x, 1)])), both, none)
+compare("p18", p18, run(pe::specialize(prog, 'p18, [])), full, none)
+compare("p19 x=1", p19, run(pe::specialize(prog, 'p19, [('x, 1)])), both, none)
+compare("p19", p19, run(pe::specialize(prog, 'p19, [])), full, none)
+compare("g1 x=1", g1, run(pe::specialize(prog, 'g1, [('x, 1)])), both, none)
+compare("g1", g1, run(pe::specialize(prog, 'g1, [])), full, none)
+compare("g2 x=1", g2, run(pe::specialize(prog, 'g2, [('x, 1)])), both, none)
+compare("g2", g2, run(pe::specialize(prog, 'g2, [])), full, none)
+compare("g3 x=1", g3, run(pe::specialize(prog, 'g3, [('x, 1)])), both, none)
+compare("g3", g3, run(pe::specialize(prog, 'g3, [])), full, none)
+print("END")
