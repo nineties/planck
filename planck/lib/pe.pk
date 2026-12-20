@@ -1070,9 +1070,19 @@ module pe {
             parts(d).concat_map(bound_inside) else []), [])
         outer_names := items.concat_map(d -> if ((is_head(d, 'Def) or is_head(d, 'Set)) and arity(d) == 2 and
             not(opening(d))) pattern_names(arg(d, 0)) else [])
-        unsettled := union(outer_names.append(rebound), []).filter(x -> not(section.member(x)) and
-            not(bindings(prog, x) == 1 and not(open_selectors.member(x)) and
-                items.any(d -> is_head(d, 'Def) and arg(d, 0) == x and written_value(arg(d, 1)))))
+        whole_names := items.filter(d -> is_head(d, 'Def) and arity(d) == 2 and type(arg(d, 0)) == Symbol and
+            type(arg(d, 1)) == Int).map(d -> arg(d, 0))
+        top_kinds := table::new()
+        union(outer_names.append(rebound).append(whole_names), []).each(x -> top_kinds.set(x,
+            if (section.member(x)) 'Clauses
+            else if (not(bindings(prog, x) == 1 and not(open_selectors.member(x)))) 'Other
+            else if (items.any(d -> is_head(d, 'Def) and arity(d) == 2 and arg(d, 0) == x and
+                type(arg(d, 1)) == Int)) 'Whole
+            else if (items.any(d -> is_head(d, 'Def) and arg(d, 0) == x and written_value(arg(d, 1)))) 'Literal
+            else 'Other))
+        section.each(x -> top_kinds.set(x, 'Clauses))
+        top_kind(x) := top_kinds.get(x, 'Outside)
+        unsettled(x) := top_kind(x) == 'Other
         set_names := items.concat_map(d -> if (is_head(d, 'Defun)) assigned(d)
             else if (is_head(d, 'Def) or is_head(d, 'Set)) redefined(arg(d, 1))
             else redefined(d)).append(if (names == []) [] else kept_whole(items, names))
@@ -1267,7 +1277,7 @@ module pe {
         read(env, x) := {
             b := lookup(env, x)
             if (b != none) b
-            else if (fn_named(x) != none and not(set_names.member(x))) Top{x}
+            else if (top_kind(x) == 'Clauses and fn_named(x) != none and not(set_names.member(x))) Top{x}
             else if (opaque.member(x)) Dyn{x}
             else if (names_constant(x)) Static{x}
             else if (type_named(x) != none) Static{type_named(x)}
@@ -1337,7 +1347,7 @@ module pe {
 
         hide(calls, known, values) := {
             listed_in(xs, x) := x != none and xs.member(x)
-            calls.concat_map(c -> {
+            calls.concat_map(c -> if (is_head(c, 'Unknown)) [c] else {
                 x := arg(c, 0)
                 if (is_head(c, 'Given)) {
                     v := arg(c, 2)
@@ -1347,7 +1357,7 @@ module pe {
                 } else if (listed_in(known, x)) []
                 else if (not(listed_in(values, x))) [c]
                 else if (is_head(c, 'Held)) []
-                else [Called{none}]
+                else [Unknown{}]
             })
         }
 
@@ -1360,13 +1370,13 @@ module pe {
             else run_by(f, xs)
 
         passed(f, xs, whole) := if (type(f) == Symbol and unread.member(f) and calm.member(f) and xs.all(plain_arg))
-                xs.filter(x -> not(type(x) == Symbol and unsettled.member(x)))
+                xs.filter(x -> not(type(x) == Symbol and unsettled(x)))
             else if (f == '_index_get and safe.member(f) and xs.length() == 2 and xs.all(plain_arg) and
-                    type(xs.first()) == Symbol and unsettled.member(xs.first()) and
+                    type(xs.first()) == Symbol and unsettled(xs.first()) and
                     (whole.member(xs.nth(1)) or whole_value(xs.nth(1), calm)))
                 xs.drop(1)
             else if (f == '_index_set and safe.member(f) and xs.length() == 3 and xs.all(plain_arg) and
-                    type(xs.first()) == Symbol and unsettled.member(xs.first()))
+                    type(xs.first()) == Symbol and unsettled(xs.first()))
                 xs.drop(1)
             else xs
 
@@ -1378,9 +1388,7 @@ module pe {
                 arg(arg(xs.nth(1), 0), 0) :: whole
             else whole
 
-        whole_at_top(x, env) := type(x) == Symbol and lookup(env, x) == none and bindings(prog, x) == 1 and
-            not(open_selectors.member(x)) and
-            items.any(d -> is_head(d, 'Def) and arity(d) == 2 and arg(d, 0) == x and type(arg(d, 1)) == Int)
+        whole_at_top(x, env) := type(x) == Symbol and lookup(env, x) == none and top_kind(x) == 'Whole
 
         whole_index(f, xs, vals, env) := f == '_index_get and safe.member(f) and xs.length() == 2 and
             xs.all(plain_arg) and vals.length() == 2 and
@@ -1392,10 +1400,10 @@ module pe {
                 else calls_under(parts(arg(g, 0)), arg(g, 1), whole), acc), [])
             own := if (type(f) == Symbol) {
                     if (calm.member(f)) [] else Called{f} :: handed(f, xs)
-                } else if (is_member_call(f)) union(if (quiet_outside(f)) [] else [Called{none}], calls_in(f, whole))
+                } else if (is_member_call(f)) union(if (quiet_outside(f)) [] else [Unknown{}], calls_in(f, whole))
                 else if (staged(f)) union(calls_here(here_parts(arg(arg(f, 1), 0))),
                     hide(calls_here(here_parts(arg(arg(f, 0), 1))), [arg(arg(arg(f, 0), 0), 0)], []))
-                else if (fs == []) union([Called{none}], calls_in(f, whole))
+                else if (fs == []) union([Unknown{}], calls_in(f, whole))
                 else calls_here(fs)
             inner := whole_under(f, xs, whole)
             passed(f, xs, whole).append(called_by(f, xs, whole)).foldl((acc, x) -> union(calls_in(x, inner), acc), own)
@@ -1435,7 +1443,7 @@ module pe {
             } else if (head(e) == 'Do) calls_in_block(parts(e), whole)
             else if (head(e) == 'Def or head(e) == 'Set) calls_in(arg(e, 1), whole)
             else parts(e).foldl((acc, a) -> union(calls_in(a, whole), acc),
-                if (captures(e)) [Called{none}] else [])
+                if (captures(e)) [Unknown{}] else [])
 
         calls_from(e, whole) := {
             known := calls_found.get([e, whole], none)
@@ -1459,11 +1467,6 @@ module pe {
             if (fn == none) [] else arg(fn, 1)
         }
 
-        noisy_function(f) := performers.member(f) or replaced.member(f) or rebound.member(f) or
-            fn_named(f) == none or
-            noisy_key(f, () -> own_clauses(f).any(c -> sounds(hide(calls_from(arg(c, 2), whole_in(f)),
-                arg(c, 0) :: parts(arg(c, 1)).concat_map(pattern_names), []), [], none)))
-
         calls_given(f, i) := noisy_key([f, i], () -> own_clauses(f).any(c -> {
             ps := parts(arg(c, 1))
             at := i >= 0 and i < ps.length() and ps.all(plain_arg)
@@ -1472,30 +1475,42 @@ module pe {
                 is_head(d, 'Given) and xs.member(arg(d, 2)) and calls_given(arg(d, 0), arg(d, 1)))
         }))
 
-        noisy_given(f) := noisy_function(f) or
-            own_clauses(f).any(c -> list::range(0, arity(arg(c, 1))).any(i -> calls_given(f, i)))
+        noisy_given(f, places, loud) := performers.member(f) or replaced.member(f) or rebound.member(f) or
+            fn_named(f) == none or
+            noisy_key(f, () -> own_clauses(f).any(c -> sounds(hide(calls_from(arg(c, 2), whole_in(f)),
+                arg(c, 0) :: parts(arg(c, 1)).concat_map(pattern_names), []), [], none))) or
+            places().any(i -> calls_given(f, i) and loud(i))
 
-        noisy_name(x) := if (section.member(x)) noisy_function(x)
+        every_place(f) := () -> own_clauses(f).concat_map(c -> list::range(0, arity(arg(c, 1))))
+        no_place() := []
+        any_value(i) := true
+        no_value(i) := false
+
+        noisy_name(x) := if (top_kind(x) == 'Clauses) noisy_given(x, no_place, no_value)
             else not(quiet_outside(x))
 
-        noisy_call(c, env, hist) := {
-            x := arg(c, 0)
-            v := lookup(env, x)
-            if (is_head(c, 'Called)) x == none or (if (v != none) noisy_value(v, hist) else noisy_name(x))
-            else if (is_head(c, 'Held)) {
-                if (v != none) is_function(v) and noisy_value(v, hist)
-                else if (section.member(x)) noisy_given(x)
-                else unsettled.member(x)
-            } else v == none and calls_given(x, arg(c, 1)) and {
+        quiet_call(c, env, hist) := if (is_head(c, 'Called)) {
+                x := arg(c, 0)
+                v := lookup(env, x)
+                not(if (v != none) noisy_value(v, hist) else noisy_name(x))
+            } else if (is_head(c, 'Held)) {
+                x := arg(c, 0)
+                v := lookup(env, x)
+                if (v != none) not(is_function(v) and noisy_value(v, hist))
+                else if (top_kind(x) == 'Clauses) not(noisy_given(x, every_place(x), any_value))
+                else not(unsettled(x))
+            } else if (is_head(c, 'Given)) {
+                x := arg(c, 0)
                 y := arg(c, 2)
-                given := lookup(env, y)
-                y == none or (if (given != none) noisy_value(given, hist)
-                    else if (section.member(y)) noisy_given(y)
-                    else callers.any(c -> arg(c, 0) == y) or noisy_name(y))
-            }
-        }
+                lookup(env, x) != none or not(calls_given(x, arg(c, 1))) or y != none and {
+                    given := lookup(env, y)
+                    if (given != none) not(noisy_value(given, hist))
+                    else if (top_kind(y) == 'Clauses) not(noisy_given(y, every_place(y), any_value))
+                    else not(callers.any(c -> arg(c, 0) == y) or noisy_name(y))
+                }
+            } else false
 
-        sounds = (calls, env, hist) -> calls.any(c -> noisy_call(c, env, hist))
+        sounds = (calls, env, hist) -> calls.any(c -> not(quiet_call(c, env, hist)))
 
         without_later(a) := Alt{arg(a, 0), arg(a, 1), arg(a, 2), arg(a, 3),
             arg(a, 4).map(b -> Bind{arg(b, 0), Suffix{}}), arg(a, 5)}
@@ -1505,7 +1520,7 @@ module pe {
 
         noisy_alts(alts, hist) := alts.any(a -> noisy_clause(a, env_of(without_later(a), hist), hist))
 
-        noisy_value = (v, hist) -> if (is_head(v, 'Top)) noisy_given(arg(v, 0))
+        noisy_value = (v, hist) -> if (is_head(v, 'Top)) noisy_given(arg(v, 0), every_place(arg(v, 0)), any_value)
             else if (is_head(v, 'Clo)) noisy_key(arg(v, 1), () -> noisy_alts(arg(v, 0), hist))
             else if (is_head(v, 'Part)) noisy_alts(arg(v, 0), arg(v, 1))
             else if (is_static(v)) type(arg(v, 0)) == Function
@@ -1711,6 +1726,8 @@ module pe {
             grabs = grabs + 1
             Res{arg(p, 0), Dyn{e}, arg(p, 1)}
         }
+
+        leave_call(e, cur, silent) := if (silent) Res{[], Dyn{e}, cur} else grab(e, cur)
 
         declare(n, x, e, env, hist) := if (grabs > entered and arg(info_of(hist), 2).member(x) and
                 noisy_ahead(env, hist))
@@ -1995,8 +2012,9 @@ module pe {
                     else meet_all(arg(a, 0), vals, typed_for(a, cur, hist))
                 if (is_head(m, 'No)) rest = rest.rest() else 0
             }
-            if (rest == []) Res{[], Dyn{call(failure, vals.map(expr))}, cur}
-            else if (is_run(rest.first())) grab(call(expr(arg(rest.first(), 0)), vals.map(expr)), cur)
+            unmatched := rest == []
+            if (unmatched) leave_call(call(failure, vals.map(expr)), cur, unmatched)
+            else if (is_run(rest.first())) leave_call(call(expr(arg(rest.first(), 0)), vals.map(expr)), cur, false)
             else {
                 a := rest.first()
                 kept := in_loop(hist) and closes(arg(a, 1)) or mixes_frames(a, m, cur, hist)
@@ -2053,8 +2071,8 @@ module pe {
             name := arg(fn, 0)
             cfg := Cfg{name, vals.map(shape)}
             hit := memo_of(cfg)
-            kept(v) := if (asked(() -> noisy_function(name) or list::range(0, vals.length()).any(i ->
-                    calls_given(name, i) and noisy_value(vals.nth(i), hist)))) grab(arg(v, 0), cur) else Res{[], v, cur}
+            kept(v) := leave_call(arg(v, 0), cur, not(asked(() -> noisy_given(name,
+                () -> list::range(0, vals.length()), i -> noisy_value(vals.nth(i), hist)))))
             if (not(arg(fn, 3)) or arg(fn, 2) != vals.length())
                 kept(Dyn{call(name, vals.map(expr))})
             else if (hit != none) kept(Dyn{call(arg(hit, 1), runtime_args(arg(cfg, 1), vals))})
@@ -2095,9 +2113,10 @@ module pe {
                 within := comparison(lambda_tag, arg(hist, 2))
                 if (steps >= max_steps or size >= limit or
                         arg(hist, 0).any(c -> cfg_embeds(c, cfg, within)))
-                    if (asked(() -> noisy_value(f, hist))) grab(call(expr(f), vals.map(expr)), cur)
-                    else Res{[], Dyn{call(expr(f), vals.map(expr))}, cur}
-                else {
+                {
+                    silent := not(asked(() -> noisy_value(f, hist)))
+                    leave_call(call(expr(f), vals.map(expr)), cur, silent)
+                } else {
                     size = size + 1
                     steps = steps + 1
                     dispatch(arg(f, 0), vals, none, arg(f, 1), cur, into_call(hist, cfg))
@@ -2131,12 +2150,10 @@ module pe {
         call_outside(f, xs, vals, cur, hist) := {
             e := call(f, vals.map(expr))
             whole := arg(info_of(hist), 3)
-            if (quiet_outside(f) and
-                    (whole_index(f, xs, vals, cur) or
-                    not(noisy(term('Tuple, passed(f, xs, whole).append(called_by(f, xs, whole))),
-                        whole_under(f, xs, whole), cur, hist))))
-                Res{[], Dyn{e}, cur}
-            else grab(e, cur)
+            leave_call(e, cur, quiet_outside(f) and
+                (whole_index(f, xs, vals, cur) or
+                not(noisy(term('Tuple, passed(f, xs, whole).append(called_by(f, xs, whole))),
+                    whole_under(f, xs, whole), cur, hist))))
         }
 
         ev_named(f, xs, env, hist) := {
@@ -2149,11 +2166,11 @@ module pe {
             if (k == none and (fn == none or not(arg(fn, 3))) and
                     not(calm.member(f)) and arg(a, 0).any(s -> changes(s, f))) {
                 n := fresh(f)
-                after(term('Def, [n, f]) :: arg(a, 0), grab(call(n, vals.map(expr)), cur))
+                after(term('Def, [n, f]) :: arg(a, 0), leave_call(call(n, vals.map(expr)), cur, false))
             } else if (fn != none) after(arg(a, 0), call_user(fn, vals, cur, hist))
             else if (k != none) Res{arg(a, 0), Static{arg(k, 0)}, cur}
             else if (calm.member(f))
-                Res{arg(a, 0), Dyn{call(f, vals.map(expr))}, cur}
+                after(arg(a, 0), leave_call(call(f, vals.map(expr)), cur, calm.member(f)))
             else after(arg(a, 0), call_outside(f, xs, vals, cur, hist))
         }
 
@@ -2164,7 +2181,7 @@ module pe {
             else if (fs != []) ev_here(fs, xs, env, hist)
             else if (is_static(local) or is_head(local, 'Loc)) {
                 a := ev_args(xs, env, hist)
-                after(arg(a, 0), grab(call(expr(local), arg(a, 1).map(expr)), arg(a, 2)))
+                after(arg(a, 0), leave_call(call(expr(local), arg(a, 1).map(expr)), arg(a, 2), false))
             } else {
                 a := ev_args(f :: xs, env, hist)
                 v := arg(a, 1).first()
