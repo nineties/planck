@@ -293,10 +293,41 @@ module pe {
         else if (head(e) == 'Def or head(e) == 'Defun) arg(e, 0) :: visible(arg(e, 1))
         else parts(e).concat_map(visible)
 
-    bindings(e, x) := if (type(e) != MExpr or head(e) == 'Quote) 0
+    selector(a) := is_head(a, 'Quote) and arity(a) == 1 and type(arg(a, 0)) == Symbol
+
+    selects(e) := is_member_call(e) and arity(e) == 2 and is_head(arg(e, 1), 'Tuple)
+
+    counted_parts(e) := if (selects(e)) arg(e, 0) :: parts(arg(e, 1)).filter(a -> not(selector(a)))
+        else parts(e)
+
+    selector_names(e) := if (type(e) != MExpr) []
+        else if (selects(e))
+            parts(arg(e, 1)).filter(selector).map(a -> arg(a, 0)).append(parts(e).concat_map(selector_names))
+        else parts(e).concat_map(selector_names)
+
+    selector_values(e) := if (type(e) != MExpr) e == '_member or e == '_method
+        else if (selects(e)) selector_values(arg(e, 1))
+        else parts(e).any(selector_values)
+
+    target_names(p) := if (type(p) != MExpr) pattern_names(p)
+        else if (head(p) == 'UnQuote or head(p) == 'Quote) []
+        else parts(p).concat_map(target_names)
+
+    targets_within(e) := if (type(e) != MExpr or head(e) == 'UnQuote) [] else {
+        own := if ((head(e) == 'Def or head(e) == 'Set or head(e) == 'Defun) and arity(e) > 0)
+            target_names(arg(e, 0)) else []
+        own.append(parts(e).concat_map(targets_within))
+    }
+
+    quoted_targets(e) := if (type(e) != MExpr) []
+        else if (head(e) == 'Quote or head(e) == 'QuasiQuote) targets_within(e)
+        else parts(e).concat_map(quoted_targets)
+
+    bindings(e, x) := if (type(e) != MExpr) 0
+        else if (head(e) == 'Quote or head(e) == 'QuasiQuote) { if (mentions(x, e)) 1 else 0 }
         else {
             n := if ((head(e) == 'Def or head(e) == 'Set or head(e) == 'Defun) and arg(e, 0) == x) 1 else 0
-            parts(e).foldl((acc, a) -> acc + bindings(a, x), n)
+            counted_parts(e).foldl((acc, a) -> acc + bindings(a, x), n)
         }
 
     one_symbol(e) := is_head(e, 'Tuple) and arity(e) == 1 and type(arg(e, 0)) == Symbol
@@ -349,6 +380,10 @@ module pe {
     bound(e) := if (type(e) != MExpr or head(e) == 'Quote) []
         else if (head(e) == 'Lambda) parts(arg(e, 0)).concat_map(pattern_names).append(bound(arg(e, 1)))
         else parts(e).concat_map(bound)
+
+    names_quoted(e, names) := if (type(e) != MExpr) false
+        else if (head(e) == 'Quote or head(e) == 'QuasiQuote) names.any(x -> mentions(x, e))
+        else counted_parts(e).any(a -> names_quoted(a, names))
 
     hands_out(e, names, hidden) := {
         inside(ps, body) := hands_out(body, minus(names, parts(ps).concat_map(pattern_names)), hidden)
@@ -1005,10 +1040,11 @@ module pe {
     export specialize(prog, entry, statics) := {
         items := parts(prog)
         section := section_names(items)
-        replaced := union(items.concat_map(set_outside), [])
-        opaque := union(items.concat_map(redefined), [])
-        claimed := section.append(replaced).append(opaque)
         listed := '_member :: trusted.map(f -> if (type(f) == Symbol) f else arg(arg(f, 1), 0))
+        rewritten := quoted_targets(prog).filter(x -> relied.append(steady).append(listed).member(x))
+        replaced := union(items.concat_map(set_outside).append(rewritten), [])
+        opaque := union(items.concat_map(redefined).append(rewritten), [])
+        claimed := section.append(replaced).append(opaque)
         shadowed := union(listed, []).filter(x -> binds(prog, [x]))
         safe := if (watched() != usual or mentions('_import_defs, prog) or items.any(extends_types) or
                 relied.append(steady).append(listed).any(x -> claimed.member(x))) []
@@ -1017,12 +1053,15 @@ module pe {
         steady_now := steady_values()
         calm := list::range(0, steady.length()).filter(i -> steady_now.nth(i) == steady_usual.nth(i)).map(i ->
             steady.nth(i)).filter(f -> not(opaque.member(f) or binds(prog, [f])))
+        open_selectors := if (safe.member('_member) and safe.member('_method) and not(selector_values(prog))) []
+            else selector_names(prog)
         known_for := safe.member('planck_for)
         leaving := items.map(d -> without_loop_exits(d, known_for))
         performs := leaving.any(captures)
         performers := if (performs) performing(leaving.concat_map(function_values)) else []
         handed_out := performs and (leaving.any(keeps_continuation) or
-            leaving.any(d -> hands_out(term('Do, [d, none]), performers, bound(d))))
+            leaving.any(d -> hands_out(term('Do, [d, none]), performers, bound(d))) or
+            names_quoted(prog, performers) or open_selectors.any(x -> performers.member(x)))
         names := if (is_module_body(items)) union(items.concat_map(visible), []) else []
         numbered := names.filter(x -> string::find_from(symbol::name(x), "%", 1) != none)
         plain_guards := not(binds(prog, ['equal, 'none]))
@@ -1031,7 +1070,7 @@ module pe {
         outer_names := items.concat_map(d -> if ((is_head(d, 'Def) or is_head(d, 'Set)) and arity(d) == 2 and
             not(opening(d))) pattern_names(arg(d, 0)) else [])
         unsettled := union(outer_names.append(rebound), []).filter(x -> not(section.member(x)) and
-            not(bindings(prog, x) == 1 and
+            not(bindings(prog, x) == 1 and not(open_selectors.member(x)) and
                 items.any(d -> is_head(d, 'Def) and arg(d, 0) == x and written_value(arg(d, 1)))))
         set_names := items.concat_map(d -> if (is_head(d, 'Defun)) assigned(d)
             else if (is_head(d, 'Def) or is_head(d, 'Set)) redefined(arg(d, 1))
@@ -1339,6 +1378,7 @@ module pe {
             else whole
 
         whole_at_top(x, env) := type(x) == Symbol and lookup(env, x) == none and bindings(prog, x) == 1 and
+            not(open_selectors.member(x)) and
             items.any(d -> is_head(d, 'Def) and arity(d) == 2 and arg(d, 0) == x and type(arg(d, 1)) == Int)
 
         whole_index(f, xs, vals, env) := f == '_index_get and safe.member(f) and xs.length() == 2 and
@@ -1362,7 +1402,7 @@ module pe {
 
         calls_in_block(es, whole) := {
             block := term('Do, es)
-            defined_once(x) := not(assigned(block).member(x)) and bindings(block, x) +
+            defined_once(x) := not(assigned(block).member(x) or open_selectors.member(x)) and bindings(block, x) +
                 es.filter(s -> is_head(s, funs_tag) and parts(arg(s, 0)).member(x)).length() == 1
             reverse(es).foldl((acc, s) -> {
                 names := if (defines_lambda(s)) [arg(s, 0)]
