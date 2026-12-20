@@ -82,6 +82,14 @@ module pe {
 
     steady_usual := steady_values()
 
+    import_readers := ['_import_module, '_member, 'eval, '_import_defs, 'env_global]
+
+    readers_now() := import_readers.map(f -> eval(f, env_global()))
+
+    readers_usual := readers_now()
+
+    own_libs := ['list, 'string, 'symbol, 'table]
+
     known_types := [('Int, Int), ('String, String), ('List, List),
         ('MExpr, MExpr), ('Symbol, Symbol)]
 
@@ -985,24 +993,63 @@ module pe {
 
     is_pair(e) := is_head(e, 'Tuple) and arity(e) == 2
 
-    is_import(e) := is_call_of(e, '_import_module) and loads(e) != [] or
-        (is_call_of(e, '_member) or is_call_of(e, '_import_defs)) and is_pair(arg(e, 1)) and
-            is_head(arg(arg(e, 1), 1), 'Quote) and is_import(arg(arg(e, 1), 0)) or
+    exports_now(e, x) := {
+        m := arg(arg(arg(e, 1), 1), 0)
+        type(m) == Symbol and own_libs.member(m) and arg(arg(e, 1), 0) == symbol::name(m) and
+            table::has(_module_members(eval(m, env_global())), x)
+    }
+
+    is_load(e) := is_call_of(e, '_import_module) and loads(e) != []
+
+    is_import(e) := is_load(e) or
+        is_call_of(e, '_member) and is_pair(arg(e, 1)) and is_head(arg(arg(e, 1), 1), 'Quote) and
+            is_load(arg(arg(e, 1), 0)) and exports_now(arg(arg(e, 1), 0), arg(arg(arg(e, 1), 1), 0)) or
+        is_call_of(e, '_import_defs) and is_pair(arg(e, 1)) and
+            is_head(arg(arg(e, 1), 1), 'Quote) and is_load(arg(arg(e, 1), 0)) or
         is_call_of(e, 'eval) and is_pair(arg(e, 1)) and is_call_of(arg(arg(e, 1), 0), '_import_defs) and
             is_import(arg(arg(e, 1), 0)) and is_call_of(arg(arg(e, 1), 1), 'env_global) and
             arity(arg(arg(arg(e, 1), 1), 1)) == 0
 
-    settled(d) := type(d) != MExpr or registers(d) or is_import(d) or
-        defines(d) and (quiet(d) or is_import(arg(d, 1)) or
-            is_inner_module(arg(d, 1)) and parts(arg(arg(arg(d, 1), 0), 1)).all(settled))
+    names_own_type(d) := is_call_of(arg(d, 1), 'type_new) and is_head(arg(arg(d, 1), 1), 'Tuple) and
+        arity(arg(arg(d, 1), 1)) == 1 and is_head(arg(arg(arg(d, 1), 1), 0), 'Quote)
+
+    listed_names(e) := is_call_of(e, nil_name) or is_call_of(e, cons_name) and is_pair(arg(e, 1)) and
+        type(arg(arg(e, 1), 0)) == Symbol and listed_names(arg(arg(e, 1), 1))
+
+    registers_own_type(d) := is_head(arg(d, 1), 'Tuple) and arity(arg(d, 1)) == 4 and
+        part_of_module(arg(arg(d, 1), 0)) and arg(arg(arg(arg(d, 1), 0), 1), 1) == 0 and
+        is_head(arg(arg(d, 1), 1), 'Quote) and listed_names(arg(arg(d, 1), 2)) and
+        (arg(arg(d, 1), 3) == none or lambda_form(arg(arg(d, 1), 3)))
+
+    table_writers := ['_module, 'type_new, 'arg]
+
+    reads_unbound(items) := {
+        seen := ['true, 'false, 'none]
+        found := false
+        for (d in items) {
+            if (defines(d) and type(arg(d, 1)) == Symbol and not(seen.member(arg(d, 1)))) found = true else 0
+            seen = visible(d).append(seen)
+        }
+        found
+    }
+
+    settled(items) := {
+        tags := items.filter(d -> defines(d) and arg(d, 0) == module_tag)
+        plain(d) := type(d) != MExpr or is_import(d) or
+            registers(d) and tags != [] and registers_own_type(d) or
+            defines(d) and (arg(d, 0) == module_tag or quiet(d) or is_import(arg(d, 1)) or
+                is_inner_module(arg(d, 1)) and settled(parts(arg(arg(arg(d, 1), 0), 1))))
+        tags.length() <= 1 and tags.all(names_own_type) and not(reads_unbound(items)) and
+            not(items.concat_map(visible).any(x -> table_writers.member(x))) and items.all(plain)
+    }
 
     extended := ['_method, '_index_get, '_index_set, '_iter, 'planck_for]
 
     leans(e) := if (type(e) == Symbol) extended.member(e)
         else type(e) == MExpr and head(e) != 'Quote and parts(e).any(leans)
 
-    loads_of(bodies, items) := if (not(bodies.any(leans)) or not(items.all(settled)) or
-        binds(term('Do, items), ['_import_module])) []
+    loads_of(bodies, items) := if (not(bodies.any(leans)) or not(settled(items)) or
+        binds(term('Do, items), import_readers) or readers_now() != readers_usual) []
         else items.concat_map(loads).foldl((acc, e) -> if (acc.member(e)) acc else acc.append([e]), [])
 
     definitions_for(bodies, root, items, names) := {
