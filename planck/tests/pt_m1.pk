@@ -1,0 +1,21 @@
+import pe
+import list
+import list (first, rest)
+print("START m1")
+p := pe{|
+f_bare(xs, x) := first(xs) + x
+f_member(xs, x) := list::first(xs) + x
+f_method(xs, x) := xs.first() + x
+g_pattern(a :: b, x) := a + x
+f_pattern(xs, x) := g_pattern(xs, x)
+f_rest_bare(xs, x) := first(rest(xs)) + x
+f_rest_member(xs, x) := list::first(list::rest(xs)) + x
+|}
+eval(p, env_global())
+for (f in ['f_bare, 'f_member, 'f_method, 'f_pattern, 'f_rest_bare, 'f_rest_member]) {
+    r := pe::specialize(p, f, [('xs, [10, 20])])
+    print(f)
+    print(r, pretty = false)
+    print((f, eval(r, env_global())(1), eval(f, env_global())([10, 20], 1)))
+}
+print("END m1")
