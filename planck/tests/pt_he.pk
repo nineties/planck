@@ -1,0 +1,31 @@
+import pe
+import pe::emit
+print("START")
+tell(label, r) := {
+    print((label, "begins"))
+    p := emit::program([r])
+    print((label, if (type(p) == MExpr and head(p) == 'Err) arg(p, 0) else "written"))
+}
+block := 'Apply{Lambda{Tuple{}, Do{Def{g, none}, Set{g, Lambda{Tuple{t}, Apply{Apply{_method, Tuple{t, Quote{len}}}, Tuple{t}}}}, g}}, Tuple{}}
+open_block := 'Apply{Lambda{Tuple{}, Do{Def{g, none}, Set{g, Lambda{Tuple{t}, Apply{int_add, Tuple{t, outer_value}}}}, g}}, Tuple{}}
+load := 'Apply{_import_module, Tuple{"table", Quote{table}}}
+outer(items) := `Apply{Lambda{Tuple{}, !mexpr_new('Do, items.list_to_array())}, Tuple{}}
+tell("e0 one load then the block", outer([load, block]))
+tell("e1 only a load", outer([load]))
+tell("e2 a load whose file is a number", outer(['Apply{_import_module, Tuple{5, Quote{table}}}, block]))
+tell("e3 a number between", outer([load, 5, block]))
+tell("e4 the load after the block", outer([block, load]))
+tell("e5 a load inside a Do", outer(['Do{Apply{_import_module, Tuple{"table", Quote{table}}}}, block]))
+tell("e6 a load with three arguments", outer(['Apply{_import_module, Tuple{"table", Quote{table}, 1}}, block]))
+tell("e7 a load whose name is not quoted", outer(['Apply{_import_module, Tuple{"table", table}}, block]))
+tell("e8 a load whose name is a quoted number", outer(['Apply{_import_module, Tuple{"table", Quote{5}}}, block]))
+tell("e9 a load then a block that reads an outer name", outer([load, open_block]))
+tell("e10 a Def of the load", outer(['Def{table, Apply{_import_module, Tuple{"table", Quote{table}}}}, block]))
+tell("e11 the load called through another name", outer(['Apply{import_module, Tuple{"table", Quote{table}}}, block]))
+tell("e12 the outer lambda takes a parameter", `Apply{Lambda{Tuple{p}, Do{!load, !block}}, Tuple{1}})
+tell("e13 two blocks", outer([load, block, block]))
+tell("e14 a load of a missing file", outer(['Apply{_import_module, Tuple{"no/such", Quote{such}}}, block]))
+tell("e15 the same load twice", outer([load, load, block]))
+tell("e16 the load wrapped twice", outer([outer([load, block])]))
+tell("e17 an empty outer Do", outer([]))
+print("END")
