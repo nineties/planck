@@ -1,0 +1,232 @@
+import list
+import symbol
+module pe { export specialize(p, f, s) := { v := arg(s.first(), 1); `Lambda{Tuple{yy}, Apply{!f, Tuple{!v, yy}}} } }
+pe ::= ds:toplevel* {
+    names := []
+    items := []
+    i := arity(ds)
+    while (i > 0) {
+        i = i - 1
+        d := arg(ds, i)
+        items = d :: items
+        if (type(d) == MExpr and head(d) == 'Defun and not(names.member(arg(d, 0))))
+            names = arg(d, 0) :: names
+    }
+    mexpr_new('Do, names.map(n -> `Def{!n, none}).append(items).list_to_array())
+}
+import string
+import list
+import table
+print("LOADED")
+dfs(f, vs) := handle { r := f(); [r] } with (Amb{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+dfs_break(f, vs) := handle { r := f(); [r] } with (Break{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+dfs_continue(f, vs) := handle { r := f(); [r] } with (Continue{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+out_call(f, v) := f(v)
+out_call0(f) := f()
+out_list(fs, v) := fs.first()(v)
+out_term(b, v) := arg(b, 0)(v)
+kept_outside := table::new()
+out_keep(f) := { kept_outside.set("a", f); 0 }
+out_fire(v) := kept_outside.get("a", none)(v)
+out_fire0() := kept_outside.get("a", none)()
+out_pause() := perform Pause{}
+helper(v) := v + 1
+describe(v) := 5
+out_describe(v) := describe(v)
+out_loop(xs) := { s := 0; for (v in xs) { s = s + v }; s }
+run(r) := eval(r, env_global())
+whiles(e) := if (type(e) != MExpr) 0 else {
+    n := if (head(e) == 'While) 1 else 0
+    i := 0
+    while (i < arity(e)) { n = n + whiles(arg(e, i)); i = i + 1 }
+    n
+}
+nodes(e) := if (type(e) != MExpr) 1 else {
+    n := 1
+    i := 0
+    while (i < arity(e)) { n = n + nodes(arg(e, i)); i = i + 1 }
+    n
+}
+multi(d, p, f, y) := {
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(1, y), [10, 20])
+    b := pe::specialize(p, f, [('x, 1)])
+    g := run(b)
+    n := d(() -> g(y), [10, 20])
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+plain(p, f, n, y) := {
+    eval(p, env_global())
+    o := eval(f, env_global())(n, y)
+    b := pe::specialize(p, f, [('n, n)])
+    r := run(b)(y)
+    print((if (o == r) "same" else "DIFF", f, o, r, ("while", whiles(b)), ("nodes", nodes(b))))
+}
+dfs_return(f, vs) := handle { r := f(); [r] } with (Return{w0}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+usual_for := planck_for
+keeper77 := (ys, f) -> if (ys == [77]) { out_keep(f); 0 } else usual_for(ys, f)
+out_swap() := { planck_for = keeper77; 0 }
+restore() := { planck_for = usual_for; 0 }
+multi_first(d, p, f, y) := {
+    print(("usual before specialize", planck_for == usual_for))
+    b := pe::specialize(p, f, [('x, 1)])
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(1, y), [10, 20])
+    g := run(b)
+    n := d(() -> g(y), [10, 20])
+    restore()
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+out_amb(v) := v + perform Amb{}
+out_sub(v @ Int) := v + perform Amb{}
+multi3(d, p, f, y) := {
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(1, y), [10, 20, 30])
+    b := pe::specialize(p, f, [('x, 1)])
+    g := run(b)
+    n := d(() -> g(y), [10, 20, 30])
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+multi_s(d, p, f, xv, y) := {
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(xv, y), [10, 20])
+    b := pe::specialize(p, f, [('x, xv)])
+    g := run(b)
+    n := d(() -> g(y), [10, 20])
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+amb2(a, b) := a + b + perform Amb{}
+out_thunk() := 5 + perform Amb{}
+amb_for(ys, f) := ys.first() + 1 + perform Amb{}
+print("START")
+amb4(a, b, c2, d) := 5 + perform Amb{}
+module fakestr { export length(v) := 3 + perform Amb{} }
+out_quiet(v) := v + 1
+out_seven(v) := { perform Amb{}; 7 }
+ext_k1(n) := n + perform Amb{}
+ext_k2(n) := n + perform Amb{}
+ext_k3(a, b) := a + b + perform Amb{}
+usual_print := print
+multi_pf(d, p, f, y) := {
+    b := pe::specialize(p, f, [('x, 1)])
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(1, y), [10, 20])
+    g := run(b)
+    n := d(() -> g(y), [10, 20])
+    print = usual_print
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+fz := ((7, b) -> b) | amb2
+print(("type of fused", type(fz), type(amb2)))
+out_add2(a, b) := a + b
+out_inc(v) := v + 1
+note_box := table::new()
+note_box.set("n", [])
+out_note(v) := { note_box.set("n", v :: note_box.get("n", [])); v }
+out_notes() := { r := note_box.get("n", []); note_box.set("n", []); r }
+mk_tab() := { t := table::new(); t.set(0, 5); t.set(1, 6); t.set(2, 7); t }
+mk_ftab() := { t := table::new(); t.set(0, out_amb); t.set(1, out_amb); t }
+out_text() := "abc"
+later(f, vs) := {
+    kept_outside.set("k", none)
+    first := handle { r := f(); [r] } with (Amb{}, k) -> { kept_outside.set("k", k); k(5) }
+    k2 := kept_outside.get("k", none)
+    if (k2 == none) first else vs.foldl((acc, v) -> acc.append(k2(v)), first)
+}
+once(f, vs) := [f()]
+usual_get := _index_get
+out_swap_get() := { _index_get = ((f @ Function, i @ Int) -> f(i)) | _index_get; 0 }
+multi_get(d, p, f, y) := {
+    b := pe::specialize(p, f, [('x, 1)])
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(1, y), [10, 20])
+    _index_get = usual_get
+    g := run(b)
+    n := d(() -> g(y), [10, 20])
+    _index_get = usual_get
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+print("EXTRA")
+out_pick(v) := perform Amb{}
+out_pair8(v) := Pk{v, v + perform Amb{}, v, v, v, v, v, v}
+usual_set := _index_set
+multi_w(d, p, f, y) := {
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(1, y), [10, 20])
+    b := pe::specialize(p, f, [('x, 1)])
+    g := run(b)
+    n := d(() -> g(y), [10, 20])
+    print((if (o == n) "same" else "DIFF", f, o, n, ("while", whiles(b))))
+}
+multi_wf(d, p, f, y) := {
+    b := pe::specialize(p, f, [('x, 1)])
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(1, y), [10, 20])
+    g := run(b)
+    n := d(() -> g(y), [10, 20])
+    print((if (o == n) "same" else "DIFF", f, o, n, ("while", whiles(b))))
+}
+p1 := pe{|
+quiet_a1(a, b) := a + b
+fz_a1 := ((7, b) -> b) | quiet_a1
+a1_entry_parameter_named_as_top_fused(x, fz_a1) := { c := x; r := fz_a1(c, 3); c = c + r; c + 3 }
+|}
+multi_w(dfs, p1, 'a1_entry_parameter_named_as_top_fused, amb2)
+p2 := pe{|
+quiet_a2(a, b) := a + b
+loud_a2(a, b) := a + b + perform Amb{}
+fz_a2 := ((7, b) -> b) | quiet_a2
+a2_for_variable_named_as_top_fused(x, y) := { c := x; r := 0; for (fz_a2 in [loud_a2]) { d := 1; r0 := fz_a2(d, y); d = d + r0; r = d }; c = c + r; c + y }
+|}
+multi_w(dfs, p2, 'a2_for_variable_named_as_top_fused, 3)
+p3 := pe{|
+quiet_a3(a, b) := a + b
+fz_a3 := ((7, b) -> b) | quiet_a3
+go_a3(fz_a3, n) := if (n == 0) 0 else { d := 1; r := fz_a3(d, n); d = d + r; d + go_a3(fz_a3, n - 1) }
+a3_kept_function_parameter_named_as_top_fused(x, y) := { c := x; r := go_a3(arg(y, 0), arg(y, 1)); c = c + r; c }
+|}
+multi_w(dfs, p3, 'a3_kept_function_parameter_named_as_top_fused, Pk{amb2, 2})
+p4 := pe{|
+quiet_a4(a, b) := a + b
+fz_a4 := ((7, b) -> b) | quiet_a4
+a4_lambda_parameter_named_as_top_fused_given_outside(x, y) := { c := x; r := out_call((fz_a4) -> { d := 1; r0 := fz_a4(d, 3); d = d + r0; d }, y); c = c + r; c }
+|}
+multi_w(dfs, p4, 'a4_lambda_parameter_named_as_top_fused_given_outside, amb2)
+p5 := pe{|
+quiet_a5(a, b) := a + b
+fz_a5 := ((7, b) -> b) | quiet_a5
+a5_match_variable_named_as_top_fused(x, y) := { c := x; match y { fz_a5 -> { r := fz_a5(c, 3); c = c + r; 0 } }; c }
+|}
+multi_w(dfs, p5, 'a5_match_variable_named_as_top_fused, amb2)
+p6 := pe{|
+quiet_a6(a, b) := a + b
+fz_a6 := ((7, b) -> b) | quiet_a6
+a6_handler_variable_named_as_top_fused(x, y) := { c := x; r := handle { perform Give{y} } with (Give{fz_a6}, k) -> { d := 1; r0 := fz_a6(d, 3); d = d + r0; d }; c = c + r; c }
+|}
+multi_w(dfs, p6, 'a6_handler_variable_named_as_top_fused, amb2)
+p7 := pe{|
+ap_a7(a, h) := h(a)
+fz_a7 := ((7, b) -> b) | ap_a7
+a7_top_fused_tail_calls_given_function(x, y) := { c := x; r := fz_a7(c, y); c = c + r; c }
+|}
+multi_w(dfs, p7, 'a7_top_fused_tail_calls_given_function, out_amb)
+p8 := pe{|
+ap_a8(a, h) := h(a)
+fz_a8 := ((7, b) -> b) | ap_a8
+a8_top_fused_tail_calls_given_function_in_loop(x, y) := { c := x; i := 0; while (i < 2) { c = c * 3 + fz_a8(i, y); i = i + 1 }; c }
+|}
+multi_w(dfs, p8, 'a8_top_fused_tail_calls_given_function_in_loop, out_amb)
+p9 := pe{|
+ap_a9(a, b) := arg(b, 0)(a)
+fz_a9 := ((7, b) -> b) | ap_a9
+a9_top_fused_tail_calls_function_inside_given_term(x, y) := { c := x; r := fz_a9(c, y); c = c + r; c }
+|}
+multi_w(dfs, p9, 'a9_top_fused_tail_calls_function_inside_given_term, Pk{out_amb, 2})
+p10 := pe{|
+ap1_a10(h, a) := h(a)
+ap2_a10(a, h) := ap1_a10(h, a)
+fz_a10 := ((7, b) -> b) | ap2_a10
+a10_top_fused_tail_hands_given_function_on(x, y) := { c := x; r := fz_a10(c, y); c = c + r; c }
+|}
+multi_w(dfs, p10, 'a10_top_fused_tail_hands_given_function_on, out_amb)
+print("END")
