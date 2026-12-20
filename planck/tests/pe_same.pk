@@ -145,6 +145,22 @@ check(run(pe::specialize(loops, 'stores, [('n, 2)]))(array_new(2), 5), 11)
 check(run(pe::specialize(loops, 'same_key, [('n, 3)]))((4, 5), 1), 15)
 check(run(pe::specialize(loops, 'lengths, [('n, 3)]))([4, 5]), 6)
 
+section("a value at the top read by an index in a static loop, one form in each program")
+top_term := pe{|
+weights := Pk{1, 2, 3}
+weighted(n, y) := { s := 0; i := 0; while (i < n) { s = s + weights[i] * y; i = i + 1 }; s }
+|}
+eval(top_term, env_global())
+check(('weighted, has_while(pe::specialize(top_term, 'weighted, [('n, 3)]))), ('weighted, false))
+check(run(pe::specialize(top_term, 'weighted, [('n, 3)]))(3), 18)
+top_range := pe{|
+steps := list::range(0, 3)
+stepped(n, y) := { s := 0; i := 0; while (i < n) { s = s + steps[i] * y; i = i + 1 }; s }
+|}
+eval(top_range, env_global())
+check(('stepped, has_while(pe::specialize(top_range, 'stepped, [('n, 3)]))), ('stepped, false))
+check(run(pe::specialize(top_range, 'stepped, [('n, 3)]))(3), 9)
+
 section("a function outside the program that calls one of the program resumed more than once")
 same_twice(program, f, y) := {
     original := eval(f, env_global())
@@ -759,5 +775,17 @@ paired(a, b) := a + b
 calls_paired(x, y) := { c := x; r := paired(3, y); c = c * r + paired_count; c }
 |}
 same_once_and_twice(pair_names_again, 'calls_paired, 2)
+
+section("a fused function written where it is given to a function of the program, one form in each program")
+fused_in_branch := pe{|
+applied_in_branch(h, v) := h(v, 1)
+fused_by_branch(x, y) := { 0; c := x; g := arg(y, 0); r := if (arg(y, 1) == 2) applied_in_branch(((7, b) -> b) | g, 3) else 0; c = c * r + 1; c }
+|}
+same_once_and_twice(fused_in_branch, 'fused_by_branch, Given{outside_add, 2})
+fused_in_loop := pe{|
+applied_in_loop(h, v) := h(v, 1)
+fused_by_loop(x, y) := { 0; c := x; g := arg(y, 0); r := 0; i := 0; while (i < arg(y, 1) - 1) { r = r + applied_in_loop(((7, b) -> b) | g, 3); i = i + 1 }; c = c * r + 1; c }
+|}
+same_once_and_twice(fused_in_loop, 'fused_by_loop, Given{outside_add, 2})
 
 finish()

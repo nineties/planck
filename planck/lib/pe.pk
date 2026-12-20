@@ -1283,7 +1283,8 @@ module pe {
         handed(f, xs) := if (not(section.member(f))) [] else {
             n := xs.length()
             given := list::range(0, n).filter(i -> type(xs.nth(i)) == Symbol and not(names_constant(xs.nth(i))) or
-                type(xs.nth(i)) == MExpr and head(xs.nth(i)) != 'Quote and here_parts(xs.nth(i)) == [])
+                type(xs.nth(i)) == MExpr and head(xs.nth(i)) != 'Quote and
+                    (here_parts(xs.nth(i)) == [] or here_parts(xs.nth(i)).any(p -> type(p) == Symbol)))
             named := xs.all(plain_arg)
             given.map(i -> Given{f, if (named) i else -1, target_of(xs.nth(i))})
         }
@@ -1312,6 +1313,14 @@ module pe {
                 run_by(f, xs).filter(c -> not(whole.member(arg(c, 0)) or whole_value(arg(c, 0), calm)))
             else run_by(f, xs)
 
+        passed(f, xs, whole) := if (type(f) == Symbol and unread.member(f) and calm.member(f) and xs.all(plain_arg))
+                xs.filter(x -> not(type(x) == Symbol and unsettled.member(x)))
+            else if (f == '_index_get and safe.member(f) and xs.length() == 2 and xs.all(plain_arg) and
+                    type(xs.first()) == Symbol and unsettled.member(xs.first()) and
+                    (whole.member(xs.nth(1)) or whole_value(xs.nth(1), calm)))
+                xs.drop(1)
+            else xs
+
         calls_of(f, xs, whole) := {
             fs := here_parts(f)
             calls_here(gs) := gs.foldl((acc, g) -> union(if (type(g) == Symbol) [Called{g}]
@@ -1323,10 +1332,7 @@ module pe {
                     hide(calls_here(here_parts(arg(arg(f, 0), 1))), [arg(arg(arg(f, 0), 0), 0)], []))
                 else if (fs == []) union([Called{none}], calls_in(f, whole))
                 else calls_here(fs)
-            read := if (type(f) == Symbol and unread.member(f) and calm.member(f) and xs.all(plain_arg))
-                    xs.filter(x -> not(type(x) == Symbol and unsettled.member(x)))
-                else xs
-            read.append(called_by(f, xs, whole)).foldl((acc, x) -> union(calls_in(x, whole), acc), own)
+            passed(f, xs, whole).append(called_by(f, xs, whole)).foldl((acc, x) -> union(calls_in(x, whole), acc), own)
         }
 
         calls_in_block(es, whole) := {
@@ -2058,8 +2064,9 @@ module pe {
 
         call_outside(f, xs, vals, cur, hist) := {
             e := call(f, vals.map(expr))
+            whole := arg(info_of(hist), 3)
             if (quiet_outside(f) and
-                    not(noisy(term('Tuple, xs.append(run_by(f, xs))), arg(info_of(hist), 3), cur, hist)))
+                    not(noisy(term('Tuple, passed(f, xs, whole).append(called_by(f, xs, whole))), whole, cur, hist)))
                 Res{[], Dyn{e}, cur}
             else grab(e, cur)
         }
