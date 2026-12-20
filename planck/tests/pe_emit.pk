@@ -88,7 +88,8 @@ fails(x) := { c := x; r := c + none; c = c + r; c }
 shadowing := [
     'Apply{Lambda{Tuple{}, Do{Def{looped, none}, Set{looped, Lambda{Tuple{x}, Do{Def{s, x}, Def{prev, 0}, Def{i, 0}, While{Apply{int_lt, Tuple{i, 3}}, Do{Def{r, Apply{asks, Tuple{i}}}, Set{s, Apply{int_add, Tuple{s, Apply{int_mul, Tuple{prev, r}}}}}, Def{prev, r}, Set{i, Apply{int_add, Tuple{i, 1}}}}}, s}}}, looped}}, Tuple{}},
     'Apply{Lambda{Tuple{}, Do{Def{forked, none}, Set{forked, Lambda{Tuple{x}, Do{Def{d, x}, Def{r, Apply{asks, Tuple{0}}}, If{Apply{equal, Tuple{r, 10}}, Def{d, 5}, none}, d}}}, forked}}, Tuple{}},
-    'Apply{Lambda{Tuple{}, Do{Def{shaded, none}, Set{shaded, Lambda{Tuple{x}, Do{Def{c, x}, Def{s, 0}, If{Apply{int_lt, Tuple{0, x}}, Do{Def{c, 100}, Def{r, Apply{asks, Tuple{c}}}, Set{c, Apply{int_add, Tuple{c, r}}}, Set{s, c}}, none}, Def{t, Apply{asks, Tuple{c}}}, Apply{int_add, Tuple{Apply{int_mul, Tuple{s, 1000}}, Apply{int_add, Tuple{c, t}}}}}}}, shaded}}, Tuple{}}
+    'Apply{Lambda{Tuple{}, Do{Def{shaded, none}, Set{shaded, Lambda{Tuple{x}, Do{Def{c, x}, Def{s, 0}, If{Apply{int_lt, Tuple{0, x}}, Do{Def{c, 100}, Def{r, Apply{asks, Tuple{c}}}, Set{c, Apply{int_add, Tuple{c, r}}}, Set{s, c}}, none}, Def{t, Apply{asks, Tuple{c}}}, Apply{int_add, Tuple{Apply{int_mul, Tuple{s, 1000}}, Apply{int_add, Tuple{c, t}}}}}}}, shaded}}, Tuple{}},
+    'Apply{Lambda{Tuple{}, Do{Def{passed, none}, Set{passed, Lambda{Tuple{x}, Do{Def{d, x}, Def{r, Apply{asks, Tuple{0}}}, If{If{Apply{equal, Tuple{r, 10}}, true, Do{Def{d, 5}, true}}, Apply{int_add, Tuple{d, 1}}, 77}}}}, passed}}, Tuple{}}
 ]
 
 entry := native{| import "planck/lib/vm/types.native";
@@ -195,6 +196,7 @@ entry := native{| import "planck/lib/vm/types.native";
         run_text(h, "Do{Def{looped, none}, Set{looped, Lambda{Tuple{x}, Do{Def{s, x}, Def{prev, 0}, Def{i, 0}, While{Apply{int_lt, Tuple{i, 3}}, Do{Def{r, Apply{asks, Tuple{i}}}, Set{s, Apply{int_add, Tuple{s, Apply{int_mul, Tuple{prev, r}}}}}, Def{prev, r}, Set{i, Apply{int_add, Tuple{i, 1}}}}}, s}}}}");
         run_text(h, "Do{Def{forked, none}, Set{forked, Lambda{Tuple{x}, Do{Def{d, x}, Def{r, Apply{asks, Tuple{0}}}, If{Apply{equal, Tuple{r, 10}}, Def{d, 5}, none}, d}}}}");
         run_text(h, "Do{Def{shaded, none}, Set{shaded, Lambda{Tuple{x}, Do{Def{c, x}, Def{s, 0}, If{Apply{int_lt, Tuple{0, x}}, Do{Def{c, 100}, Def{r, Apply{asks, Tuple{c}}}, Set{c, Apply{int_add, Tuple{c, r}}}, Set{s, c}}, none}, Def{t, Apply{asks, Tuple{c}}}, Apply{int_add, Tuple{Apply{int_mul, Tuple{s, 1000}}, Apply{int_add, Tuple{c, t}}}}}}}}");
+        run_text(h, "Do{Def{passed, none}, Set{passed, Lambda{Tuple{x}, Do{Def{d, x}, Def{r, Apply{asks, Tuple{0}}}, If{If{Apply{equal, Tuple{r, 10}}, true, Do{Def{d, 5}, true}}, Apply{int_add, Tuple{d, 1}}, 77}}}}}");
         h
     }
 
@@ -429,6 +431,14 @@ entry := native{| import "planck/lib/vm/types.native";
         0
     }
 
+    fn right_side_passed() -> i64 {
+        let h = new_vm(4194304, 262144);
+        if gives_deep(h, "Handle{Apply{call_residual, Tuple{24, Tuple{3}}}, Lambda{Tuple{e, q}, Apply{q, Tuple{10}}}}", 4) != 0 { return 1; }
+        if gives_deep(h, "Handle{Apply{passed, Tuple{3}}, Lambda{Tuple{e, q}, Apply{q, Tuple{20}}}}", 6) != 0 { return 2; }
+        if gives_deep(h, "Handle{Apply{call_residual, Tuple{24, Tuple{3}}}, Lambda{Tuple{e, q}, Apply{q, Tuple{20}}}}", 6) != 0 { return 3; }
+        0
+    }
+
     fn report(code: i64) -> i64 {
         let b = alloc(3);
         let c = code as u64;
@@ -463,6 +473,7 @@ entry := native{| import "planck/lib/vm/types.native";
         report(loop_defines());
         report(branch_defines());
         report(branch_resumed_twice());
+        report(right_side_passed());
         0
     }
 |}
@@ -543,6 +554,9 @@ check(string::parse_int(codes.nth(20)), 0)
 
 section("a continuation resumed twice shares the variable set in a branch and copies the outer one of the same name")
 check(string::parse_int(codes.nth(21)), 0)
+
+section("a Def on the right of an or that is passed over leaves the variable with the last value of its name, and one that runs defines a new variable")
+check(string::parse_int(codes.nth(22)), 0)
 
 section("send with a closure constant gives Err instead of a program")
 check(emit::program([closed]), Err{"pe::emit: the residual 0 has a closure in a constant"})

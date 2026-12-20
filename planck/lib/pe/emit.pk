@@ -419,6 +419,15 @@ module emit {
         Residual{fns, es.last()}
     }
 
+    defined(e) := if (type(e) != MExpr or head(e) == 'Quote) []
+        else if (is_form(e, 'Def, 2)) arg(e, 0) :: defined(arg(e, 1))
+        else term_parts(e).concat_map(defined)
+
+    passed_over(e) := if (type(e) != MExpr or head(e) == 'Quote) []
+        else if (is_form(e, 'If, 3) and arg(e, 2) == false) defined(arg(e, 1)).append(term_parts(e).concat_map(passed_over))
+        else if (is_form(e, 'If, 3) and arg(e, 1) == true) defined(arg(e, 2)).append(term_parts(e).concat_map(passed_over))
+        else term_parts(e).concat_map(passed_over)
+
     gen_function(name, params, fbody, callee, konst) := {
         slots := params
         visible := upto(params.length()).map(i -> (params.nth(i), i))
@@ -445,6 +454,19 @@ module emit {
         }
         put(s) := {
             stmts = stmts.append([s])
+        }
+        latest := []
+        for (s in passed_over(fbody)) {
+            if (latest.find(q -> arg(q, 0) == s) == none) latest = (s, temp()) :: latest
+        }
+        last_of(s) := {
+            b := latest.find(q -> arg(q, 0) == s)
+            if (b == none) 0 - 1 else arg(b, 1)
+        }
+        follow(s, i) := {
+            m := last_of(s)
+            if (m >= 0) put(AssignS{slot_name(m), slot_var(i)})
+            m
         }
         label() := {
             labels = labels + 1
@@ -591,13 +613,27 @@ module emit {
             le := label()
             lj := label()
             put(either(same(c, false_word), [jump(le)], [jump(lt)]))
-            start(lt)
-            a := if (plain) tested(arg(e, 1)) else scoped(() -> gx(arg(e, 1)))
-            put(AssignS{slot_name(d), a})
-            put(jump(lj))
-            start(le)
-            b := if (plain) tested(arg(e, 2)) else scoped(() -> gx(arg(e, 2)))
-            put(AssignS{slot_name(d), b})
+            before := visible
+            side(l, x) := {
+                start(l)
+                o := if (plain) tested(x) else scoped(() -> gx(x))
+                put(AssignS{slot_name(d), o})
+            }
+            if (plain and arg(e, 2) != false) {
+                side(le, arg(e, 2))
+                put(jump(lj))
+                side(lt, arg(e, 1))
+            } else {
+                side(lt, arg(e, 1))
+                put(jump(lj))
+                side(le, arg(e, 2))
+            }
+            if (plain) {
+                for (q in visible) {
+                    m := last_of(arg(q, 0))
+                    if (m >= 0 and not(before.any(p -> arg(p, 1) == arg(q, 1)))) put(AssignS{slot_name(arg(q, 1)), slot_var(m)})
+                }
+            }
             go(lj)
             slot_var(d)
         }
@@ -628,6 +664,7 @@ module emit {
                     d := slots.length() - 1
                     visible = (arg(e, 0), d) :: visible
                     put(AssignS{slot_name(d), o})
+                    follow(arg(e, 0), d)
                     slot_var(d)
                 } else if (h == 'Set) {
                     o := gx(arg(e, 1))
@@ -635,6 +672,8 @@ module emit {
                     if (i >= 0) {
                         stored = i :: stored
                         put(AssignS{slot_name(i), o})
+                        m := follow(arg(e, 0), i)
+                        if (m >= 0) stored = m :: stored
                         slot_var(i)
                     } else {
                         d := temp()
@@ -671,6 +710,10 @@ module emit {
                 } else panic(f"pe::emit: {e} of the residual cannot be emitted")
             }
 
+        for (q in latest) {
+            i := local(arg(q, 0))
+            if (i >= 0) put(AssignS{slot_name(arg(q, 1)), slot_var(i)})
+        }
         collect_point()
         put(AssignS{"y", gx(fbody)})
         put(StoreF{heap_var, "room", BinE{"add", room, one}})
