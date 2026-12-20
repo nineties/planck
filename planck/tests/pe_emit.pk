@@ -54,6 +54,20 @@ none_or_three() := 42
 none_or_three(a, b, c) := a * b + c
 |}
 
+loading := arg(arg(arg('(module loading {
+    import table
+    export size(t) := t.len()
+    export at(t) := t[1]
+    export deep(t, n) := if (n == 0) t.len() else deep(t, n - 1)
+    export plain(x) := x + 1
+}), 1), 0), 1)
+
+twofold := arg(arg(arg('(module twofold {
+    import table
+    import symbol
+    export size(t) := t.len()
+}), 1), 0), 1)
+
 residuals := [
     pe::specialize(prog, 'power, [('n, 3)]),
     pe::specialize(prog, 'twice, [('n, 2)]),
@@ -91,7 +105,12 @@ deep(n) := if (n == 0) asks(0) else { c := n; r := deep(n - 1); c = c + r; c }
     pe::specialize(pe{|
 fails(x) := { c := x; r := c + none; c = c + r; c }
 |}, 'fails, []),
-    'Apply{Lambda{Tuple{}, Do{Def{moves, none}, Set{moves, Lambda{Tuple{x}, Do{Def{c, x}, Apply{int_add, Tuple{Apply{int_mul, Tuple{Apply{minus, Tuple{Set{c, Apply{int_add, Tuple{c, 1}}}, Do{Set{c, Apply{int_add, Tuple{c, 10}}}, c}}}, 100}}, c}}}}}, moves}}, Tuple{}}
+    'Apply{Lambda{Tuple{}, Do{Def{moves, none}, Set{moves, Lambda{Tuple{x}, Do{Def{c, x}, Apply{int_add, Tuple{Apply{int_mul, Tuple{Apply{minus, Tuple{Set{c, Apply{int_add, Tuple{c, 1}}}, Do{Set{c, Apply{int_add, Tuple{c, 10}}}, c}}}, 100}}, c}}}}}, moves}}, Tuple{}},
+    pe::specialize(loading, 'size, []),
+    pe::specialize(loading, 'at, []),
+    pe::specialize(loading, 'deep, []),
+    pe::specialize(twofold, 'size, []),
+    'Apply{Lambda{Tuple{}, Do{Apply{_import_module, Tuple{"broken", Quote{table}}}, Apply{_import_module, Tuple{"symbol", Quote{symbol}}}, Apply{Lambda{Tuple{}, Do{Def{size, none}, Set{size, Lambda{Tuple{t}, Apply{Apply{_method, Tuple{t, Quote{len}}}, Tuple{t}}}}, size}}, Tuple{}}}}, Tuple{}}
 ]
 
 entry := native{| import "planck/lib/vm/types.native";
@@ -434,6 +453,39 @@ entry := native{| import "planck/lib/vm/types.native";
         0
     }
 
+    fn loading_vm() -> *Heap {
+        let h = new_vm(4194304, 262144);
+        run_text(h, "Do{Def{seen, 0}, Def{_import_module, none}, Set{_import_module, Lambda{Tuple{f, m}, Do{If{Apply{equal, Tuple{f, \"broken\"}}, Apply{int_add, Tuple{none, 1}}, none}, Set{seen, Apply{int_add, Tuple{Apply{int_mul, Tuple{seen, 10}}, If{Apply{equal, Tuple{m, Quote{table}}}, 1, 2}}}}}}}}");
+        run_text(h, "Do{Def{_method, none}, Set{_method, Lambda{Tuple{t, name}, Lambda{Tuple{u}, Apply{int_add, Tuple{Apply{int_mul, Tuple{u, 1000}}, seen}}}}}}");
+        run_text(h, "Do{Def{_index_get, none}, Set{_index_get, Lambda{Tuple{t, i}, Apply{int_add, Tuple{Apply{int_mul, Tuple{t, 1000}}, Apply{int_add, Tuple{Apply{int_mul, Tuple{i, 100}}, seen}}}}}}}");
+        h
+    }
+
+    fn imports_first() -> i64 {
+        let mut h = loading_vm();
+        if gives(h, "Apply{call_residual, Tuple{25, Tuple{5}}}", 5001) != 0 { return 1; }
+        if gives(h, "Apply{call_residual, Tuple{25, Tuple{5}}}", 5011) != 0 { return 2; }
+        h = loading_vm();
+        if gives(h, "Apply{Apply{Lambda{Tuple{}, Do{Apply{_import_module, Tuple{\"table\", Quote{table}}}, Apply{Lambda{Tuple{}, Do{Def{size, none}, Set{size, Lambda{Tuple{t}, Apply{Apply{_method, Tuple{t, Quote{len}}}, Tuple{t}}}}, size}}, Tuple{}}}}, Tuple{}}, Tuple{5}}", 5001) != 0 { return 3; }
+        if gives(h, "Apply{Apply{Lambda{Tuple{}, Do{Apply{_import_module, Tuple{\"table\", Quote{table}}}, Apply{Lambda{Tuple{}, Do{Def{size, none}, Set{size, Lambda{Tuple{t}, Apply{Apply{_method, Tuple{t, Quote{len}}}, Tuple{t}}}}, size}}, Tuple{}}}}, Tuple{}}, Tuple{5}}", 5011) != 0 { return 4; }
+        h = loading_vm();
+        if gives(h, "Apply{call_residual, Tuple{26, Tuple{5}}}", 5101) != 0 { return 5; }
+        if gives_deep(h, "Apply{call_residual, Tuple{27, Tuple{5, 600}}}", 5011) != 0 { return 6; }
+        h = loading_vm();
+        if gives(h, "Apply{call_residual, Tuple{28, Tuple{5}}}", 5012) != 0 { return 7; }
+        if gives(h, "Apply{Apply{Lambda{Tuple{}, Do{Apply{_import_module, Tuple{\"table\", Quote{table}}}, Apply{_import_module, Tuple{\"symbol\", Quote{symbol}}}, Apply{Lambda{Tuple{}, Do{Def{size, none}, Set{size, Lambda{Tuple{t}, Apply{Apply{_method, Tuple{t, Quote{len}}}, Tuple{t}}}}, size}}, Tuple{}}}}, Tuple{}}, Tuple{5}}", 6212) != 0 { return 8; }
+        h = loading_vm();
+        if caught(h, "Handle{Apply{call_residual, Tuple{25, Tuple{1, 2}}}, Lambda{Tuple{e, k}, e}}", "call_residual: wrong arguments: ") != 0 { return 9; }
+        if gives(h, "seen", 1) != 0 { return 10; }
+        h = loading_vm();
+        if gives_deep(h, "Handle{Apply{call_residual, Tuple{29, Tuple{5}}}, Lambda{Tuple{e, k}, 7}}", 7) != 0 { return 11; }
+        if gives(h, "seen", 0) != 0 { return 12; }
+        if gives_deep(h, "Handle{Apply{call_residual, Tuple{29, Tuple{5}}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{0}}}}, Apply{q, Tuple{0}}}}}}", 501206212) != 0 { return 13; }
+        h = loading_vm();
+        if gives_deep(h, "Handle{Apply{Apply{Lambda{Tuple{}, Do{Apply{_import_module, Tuple{\"broken\", Quote{table}}}, Apply{_import_module, Tuple{\"symbol\", Quote{symbol}}}, Apply{Lambda{Tuple{}, Do{Def{size, none}, Set{size, Lambda{Tuple{t}, Apply{Apply{_method, Tuple{t, Quote{len}}}, Tuple{t}}}}, size}}, Tuple{}}}}, Tuple{}}, Tuple{5}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{0}}}}, Apply{q, Tuple{0}}}}}}", 501206212) != 0 { return 14; }
+        0
+    }
+
     fn report(code: i64) -> i64 {
         let b = alloc(3);
         let c = code as u64;
@@ -467,6 +519,7 @@ entry := native{| import "planck/lib/vm/types.native";
         report(counted_clauses());
         report(resumed_twice());
         report(arguments_set());
+        report(imports_first());
         0
     }
 |}
@@ -545,9 +598,12 @@ check(string::parse_int(codes.nth(19)), 0)
 section("an argument keeps its value when a later argument sets the variable")
 check(string::parse_int(codes.nth(20)), 0)
 
+section("a residual that imports libraries calls _import_module for each of them before its function, in each call")
+check(string::parse_int(codes.nth(21)), 0)
+
 section("send with a closure constant gives Err instead of a program")
 check(emit::program([closed]), Err{"pe::emit: the residual 0 has a closure in a constant"})
-check(emit::program(residuals.append([closed])), Err{"pe::emit: the residual 25 has a closure in a constant"})
+check(emit::program(residuals.append([closed])), Err{"pe::emit: the residual 30 has a closure in a constant"})
 
 section("a residual with a function or a term to build gives Err instead of a program")
 kept := pe{|
@@ -573,5 +629,25 @@ defining := arg(arg(arg('(module defining {
 check(emit::program([residuals.first(), pe::specialize(defining, 'mapped, [])]),
     Err{"pe::emit: the residual 1 has the definition of shift"})
 check(head(emit::program([pe::specialize(defining, 'plain, [])])), 'Prog)
+
+section("a residual with something else than imports before its functions gives Err, and one without imports is written as before")
+incremented := 'Apply{Lambda{Tuple{}, Do{Def{f, none}, Set{f, Lambda{Tuple{x}, Apply{int_add, Tuple{x, 1}}}}, f}}, Tuple{}}
+table_load := 'Apply{_import_module, Tuple{"table", Quote{table}}}
+check(head(emit::program([`Apply{Lambda{Tuple{}, Do{!table_load, !incremented}}, Tuple{}}])), 'Prog)
+check(emit::program([residuals.first(), `Apply{Lambda{Tuple{}, Do{!table_load, Def{g, 1}, !incremented}}, Tuple{}}]),
+    Err{"pe::emit: the residual 1 has the definition of g"})
+check(emit::program([`Apply{Lambda{Tuple{}, Do{!table_load, Apply{print, Tuple{1}}, !incremented}}, Tuple{}}]),
+    Err{"pe::emit: the residual 0 has the definition of f"})
+check(emit::program([`Apply{Lambda{Tuple{}, Do{Apply{_import_module, Tuple{Apply{int_add, Tuple{1, 2}}, Quote{table}}}, !incremented}}, Tuple{}}]),
+    Err{"pe::emit: the residual 0 has the definition of f"})
+check(emit::program([`Apply{Lambda{Tuple{}, Do{!incremented, !table_load}}, Tuple{}}]),
+    Err{"pe::emit: the residual 0 has the definition of f"})
+shifted := arg(arg(arg('(module shifted {
+    import table
+    shift(x) := x + 1
+    export mapped(xs) := xs.map(shift)
+}), 1), 0), 1)
+check(emit::program([pe::specialize(shifted, 'mapped, [])]), Err{"pe::emit: the residual 0 has the definition of shift"})
+check(head(emit::program([pe::specialize(loading, 'plain, [])])), 'Prog)
 
 finish()

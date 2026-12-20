@@ -32,6 +32,12 @@ import symbol
 "   A variable that a residual function sets is shared by the calls of a "
 "   continuation that holds the function, as in the VM, and the other "
 "   variables are copied for each call. "
+" A residual Apply{Lambda{Tuple{}, Do{l, ..., r}}, Tuple{}} whose l, ... are "
+"   all calls Apply{_import_module, Tuple{file, Quote{m}}} with a string file "
+"   and a symbol m, as pe::specialize gives for a module that imports a "
+"   library, is the residual r that calls l, ... through the VM, in their "
+"   order, in each call of call_residual before it calls the function of r, "
+"   also when the number of arguments is wrong. "
 " When a residual has a closure in a constant, or a function or a term to "
 "   build in its body, program gives Err{message} "
 "   instead of a program, and the caller runs the original program in the VM. "
@@ -203,6 +209,14 @@ module emit {
             x[2] = fin_mexpr(h, t);
             0
         }
+
+        fn pe_loading(h: *Heap, s: u64) -> u64 {
+            if s == 0 { return 1; }
+            if mexpr_arity(h, mexpr_arg(h, s, 0)) == 0 { return 1; }
+            0
+        }
+
+        fn pe_load_mark(h: *Heap, x: *u64) -> u64 { pe_push(h, x, fin_mexpr(h, new_mexpr(h, x[3], 0))) }
 
         fn pe_keep(h: *Heap, x: *u64, c: u64, t: u64) -> u64 {
             let mut k = c;
@@ -400,6 +414,8 @@ module emit {
         ExternDef{"pe_bounce", word_params.append(u64_params(["f", "a"])), "u64"},
         ExternDef{"pe_ask", word_params.append(u64_params(["s"])), "u64"},
         ExternDef{"pe_push", word_params.append(u64_params(["frame"])), "u64"},
+        ExternDef{"pe_loading", heap_params(["s"]), "u64"},
+        ExternDef{"pe_load_mark", word_params, "u64"},
         ExternDef{"pe_keep", word_params.append(u64_params(["c", "t"])), "u64"},
         ExternDef{"pe_kept", heap_params(["c", "i"]), "u64"},
         ExternDef{"pe_failed", heap_params([]), "u64"},
@@ -755,7 +771,24 @@ module emit {
         if (es == [] or not(is_form(es.last(), 'Apply, 2))) none else definition_in(body)
     }
 
-    export program(residuals) := {
+    is_load(e) := is_form(e, 'Apply, 2) and arg(e, 0) == '_import_module and is_form(arg(e, 1), 'Tuple, 2)
+        and type(arg(arg(e, 1), 0)) == String and is_form(arg(arg(e, 1), 1), 'Quote, 1)
+        and type(arg(arg(arg(e, 1), 1), 0)) == Symbol
+
+    is_closed_block(r) := is_form(r, 'Apply, 2) and is_form(arg(r, 0), 'Lambda, 2) and is_form(arg(arg(r, 0), 0), 'Tuple, 0)
+        and is_form(arg(r, 1), 'Tuple, 0) and type(arg(arg(r, 0), 1)) == MExpr and head(arg(arg(r, 0), 1)) == 'Do
+
+    loads_before(r) := {
+        es := if (is_closed_block(r)) term_parts(arg(arg(r, 0), 1)) else []
+        before := upto(es.length() - 1).map(i -> es.nth(i))
+        if (before != [] and is_closed_block(es.last()) and before.all(is_load)) before else []
+    }
+
+    loaded(r) := if (loads_before(r) == []) r else term_parts(arg(arg(r, 0), 1)).last()
+
+    export program(given) := {
+        loads := given.map(loads_before)
+        residuals := given.map(loaded)
         held := upto(residuals.length()).filter(i -> definition_held(residuals.nth(i)) != none)
         if (held.length() > 0)
             return Err{f"pe::emit: the residual {held.first()} has the definition of {definition_held(residuals.nth(held.first()))}"}
@@ -805,15 +838,32 @@ module emit {
             }
             root := callee(arg(res, 1))
             if (root == []) shape_error()
-            roots = roots.append([Root{k, root}])
-            hops = hops.append(names.map(m -> Root{arg(m, 3), [m]}))
+            before := loads.nth(k)
+            if (before == []) roots = roots.append([Root{k, root, [], "s"}])
+            else {
+                loader := f"pe_r{k}_load"
+                state := f"s{k}"
+                items = items.append(gen_function(loader, [], before.rest().foldl((acc, e) -> `Do{!acc, !e}, before.first()), s -> [], konst))
+                roots = roots.append([Root{k, root, [
+                    MutS{state, VarE{"s"}},
+                    when(differ(CallE{"pe_loading", [heap_var, VarE{"s"}]}, zero), [
+                        when(differ(VarE{"s"}, zero), [AssignS{state, CallE{"pe_arg", [heap_var, VarE{"s"}, one]}}]),
+                        when(same(CallE{loader, [heap_var, ctx_var, VarE{state}, VarE{"r"}]}, zero), [
+                            when(same(CallE{"pe_failed", [heap_var]}, zero), [ExprS{CallE{"pe_load_mark", [heap_var, ctx_var]}}]),
+                            ReturnS{zero}
+                        ]),
+                        AssignS{state, zero}
+                    ])
+                ], state}])
+            }
+            hops = hops.append(names.map(m -> Root{arg(m, 3), [m], [], "s"}))
             k = k + 1
         }
         run := FnDef{"pe_run", word_params.append(u64_params(["key", "args", "s", "r"])), "u64",
             Block{roots.append(hops).map(t -> when(same(VarE{"key"}, int_word(arg(t, 0))),
-                arg(t, 1).map(m -> when(differ(CallE{"pe_takes", [heap_var, ctx_var, VarE{"args"}, word(arg(m, 2))]}, zero), [
-                    ReturnS{CallE{arg(m, 1), [heap_var, ctx_var, VarE{"s"}, VarE{"r"}].append(upto(arg(m, 2)).map(i -> CallE{"pe_arg", [heap_var, VarE{"args"}, word(i)]}))}}
-                ])).append([ReturnS{CallE{"pe_wrong", [heap_var, VarE{"args"}]}}]))), CallE{"pe_no_key", [heap_var, VarE{"key"}]}}}
+                arg(t, 2).append(arg(t, 1).map(m -> when(differ(CallE{"pe_takes", [heap_var, ctx_var, VarE{"args"}, word(arg(m, 2))]}, zero), [
+                    ReturnS{CallE{arg(m, 1), [heap_var, ctx_var, VarE{arg(t, 3)}, VarE{"r"}].append(upto(arg(m, 2)).map(i -> CallE{"pe_arg", [heap_var, VarE{"args"}, word(i)]}))}}
+                ]))).append([ReturnS{CallE{"pe_wrong", [heap_var, VarE{"args"}]}}]))), CallE{"pe_no_key", [heap_var, VarE{"key"}]}}}
         const_at(c) := ctx_at(const_base + const_position(consts, c))
         fills := upto(consts.length()).concat_map(i -> {
             c := consts.nth(i)
