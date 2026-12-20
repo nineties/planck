@@ -1,0 +1,573 @@
+# Copyright (C) 2026 nineties
+
+import test (*)
+import asm
+import asm::x86_64
+import asm::elf
+import asm::linker
+import native
+import native::bignum
+import native::fm
+import native::heap
+import vm::num
+import vm::obj
+import vm::gc
+import vm::env
+import vm::verify
+import vm::builtin
+import vm::prim_str
+import vm::prim_array
+import vm::sys
+import vm::interp
+import vm::compile
+import vm::reader
+import vm::print
+import os
+import string
+import pe
+import pe::emit
+
+exe := "tmp-pe-emit.bin"
+
+prog := pe{|
+power(x, n) := if (n == 0) 1 else x * power(x, n - 1)
+twice(f, x, n) := if (n == 0) x else f(twice(f, x, n - 1))
+walk(f, x, n) := if (n == 0) x else walk(f, f(x), n - 1)
+churn(x, n) := { i := 0; while (i < n) { x = x * 4611686018427387904 - x * 4611686018427387904 + 1; i = i + 1 }; x }
+big(x) := x + 100000000000000000000
+depth(n) := if (n == 0) 0 else 1 + depth(n - 1)
+ask(x) := x + limit
+send(f, xs) := f(xs)
+both(f, a, b) := f(a, b)
+digit(v) := match v { 1 -> 10 | _ -> 20 }
+code(v) := match v { "a" -> 1 | 'b -> 2 | true -> 3 | none -> 4 | 100000000000000000000 -> 5 | _ -> 6 }
+step(_) := 3
+step(1) := 2
+place(x, y) := x
+place(1, "a") := 7
+fact(n) := n * fact(n - 1)
+fact(0) := 1
+|}
+
+residuals := [
+    pe::specialize(prog, 'power, [('n, 3)]),
+    pe::specialize(prog, 'twice, [('n, 2)]),
+    pe::specialize(prog, 'walk, []),
+    pe::specialize(prog, 'churn, []),
+    pe::specialize(prog, 'big, []),
+    pe::specialize(prog, 'depth, []),
+    pe::specialize(prog, 'ask, []),
+    pe::specialize(prog, 'send, [('xs, [1, [2, 3], 100000000000000000000, stof("2.5"), stof("0.0")])]),
+    pe::specialize(prog, 'both, [('a, stof("1.5")), ('b, stof("0.0") * (0 - 1))]),
+    pe::specialize(prog, 'digit, []),
+    pe::specialize(prog, 'code, []),
+    pe::specialize(prog, 'step, []),
+    pe::specialize(prog, 'place, []),
+    pe::specialize(prog, 'fact, []),
+    pe::specialize(pe{|
+after(x) := { c := x; r := asks(c); c = c + r; c }
+|}, 'after, []),
+    pe::specialize(pe{|
+never(x) := { c := x; r := asks(c); d := c + r; d }
+|}, 'never, []),
+    pe::specialize(pe{|
+param(x) := { r := asks(x); x = x + r; x }
+|}, 'param, []),
+    pe::specialize(pe{|
+again(x) := { c := x; c = c + asks(0); c = c + asks(c); c }
+|}, 'again, []),
+    pe::specialize(pe{|
+deep(n) := if (n == 0) asks(0) else { c := n; r := deep(n - 1); c = c + r; c }
+|}, 'deep, []),
+    pe::specialize(pe{|
+fails(x) := { c := x; r := c + none; c = c + r; c }
+|}, 'fails, []),
+    'Apply{Lambda{Tuple{}, Do{Def{moves, none}, Set{moves, Lambda{Tuple{x}, Do{Def{c, x}, Apply{int_add, Tuple{Apply{int_mul, Tuple{Apply{minus, Tuple{Set{c, Apply{int_add, Tuple{c, 1}}}, Do{Set{c, Apply{int_add, Tuple{c, 10}}}, c}}}, 100}}, c}}}}}, moves}}, Tuple{}}
+]
+
+shadowing := [
+    'Apply{Lambda{Tuple{}, Do{Def{looped, none}, Set{looped, Lambda{Tuple{x}, Do{Def{s, x}, Def{prev, 0}, Def{i, 0}, While{Apply{int_lt, Tuple{i, 3}}, Do{Def{r, Apply{asks, Tuple{i}}}, Set{s, Apply{int_add, Tuple{s, Apply{int_mul, Tuple{prev, r}}}}}, Def{prev, r}, Set{i, Apply{int_add, Tuple{i, 1}}}}}, s}}}, looped}}, Tuple{}},
+    'Apply{Lambda{Tuple{}, Do{Def{forked, none}, Set{forked, Lambda{Tuple{x}, Do{Def{d, x}, Def{r, Apply{asks, Tuple{0}}}, If{Apply{equal, Tuple{r, 10}}, Def{d, 5}, none}, d}}}, forked}}, Tuple{}},
+    'Apply{Lambda{Tuple{}, Do{Def{shaded, none}, Set{shaded, Lambda{Tuple{x}, Do{Def{c, x}, Def{s, 0}, If{Apply{int_lt, Tuple{0, x}}, Do{Def{c, 100}, Def{r, Apply{asks, Tuple{c}}}, Set{c, Apply{int_add, Tuple{c, r}}}, Set{s, c}}, none}, Def{t, Apply{asks, Tuple{c}}}, Apply{int_add, Tuple{Apply{int_mul, Tuple{s, 1000}}, Apply{int_add, Tuple{c, t}}}}}}}, shaded}}, Tuple{}}
+]
+
+entry := native{| import "planck/lib/vm/types.native";
+    extern fn alloc(n: u64) -> *u8;
+    extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
+    extern fn alloc_obj(h: *Heap, kind: Kind, size: u64) -> u64;
+    extern fn mk_int(n: i64) -> u64;
+    extern fn new_string(h: *Heap, n: u64) -> u64;
+    extern fn set_byte(h: *Heap, s: u64, i: u64, b: u64) -> i64;
+    extern fn fin_string(h: *Heap, s: u64) -> u64;
+    extern fn intern_sym(h: *Heap, s: u64) -> u64;
+    extern fn new_mexpr(h: *Heap, head: u64, n: u64) -> u64;
+    extern fn set_arg(h: *Heap, m: u64, i: u64, v: u64) -> i64;
+    extern fn fin_mexpr(h: *Heap, m: u64) -> u64;
+    extern fn mexpr_arity(h: *Heap, m: u64) -> u64;
+    extern fn mexpr_arg(h: *Heap, m: u64, i: u64) -> u64;
+    extern fn mexpr_head(h: *Heap, m: u64) -> u64;
+    extern fn str_len(h: *Heap, s: u64) -> u64;
+    extern fn str_byte(h: *Heap, s: u64, i: u64) -> u64;
+    extern fn parse_one(h: *Heap, s: *u8, n: u64, at: *u64) -> u64;
+    extern fn etab_new(h: *Heap, tty: u64, cap: u64) -> u64;
+    extern fn etab_define(h: *Heap, t: u64, cty: u64, sym: u64) -> u64;
+    extern fn cell_set(h: *Heap, c: u64, v: u64) -> i64;
+    extern fn new_builtin(h: *Heap, id: u64, arity: u64, ref: u64) -> u64;
+    extern fn obj_put(h: *Heap, o: u64, j: u64, v: u64) -> i64;
+    extern fn compile_expr(h: *Heap, scope: u64, global: u64, cty: u64, kty: u64, e: u64) -> u64;
+    extern fn vm_run(h: *Heap, f: u64, rcap: u64, fcap: u64) -> u64;
+    extern fn die(m: [u8]) -> i64;
+
+    fn sym(h: *Heap, t: [u8]) -> u64 {
+        let s = new_string(h, t.len);
+        let mut i = 0 as u64;
+        while i < t.len {
+            set_byte(h, s, i, t[i] as u64);
+            i = i + 1;
+        }
+        intern_sym(h, fin_string(h, s))
+    }
+
+    fn fail_value(h: *Heap, msg: [u8], v: u64) -> i64 {
+        let s = new_string(h, msg.len);
+        let mut i = 0 as u64;
+        while i < msg.len {
+            set_byte(h, s, i, msg[i] as u64);
+            i = i + 1;
+        }
+        let e = new_mexpr(h, sym(h, "Error"), 2);
+        set_arg(h, e, 0, sym(h, "none"));
+        set_arg(h, e, 1, fin_string(h, s));
+        h.pending = fin_mexpr(h, e);
+        0
+    }
+
+    fn define(h: *Heap, name: [u8], id: u64, arity: u64) -> i64 {
+        cell_set(h, etab_define(h, h.w[0], h.w[1], sym(h, name)), new_builtin(h, id, arity, sym(h, name)))
+    }
+
+    fn run_text(h: *Heap, t: [u8]) -> u64 { run_at(h, t, 64) }
+
+    fn run_at(h: *Heap, t: [u8], frames: u64) -> u64 {
+        let at = alloc(8) as *u64;
+        at[0] = 0;
+        let l = alloc_obj(h, Kind::Lambda, 3);
+        obj_put(h, l, 2, compile_expr(h, 0, h.w[0], h.w[1], h.w[4], parse_one(h, t.ptr, t.len, at)));
+        obj_put(h, l, 3, sym(h, "none"));
+        vm_run(h, l, 64 * frames, frames)
+    }
+
+    fn new_vm(words: u64, nursery: u64) -> *Heap {
+        let h = heap_new(words, nursery, 16384, 4096, 4096);
+        h.w[7] = alloc_obj(h, Kind::Type, 4);
+        h.w[1] = alloc_obj(h, Kind::Type, 4);
+        h.w[2] = alloc_obj(h, Kind::Type, 4);
+        h.w[4] = alloc_obj(h, Kind::Type, 4);
+        h.w[0] = etab_new(h, h.w[2], 64);
+        define(h, "call_residual", BuiltinId::CallResidual as u64, 2);
+        define(h, "int_add", BuiltinId::NumAdd as u64, 2);
+        define(h, "int_sub", BuiltinId::NumSub as u64, 2);
+        define(h, "int_mul", BuiltinId::NumMul as u64, 2);
+        define(h, "int_lt", BuiltinId::NumLt as u64, 2);
+        define(h, "equal", BuiltinId::Equal as u64, 2);
+        define(h, "list_new", BuiltinId::ListNew as u64, 0);
+        define(h, "list_cons", BuiltinId::ListCons as u64, 2);
+        define(h, "ftobits", BuiltinId::Ftobits as u64, 1);
+        run_text(h, "Do{Def{power, none}, Set{power, Lambda{Tuple{x, n}, If{Apply{equal, Tuple{n, 0}}, 1, Apply{int_mul, Tuple{x, Apply{power, Tuple{x, Apply{int_sub, Tuple{n, 1}}}}}}}}}}");
+        run_text(h, "Do{Def{twice, none}, Set{twice, Lambda{Tuple{f, x, n}, If{Apply{equal, Tuple{n, 0}}, x, Apply{f, Tuple{Apply{twice, Tuple{f, x, Apply{int_sub, Tuple{n, 1}}}}}}}}}}");
+        run_text(h, "Do{Def{walk, none}, Set{walk, Lambda{Tuple{f, x, n}, If{Apply{equal, Tuple{n, 0}}, x, Apply{walk, Tuple{f, Apply{f, Tuple{x}}, Apply{int_sub, Tuple{n, 1}}}}}}}}");
+        run_text(h, "Do{Def{churn, none}, Set{churn, Lambda{Tuple{x, n}, Do{Def{i, 0}, While{Apply{int_lt, Tuple{i, n}}, Do{Set{x, Apply{int_add, Tuple{Apply{int_sub, Tuple{Apply{int_mul, Tuple{x, 4611686018427387904}}, Apply{int_mul, Tuple{x, 4611686018427387904}}}}, 1}}}, Set{i, Apply{int_add, Tuple{i, 1}}}}}, x}}}}");
+        run_text(h, "Do{Def{big, none}, Set{big, Lambda{Tuple{x}, Apply{int_add, Tuple{x, 100000000000000000000}}}}}");
+        run_text(h, "Do{Def{depth, none}, Set{depth, Lambda{Tuple{n}, If{Apply{equal, Tuple{n, 0}}, 0, Apply{int_add, Tuple{1, Apply{depth, Tuple{Apply{int_sub, Tuple{n, 1}}}}}}}}}}");
+        etab_define(h, h.w[0], h.w[1], sym(h, "limit"));
+        run_text(h, "Do{Def{ask, none}, Set{ask, Lambda{Tuple{x}, Apply{int_add, Tuple{x, limit}}}}}");
+        run_text(h, "Do{Def{send, none}, Set{send, Lambda{Tuple{f, xs}, Apply{f, Tuple{xs}}}}}");
+        run_text(h, "Do{Def{both, none}, Set{both, Lambda{Tuple{f, a, b}, Apply{f, Tuple{a, b}}}}}");
+        run_text(h, "Do{Def{asks, none}, Set{asks, Lambda{Tuple{x}, Apply{int_add, Tuple{x, Perform{Amb{}}}}}}}");
+        run_text(h, "Do{Def{after, none}, Set{after, Lambda{Tuple{x}, Do{Def{c, x}, Def{r, Apply{asks, Tuple{c}}}, Set{c, Apply{int_add, Tuple{c, r}}}, c}}}}");
+        run_text(h, "Do{Def{never, none}, Set{never, Lambda{Tuple{x}, Do{Def{c, x}, Def{r, Apply{asks, Tuple{c}}}, Def{d, Apply{int_add, Tuple{c, r}}}, d}}}}");
+        run_text(h, "Do{Def{param, none}, Set{param, Lambda{Tuple{x}, Do{Def{r, Apply{asks, Tuple{x}}}, Set{x, Apply{int_add, Tuple{x, r}}}, x}}}}");
+        run_text(h, "Do{Def{again, none}, Set{again, Lambda{Tuple{x}, Do{Def{c, x}, Set{c, Apply{int_add, Tuple{c, Apply{asks, Tuple{0}}}}}, Set{c, Apply{int_add, Tuple{c, Apply{asks, Tuple{c}}}}}, c}}}}");
+        run_text(h, "Do{Def{deep, none}, Set{deep, Lambda{Tuple{n}, If{Apply{equal, Tuple{n, 0}}, Apply{asks, Tuple{0}}, Do{Def{c, n}, Def{r, Apply{deep, Tuple{Apply{int_sub, Tuple{n, 1}}}}}, Set{c, Apply{int_add, Tuple{c, r}}}, c}}}}}");
+        run_text(h, "Do{Def{fails, none}, Set{fails, Lambda{Tuple{x}, Do{Def{c, x}, Def{r, Apply{int_add, Tuple{c, none}}}, Set{c, Apply{int_add, Tuple{c, r}}}, c}}}}");
+        run_text(h, "Do{Def{minus, none}, Set{minus, Lambda{Tuple{x, y}, Apply{int_sub, Tuple{x, y}}}}}");
+        run_text(h, "Do{Def{moves, none}, Set{moves, Lambda{Tuple{x}, Do{Def{c, x}, Apply{int_add, Tuple{Apply{int_mul, Tuple{Apply{minus, Tuple{Set{c, Apply{int_add, Tuple{c, 1}}}, Do{Set{c, Apply{int_add, Tuple{c, 10}}}, c}}}, 100}}, c}}}}}}");
+        run_text(h, "Do{Def{looped, none}, Set{looped, Lambda{Tuple{x}, Do{Def{s, x}, Def{prev, 0}, Def{i, 0}, While{Apply{int_lt, Tuple{i, 3}}, Do{Def{r, Apply{asks, Tuple{i}}}, Set{s, Apply{int_add, Tuple{s, Apply{int_mul, Tuple{prev, r}}}}}, Def{prev, r}, Set{i, Apply{int_add, Tuple{i, 1}}}}}, s}}}}");
+        run_text(h, "Do{Def{forked, none}, Set{forked, Lambda{Tuple{x}, Do{Def{d, x}, Def{r, Apply{asks, Tuple{0}}}, If{Apply{equal, Tuple{r, 10}}, Def{d, 5}, none}, d}}}}");
+        run_text(h, "Do{Def{shaded, none}, Set{shaded, Lambda{Tuple{x}, Do{Def{c, x}, Def{s, 0}, If{Apply{int_lt, Tuple{0, x}}, Do{Def{c, 100}, Def{r, Apply{asks, Tuple{c}}}, Set{c, Apply{int_add, Tuple{c, r}}}, Set{s, c}}, none}, Def{t, Apply{asks, Tuple{c}}}, Apply{int_add, Tuple{Apply{int_mul, Tuple{s, 1000}}, Apply{int_add, Tuple{c, t}}}}}}}}");
+        h
+    }
+
+    fn holds(h: *Heap, t: [u8]) -> u64 {
+        if run_text(h, t) == sym(h, "true") { return 1; }
+        0
+    }
+
+    fn power_values() -> i64 {
+        let h = new_vm(1048576, 262144);
+        if run_text(h, "Apply{call_residual, Tuple{0, Tuple{2}}}") != mk_int(8) { return 1; }
+        if run_text(h, "Apply{call_residual, Tuple{0, Tuple{Apply{int_sub, Tuple{0, 3}}}}}") != mk_int(0 - 27) { return 2; }
+        if holds(h, "Apply{equal, Tuple{Apply{power, Tuple{5, 3}}, Apply{call_residual, Tuple{0, Tuple{5}}}}}") == 0 { return 3; }
+        if holds(h, "Apply{equal, Tuple{Apply{power, Tuple{10000000, 3}}, Apply{call_residual, Tuple{0, Tuple{10000000}}}}}") == 0 { return 4; }
+        0
+    }
+
+    fn power_failures() -> i64 {
+        let h = new_vm(1048576, 262144);
+        let t = run_text(h, "Handle{Apply{call_residual, Tuple{0, Tuple{none}}}, Lambda{Tuple{e, k}, Tuple{e, Apply{k, Tuple{5}}}}}");
+        if mexpr_arity(h, t) != 2 { return 1; }
+        if mexpr_head(h, mexpr_arg(h, t, 0)) != sym(h, "Error") { return 2; }
+        if holds(h, "Apply{equal, Tuple{Handle{Apply{power, Tuple{none, 3}}, Lambda{Tuple{e, k}, Tuple{e, Apply{k, Tuple{5}}}}}, Handle{Apply{call_residual, Tuple{0, Tuple{none}}}, Lambda{Tuple{e, k}, Tuple{e, Apply{k, Tuple{5}}}}}}}") == 0 { return 3; }
+        0
+    }
+
+    fn twice_bounces() -> i64 {
+        let h = new_vm(1048576, 262144);
+        if run_text(h, "Apply{call_residual, Tuple{1, Tuple{Lambda{Tuple{y}, Apply{int_add, Tuple{y, 10}}}, 1}}}") != mk_int(21) { return 1; }
+        if holds(h, "Apply{equal, Tuple{Apply{twice, Tuple{Lambda{Tuple{y}, Tuple{y}}, 7, 2}}, Apply{call_residual, Tuple{1, Tuple{Lambda{Tuple{y}, Tuple{y}}, 7}}}}}") == 0 { return 2; }
+        0
+    }
+
+    fn walk_bounces() -> i64 {
+        let h = new_vm(1048576, 262144);
+        if run_text(h, "Apply{call_residual, Tuple{2, Tuple{Lambda{Tuple{y}, Apply{int_mul, Tuple{y, 2}}}, 1, 5}}}") != mk_int(32) { return 1; }
+        if run_text(h, "Apply{int_add, Tuple{Apply{call_residual, Tuple{2, Tuple{Lambda{Tuple{y}, Apply{int_add, Tuple{y, 3}}}, 1, 4}}}, 100}}") != mk_int(113) { return 2; }
+        0
+    }
+
+    fn walk_performs() -> i64 {
+        let h = new_vm(1048576, 262144);
+        let v = run_text(h, "Handle{Apply{call_residual, Tuple{2, Tuple{Lambda{Tuple{y}, Apply{int_add, Tuple{y, Perform{y}}}}, 1, 3}}}, Lambda{Tuple{e, k}, Apply{int_add, Tuple{Apply{k, Tuple{10}}, Apply{k, Tuple{20}}}}}}");
+        if (v & 1) == 0 { return 1; }
+        if holds(h, "Apply{equal, Tuple{Handle{Apply{walk, Tuple{Lambda{Tuple{y}, Apply{int_add, Tuple{y, Perform{y}}}}, 1, 3}}, Lambda{Tuple{e, k}, Apply{int_add, Tuple{Apply{k, Tuple{10}}, Apply{k, Tuple{20}}}}}}, Handle{Apply{call_residual, Tuple{2, Tuple{Lambda{Tuple{y}, Apply{int_add, Tuple{y, Perform{y}}}}, 1, 3}}}, Lambda{Tuple{e, k}, Apply{int_add, Tuple{Apply{k, Tuple{10}}, Apply{k, Tuple{20}}}}}}}}") == 0 { return 2; }
+        0
+    }
+
+    fn walk_collects() -> i64 {
+        let h = new_vm(65536, 4096);
+        if run_text(h, "Apply{call_residual, Tuple{2, Tuple{Lambda{Tuple{y}, Do{Def{i, 0}, While{Apply{int_lt, Tuple{i, 3000}}, Do{Def{t, Tuple{i, Tuple{i}}}, Set{i, Apply{int_add, Tuple{i, 1}}}}}, Apply{int_add, Tuple{y, 1}}}}, 0, 10}}}") != mk_int(10) { return 1; }
+        if h.minors == 0 { return 2; }
+        0
+    }
+
+    fn same_text(h: *Heap, s: u64, t: [u8]) -> u64 {
+        if str_len(h, s) != t.len { return 0; }
+        let mut i = 0 as u64;
+        while i < t.len {
+            if str_byte(h, s, i) != t[i] as u64 { return 0; }
+            i = i + 1;
+        }
+        1
+    }
+
+    fn caught(h: *Heap, t: [u8], msg: [u8]) -> i64 {
+        let e = run_text(h, t);
+        if mexpr_head(h, e) != sym(h, "Error") { return 1; }
+        if same_text(h, mexpr_arg(h, e, 1), msg) == 0 { return 2; }
+        0
+    }
+
+    fn wrong_calls() -> i64 {
+        let h = new_vm(1048576, 262144);
+        let mut e = caught(h, "Handle{Apply{call_residual, Tuple{99, Tuple{1}}}, Lambda{Tuple{e, k}, e}}", "call_residual: no residual program: ");
+        if e != 0 { return e; }
+        e = caught(h, "Handle{Apply{call_residual, Tuple{0, Tuple{1, 2}}}, Lambda{Tuple{e, k}, e}}", "call_residual: wrong arguments: ");
+        if e != 0 { return 10 + e; }
+        0
+    }
+
+    fn churn_collects() -> i64 {
+        let h = new_vm(65536, 4096);
+        if run_text(h, "Apply{churn, Tuple{1, 20000}}") != mk_int(1) { return 1; }
+        let m = h.minors;
+        if run_text(h, "Apply{call_residual, Tuple{3, Tuple{1, 20000}}}") != mk_int(1) { return 2; }
+        if h.minors == m { return 3; }
+        0
+    }
+
+    fn big_values() -> i64 {
+        let h = new_vm(1048576, 262144);
+        if holds(h, "Apply{equal, Tuple{Apply{big, Tuple{5}}, Apply{call_residual, Tuple{4, Tuple{5}}}}}") == 0 { return 1; }
+        if holds(h, "Apply{equal, Tuple{Apply{churn, Tuple{7, 3}}, Apply{call_residual, Tuple{3, Tuple{7, 3}}}}}") == 0 { return 2; }
+        0
+    }
+
+    fn depth_values() -> i64 {
+        let h = new_vm(1048576, 262144);
+        if holds(h, "Apply{equal, Tuple{Apply{depth, Tuple{10}}, Apply{call_residual, Tuple{5, Tuple{10}}}}}") == 0 { return 1; }
+        0
+    }
+
+    fn stops(t: [u8], frames: u64) -> u64 {
+        let pid = syscall(57);
+        if pid == 0 {
+            let h = new_vm(1048576, 262144);
+            run_at(h, t, frames);
+            syscall(231, 0);
+        }
+        let st = alloc(8) as *u64;
+        st[0] = 0;
+        syscall(61, pid, st as u64, 0, 0);
+        st[0] & 65535
+    }
+
+    fn depth_stops() -> i64 {
+        if stops("Apply{depth, Tuple{100}}", 64) != 256 { return 1; }
+        if stops("Apply{call_residual, Tuple{5, Tuple{100}}}", 64) != 256 { return 2; }
+        0
+    }
+
+    fn deep_values() -> i64 {
+        let h = new_vm(1048576, 262144);
+        if run_at(h, "Apply{depth, Tuple{3000}}", 4096) != mk_int(3000) { return 1; }
+        if run_at(h, "Apply{call_residual, Tuple{5, Tuple{3000}}}", 4096) != mk_int(3000) { return 2; }
+        0
+    }
+
+    fn deep_stops() -> i64 {
+        if stops("Apply{depth, Tuple{10000}}", 4096) != 256 { return 1; }
+        if stops("Apply{call_residual, Tuple{5, Tuple{10000}}}", 4096) != 256 { return 2; }
+        0
+    }
+
+    fn ask_resumes() -> i64 {
+        let h = new_vm(1048576, 262144);
+        let e = caught(h, "Handle{Apply{call_residual, Tuple{6, Tuple{1}}}, Lambda{Tuple{e, k}, e}}", "variable used before definition: ");
+        if e != 0 { return e; }
+        if run_text(h, "Handle{Apply{call_residual, Tuple{6, Tuple{1}}}, Lambda{Tuple{e, k}, Apply{k, Tuple{41}}}}") != mk_int(42) { return 3; }
+        if holds(h, "Apply{equal, Tuple{Handle{Apply{ask, Tuple{1}}, Lambda{Tuple{e, k}, Tuple{e, Apply{k, Tuple{41}}}}}, Handle{Apply{call_residual, Tuple{6, Tuple{1}}}, Lambda{Tuple{e, k}, Tuple{e, Apply{k, Tuple{41}}}}}}}") == 0 { return 4; }
+        0
+    }
+
+    fn list_values() -> i64 {
+        let h = new_vm(1048576, 262144);
+        if holds(h, "Apply{equal, Tuple{Apply{send, Tuple{Lambda{Tuple{y}, y}, Apply{list_cons, Tuple{1, Apply{list_cons, Tuple{Apply{list_cons, Tuple{2, Apply{list_cons, Tuple{3, Apply{list_new, Tuple{}}}}}}, Apply{list_cons, Tuple{100000000000000000000, Apply{list_cons, Tuple{2.5, Apply{list_cons, Tuple{0.0, Apply{list_new, Tuple{}}}}}}}}}}}}}}, Apply{call_residual, Tuple{7, Tuple{Lambda{Tuple{y}, y}}}}}}") == 0 { return 1; }
+        if holds(h, "Apply{equal, Tuple{Apply{send, Tuple{Lambda{Tuple{y}, Tuple{y}}, Apply{list_new, Tuple{}}}}, Apply{call_residual, Tuple{7, Tuple{Lambda{Tuple{y}, Tuple{y}}}}}}}") == 1 { return 2; }
+        0
+    }
+
+    fn float_values() -> i64 {
+        let h = new_vm(1048576, 262144);
+        if holds(h, "Apply{equal, Tuple{Apply{call_residual, Tuple{8, Tuple{Lambda{Tuple{p, q}, Tuple{Apply{ftobits, Tuple{p}}, Apply{ftobits, Tuple{q}}}}}}}, Tuple{4609434218613702656, 9223372036854775808}}}") == 0 { return 1; }
+        if holds(h, "Apply{equal, Tuple{Apply{both, Tuple{Lambda{Tuple{p, q}, Tuple{p, q}}, 1.5, Apply{int_mul, Tuple{Apply{int_sub, Tuple{0, 1}}, 0.0}}}}, Apply{call_residual, Tuple{8, Tuple{Lambda{Tuple{p, q}, Tuple{p, q}}}}}}}") == 0 { return 2; }
+        0
+    }
+
+    fn gives(h: *Heap, t: [u8], n: i64) -> i64 {
+        if run_text(h, t) == mk_int(n) { return 0; }
+        1
+    }
+
+    fn constant_clauses() -> i64 {
+        let h = new_vm(1048576, 262144);
+        if gives(h, "Apply{call_residual, Tuple{9, Tuple{1}}}", 10) != 0 { return 1; }
+        if gives(h, "Apply{call_residual, Tuple{9, Tuple{2}}}", 20) != 0 { return 2; }
+        if gives(h, "Apply{call_residual, Tuple{10, Tuple{\"a\"}}}", 1) != 0 { return 3; }
+        if gives(h, "Apply{call_residual, Tuple{10, Tuple{Quote{b}}}}", 2) != 0 { return 4; }
+        if gives(h, "Apply{call_residual, Tuple{10, Tuple{true}}}", 3) != 0 { return 5; }
+        if gives(h, "Apply{call_residual, Tuple{10, Tuple{none}}}", 4) != 0 { return 6; }
+        if gives(h, "Apply{call_residual, Tuple{10, Tuple{100000000000000000000}}}", 5) != 0 { return 7; }
+        if gives(h, "Apply{call_residual, Tuple{10, Tuple{false}}}", 6) != 0 { return 8; }
+        if gives(h, "Apply{call_residual, Tuple{11, Tuple{1}}}", 2) != 0 { return 9; }
+        if gives(h, "Apply{call_residual, Tuple{11, Tuple{2}}}", 3) != 0 { return 10; }
+        if gives(h, "Apply{call_residual, Tuple{12, Tuple{1, \"a\"}}}", 7) != 0 { return 11; }
+        if gives(h, "Apply{call_residual, Tuple{12, Tuple{1, \"b\"}}}", 1) != 0 { return 12; }
+        if gives(h, "Apply{call_residual, Tuple{12, Tuple{5, \"a\"}}}", 5) != 0 { return 13; }
+        if gives(h, "Apply{call_residual, Tuple{13, Tuple{5}}}", 120) != 0 { return 14; }
+        0
+    }
+
+    fn gives_deep(h: *Heap, t: [u8], n: i64) -> i64 {
+        if run_at(h, t, 4096) == mk_int(n) { return 0; }
+        1
+    }
+
+    fn resumed_twice() -> i64 {
+        let h = new_vm(4194304, 262144);
+        if gives_deep(h, "Handle{Apply{after, Tuple{3}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}", 1600039) != 0 { return 1; }
+        if gives_deep(h, "Handle{Apply{call_residual, Tuple{14, Tuple{3}}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}", 1600039) != 0 { return 2; }
+        if gives_deep(h, "Handle{Apply{never, Tuple{3}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}", 1600026) != 0 { return 3; }
+        if gives_deep(h, "Handle{Apply{call_residual, Tuple{15, Tuple{3}}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}", 1600026) != 0 { return 4; }
+        if gives_deep(h, "Handle{Apply{param, Tuple{3}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}", 1600039) != 0 { return 5; }
+        if gives_deep(h, "Handle{Apply{call_residual, Tuple{16, Tuple{3}}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}", 1600039) != 0 { return 6; }
+        if gives_deep(h, "Handle{Apply{again, Tuple{3}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}", 360010200066) != 0 { return 7; }
+        if gives_deep(h, "Handle{Apply{call_residual, Tuple{17, Tuple{3}}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}", 360010200066) != 0 { return 8; }
+        if gives_deep(h, "Handle{Apply{deep, Tuple{3}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}", 1600060) != 0 { return 9; }
+        if gives_deep(h, "Handle{Apply{call_residual, Tuple{18, Tuple{3}}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}", 1600060) != 0 { return 10; }
+        if gives_deep(h, "Handle{Apply{deep, Tuple{600}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}", 18067186220) != 0 { return 11; }
+        if gives_deep(h, "Handle{Apply{call_residual, Tuple{18, Tuple{600}}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}", 18067186220) != 0 { return 12; }
+        if gives_deep(h, "Handle{Apply{fails, Tuple{3}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}", 1300033) != 0 { return 13; }
+        if gives_deep(h, "Handle{Apply{call_residual, Tuple{19, Tuple{3}}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}", 1300033) != 0 { return 14; }
+        0
+    }
+
+    fn arguments_set() -> i64 {
+        let h = new_vm(1048576, 262144);
+        if gives(h, "Apply{moves, Tuple{3}}", 0 - 986) != 0 { return 1; }
+        if gives(h, "Apply{call_residual, Tuple{20, Tuple{3}}}", 0 - 986) != 0 { return 2; }
+        0
+    }
+
+    fn loop_defines() -> i64 {
+        let h = new_vm(4194304, 262144);
+        if gives_deep(h, "Handle{Apply{looped, Tuple{3}}, Lambda{Tuple{e, q}, Apply{q, Tuple{10}}}}", 3) != 0 { return 1; }
+        if gives_deep(h, "Handle{Apply{call_residual, Tuple{21, Tuple{3}}}, Lambda{Tuple{e, q}, Apply{q, Tuple{10}}}}", 3) != 0 { return 2; }
+        0
+    }
+
+    fn branch_defines() -> i64 {
+        let h = new_vm(4194304, 262144);
+        if gives_deep(h, "Handle{Apply{forked, Tuple{3}}, Lambda{Tuple{e, q}, Apply{q, Tuple{10}}}}", 3) != 0 { return 1; }
+        if gives_deep(h, "Handle{Apply{call_residual, Tuple{22, Tuple{3}}}, Lambda{Tuple{e, q}, Apply{q, Tuple{10}}}}", 3) != 0 { return 2; }
+        0
+    }
+
+    fn branch_resumed_twice() -> i64 {
+        let h = new_vm(4194304, 262144);
+        if gives_deep(h, "Handle{Apply{shaded, Tuple{3}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}", 2100214004530026) != 0 { return 1; }
+        if gives_deep(h, "Handle{Apply{call_residual, Tuple{23, Tuple{3}}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}", 2100214004530026) != 0 { return 2; }
+        0
+    }
+
+    fn report(code: i64) -> i64 {
+        let b = alloc(3);
+        let c = code as u64;
+        let mut n = 0 as u64;
+        if c >= 10 { b[0] = (48 + c / 10) as u8; n = 1; }
+        b[n] = (48 + c % 10) as u8;
+        b[n + 1] = 10;
+        syscall(1, 1, b as u64, n + 2);
+        0
+    }
+
+    fn main() -> i64 {
+        report(power_values());
+        report(power_failures());
+        report(twice_bounces());
+        report(walk_bounces());
+        report(walk_performs());
+        report(walk_collects());
+        report(wrong_calls());
+        report(churn_collects());
+        report(big_values());
+        report(depth_values());
+        report(depth_stops());
+        report(ask_resumes());
+        report(deep_values());
+        report(deep_stops());
+        report(list_values());
+        report(float_values());
+        report(constant_clauses());
+        report(resumed_twice());
+        report(arguments_set());
+        report(loop_defines());
+        report(branch_defines());
+        report(branch_resumed_twice());
+        0
+    }
+|}
+
+results := (() -> {
+    lib_object := asm::assemble_object(x86_64::machine, asm::link([interp::program, compile::program, reader::program, printer::program, verify::program, env::program, prim_str::program, prim_array::program, sys::program, builtin::program, num::program, gc::program, obj::program, bignum::program, fm::program, heap::program]))
+    tests_object := asm::assemble_object(x86_64::machine, asm::link([entry, emit::program(residuals.append(shadowing))]))
+    os::write_bytes(exe, elf::x86_64_executable(linker::link([tests_object, lib_object], [], "main", elf::code_address), "main"))
+    os::chmod(exe, 493)
+    unwrap(os::run(f"./{exe}", (), "", ""))
+})()
+codes := results[1].split("\n")
+closed := pe::specialize(prog, 'send, [('f, y -> y)])
+
+section("power with n = 3 gives the values of power")
+check(string::parse_int(codes.nth(0)), 0)
+
+section("power with n = 3 performs the failures of int_mul as power does")
+check(string::parse_int(codes.nth(1)), 0)
+
+section("twice with n = 2 calls the closure through the VM")
+check(string::parse_int(codes.nth(2)), 0)
+
+section("walk calls itself and the closure")
+check(string::parse_int(codes.nth(3)), 0)
+
+section("Perform in the closure that walk calls")
+check(string::parse_int(codes.nth(4)), 0)
+
+section("collections in the closure that walk calls")
+check(string::parse_int(codes.nth(5)), 0)
+
+section("a key without a residual and a wrong number of arguments")
+check(string::parse_int(codes.nth(6)), 0)
+
+section("churn allocates to the end with collections, as churn does")
+check(string::parse_int(codes.nth(7)), 0)
+
+section("integers of more than 62 bits in big and churn")
+check(string::parse_int(codes.nth(8)), 0)
+
+section("depth with n = 10 gives the value of depth")
+check(string::parse_int(codes.nth(9)), 0)
+
+section("depth with n = 100 stops with stack overflow, as depth does")
+check(string::parse_int(codes.nth(10)), 0)
+check(results[2], "stack overflow\nstack overflow\nstack overflow\nstack overflow\n")
+
+section("ask reads limit through the VM and is resumed as ask is")
+check(string::parse_int(codes.nth(11)), 0)
+
+section("depth with n = 3000 calls itself through the VM under 512 calls")
+check(string::parse_int(codes.nth(12)), 0)
+
+section("depth with n = 10000 stops with stack overflow in 4096 frames, as depth does")
+check(string::parse_int(codes.nth(13)), 0)
+
+section("send with a list constant gives the list of send")
+check(string::parse_int(codes.nth(14)), 0)
+
+section("both with the float constants 1.5 and -0.0 gives the floats of both")
+check(string::parse_int(codes.nth(15)), 0)
+
+section("clauses with constants give the values of the functions")
+check(string::parse_int(codes.nth(16)), 0)
+
+section("a continuation resumed twice shares the variables that a function sets after the Perform")
+check(string::parse_int(codes.nth(17)), 0)
+
+section("an argument keeps its value when a later argument sets the variable")
+check(string::parse_int(codes.nth(18)), 0)
+
+section("a Def in the body of a loop defines a new variable and leaves the outer one of the same name")
+check(string::parse_int(codes.nth(19)), 0)
+
+section("a Def in a branch of an if defines a new variable and leaves the outer one of the same name")
+check(string::parse_int(codes.nth(20)), 0)
+
+section("a continuation resumed twice shares the variable set in a branch and copies the outer one of the same name")
+check(string::parse_int(codes.nth(21)), 0)
+
+section("send with a closure constant gives Err instead of a program")
+check(emit::program([closed]), Err{"pe::emit: the residual 0 has a closure in a constant"})
+check(emit::program(residuals.append([closed])), Err{"pe::emit: the residual 21 has a closure in a constant"})
+
+section("a residual with a function or a term to build gives Err instead of a program")
+kept := pe{|
+scaled(xs, y) := xs.map(x -> x * y)
+pair(x, y) := (x, y)
+tested(v) := v
+tested((a, b)) := a
+called(y) := { f := x -> x + y; f(2) }
+|}
+left(f) := emit::program([residuals.first(), pe::specialize(kept, f, [])])
+check(left('scaled), Err{"pe::emit: the residual 1 has Lambda in the body of a function"})
+check(left('pair), Err{"pe::emit: the residual 1 has Tuple in the body of a function"})
+check(left('tested), Err{"pe::emit: the residual 1 has Fusion in the body of a function"})
+check(head(left('called)), 'Prog)
+defining := arg(arg(arg('(module defining {
+    shift(x) := x + 1
+    export mapped(xs) := xs.map(shift)
+    export plain(x) := shift(x)
+}), 1), 0), 1)
+check(emit::program([residuals.first(), pe::specialize(defining, 'mapped, [])]),
+    Err{"pe::emit: the residual 1 has the definition of shift"})
+check(head(emit::program([pe::specialize(defining, 'plain, [])])), 'Prog)
+
+finish()
