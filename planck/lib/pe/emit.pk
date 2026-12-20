@@ -285,16 +285,6 @@ module emit {
         r
     }
 
-    position(xs, v) := {
-        i := 0
-        found := -1
-        for (x in xs) {
-            if (found < 0 and x == v) found = i
-            i = i + 1
-        }
-        found
-    }
-
     const_position(xs, v) := {
         fun same_const
         same_const = (a, b) -> if (type(a) != type(b)) false
@@ -429,14 +419,10 @@ module emit {
         Residual{fns, es.last()}
     }
 
-    assigned(e) := if (type(e) != MExpr or head(e) == 'Quote) []
-        else if (is_form(e, 'Set, 2)) arg(e, 0) :: assigned(arg(e, 1))
-        else term_parts(e).concat_map(assigned)
-
-    has_call(e) := type(e) == MExpr and head(e) != 'Quote and (head(e) == 'Apply or term_parts(e).any(has_call))
-
     gen_function(name, params, fbody, callee, konst) := {
         slots := params
+        visible := upto(params.length()).map(i -> (params.nth(i), i))
+        stored := []
         blocks := []
         cur := 0
         stmts := []
@@ -447,7 +433,16 @@ module emit {
             slots = slots.append([Tmp{slots.length()}])
             slots.length() - 1
         }
-        local(s) := position(slots, s)
+        local(s) := {
+            b := visible.find(q -> arg(q, 0) == s)
+            if (b == none) 0 - 1 else arg(b, 1)
+        }
+        scoped(f) := {
+            outer := visible
+            o := f()
+            visible = outer
+            o
+        }
         put(s) := {
             stmts = stmts.append([s])
         }
@@ -587,6 +582,28 @@ module emit {
             slot_var(d)
         }
 
+        fun tested
+
+        choose(e, plain) := {
+            c := tested(arg(e, 0))
+            d := temp()
+            lt := label()
+            le := label()
+            lj := label()
+            put(either(same(c, false_word), [jump(le)], [jump(lt)]))
+            start(lt)
+            a := if (plain) tested(arg(e, 1)) else scoped(() -> gx(arg(e, 1)))
+            put(AssignS{slot_name(d), a})
+            put(jump(lj))
+            start(le)
+            b := if (plain) tested(arg(e, 2)) else scoped(() -> gx(arg(e, 2)))
+            put(AssignS{slot_name(d), b})
+            go(lj)
+            slot_var(d)
+        }
+
+        tested = e -> if (is_form(e, 'If, 3) and (arg(e, 2) == false or arg(e, 1) == true)) choose(e, true) else gx(e)
+
         gx = e -> if (type(e) == Int) integer(e)
             else if (type(e) == String or type(e) == Float) konst_word(e)
             else if (e == true) true_word
@@ -607,17 +624,16 @@ module emit {
                     o
                 } else if (h == 'Def) {
                     o := gx(arg(e, 1))
-                    i := local(arg(e, 0))
-                    d := if (i >= 0) i else {
-                        slots = slots.append([arg(e, 0)])
-                        slots.length() - 1
-                    }
+                    slots = slots.append([arg(e, 0)])
+                    d := slots.length() - 1
+                    visible = (arg(e, 0), d) :: visible
                     put(AssignS{slot_name(d), o})
                     slot_var(d)
                 } else if (h == 'Set) {
                     o := gx(arg(e, 1))
                     i := local(arg(e, 0))
                     if (i >= 0) {
+                        stored = i :: stored
                         put(AssignS{slot_name(i), o})
                         slot_var(i)
                     } else {
@@ -626,32 +642,17 @@ module emit {
                         bail(d)
                         slot_var(d)
                     }
-                } else if (h == 'If) {
-                    c := gx(arg(e, 0))
-                    d := temp()
-                    lt := label()
-                    le := label()
-                    lj := label()
-                    put(either(same(c, false_word), [jump(le)], [jump(lt)]))
-                    start(lt)
-                    a := gx(arg(e, 1))
-                    put(AssignS{slot_name(d), a})
-                    put(jump(lj))
-                    start(le)
-                    b := gx(arg(e, 2))
-                    put(AssignS{slot_name(d), b})
-                    go(lj)
-                    slot_var(d)
-                } else if (h == 'While) {
+                } else if (h == 'If) choose(e, false)
+                else if (h == 'While) {
                     lh := label()
                     lb := label()
                     lx := label()
                     go(lh)
                     collect_point()
-                    c := gx(arg(e, 0))
+                    c := tested(arg(e, 0))
                     put(either(same(c, false_word), [jump(lx)], [jump(lb)]))
                     start(lb)
-                    if (arg(e, 1) != none) gx(arg(e, 1))
+                    if (arg(e, 1) != none) scoped(() -> gx(arg(e, 1)))
                     put(jump(lh))
                     start(lx)
                     none_word
@@ -681,8 +682,10 @@ module emit {
         save_name := f"{name}_save"
         keep_name := f"{name}_keep"
         kept := VarE{"kept"}
-        sets := if (has_call(fbody)) assigned(fbody) else []
-        is_shared(i) := type(slots.nth(i)) == Symbol and sets.member(slots.nth(i))
+        fun has_call
+        has_call = e -> type(e) == MExpr and head(e) != 'Quote and (head(e) == 'Apply or term_parts(e).any(has_call))
+        sets := if (has_call(fbody)) stored else []
+        is_shared(i) := sets.member(i)
         shared := upto(n).filter(is_shared)
         own := upto(n).filter(i -> not(is_shared(i)))
         saved := own.map(slot_var).append(if (shared == []) [] else [kept])

@@ -85,6 +85,12 @@ fails(x) := { c := x; r := c + none; c = c + r; c }
     'Apply{Lambda{Tuple{}, Do{Def{moves, none}, Set{moves, Lambda{Tuple{x}, Do{Def{c, x}, Apply{int_add, Tuple{Apply{int_mul, Tuple{Apply{minus, Tuple{Set{c, Apply{int_add, Tuple{c, 1}}}, Do{Set{c, Apply{int_add, Tuple{c, 10}}}, c}}}, 100}}, c}}}}}, moves}}, Tuple{}}
 ]
 
+shadowing := [
+    'Apply{Lambda{Tuple{}, Do{Def{looped, none}, Set{looped, Lambda{Tuple{x}, Do{Def{s, x}, Def{prev, 0}, Def{i, 0}, While{Apply{int_lt, Tuple{i, 3}}, Do{Def{r, Apply{asks, Tuple{i}}}, Set{s, Apply{int_add, Tuple{s, Apply{int_mul, Tuple{prev, r}}}}}, Def{prev, r}, Set{i, Apply{int_add, Tuple{i, 1}}}}}, s}}}, looped}}, Tuple{}},
+    'Apply{Lambda{Tuple{}, Do{Def{forked, none}, Set{forked, Lambda{Tuple{x}, Do{Def{d, x}, Def{r, Apply{asks, Tuple{0}}}, If{Apply{equal, Tuple{r, 10}}, Def{d, 5}, none}, d}}}, forked}}, Tuple{}},
+    'Apply{Lambda{Tuple{}, Do{Def{shaded, none}, Set{shaded, Lambda{Tuple{x}, Do{Def{c, x}, Def{s, 0}, If{Apply{int_lt, Tuple{0, x}}, Do{Def{c, 100}, Def{r, Apply{asks, Tuple{c}}}, Set{c, Apply{int_add, Tuple{c, r}}}, Set{s, c}}, none}, Def{t, Apply{asks, Tuple{c}}}, Apply{int_add, Tuple{Apply{int_mul, Tuple{s, 1000}}, Apply{int_add, Tuple{c, t}}}}}}}, shaded}}, Tuple{}}
+]
+
 entry := native{| import "planck/lib/vm/types.native";
     extern fn alloc(n: u64) -> *u8;
     extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
@@ -186,6 +192,9 @@ entry := native{| import "planck/lib/vm/types.native";
         run_text(h, "Do{Def{fails, none}, Set{fails, Lambda{Tuple{x}, Do{Def{c, x}, Def{r, Apply{int_add, Tuple{c, none}}}, Set{c, Apply{int_add, Tuple{c, r}}}, c}}}}");
         run_text(h, "Do{Def{minus, none}, Set{minus, Lambda{Tuple{x, y}, Apply{int_sub, Tuple{x, y}}}}}");
         run_text(h, "Do{Def{moves, none}, Set{moves, Lambda{Tuple{x}, Do{Def{c, x}, Apply{int_add, Tuple{Apply{int_mul, Tuple{Apply{minus, Tuple{Set{c, Apply{int_add, Tuple{c, 1}}}, Do{Set{c, Apply{int_add, Tuple{c, 10}}}, c}}}, 100}}, c}}}}}}");
+        run_text(h, "Do{Def{looped, none}, Set{looped, Lambda{Tuple{x}, Do{Def{s, x}, Def{prev, 0}, Def{i, 0}, While{Apply{int_lt, Tuple{i, 3}}, Do{Def{r, Apply{asks, Tuple{i}}}, Set{s, Apply{int_add, Tuple{s, Apply{int_mul, Tuple{prev, r}}}}}, Def{prev, r}, Set{i, Apply{int_add, Tuple{i, 1}}}}}, s}}}}");
+        run_text(h, "Do{Def{forked, none}, Set{forked, Lambda{Tuple{x}, Do{Def{d, x}, Def{r, Apply{asks, Tuple{0}}}, If{Apply{equal, Tuple{r, 10}}, Def{d, 5}, none}, d}}}}");
+        run_text(h, "Do{Def{shaded, none}, Set{shaded, Lambda{Tuple{x}, Do{Def{c, x}, Def{s, 0}, If{Apply{int_lt, Tuple{0, x}}, Do{Def{c, 100}, Def{r, Apply{asks, Tuple{c}}}, Set{c, Apply{int_add, Tuple{c, r}}}, Set{s, c}}, none}, Def{t, Apply{asks, Tuple{c}}}, Apply{int_add, Tuple{Apply{int_mul, Tuple{s, 1000}}, Apply{int_add, Tuple{c, t}}}}}}}}");
         h
     }
 
@@ -399,6 +408,27 @@ entry := native{| import "planck/lib/vm/types.native";
         0
     }
 
+    fn loop_defines() -> i64 {
+        let h = new_vm(4194304, 262144);
+        if gives_deep(h, "Handle{Apply{looped, Tuple{3}}, Lambda{Tuple{e, q}, Apply{q, Tuple{10}}}}", 3) != 0 { return 1; }
+        if gives_deep(h, "Handle{Apply{call_residual, Tuple{21, Tuple{3}}}, Lambda{Tuple{e, q}, Apply{q, Tuple{10}}}}", 3) != 0 { return 2; }
+        0
+    }
+
+    fn branch_defines() -> i64 {
+        let h = new_vm(4194304, 262144);
+        if gives_deep(h, "Handle{Apply{forked, Tuple{3}}, Lambda{Tuple{e, q}, Apply{q, Tuple{10}}}}", 3) != 0 { return 1; }
+        if gives_deep(h, "Handle{Apply{call_residual, Tuple{22, Tuple{3}}}, Lambda{Tuple{e, q}, Apply{q, Tuple{10}}}}", 3) != 0 { return 2; }
+        0
+    }
+
+    fn branch_resumed_twice() -> i64 {
+        let h = new_vm(4194304, 262144);
+        if gives_deep(h, "Handle{Apply{shaded, Tuple{3}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}", 2100214004530026) != 0 { return 1; }
+        if gives_deep(h, "Handle{Apply{call_residual, Tuple{23, Tuple{3}}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}", 2100214004530026) != 0 { return 2; }
+        0
+    }
+
     fn report(code: i64) -> i64 {
         let b = alloc(3);
         let c = code as u64;
@@ -430,13 +460,16 @@ entry := native{| import "planck/lib/vm/types.native";
         report(constant_clauses());
         report(resumed_twice());
         report(arguments_set());
+        report(loop_defines());
+        report(branch_defines());
+        report(branch_resumed_twice());
         0
     }
 |}
 
 results := (() -> {
     lib_object := asm::assemble_object(x86_64::machine, asm::link([interp::program, compile::program, reader::program, printer::program, verify::program, env::program, prim_str::program, prim_array::program, sys::program, builtin::program, num::program, gc::program, obj::program, bignum::program, fm::program, heap::program]))
-    tests_object := asm::assemble_object(x86_64::machine, asm::link([entry, emit::program(residuals)]))
+    tests_object := asm::assemble_object(x86_64::machine, asm::link([entry, emit::program(residuals.append(shadowing))]))
     os::write_bytes(exe, elf::x86_64_executable(linker::link([tests_object, lib_object], [], "main", elf::code_address), "main"))
     os::chmod(exe, 493)
     unwrap(os::run(f"./{exe}", (), "", ""))
@@ -501,6 +534,15 @@ check(string::parse_int(codes.nth(17)), 0)
 
 section("an argument keeps its value when a later argument sets the variable")
 check(string::parse_int(codes.nth(18)), 0)
+
+section("a Def in the body of a loop defines a new variable and leaves the outer one of the same name")
+check(string::parse_int(codes.nth(19)), 0)
+
+section("a Def in a branch of an if defines a new variable and leaves the outer one of the same name")
+check(string::parse_int(codes.nth(20)), 0)
+
+section("a continuation resumed twice shares the variable set in a branch and copies the outer one of the same name")
+check(string::parse_int(codes.nth(21)), 0)
 
 section("send with a closure constant gives Err instead of a program")
 check(emit::program([closed]), Err{"pe::emit: the residual 0 has a closure in a constant"})
