@@ -510,20 +510,26 @@ module pe {
         whole_operations.member(arg(v, 0)) and calm.member(arg(v, 0)) and
         is_head(arg(v, 1), 'Tuple) and parts(arg(v, 1)).all(plain_arg)
 
+    only_whole(x, e, calm) := if (type(e) != MExpr or head(e) == 'Quote) true
+        else if (head(e) == 'Lambda) lambda_form(e) and not(mentions(x, arg(e, 0))) and
+            only_whole(x, arg(e, 1), calm)
+        else if (head(e) == funs_tag) not(mentions(x, arg(e, 0))) and
+            parts(arg(e, 1)).all(cs -> parts(cs).all(c -> arg(c, 0) != x and
+                not(mentions(x, arg(c, 1))) and only_whole(x, arg(c, 2), calm)))
+        else if (head(e) == 'Def or head(e) == 'Defun or head(e) == 'Undef)
+            not(mentions(x, arg(e, 0))) and parts(e).drop(1).all(a -> only_whole(x, a, calm))
+        else if (head(e) == 'Set and arg(e, 0) == x) arity(e) == 2 and
+            whole_value(arg(e, 1), calm) and only_whole(x, arg(e, 1), calm)
+        else if (head(e) == 'Set) not(mentions(x, arg(e, 0))) and
+            parts(e).drop(1).all(a -> only_whole(x, a, calm))
+        else parts(e).all(a -> only_whole(x, a, calm))
+
+    whole_list(e) := is_head(e, 'Apply) and arity(e) == 2 and is_head(arg(e, 1), 'Tuple) and
+        (arg(e, 0) == nil_name and arity(arg(e, 1)) == 0 or
+            arg(e, 0) == cons_name and arity(arg(e, 1)) == 2 and type(arg(arg(e, 1), 0)) == Int and
+                whole_list(arg(arg(e, 1), 1)))
+
     whole_numbers(ps, body, calm) := {
-        only_whole(x, e) := if (type(e) != MExpr or head(e) == 'Quote) true
-            else if (head(e) == 'Lambda) lambda_form(e) and not(mentions(x, arg(e, 0))) and
-                only_whole(x, arg(e, 1))
-            else if (head(e) == funs_tag) not(mentions(x, arg(e, 0))) and
-                parts(arg(e, 1)).all(cs -> parts(cs).all(c -> arg(c, 0) != x and
-                    not(mentions(x, arg(c, 1))) and only_whole(x, arg(c, 2))))
-            else if (head(e) == 'Def or head(e) == 'Defun or head(e) == 'Undef)
-                not(mentions(x, arg(e, 0))) and parts(e).drop(1).all(a -> only_whole(x, a))
-            else if (head(e) == 'Set and arg(e, 0) == x) arity(e) == 2 and
-                whole_value(arg(e, 1), calm) and only_whole(x, arg(e, 1))
-            else if (head(e) == 'Set) not(mentions(x, arg(e, 0))) and
-                parts(e).drop(1).all(a -> only_whole(x, a))
-            else parts(e).all(a -> only_whole(x, a))
         block := without_return_handler(body)
         es := if (is_head(block, 'Do)) parts(block) else []
         list::range(0, es.length()).filter(i -> {
@@ -531,7 +537,7 @@ module pe {
             is_head(s, 'Def) and arity(s) == 2 and type(arg(s, 0)) == Symbol and whole_value(arg(s, 1), calm) and {
                 x := arg(s, 0)
                 not(mentions(x, arg(s, 1)) or ps.any(p -> mentions(x, p)) or es.take(i).any(t -> mentions(x, t))) and
-                    es.drop(i + 1).all(t -> only_whole(x, t))
+                    es.drop(i + 1).all(t -> only_whole(x, t, calm))
             }
         }).map(i -> arg(es.nth(i), 0))
     }
@@ -1319,7 +1325,25 @@ module pe {
                     type(xs.first()) == Symbol and unsettled.member(xs.first()) and
                     (whole.member(xs.nth(1)) or whole_value(xs.nth(1), calm)))
                 xs.drop(1)
+            else if (f == '_index_set and safe.member(f) and xs.length() == 3 and xs.all(plain_arg) and
+                    type(xs.first()) == Symbol and unsettled.member(xs.first()))
+                xs.drop(1)
             else xs
+
+        whole_under(f, xs, whole) := if (f == 'planck_for and known_for and xs.length() == 2 and
+                xs.all(plain_arg) and whole_list(xs.first()) and lambda_form(xs.nth(1)) and
+                arity(arg(xs.nth(1), 0)) == 1 and type(arg(arg(xs.nth(1), 0), 0)) == Symbol and
+                pattern_names(arg(arg(xs.nth(1), 0), 0)) != [] and
+                only_whole(arg(arg(xs.nth(1), 0), 0), arg(xs.nth(1), 1), calm))
+                arg(arg(xs.nth(1), 0), 0) :: whole
+            else whole
+
+        whole_at_top(x, env) := type(x) == Symbol and lookup(env, x) == none and bindings(prog, x) == 1 and
+            items.any(d -> is_head(d, 'Def) and arity(d) == 2 and arg(d, 0) == x and type(arg(d, 1)) == Int)
+
+        whole_index(f, xs, vals, env) := f == '_index_get and safe.member(f) and xs.length() == 2 and
+            xs.all(plain_arg) and vals.length() == 2 and
+            (is_static(vals.nth(1)) and type(arg(vals.nth(1), 0)) == Int or whole_at_top(xs.nth(1), env))
 
         calls_of(f, xs, whole) := {
             fs := here_parts(f)
@@ -1332,7 +1356,8 @@ module pe {
                     hide(calls_here(here_parts(arg(arg(f, 0), 1))), [arg(arg(arg(f, 0), 0), 0)], []))
                 else if (fs == []) union([Called{none}], calls_in(f, whole))
                 else calls_here(fs)
-            passed(f, xs, whole).append(called_by(f, xs, whole)).foldl((acc, x) -> union(calls_in(x, whole), acc), own)
+            inner := whole_under(f, xs, whole)
+            passed(f, xs, whole).append(called_by(f, xs, whole)).foldl((acc, x) -> union(calls_in(x, inner), acc), own)
         }
 
         calls_in_block(es, whole) := {
@@ -1409,7 +1434,15 @@ module pe {
         noisy_given(f) := noisy_function(f) or
             own_clauses(f).any(c -> list::range(0, arity(arg(c, 1))).any(i -> calls_given(f, i)))
 
+        joined_at_top(x) := if (section.member(x) or bindings(prog, x) != 1) none else {
+            d := items.find(d -> is_head(d, 'Def) and arity(d) == 2 and arg(d, 0) == x and
+                is_head(arg(d, 1), 'Fusion) and here_parts(arg(d, 1)) != [])
+            if (d == none) none else arg(d, 1)
+        }
+
         noisy_name(x) := if (section.member(x)) noisy_function(x)
+            else if (joined_at_top(x) != none) noisy_key(x, () ->
+                sounds(calls_from(term('Apply, [joined_at_top(x), term('Tuple, [])]), []), [], none))
             else not(quiet_outside(x))
 
         noisy_call(c, env, hist) := {
@@ -2065,8 +2098,10 @@ module pe {
         call_outside(f, xs, vals, cur, hist) := {
             e := call(f, vals.map(expr))
             whole := arg(info_of(hist), 3)
-            if (quiet_outside(f) and
-                    not(noisy(term('Tuple, passed(f, xs, whole).append(called_by(f, xs, whole))), whole, cur, hist)))
+            if ((quiet_outside(f) or joined_at_top(f) != none and not(asked(() -> noisy_name(f)))) and
+                    (whole_index(f, xs, vals, cur) or
+                    not(noisy(term('Tuple, passed(f, xs, whole).append(called_by(f, xs, whole))),
+                        whole_under(f, xs, whole), cur, hist))))
                 Res{[], Dyn{e}, cur}
             else grab(e, cur)
         }

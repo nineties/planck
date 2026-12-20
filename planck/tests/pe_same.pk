@@ -790,4 +790,154 @@ fused_by_loop(x, y) := { 0; c := x; g := arg(y, 0); r := 0; i := 0; while (i < a
 |}
 same_once_and_twice(fused_in_loop, 'fused_by_loop, Given{outside_add, 2})
 
+section("an index known to be a whole number in a static loop, one form in each program")
+unrolled(program, f) := {
+    eval(program, env_global())
+    r := pe::specialize(program, f, [('n, 3)])
+    check((f, has_while(r)), (f, false))
+    check((f, run(r)(3)), (f, eval(f, env_global())(3, 3)))
+}
+index_counted_down := pe{|
+down_weights := Pk{1, 2, 3, 4}
+counted_down(n, y) := { s := 0; i := n; while (i > 0) { i = i - 1; s = s + down_weights[i] * y }; s }
+|}
+unrolled(index_counted_down, 'counted_down)
+index_by_parameter := pe{|
+parameter_weights := Pk{1, 2, 3, 4}
+read_at_parameter(n, y) := { s := 0; i := 0; while (i < n) { s = s + parameter_weights[n] * y; i = i + 1 }; s }
+|}
+unrolled(index_by_parameter, 'read_at_parameter)
+index_by_top_constant := pe{|
+constant_weights := Pk{1, 2, 3}
+constant_place := 1
+read_at_constant(n, y) := { s := 0; i := 0; while (i < n) { s = s + constant_weights[constant_place] * y; i = i + 1 }; s }
+|}
+unrolled(index_by_top_constant, 'read_at_constant)
+index_defined_in_loop := pe{|
+mirrored_weights := Pk{1, 2, 3}
+read_mirrored(n, y) := { s := 0; i := 0; while (i < n) { j := 2 - i; s = s + mirrored_weights[j] * y; i = i + 1 }; s }
+|}
+unrolled(index_defined_in_loop, 'read_mirrored)
+index_by_branch := pe{|
+branch_weights := Pk{1, 2, 3}
+read_by_branch(n, y) := { s := 0; i := 0; while (i < n) { s = s + branch_weights[if (i < 1) 0 else 2] * y; i = i + 1 }; s }
+|}
+unrolled(index_by_branch, 'read_by_branch)
+index_by_for := pe{|
+for_weights := Pk{1, 2, 3}
+read_in_for(n, y) := { s := 0; i := 0; while (i < n) { for (j in [0, 1]) { s = s + for_weights[j] * y }; i = i + 1 }; s }
+|}
+unrolled(index_by_for, 'read_in_for)
+store_at_top := pe{|
+top_cells := array_new(3)
+stored_at_top(n, y) := { i := 0; while (i < n) { top_cells[i] = y + i; i = i + 1 }; top_cells[0] + top_cells[1] * 10 + top_cells[2] * 100 }
+|}
+unrolled(store_at_top, 'stored_at_top)
+fused_at_top := pe{|
+top_fused_add(a, b) := a + b
+top_fused := ((1, b) -> b + 50) | top_fused_add
+calls_top_fused(n, y) := { s := 0; i := 0; while (i < n) { s = s + top_fused(i, 1) * y; i = i + 1 }; s }
+|}
+unrolled(fused_at_top, 'calls_top_fused)
+
+section("an index or a fused function at the top that may perform, one form in each program")
+outside_pick(v) := perform Amb{}
+index_is_function := pe{|
+picked_box := Pk{1, 2}
+picks(v) := perform Amb{}
+read_by_function(x, y) := { c := x; r := picked_box[picks]; c = c + r; c + y }
+|}
+same_once_and_twice(index_is_function, 'read_by_function, 3)
+index_between_performs := pe{|
+between_weights := Pk{1, 2, 3, 4, 5, 6, 7, 8}
+read_between_performs(x, y) := { s := x; i := 0; while (i < 2) { a := perform Amb{}; s = s * 3 + between_weights[i] + a; i = i + 1 }; s + y }
+|}
+same_once_and_twice(index_between_performs, 'read_between_performs, 3)
+for_over_function := pe{|
+for_box := Pk{1, 2}
+for_picks(v) := perform Amb{}
+read_in_for_over_function(x, y) := { c := x; r := 0; for (j in [for_picks]) { r = for_box[j] }; c = c + r; c + y }
+|}
+same_once_and_twice(for_over_function, 'read_in_for_over_function, 3)
+for_variable_set := pe{|
+set_box := Pk{1, 2}
+set_picks(v) := perform Amb{}
+read_after_set_in_for(x, y) := { c := x; r := 0; for (j in [0]) { j = set_picks; r = set_box[j] }; c = c + r; c + y }
+|}
+same_once_and_twice(for_variable_set, 'read_after_set_in_for, 3)
+for_variable_hidden := pe{|
+hidden_box := Pk{1, 2}
+hidden_picks(v) := perform Amb{}
+read_under_parameter_in_for(x, y) := { c := x; r := 0; for (j in [0]) { r = ((j) -> hidden_box[j])(hidden_picks) }; c = c + r; c + y }
+|}
+same_once_and_twice(for_variable_hidden, 'read_under_parameter_in_for, 3)
+for_over_given := pe{|
+given_box := Pk{1, 2}
+read_in_for_over_given(x, y) := { c := x; r := 0; for (j in [y]) { r = given_box[j] }; c = c + r; c }
+|}
+same_once_and_twice(for_over_given, 'read_in_for_over_given, outside_pick)
+for_body_performs := pe{|
+performing_weights := Pk{1, 2, 3}
+read_in_performing_for(x, y) := { s := x; for (j in [0, 1]) { s = s * 3 + performing_weights[j] + perform Amb{} }; s + y }
+|}
+same_once_and_twice(for_body_performs, 'read_in_performing_for, 3)
+top_index_assigned := pe{|
+assigned_box := Pk{1, 2}
+assigned_picks(v) := perform Amb{}
+assigned_place := 0
+moves_place() := { assigned_place = assigned_picks; 0 }
+read_at_assigned(x, y) := { c := x; moves_place(); r := assigned_box[assigned_place]; c = c + r; c + y }
+|}
+same_once_and_twice(top_index_assigned, 'read_at_assigned, 3)
+top_index_hidden := pe{|
+shadowed_box := Pk{1, 2}
+shadowed_picks(v) := perform Amb{}
+shadowed_place := 0
+reads_at(shadowed_place) := shadowed_box[shadowed_place]
+read_under_parameter(x, y) := { c := x; r := reads_at(shadowed_picks); c = c + r; c + y }
+|}
+same_once_and_twice(top_index_hidden, 'read_under_parameter, 3)
+stored_then_called := pe{|
+called_cells := array_new(1)
+cell_adds(v) := v + perform Amb{}
+calls_stored(x, y) := { c := x; called_cells[0] = cell_adds; r := called_cells[0](y); c = c + r; c }
+|}
+same_once_and_twice(stored_then_called, 'calls_stored, 3)
+store_between_performs := pe{|
+between_cells := array_new(8)
+stores_between_performs(x, y) := { s := x; i := 0; while (i < 2) { a := perform Amb{}; between_cells[i] = s + a; s = s * 3 + between_cells[i]; i = i + 1 }; s + y }
+|}
+same_once_and_twice(store_between_performs, 'stores_between_performs, 3)
+top_fused_performs := pe{|
+loud_part(a, b) := a + b + perform Amb{}
+loud_fused := ((7, b) -> b) | loud_part
+calls_loud_fused(x, y) := { c := x; r := loud_fused(c, y); c = c + r; c }
+|}
+same_once_and_twice(top_fused_performs, 'calls_loud_fused, 3)
+top_fused_literal_performs := pe{|
+calm_part(a, b) := a + b
+literal_fused := ((7, b) -> b + perform Amb{}) | calm_part
+calls_literal_fused(x, y) := { c := x; r := literal_fused(7, y); c = c + r; c }
+|}
+same_once_and_twice(top_fused_literal_performs, 'calls_literal_fused, 3)
+top_fused_outside_part := pe{|
+outside_fused := ((7, b) -> b) | outside_sum
+calls_outside_fused(x, y) := { c := x; r := outside_fused(c, y); c = c + r; c }
+|}
+same_once_and_twice(top_fused_outside_part, 'calls_outside_fused, 3)
+top_fused_assigned := pe{|
+first_part(a, b) := a + b
+later_part(a, b) := a + b + perform Amb{}
+assigned_fused := ((7, b) -> b) | first_part
+swaps_fused() := { assigned_fused = later_part; 0 }
+calls_assigned_fused(x, y) := { c := x; swaps_fused(); r := assigned_fused(c, y); c = c + r; c }
+|}
+same_once_and_twice(top_fused_assigned, 'calls_assigned_fused, 3)
+top_fused_between_performs := pe{|
+between_part(a, b) := a + b
+between_fused := ((1, b) -> b + 50) | between_part
+calls_fused_between_performs(x, y) := { s := x; i := 0; while (i < 2) { a := perform Amb{}; s = s * 3 + between_fused(i, 1) + a; i = i + 1 }; s + y }
+|}
+same_once_and_twice(top_fused_between_performs, 'calls_fused_between_performs, 3)
+
 finish()
