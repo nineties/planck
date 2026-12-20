@@ -953,4 +953,52 @@ calls_given_fused(x, y) := { c := x; r := given_fused(c, y); c = c + r; c }
 |}
 same_once_and_twice(top_fused_calls_given, 'calls_given_fused, outside_pick)
 
+section("a name at the top that a quoted expression assigns, one form in each program")
+quoted_set := pe{|
+quoted_box := Pk{1, 2}
+quoted_picks(v) := perform Amb{}
+quoted_place := 0
+moves_by_quote() := { eval('Set{quoted_place, quoted_picks}, env_global()); 0 }
+read_after_quote(x, y) := { moves_by_quote(); c := x; r := quoted_box[quoted_place]; c = c + r; c + y }
+|}
+same_once_and_twice(quoted_set, 'read_after_quote, 3)
+quoted_set_nested := pe{|
+nested_box := Pk{1, 2}
+nested_picks(v) := perform Amb{}
+nested_place := 0
+moves_by_nested_quote() := { eval(eval('Quote{Set{nested_place, nested_picks}}, env_global()), env_global()); 0 }
+read_after_nested_quote(x, y) := { moves_by_nested_quote(); c := x; r := nested_box[nested_place]; c = c + r; c + y }
+|}
+same_once_and_twice(quoted_set_nested, 'read_after_nested_quote, 3)
+quoted_set_kept := pe{|
+kept_box := Pk{1, 2}
+kept_picks(v) := perform Amb{}
+kept_place := 0
+moves_by_kept_quote() := { e := 'Set{kept_place, kept_picks}; eval(e, env_global()); 0 }
+read_after_kept_quote(x, y) := { moves_by_kept_quote(); c := x; r := kept_box[kept_place]; c = c + r; c + y }
+|}
+same_once_and_twice(quoted_set_kept, 'read_after_kept_quote, 3)
+quoted_set_to_outside := pe{|
+outside_box := Pk{1, 2}
+outside_place := 0
+moves_to_outside() := { eval('Set{outside_place, outside_pick}, env_global()); 0 }
+read_after_outside_quote(x, y) := { moves_to_outside(); c := x; r := outside_box[outside_place]; c = c + r; c + y }
+|}
+same_once_and_twice(quoted_set_to_outside, 'read_after_outside_quote, 3)
+quoted_set_to_lambda := pe{|
+lambda_box := Pk{1, 2}
+lambda_place := 0
+moves_to_lambda() := { eval('Set{lambda_place, Lambda{Tuple{v}, Perform{Amb{}}}}, env_global()); 0 }
+read_after_lambda_quote(x, y) := { moves_to_lambda(); c := x; r := lambda_box[lambda_place]; c = c + r; c + y }
+|}
+same_once_and_twice(quoted_set_to_lambda, 'read_after_lambda_quote, 3)
+quoted_set_before_loop := pe{|
+looped_box := Pk{1, 2}
+looped_picks(v) := perform Amb{}
+looped_place := 0
+moves_before_loop() := { eval('Set{looped_place, looped_picks}, env_global()); 0 }
+read_in_loop_after_quote(x, y) := { moves_before_loop(); s := x; i := 0; while (i < 2) { s = s * 3 + looped_box[looped_place]; i = i + 1 }; s + y }
+|}
+same_once_and_twice(quoted_set_before_loop, 'read_in_loop_after_quote, 3)
+
 finish()

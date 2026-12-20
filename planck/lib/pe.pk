@@ -301,7 +301,8 @@ module pe {
         else if (head(e) == 'Def or head(e) == 'Defun) arg(e, 0) :: visible(arg(e, 1))
         else parts(e).concat_map(visible)
 
-    bindings(e, x) := if (type(e) != MExpr or head(e) == 'Quote) 0
+    bindings(e, x) := if (type(e) != MExpr) 0
+        else if (head(e) == 'Quote or head(e) == 'QuasiQuote) { if (mentions(x, e)) 1 else 0 }
         else {
             n := if ((head(e) == 'Def or head(e) == 'Set or head(e) == 'Defun) and arg(e, 0) == x) 1 else 0
             parts(e).foldl((acc, a) -> acc + bindings(a, x), n)
@@ -357,6 +358,10 @@ module pe {
     bound(e) := if (type(e) != MExpr or head(e) == 'Quote) []
         else if (head(e) == 'Lambda) parts(arg(e, 0)).concat_map(pattern_names).append(bound(arg(e, 1)))
         else parts(e).concat_map(bound)
+
+    names_quoted(e, names) := if (type(e) != MExpr) false
+        else if (head(e) == 'Quote or head(e) == 'QuasiQuote) names.any(x -> mentions(x, e))
+        else parts(e).any(a -> names_quoted(a, names))
 
     hands_out(e, names, hidden) := {
         inside(ps, body) := hands_out(body, minus(names, parts(ps).concat_map(pattern_names)), hidden)
@@ -1172,7 +1177,8 @@ module pe {
         performs := leaving.any(captures)
         performers := if (performs) performing(leaving.concat_map(function_values)) else []
         handed_out := performs and (leaving.any(keeps_continuation) or
-            leaving.any(d -> hands_out(term('Do, [d, none]), performers, bound(d))))
+            leaving.any(d -> hands_out(term('Do, [d, none]), performers, bound(d))) or
+            names_quoted(prog, performers))
         names := if (is_module_body(items)) union(items.concat_map(visible), []) else []
         numbered := names.filter(x -> string::find_from(symbol::name(x), "%", 1) != none)
         plain_guards := not(binds(prog, ['equal, 'none]))
