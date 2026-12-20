@@ -466,6 +466,19 @@ module pe {
             (head(e) == 'Def or head(e) == 'Defun or head(e) == 'Set) and xs.member(arg(e, 0)) or
             parts(e).any(a -> binds(a, xs)))
 
+    only_callee(x, e) := if (type(e) == Symbol) e != x
+        else if (type(e) != MExpr) true
+        else if (head(e) == 'Quote) not(mentions(x, e))
+        else if (head(e) == 'Apply and arity(e) == 2 and arg(e, 0) == x) only_callee(x, arg(e, 1))
+        else if (head(e) == 'Fusion and arity(e) == 2 and arg(e, 1) == x) only_callee(x, arg(e, 0))
+        else parts(e).all(a -> only_callee(x, a))
+
+    staged(f) := is_head(f, 'Apply) and arity(f) == 2 and lambda_form(arg(f, 0)) and
+        arity(arg(arg(f, 0), 0)) == 1 and type(arg(arg(arg(f, 0), 0), 0)) == Symbol and arity(arg(f, 1)) == 1 and
+        here_parts(arg(arg(f, 0), 1)) != [] and here_parts(arg(arg(f, 1), 0)) != [] and
+        not(binds(arg(arg(f, 0), 1), [arg(arg(arg(f, 0), 0), 0)])) and
+        only_callee(arg(arg(arg(f, 0), 0), 0), arg(arg(f, 0), 1))
+
     types_in(e) := if (type(e) != MExpr or head(e) == 'Quote) []
         else if (head(e) == 'Lambda) parts(arg(e, 0)).concat_map(pattern_types).append(types_in(arg(e, 1)))
         else parts(e).concat_map(types_in)
@@ -475,6 +488,53 @@ module pe {
 
     without_return_handler(b) := if (is_head(b, 'Handle) and arity(b) == 2 and
         arg(b, 1) == 'Lambda{Tuple{Return{v}, k}, v}) arg(b, 0) else b
+
+    written_value(e) := type(e) == Int or type(e) == String or names_constant(e) or is_head(e, float_tag) or
+        is_head(e, 'Quote) and type(arg(e, 0)) == Symbol or
+        is_head(e, 'Tuple) and parts(e).all(written_value) or
+        is_head(e, 'Apply) and arity(e) == 2 and is_head(arg(e, 1), 'Tuple) and
+            (arg(e, 0) == nil_name and arity(arg(e, 1)) == 0 or
+                arg(e, 0) == cons_name and arity(arg(e, 1)) == 2 and parts(arg(e, 1)).all(written_value))
+
+    unread := ['equal, 'not_equal, 'not, 'arity, 'int_add, 'int_sub, 'int_mul, 'int_quo, 'int_div, 'int_mod,
+        'int_lt, 'int_le, 'int_gt, 'int_ge]
+
+    bound_inside(e) := if (type(e) != MExpr or head(e) == 'Quote or head(e) == 'Lambda) []
+        else if (head(e) == 'Def or head(e) == 'Set or head(e) == 'Defun)
+            pattern_names(arg(e, 0)).append(parts(e).drop(1).concat_map(bound_inside))
+        else parts(e).concat_map(bound_inside)
+
+    whole_operations := ['int_add, 'int_sub, 'int_mul, 'int_quo, 'int_div, 'int_mod]
+
+    whole_value(v, calm) := type(v) == Int or is_head(v, 'Apply) and arity(v) == 2 and
+        whole_operations.member(arg(v, 0)) and calm.member(arg(v, 0)) and
+        is_head(arg(v, 1), 'Tuple) and parts(arg(v, 1)).all(plain_arg)
+
+    whole_numbers(ps, body, calm) := {
+        only_whole(x, e) := if (type(e) != MExpr or head(e) == 'Quote) true
+            else if (head(e) == 'Lambda) lambda_form(e) and not(mentions(x, arg(e, 0))) and
+                only_whole(x, arg(e, 1))
+            else if (head(e) == funs_tag) not(mentions(x, arg(e, 0))) and
+                parts(arg(e, 1)).all(cs -> parts(cs).all(c -> arg(c, 0) != x and
+                    not(mentions(x, arg(c, 1))) and only_whole(x, arg(c, 2))))
+            else if (head(e) == 'Def or head(e) == 'Defun or head(e) == 'Undef)
+                not(mentions(x, arg(e, 0))) and parts(e).drop(1).all(a -> only_whole(x, a))
+            else if (head(e) == 'Set and arg(e, 0) == x) arity(e) == 2 and
+                whole_value(arg(e, 1), calm) and only_whole(x, arg(e, 1))
+            else if (head(e) == 'Set) not(mentions(x, arg(e, 0))) and
+                parts(e).drop(1).all(a -> only_whole(x, a))
+            else parts(e).all(a -> only_whole(x, a))
+        block := without_return_handler(body)
+        es := if (is_head(block, 'Do)) parts(block) else []
+        list::range(0, es.length()).filter(i -> {
+            s := es.nth(i)
+            is_head(s, 'Def) and arity(s) == 2 and type(arg(s, 0)) == Symbol and whole_value(arg(s, 1), calm) and {
+                x := arg(s, 0)
+                not(mentions(x, arg(s, 1)) or ps.any(p -> mentions(x, p)) or es.take(i).any(t -> mentions(x, t))) and
+                    es.drop(i + 1).all(t -> only_whole(x, t))
+            }
+        }).map(i -> arg(es.nth(i), 0))
+    }
 
     names_with_defaults(c) := {
         b := without_return_handler(arg(c, 2))
@@ -489,7 +549,7 @@ module pe {
         if (names == []) [n] else list::range(n - 1, n + names.length())
     }
 
-    fn_of(f, items, set_names, opaque, plain_guards) := {
+    fn_of(f, items, set_names, opaque, plain_guards, calm) := {
         mine := items.filter(d -> type(d) == MExpr and arity(d) == 2 and
             (head(d) == 'Def or head(d) == 'Set or head(d) == 'Defun) and arg(d, 0) == f and
             not(opening(d)))
@@ -509,7 +569,10 @@ module pe {
                 not(ps.concat().concat_map(pattern_types).any(t -> opaque.member(t))) and
                 ps.all(p -> p.length() == n and params(p)) and run.all(c -> supported(arg(c, 2)))
             shared := run.foldl((acc, c) -> union(read_in_lambdas(arg(c, 2)), acc), union(sets, []))
-            Fn{f, run, n, ok, Info{cells, minus(union(sets, []), cells), shared}}
+            wholes := run.map(c -> whole_numbers(parts(arg(c, 1)), arg(c, 2), calm))
+            whole := union(wholes.concat(), []).filter(x -> list::range(0, run.length()).all(i ->
+                wholes.nth(i).member(x) or not(mentions(x, run.nth(i)))))
+            Fn{f, run, n, ok, Info{cells, minus(union(sets, []), cells), shared, whole}}
         }
     }
 
@@ -946,9 +1009,8 @@ module pe {
             else trusted.filter(f -> if (type(f) == Symbol) not(shadowed.member(f))
                 else not(shadowed.member('_member) or shadowed.member(arg(arg(f, 1), 0))))
         steady_now := steady_values()
-        calm := if (mentions('_import_defs, prog)) []
-            else list::range(0, steady.length()).filter(i -> steady_now.nth(i) == steady_usual.nth(i)).map(i ->
-                steady.nth(i)).filter(f -> not(opaque.member(f) or binds(prog, [f])))
+        calm := list::range(0, steady.length()).filter(i -> steady_now.nth(i) == steady_usual.nth(i)).map(i ->
+            steady.nth(i)).filter(f -> not(opaque.member(f) or binds(prog, [f])))
         known_for := safe.member('planck_for)
         leaving := items.map(d -> without_loop_exits(d, known_for))
         performs := leaving.any(captures)
@@ -958,6 +1020,13 @@ module pe {
         names := if (is_module_body(items)) union(items.concat_map(visible), []) else []
         numbered := names.filter(x -> string::find_from(symbol::name(x), "%", 1) != none)
         plain_guards := not(binds(prog, ['equal, 'none]))
+        rebound := union(items.concat_map(d -> if (type(d) == MExpr and head(d) != 'Quote and head(d) != 'Lambda)
+            parts(d).concat_map(bound_inside) else []), [])
+        outer_names := items.concat_map(d -> if ((is_head(d, 'Def) or is_head(d, 'Set)) and arity(d) == 2 and
+            not(opening(d))) pattern_names(arg(d, 0)) else [])
+        unsettled := union(outer_names.append(rebound), []).filter(x -> not(section.member(x)) and
+            not(bindings(prog, x) == 1 and
+                items.any(d -> is_head(d, 'Def) and arg(d, 0) == x and written_value(arg(d, 1)))))
         set_names := items.concat_map(d -> if (is_head(d, 'Defun)) assigned(d)
             else if (is_head(d, 'Def) or is_head(d, 'Set)) redefined(arg(d, 1))
             else redefined(d)).append(if (names == []) [] else kept_whole(items, names))
@@ -1141,7 +1210,7 @@ module pe {
             if (hit != none) arg(hit, 1)
             else if (not(section.member(name))) none
             else {
-                fn := fn_of(name, items, set_names, opaque, plain_guards)
+                fn := fn_of(name, items, set_names, opaque, plain_guards, calm)
                 fns = (name, fn) :: fns
                 fn
             }
@@ -1186,12 +1255,16 @@ module pe {
 
         typed_for(a, cur, hist) := typed(if (is_here(a)) cur else env_of(a, hist))
 
-        noisy_key(key, look) := if (quiet_names.get(key, false) or visiting.member(key)) false
-            else if (noisy_names.get(key, false)) true
+        noisy_key(key, look) := if (noisy_names.get(key, false)) true
+            else if (quiet_names.get(key, false) or visiting.member(key)) false
             else {
-                visiting = key :: visiting
+                before := visiting
+                visiting = key :: before
                 found := look()
-                if (found) noisy_names.set(key, true) else 0
+                if (found) {
+                    noisy_names.set(key, true)
+                    visiting = before
+                } else 0
                 found
             }
 
@@ -1233,48 +1306,77 @@ module pe {
 
         fun calls_in
 
-        calls_under(ps, body) := hide(calls_in(body), [], ps.concat_map(pattern_names))
+        calls_under(ps, body, whole) := hide(calls_in(body, whole), [], ps.concat_map(pattern_names))
 
-        calls_of(f, xs) := {
+        called_by(f, xs, whole) := if (f == '_index_get and xs.all(plain_arg))
+                run_by(f, xs).filter(c -> not(whole.member(arg(c, 0)) or whole_value(arg(c, 0), calm)))
+            else run_by(f, xs)
+
+        calls_of(f, xs, whole) := {
             fs := here_parts(f)
+            calls_here(gs) := gs.foldl((acc, g) -> union(if (type(g) == Symbol) [Called{g}]
+                else calls_under(parts(arg(g, 0)), arg(g, 1), whole), acc), [])
             own := if (type(f) == Symbol) {
                     if (calm.member(f)) [] else Called{f} :: handed(f, xs)
-                } else if (is_member_call(f)) union(if (quiet_outside(f)) [] else [Called{none}], calls_in(f))
-                else if (fs == []) union([Called{none}], calls_in(f))
-                else fs.foldl((acc, g) -> union(if (type(g) == Symbol) [Called{g}]
-                    else calls_under(parts(arg(g, 0)), arg(g, 1)), acc), [])
-            xs.append(run_by(f, xs)).foldl((acc, x) -> union(calls_in(x), acc), own)
+                } else if (is_member_call(f)) union(if (quiet_outside(f)) [] else [Called{none}], calls_in(f, whole))
+                else if (staged(f)) union(calls_here(here_parts(arg(arg(f, 1), 0))),
+                    hide(calls_here(here_parts(arg(arg(f, 0), 1))), [arg(arg(arg(f, 0), 0), 0)], []))
+                else if (fs == []) union([Called{none}], calls_in(f, whole))
+                else calls_here(fs)
+            read := if (type(f) == Symbol and unread.member(f) and calm.member(f) and xs.all(plain_arg))
+                    xs.filter(x -> not(type(x) == Symbol and unsettled.member(x)))
+                else xs
+            read.append(called_by(f, xs, whole)).foldl((acc, x) -> union(calls_in(x, whole), acc), own)
         }
 
-        calls_in_block(es) := reverse(es).foldl((acc, s) -> {
-            known := if (defines_lambda(s)) [arg(s, 0)]
-                else if (is_head(s, funs_tag)) parts(arg(s, 0))
-                else []
-            values := if (is_head(s, 'Def)) [arg(s, 0)] else []
-            union(calls_in(s), hide(acc, known, values))
+        calls_in_block(es, whole) := {
+            block := term('Do, es)
+            defined_once(x) := not(assigned(block).member(x)) and bindings(block, x) +
+                es.filter(s -> is_head(s, funs_tag) and parts(arg(s, 0)).member(x)).length() == 1
+            reverse(es).foldl((acc, s) -> {
+                names := if (defines_lambda(s)) [arg(s, 0)]
+                    else if (is_head(s, funs_tag)) parts(arg(s, 0))
+                    else []
+                known := names.filter(defined_once)
+                values := if (is_head(s, 'Def)) [arg(s, 0)] else minus(names, known)
+                union(calls_in(s, whole), hide(acc, known, values))
+            }, [])
+        }
+
+        calls_in_clauses(cs, whole) := cs.foldl((acc, c) -> {
+            g := arg(c, 0)
+            calls := calls_under(parts(arg(c, 1)), arg(c, 2), whole)
+            union(if (g == none) calls
+                else if (binds(arg(c, 2), [g])) hide(calls, [], [g])
+                else hide(calls, [g], []), acc)
         }, [])
 
-        calls_in_clauses(cs) := cs.foldl((acc, c) ->
-            union(hide(calls_under(parts(arg(c, 1)), arg(c, 2)), [arg(c, 0)], []), acc), [])
-
-        calls_in = e -> if (type(e) == Symbol) { if (names_constant(e)) [] else [Held{e}] }
+        calls_in = (e, whole) -> if (type(e) == Symbol) { if (names_constant(e)) [] else [Held{e}] }
             else if (type(e) != MExpr or head(e) == 'Quote or head(e) == float_tag) []
-            else if (head(e) == 'Apply) calls_of(arg(e, 0), parts(arg(e, 1)))
-            else if (head(e) == 'Lambda) calls_under(parts(arg(e, 0)), arg(e, 1))
-            else if (head(e) == funs_tag)
-                hide(calls_in_clauses(parts(arg(e, 1)).concat_map(parts)), parts(arg(e, 0)), [])
-            else if (head(e) == 'Do) calls_in_block(parts(e))
-            else if (head(e) == 'Def or head(e) == 'Set) calls_in(arg(e, 1))
-            else parts(e).foldl((acc, a) -> union(calls_in(a), acc),
+            else if (head(e) == 'Apply) calls_of(arg(e, 0), parts(arg(e, 1)), whole)
+            else if (head(e) == 'Lambda) calls_under(parts(arg(e, 0)), arg(e, 1), whole)
+            else if (head(e) == funs_tag) {
+                names := parts(arg(e, 0))
+                bound_again := names.filter(x -> binds(arg(e, 1), [x]))
+                hide(calls_in_clauses(parts(arg(e, 1)).concat_map(parts), whole), minus(names, bound_again),
+                    bound_again)
+            } else if (head(e) == 'Do) calls_in_block(parts(e), whole)
+            else if (head(e) == 'Def or head(e) == 'Set) calls_in(arg(e, 1), whole)
+            else parts(e).foldl((acc, a) -> union(calls_in(a, whole), acc),
                 if (captures(e)) [Called{none}] else [])
 
-        calls_from(e) := {
-            known := calls_found.get(e, none)
+        calls_from(e, whole) := {
+            known := calls_found.get([e, whole], none)
             if (known != none) known else {
-                found := hide(calls_in(without_loop_exits(e, known_for)), [], assigned(e))
-                calls_found.set(e, found)
+                found := hide(calls_in(without_loop_exits(e, known_for), whole), [], assigned(e))
+                calls_found.set([e, whole], found)
                 found
             }
+        }
+
+        whole_in(f) := {
+            fn := fn_named(f)
+            if (fn == none) [] else arg(arg(fn, 4), 3)
         }
 
         fun noisy_value
@@ -1285,16 +1387,16 @@ module pe {
             if (fn == none) [] else arg(fn, 1)
         }
 
-        noisy_function(f) := performers.member(f) or replaced.member(f) or
-            handed_out and fn_named(f) == none or
-            noisy_key(f, () -> own_clauses(f).any(c -> sounds(hide(calls_from(arg(c, 2)),
+        noisy_function(f) := performers.member(f) or replaced.member(f) or rebound.member(f) or
+            fn_named(f) == none or
+            noisy_key(f, () -> own_clauses(f).any(c -> sounds(hide(calls_from(arg(c, 2), whole_in(f)),
                 arg(c, 0) :: parts(arg(c, 1)).concat_map(pattern_names), []), [], none)))
 
         calls_given(f, i) := noisy_key([f, i], () -> own_clauses(f).any(c -> {
             ps := parts(arg(c, 1))
             at := i >= 0 and i < ps.length() and ps.all(plain_arg)
             xs := (if (at) [ps.nth(i)] else ps).concat_map(pattern_names)
-            calls_from(arg(c, 2)).any(d -> is_head(d, 'Called) and xs.member(arg(d, 0)) or
+            calls_from(arg(c, 2), whole_in(f)).any(d -> is_head(d, 'Called) and xs.member(arg(d, 0)) or
                 is_head(d, 'Given) and xs.member(arg(d, 2)) and calls_given(arg(d, 0), arg(d, 1)))
         }))
 
@@ -1309,7 +1411,9 @@ module pe {
             v := lookup(env, x)
             if (is_head(c, 'Called)) x == none or (if (v != none) noisy_value(v, hist) else noisy_name(x))
             else if (is_head(c, 'Held)) {
-                if (v != none) is_function(v) and noisy_value(v, hist) else section.member(x) and noisy_given(x)
+                if (v != none) is_function(v) and noisy_value(v, hist)
+                else if (section.member(x)) noisy_given(x)
+                else unsettled.member(x)
             } else v == none and calls_given(x, arg(c, 1)) and {
                 y := arg(c, 2)
                 given := lookup(env, y)
@@ -1324,8 +1428,8 @@ module pe {
         without_later(a) := Alt{arg(a, 0), arg(a, 1), arg(a, 2), arg(a, 3),
             arg(a, 4).map(b -> Bind{arg(b, 0), Suffix{}}), arg(a, 5)}
 
-        noisy_clause(a, env, hist) := sounds(hide(calls_from(arg(a, 1)), [],
-            arg(a, 0).concat_map(pattern_names)), env, hist)
+        noisy_clause(a, env, hist) := sounds(hide(calls_from(arg(a, 1),
+            arg(if (is_here(a)) info_of(hist) else arg(a, 5), 3)), [], arg(a, 0).concat_map(pattern_names)), env, hist)
 
         noisy_alts(alts, hist) := alts.any(a -> noisy_clause(a, env_of(without_later(a), hist), hist))
 
@@ -1335,10 +1439,10 @@ module pe {
             else if (is_static(v)) type(arg(v, 0)) == Function
             else not(is_head(v, 'Suffix))
 
-        noisy(e, env, hist) := asked(() -> sounds(calls_from(e), env, hist))
+        noisy(e, whole, env, hist) := asked(() -> sounds(calls_from(e, whole), env, hist))
 
         noisy_ahead(env, hist) := asked(() -> ahead.any(l ->
-            sounds(calls_from(arg(l, 0)), frames_below(env, arg(l, 1)), hist)))
+            sounds(calls_from(arg(l, 0), arg(info_of(hist), 3)), frames_below(env, arg(l, 1)), hist)))
 
         noisy_arm(a, cur, hist) := if (is_run(a)) noisy_value(arg(a, 0), hist)
             else if (is_here(a)) noisy_clause(a, cur, hist)
@@ -1576,7 +1680,7 @@ module pe {
                 r := ev(a, [] :: arg(c, 2), hist)
                 Res{arg(c, 0).append(arg(r, 0)), arg(r, 1), arg(r, 2).rest()}
             } else {
-                s := spill(arg(c, 2), () -> noisy(branches, arg(c, 2), hist))
+                s := spill(arg(c, 2), () -> noisy(branches, arg(info_of(hist), 3), arg(c, 2), hist))
                 m := materialize(arg(s, 1), assigned(branches))
                 env2 := arg(m, 1)
                 inner := into_branch(hist)
@@ -1588,7 +1692,7 @@ module pe {
         }
 
         residual_while(e, env, hist) := {
-            grabbing := noisy(e, env, hist)
+            grabbing := noisy(e, arg(info_of(hist), 3), env, hist)
             s := spill(env, () -> grabbing)
             m := materialize(arg(s, 1), assigned(e))
             env2 := arg(m, 1)
@@ -1715,7 +1819,7 @@ module pe {
             here := is_here(a)
             info := if (here) info_of(hist) else arg(a, 5)
             body := arg(a, 1)
-            grabbing := () -> noisy(body, binds :: (if (here) cur else env_of(a, hist)), hist)
+            grabbing := () -> noisy(body, arg(info, 3), binds :: (if (here) cur else env_of(a, hist)), hist)
             copies := (if (here) assigned(body) != [] or closes(body) else closes(body)) or
                 binds.any(b -> is_head(arg(b, 1), 'Mut)) and
                     (binds.any(b -> dropped(arg(b, 1)).any(e -> changes(e, none))) or grabbing())
@@ -1954,7 +2058,9 @@ module pe {
 
         call_outside(f, xs, vals, cur, hist) := {
             e := call(f, vals.map(expr))
-            if (quiet_outside(f) and not(noisy(term('Tuple, xs.append(run_by(f, xs))), cur, hist))) Res{[], Dyn{e}, cur}
+            if (quiet_outside(f) and
+                    not(noisy(term('Tuple, xs.append(run_by(f, xs))), arg(info_of(hist), 3), cur, hist)))
+                Res{[], Dyn{e}, cur}
             else grab(e, cur)
         }
 
