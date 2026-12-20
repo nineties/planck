@@ -1,0 +1,70 @@
+import pe
+import list
+print("LOADED")
+anypart(e, f) := if (type(e) != MExpr) false else { i := 0; r := false; while (i < arity(e)) { if (f(arg(e, i))) r = true else 0; i = i + 1 }; r }
+pnames(p, x) := if (type(p) == Symbol) p == x else if (type(p) != MExpr or head(p) == 'Quote) false else if (head(p) == 'TypeOf) pnames(arg(p, 0), x) else anypart(p, a -> pnames(a, x))
+hb(e, x) := type(e) == MExpr and head(e) != 'Quote and ((head(e) == 'Lambda and anypart(arg(e, 0), a -> pnames(a, x))) or ((head(e) == 'Def or head(e) == 'Defun or head(e) == 'Set) and arg(e, 0) == x) or anypart(e, a -> hb(a, x)))
+show_binds(name, t) := { b := hb(t, 'int_add); print(("binds", name, b)); if (b) 0 else print(t) }
+print("START")
+show_binds("t01 destructuring definition", pe{|
+f1(h) := { (int_add, z) := (h, 0); int_add(1, 2) }
+|})
+show_binds("t02 destructuring assignment", pe{|
+f2(h) := { (int_add, z) = (h, 0); 0 }
+|})
+show_binds("t03 match arm with a tuple", pe{|
+f3(h) := match ((h, 0)) { (int_add, z) -> int_add(1, 2) }
+|})
+show_binds("t04 match arm with a typed name in a term", pe{|
+f4(h) := match (Bx{h}) { Bx{int_add @ Int} -> 0 }
+|})
+show_binds("t05 function clause with a term pattern", pe{|
+f5(Bx{int_add}, v) := int_add(v, 1)
+|})
+show_binds("t06 function clauses with a guard", pe{|
+f6(int_add, v) if (v == 0) := 1
+f6(int_add, v) := 2
+|})
+show_binds("t07 handler clause continuation name", pe{|
+f7(h) := handle { perform Give{h} } with (Give{a}, int_add) -> int_add(a)
+|})
+show_binds("t08 handler clause argument", pe{|
+f8(h) := handle { perform Give{h} } with (Give{int_add}, k) -> k(0)
+|})
+show_binds("t09 for variable in a tuple", pe{|
+f9(h) := { for ((int_add, z) in [(h, 0)]) { int_add(1, 2) }; 0 }
+|})
+show_binds("t10 argument with a default", pe{|
+f10(v, int_add = 3) := v
+|})
+show_binds("t11 rest argument", pe{|
+f11(v, int_add...) := v
+|})
+show_binds("t12 module inside a module", pe{|
+module ma { module mb { export int_add(a, b) := a }; export g(v) := mb::int_add(v, 1) }
+|})
+show_binds("t13 fun declaration inside a function", pe{|
+f13(h) := { fun int_add; 0 }
+|})
+show_binds("t14 import with a name list", pe{|
+import symbol (int_add)
+|})
+show_binds("t15 import as", pe{|
+import symbol as int_add
+|})
+show_binds("t16 lambda with a guard", pe{|
+f16 := (int_add, v) if (v == 0) -> 1
+|})
+show_binds("t17 clause added with =", pe{|
+int_add(a @ String, b) = 1
+|})
+show_binds("t18 compound assignment", pe{|
+f18(h) := { int_add += 1; 0 }
+|})
+show_binds("t19 list pattern", pe{|
+f19(int_add :: rest) := 0
+|})
+show_binds("t20 import everything", pe{|
+import symbol (*)
+|})
+print("END")
