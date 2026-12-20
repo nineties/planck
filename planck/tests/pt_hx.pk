@@ -1,0 +1,107 @@
+import pe
+import os
+print("LOADED")
+elements(e) := {
+    r := []
+    i := arity(e)
+    while (i > 0) {
+        i = i - 1
+        r = arg(e, i) :: r
+    }
+    r
+}
+body_of(m) := arg(arg(arg(m, 1), 0), 1)
+written(x) := if (x == none) "none" else if (x == true) "true" else if (x == false) "false"
+    else if (type(x) == Int) { if (x < 0) f"(0 - {0 - x})" else f"{x}" }
+    else if (type(x) == String) pretty::quote_string(x)
+    else if (type(x) == Symbol) string::concat("intern(", string::concat(pretty::quote_string(symbol::name(x)), ")"))
+    else if (type(x) == List) string::concat("[", string::concat(x.map(written).join(", "), "]"))
+    else if (type(x) == MExpr) string::concat("built(intern(", string::concat(pretty::quote_string(symbol::name(head(x))),
+        string::concat("), [", string::concat(elements(x).map(written).join(", "), "])"))))
+    else panic(f"a value that cannot be written: {type(x)}")
+prelude := "intern := sym_intern\nfill(a, i, []) := a\nfill(a, i, x :: xs) := { array_set(a, i, x); fill(a, i + 1, xs) }\ncount([]) := 0\ncount(x :: xs) := 1 + count(xs)\nbuilt(h, xs) := mexpr_new(h, fill(array_new(count(xs)), 0, xs))\n"
+cat(xs) := xs.foldl((acc, x) -> string::concat(acc, x), "")
+fresh(label, text) := {
+    file := f"tmp-hawk14-{label}.pk"
+    unwrap(os::write_file(file, text))
+    out := unwrap(os::run("./planck-bin/planck", Tuple{file}, "", ""))
+    print((label, "exit", out[0], "OUT", out[1], "ERR", out[2]))
+}
+whole(b, f) := `Apply{Lambda{Tuple{}, !mexpr_new('Do, elements(b).append([f]).list_to_array())}, Tuple{}}
+source(label, setup, src, call) := fresh(f"{label}_orig", cat([setup, src, "\n", call, "\n"]))
+alone(label, b, f, setup, call) := {
+    r := pe::specialize(b, f, [])
+    print((label, "residual", r))
+    fresh(f"{label}_resid", cat([prelude, setup, "r := ", written(r), "\ng := eval(r, env_global())\n", call, "\n"]))
+}
+handled(label, b, f, setup, before, after) := {
+    o := whole(b, f)
+    fresh(f"{label}_orig", cat([prelude, setup, "r := ", written(o), "\n", before, "eval(r, env_global())", after, "\n"]))
+    r := pe::specialize(b, f, [])
+    print((label, "residual", r))
+    fresh(f"{label}_resid", cat([prelude, setup, "r := ", written(r), "\n", before, "eval(r, env_global())", after, "\n"]))
+}
+alone2(label, b, f, setup, before, after) := {
+    r := pe::specialize(b, f, [])
+    print((label, "residual", r))
+    fresh(f"{label}_resid", cat([prelude, setup, "r := ", written(r), "\n", before, "eval(r, env_global())", after, "\n"]))
+}
+print("START")
+
+source("x1", "t := table_new()\ntable_set(t, 1, 2)\n", "module xm1 {\n    import table\n    _method = (t, name) -> (u -> 4242)\n    export f(t) := t.len()\n}", "print((\"answer\", xm1::f(t)))")
+alone("x1", body_of('(module xm1 {
+    import table
+    _method = (t, name) -> (u -> 4242)
+    export f(t) := t.len()
+})), 'f, "t := table_new()\ntable_set(t, 1, 2)\n", "print((\"answer\", g(t)))")
+source("x2", "t := table_new()\ntable_set(t, 1, 2)\n", "module xm2 {\n    import table\n    _index_get = (t, i) -> 777\n    export f(t) := t[1]\n}", "print((\"answer\", xm2::f(t)))")
+alone("x2", body_of('(module xm2 {
+    import table
+    _index_get = (t, i) -> 777
+    export f(t) := t[1]
+})), 'f, "t := table_new()\ntable_set(t, 1, 2)\n", "print((\"answer\", g(t)))")
+source("x3", "t := table_new()\ntable_set(t, 1, 2)\n", "module xm3 {\n    import table\n    print(\"module body runs\")\n    export f(t) := t.len()\n}", "print((\"answer\", xm3::f(t)))")
+alone("x3", body_of('(module xm3 {
+    import table
+    print("module body runs")
+    export f(t) := t.len()
+})), 'f, "t := table_new()\ntable_set(t, 1, 2)\n", "print((\"answer\", g(t)))")
+source("x4", "t := table_new()\ntable_set(t, 1, 2)\n", "module xm4 {\n    import table\n    usual := _method\n    _method = (t, name) -> if (name == 'len) (u -> 4242) else usual(t, name)\n    export f(t) := t.len()\n}", "print((\"answer\", xm4::f(t)))")
+alone("x4", body_of('(module xm4 {
+    import table
+    usual := _method
+    _method = (t, name) -> if (name == 'len) (u -> 4242) else usual(t, name)
+    export f(t) := t.len()
+})), 'f, "t := table_new()\ntable_set(t, 1, 2)\n", "print((\"answer\", g(t)))")
+source("x5", "t := table_new()\ntable_set(t, 1, 2)\n", "module xm5 {\n    import table\n    export f(t, _import_module) := t.len()\n}", "print((\"answer\", xm5::f(t, 0)))")
+alone("x5", body_of('(module xm5 {
+    import table
+    export f(t, _import_module) := t.len()
+})), 'f, "t := table_new()\ntable_set(t, 1, 2)\n", "print((\"answer\", g(t, 0)))")
+source("x6", "t := table_new()\ntable_set(t, 1, 2)\n", "module xm6 {\n    import hka\n    export f(x) := x + 1\n}", "print((\"answer\", xm6::f(5)))")
+alone("x6", body_of('(module xm6 {
+    import hka
+    export f(x) := x + 1
+})), 'f, "t := table_new()\ntable_set(t, 1, 2)\n", "print((\"answer\", g(5)))")
+source("x7", "t := table_new()\ntable_set(t, 1, 2)\n_method(t, name) := u -> 4242\n", "module xm7 {\n    import table\n    export f(t) := t.len()\n}", "print((\"answer\", xm7::f(t)))")
+alone("x7", body_of('(module xm7 {
+    import table
+    export f(t) := t.len()
+})), 'f, "t := table_new()\ntable_set(t, 1, 2)\n_method(t, name) := u -> 4242\n", "print((\"answer\", g(t)))")
+source("x8", "t := table_new()\ntable_set(t, 1, 2)\n_method := (t, name) -> (u -> 4242)\n", "module xm8 {\n    import table\n    export f(t) := t.len()\n}", "print((\"answer\", xm8::f(t)))")
+alone("x8", body_of('(module xm8 {
+    import table
+    export f(t) := t.len()
+})), 'f, "t := table_new()\ntable_set(t, 1, 2)\n_method := (t, name) -> (u -> 4242)\n", "print((\"answer\", g(t)))")
+source("x9", "t := table_new()\ntable_set(t, 1, 2)\n", "module xm9 {\n    import table\n    table_set(t, 5, 6)\n    export f(t) := t.len()\n}", "print((\"answer\", xm9::f(t)))")
+alone("x9", body_of('(module xm9 {
+    import table
+    table_set(t, 5, 6)
+    export f(t) := t.len()
+})), 'f, "t := table_new()\ntable_set(t, 1, 2)\n", "print((\"answer\", g(t)))")
+source("x10", "t := table_new()\ntable_set(t, 1, 2)\n", "module xm10 {\n    import table\n    export f(t) := t.len()\n}", "print((\"answer\", xm10::f(t)))")
+alone("x10", body_of('(module xm10 {
+    import table
+    export f(t) := t.len()
+})), 'f, "t := table_new()\ntable_set(t, 1, 2)\n", "print((\"answer\", g(t)))")
+print("END")

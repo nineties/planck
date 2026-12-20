@@ -1,0 +1,78 @@
+import pe
+import os
+print("LOADED")
+elements(e) := {
+    r := []
+    i := arity(e)
+    while (i > 0) {
+        i = i - 1
+        r = arg(e, i) :: r
+    }
+    r
+}
+body_of(m) := arg(arg(arg(m, 1), 0), 1)
+written(x) := if (x == none) "none" else if (x == true) "true" else if (x == false) "false"
+    else if (type(x) == Int) { if (x < 0) f"(0 - {0 - x})" else f"{x}" }
+    else if (type(x) == String) pretty::quote_string(x)
+    else if (type(x) == Symbol) string::concat("intern(", string::concat(pretty::quote_string(symbol::name(x)), ")"))
+    else if (type(x) == List) string::concat("[", string::concat(x.map(written).join(", "), "]"))
+    else if (type(x) == MExpr) string::concat("built(intern(", string::concat(pretty::quote_string(symbol::name(head(x))),
+        string::concat("), [", string::concat(elements(x).map(written).join(", "), "])"))))
+    else panic(f"a value that cannot be written: {type(x)}")
+prelude := "intern := sym_intern\nfill(a, i, []) := a\nfill(a, i, x :: xs) := { array_set(a, i, x); fill(a, i + 1, xs) }\ncount([]) := 0\ncount(x :: xs) := 1 + count(xs)\nbuilt(h, xs) := mexpr_new(h, fill(array_new(count(xs)), 0, xs))\n"
+cat(xs) := xs.foldl((acc, x) -> string::concat(acc, x), "")
+fresh(label, text) := {
+    file := f"tmp-hawk14-{label}.pk"
+    unwrap(os::write_file(file, text))
+    out := unwrap(os::run("./planck-bin/planck", Tuple{file}, "", ""))
+    print((label, "exit", out[0], "OUT", out[1], "ERR", out[2]))
+}
+whole(b, f) := `Apply{Lambda{Tuple{}, !mexpr_new('Do, elements(b).append([f]).list_to_array())}, Tuple{}}
+source(label, setup, src, call) := fresh(f"{label}_orig", cat([setup, src, "\n", call, "\n"]))
+alone(label, b, f, setup, call) := {
+    r := pe::specialize(b, f, [])
+    print((label, "residual", r))
+    fresh(f"{label}_resid", cat([prelude, setup, "r := ", written(r), "\ng := eval(r, env_global())\n", call, "\n"]))
+}
+handled(label, b, f, setup, before, after) := {
+    o := whole(b, f)
+    fresh(f"{label}_orig", cat([prelude, setup, "r := ", written(o), "\n", before, "eval(r, env_global())", after, "\n"]))
+    r := pe::specialize(b, f, [])
+    print((label, "residual", r))
+    fresh(f"{label}_resid", cat([prelude, setup, "r := ", written(r), "\n", before, "eval(r, env_global())", after, "\n"]))
+}
+alone2(label, b, f, setup, before, after) := {
+    r := pe::specialize(b, f, [])
+    print((label, "residual", r))
+    fresh(f"{label}_resid", cat([prelude, setup, "r := ", written(r), "\n", before, "eval(r, env_global())", after, "\n"]))
+}
+print("START")
+
+source("y1", "t := table_new()\ntable_set(t, 1, 2)\n", "module ym1 {\n    table_set(t, 5, 6)\n    export f(u) := table_get(u, 5, 0)\n}", "print((\"answer\", ym1::f(t)))")
+alone("y1", body_of('(module ym1 {
+    table_set(t, 5, 6)
+    export f(u) := table_get(u, 5, 0)
+})), 'f, "t := table_new()\ntable_set(t, 1, 2)\n", "print((\"answer\", g(t)))")
+source("y2", "t := table_new()\ntable_set(t, 1, 2)\n", "module ym2 {\n    print(\"module body runs\")\n    export f(x) := x + 1\n}", "print((\"answer\", ym2::f(5)))")
+alone("y2", body_of('(module ym2 {
+    print("module body runs")
+    export f(x) := x + 1
+})), 'f, "t := table_new()\ntable_set(t, 1, 2)\n", "print((\"answer\", g(5)))")
+source("y3", "counter := 0\n", "module ym3 {\n    counter = counter + 1\n    export f(x) := x + counter\n}", "print((\"answer\", ym3::f(5)))")
+alone("y3", body_of('(module ym3 {
+    counter = counter + 1
+    export f(x) := x + counter
+})), 'f, "counter := 0\n", "print((\"answer\", g(5)))")
+source("y4", "t := table_new()\ntable_set(t, 1, 2)\ncounter := 0\n", "module ym4 {\n    import table\n    counter = counter + 1\n    export f(t) := t.len() + counter\n}", "print((\"answer\", ym4::f(t)))")
+alone("y4", body_of('(module ym4 {
+    import table
+    counter = counter + 1
+    export f(t) := t.len() + counter
+})), 'f, "t := table_new()\ntable_set(t, 1, 2)\ncounter := 0\n", "print((\"answer\", g(t)))")
+source("y5", "t := table_new()\ntable_set(t, 1, 2)\n", "module ym5 {\n    import table\n    t.set(5, 6)\n    export f(t) := t.len()\n}", "print((\"answer\", ym5::f(t)))")
+alone("y5", body_of('(module ym5 {
+    import table
+    t.set(5, 6)
+    export f(t) := t.len()
+})), 'f, "t := table_new()\ntable_set(t, 1, 2)\n", "print((\"answer\", g(t)))")
+print("END")
