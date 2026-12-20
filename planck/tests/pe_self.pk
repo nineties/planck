@@ -366,6 +366,71 @@ nesting := body_of('(module nesting {
 r = pe::specialize(nesting, 'size, [])
 check(loads_in(r), 0)
 check(has_definitions(r), false)
+typed := body_of('(module typed @ Table {
+    import table
+    export len(self) := 4242
+    export size(t) := t.len()
+}))
+r = pe::specialize(typed, 'size, [])
+check(loads_in(r), 0)
+check(has_definitions(r), false)
+typing := body_of('(module typing {
+    import table
+    module deep @ Table {
+        export len(self) := 4242
+    }
+    export size(t) := t.len()
+}))
+r = pe::specialize(typing, 'size, [])
+check(loads_in(r), 0)
+check(has_definitions(r), false)
+recorded := body_of('(module recorded {
+    import table
+    record Pair{left, right}
+    export size(t) := t.len()
+}))
+r = same(recorded, 'size, f -> f(sized))
+check(loads_in(r), 1)
+choosing := body_of('(module choosing {
+    import table (new)
+    limit := 3
+    other := limit
+    flag := true
+    fun later
+    export size(t) := t.len()
+}))
+r = same(choosing, 'size, f -> f(sized))
+check(loads_in(r), 1)
+missing := body_of('(module missing {
+    import table (nothere)
+    export size(t) := t.len()
+}))
+check(loads_in(pe::specialize(missing, 'size, [])), 0)
+early := body_of('(module early {
+    import table
+    first_read := nowhere_defined
+    export size(t) := t.len()
+}))
+check(loads_in(pe::specialize(early, 'size, [])), 0)
+shadowing := body_of('(module shadowing {
+    _member(m, name) := 0
+    import table (new)
+    export size(t) := t.len()
+}))
+check(loads_in(pe::specialize(shadowing, 'size, [])), 0)
+evaluating := body_of('(module evaluating {
+    eval(e, env) := none
+    import list (*)
+    import table
+    export size(t) := t.len()
+}))
+check(loads_in(pe::specialize(evaluating, 'size, [])), 0)
+usual_import := _import_module
+_import_module = (file, m) -> usual_import(file, m)
+r = pe::specialize(recorded, 'size, [])
+_import_module = usual_import
+check(loads_in(r), 0)
+check(loads_in(pe::specialize(recorded, 'size, [])), 1)
 
 section("a small partial evaluator")
 tiny := body_of('(module tiny {
