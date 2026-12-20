@@ -1,0 +1,124 @@
+import pe
+import string
+import list
+import table
+print("LOADED")
+dfs(f, vs) := handle { r := f(); [r] } with (Amb{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+dfs_break(f, vs) := handle { r := f(); [r] } with (Break{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+dfs_continue(f, vs) := handle { r := f(); [r] } with (Continue{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+out_call(f, v) := f(v)
+out_call0(f) := f()
+out_list(fs, v) := fs.first()(v)
+out_term(b, v) := arg(b, 0)(v)
+kept_outside := table::new()
+out_keep(f) := { kept_outside.set("a", f); 0 }
+out_fire(v) := kept_outside.get("a", none)(v)
+out_fire0() := kept_outside.get("a", none)()
+out_pause() := perform Pause{}
+helper(v) := v + 1
+describe(v) := 5
+out_describe(v) := describe(v)
+out_loop(xs) := { s := 0; for (v in xs) { s = s + v }; s }
+run(r) := eval(r, env_global())
+whiles(e) := if (type(e) != MExpr) 0 else {
+    n := if (head(e) == 'While) 1 else 0
+    i := 0
+    while (i < arity(e)) { n = n + whiles(arg(e, i)); i = i + 1 }
+    n
+}
+nodes(e) := if (type(e) != MExpr) 1 else {
+    n := 1
+    i := 0
+    while (i < arity(e)) { n = n + nodes(arg(e, i)); i = i + 1 }
+    n
+}
+multi(d, p, f, y) := {
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(1, y), [10, 20])
+    b := pe::specialize(p, f, [('x, 1)])
+    g := run(b)
+    n := d(() -> g(y), [10, 20])
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+plain(p, f, n, y) := {
+    eval(p, env_global())
+    o := eval(f, env_global())(n, y)
+    b := pe::specialize(p, f, [('n, n)])
+    r := run(b)(y)
+    print((if (o == r) "same" else "DIFF", f, o, r, ("while", whiles(b)), ("nodes", nodes(b))))
+}
+dfs_return(f, vs) := handle { r := f(); [r] } with (Return{w0}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+usual_for := planck_for
+keeper77 := (ys, f) -> if (ys == [77]) { out_keep(f); 0 } else usual_for(ys, f)
+out_swap() := { planck_for = keeper77; 0 }
+restore() := { planck_for = usual_for; 0 }
+multi_first(d, p, f, y) := {
+    print(("usual before specialize", planck_for == usual_for))
+    b := pe::specialize(p, f, [('x, 1)])
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(1, y), [10, 20])
+    g := run(b)
+    n := d(() -> g(y), [10, 20])
+    restore()
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+out_amb(v) := v + perform Amb{}
+out_sub(v @ Int) := v + perform Amb{}
+multi3(d, p, f, y) := {
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(1, y), [10, 20, 30])
+    b := pe::specialize(p, f, [('x, 1)])
+    g := run(b)
+    n := d(() -> g(y), [10, 20, 30])
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+multi_s(d, p, f, xv, y) := {
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(xv, y), [10, 20])
+    b := pe::specialize(p, f, [('x, xv)])
+    g := run(b)
+    n := d(() -> g(y), [10, 20])
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+amb2(a, b) := a + b + perform Amb{}
+out_thunk() := 5 + perform Amb{}
+amb_for(ys, f) := ys.first() + 1 + perform Amb{}
+print("START")
+amb4(a, b, c2, d) := 5 + perform Amb{}
+module fakestr { export length(v) := 3 + perform Amb{} }
+module outm { export int_mod(a, b) := int_mul(a, 1000) }
+module outq { export int_quo(a, b) := int_mul(a, 1000) }
+module outd { export int_div(a, b) := int_mul(a, 1000) }
+used_libs.set("outm", true)
+used_libs.set("outq", true)
+used_libs.set("outd", true)
+usual_mod := int_mod
+usual_quo := int_quo
+usual_div := int_div
+first(p, f, n, y) := {
+    b := pe::specialize(p, f, [('n, n)])
+    print(("residual", f, b))
+    eval(p, env_global())
+    o := eval(f, env_global())(n, y)
+    int_mod = usual_mod
+    int_quo = usual_quo
+    int_div = usual_div
+    r := run(b)(y)
+    int_mod = usual_mod
+    int_quo = usual_quo
+    int_div = usual_div
+    print((if (o == r) "same" else "DIFF", f, o, r))
+}
+first(pe{|
+v1_import_everything_inside_function_then_modulo(n, y) := { import outm (*); int_mod(n, 3) + y }
+|}, 'v1_import_everything_inside_function_then_modulo, 7, 5)
+print("V1 DONE")
+first(pe{|
+import outq (*)
+v2_import_everything_at_top_then_quotient(n, y) := int_quo(n, 3) + y
+|}, 'v2_import_everything_at_top_then_quotient, 7, 5)
+print("V2 DONE")
+first(pe{|
+v3_import_one_name_inside_function_then_division(n, y) := { import outd (int_div); int_div(n, 3) + y }
+|}, 'v3_import_one_name_inside_function_then_division, 7, 5)
+print("END")
