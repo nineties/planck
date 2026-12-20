@@ -1,0 +1,146 @@
+import pe
+import string
+import list
+import table
+print("LOADED")
+dfs(f, vs) := handle { r := f(); [r] } with (Amb{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+dfs_break(f, vs) := handle { r := f(); [r] } with (Break{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+dfs_continue(f, vs) := handle { r := f(); [r] } with (Continue{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+out_call(f, v) := f(v)
+out_call0(f) := f()
+out_list(fs, v) := fs.first()(v)
+out_term(b, v) := arg(b, 0)(v)
+kept_outside := table::new()
+out_keep(f) := { kept_outside.set("a", f); 0 }
+out_fire(v) := kept_outside.get("a", none)(v)
+out_fire0() := kept_outside.get("a", none)()
+out_pause() := perform Pause{}
+helper(v) := v + 1
+describe(v) := 5
+out_describe(v) := describe(v)
+out_loop(xs) := { s := 0; for (v in xs) { s = s + v }; s }
+run(r) := eval(r, env_global())
+whiles(e) := if (type(e) != MExpr) 0 else {
+    n := if (head(e) == 'While) 1 else 0
+    i := 0
+    while (i < arity(e)) { n = n + whiles(arg(e, i)); i = i + 1 }
+    n
+}
+nodes(e) := if (type(e) != MExpr) 1 else {
+    n := 1
+    i := 0
+    while (i < arity(e)) { n = n + nodes(arg(e, i)); i = i + 1 }
+    n
+}
+multi(d, p, f, y) := {
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(1, y), [10, 20])
+    b := pe::specialize(p, f, [('x, 1)])
+    g := run(b)
+    n := d(() -> g(y), [10, 20])
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+plain(p, f, n, y) := {
+    eval(p, env_global())
+    o := eval(f, env_global())(n, y)
+    b := pe::specialize(p, f, [('n, n)])
+    r := run(b)(y)
+    print((if (o == r) "same" else "DIFF", f, o, r, ("while", whiles(b)), ("nodes", nodes(b))))
+}
+dfs_return(f, vs) := handle { r := f(); [r] } with (Return{w0}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+usual_for := planck_for
+keeper77 := (ys, f) -> if (ys == [77]) { out_keep(f); 0 } else usual_for(ys, f)
+out_swap() := { planck_for = keeper77; 0 }
+restore() := { planck_for = usual_for; 0 }
+multi_first(d, p, f, y) := {
+    print(("usual before specialize", planck_for == usual_for))
+    b := pe::specialize(p, f, [('x, 1)])
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(1, y), [10, 20])
+    g := run(b)
+    n := d(() -> g(y), [10, 20])
+    restore()
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+out_amb(v) := v + perform Amb{}
+out_sub(v @ Int) := v + perform Amb{}
+multi3(d, p, f, y) := {
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(1, y), [10, 20, 30])
+    b := pe::specialize(p, f, [('x, 1)])
+    g := run(b)
+    n := d(() -> g(y), [10, 20, 30])
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+multi_s(d, p, f, xv, y) := {
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(xv, y), [10, 20])
+    b := pe::specialize(p, f, [('x, xv)])
+    g := run(b)
+    n := d(() -> g(y), [10, 20])
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+amb2(a, b) := a + b + perform Amb{}
+out_thunk() := 5 + perform Amb{}
+amb_for(ys, f) := ys.first() + 1 + perform Amb{}
+print("START")
+amb4(a, b, c2, d) := 5 + perform Amb{}
+module fakestr { export length(v) := 3 + perform Amb{} }
+module outp { export int_mod(a, b) := int_sub(a, 0 - b) + perform Amb{} }
+module outa { export int_add(a, b) := if (a == 7700) int_sub(a, 0 - b) + perform Amb{} else int_sub(a, 0 - b) }
+used_libs.set("outp", true)
+used_libs.set("outa", true)
+usual_mod := int_mod
+usual_add := int_add
+back() := { int_mod = usual_mod; int_add = usual_add; 0 }
+imp(p, f, y) := {
+    eval(p, env_global())
+    print(("replaced after eval", f, int_mod != usual_mod, int_add != usual_add))
+    o := dfs(() -> eval(f, env_global())(1, y), [10, 20])
+    print(("original", f, o))
+    b := handle { pe::specialize(p, f, [('x, 1)]) } with (Amb{}, k) -> 'performed_inside_specialize
+    n := if (b == 'performed_inside_specialize) b else { g := run(b); dfs(() -> g(y), [10, 20]) }
+    back()
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+p1 := pe{|
+import outp (*)
+c1_import_everything_with_performing_modulo_same_program(x, y) := { 0; c := x; r := int_mod(3, arg(y, 1)); c = c * r; c }
+|}
+imp(p1, 'c1_import_everything_with_performing_modulo_same_program, Pk{amb2, 2})
+print("C1 DONE")
+pa := pe{|
+import outp (*)
+|}
+eval(pa, env_global())
+p2 := pe{|
+c2_import_everything_in_earlier_program_then_modulo_call(x, y) := { 0; c := x; r := int_mod(3, arg(y, 1)); c = c * r; c }
+|}
+imp(p2, 'c2_import_everything_in_earlier_program_then_modulo_call, Pk{amb2, 2})
+print("C2 DONE")
+eval(pa, env_global())
+p3 := pe{|
+c3_import_everything_in_earlier_program_then_modulo_operator(x, y) := { 0; c := x; r := 7 % arg(y, 1); c = c * r; c }
+|}
+imp(p3, 'c3_import_everything_in_earlier_program_then_modulo_operator, Pk{amb2, 2})
+print("C3 DONE")
+p4 := pe{|
+import outa (*)
+c4_import_everything_with_performing_add_at_top(x, y) := { 0; c := x; r := 7700 + arg(y, 1); c = c * r; c }
+|}
+imp(p4, 'c4_import_everything_with_performing_add_at_top, Pk{amb2, 2})
+print("C4 DONE")
+p5 := pe{|
+c5_import_everything_with_performing_add_inside_function(x, y) := { import outa (*); c := x; r := 7700 + arg(y, 1); c = c * r; c }
+|}
+imp(p5, 'c5_import_everything_with_performing_add_inside_function, Pk{amb2, 2})
+print("C5 DONE")
+pb := pe{|
+import outa (*)
+|}
+eval(pb, env_global())
+p6 := pe{|
+c6_import_everything_in_earlier_program_then_add(x, y) := { 0; c := x; r := 7700 + arg(y, 1); c = c * r; c }
+|}
+imp(p6, 'c6_import_everything_in_earlier_program_then_add, Pk{amb2, 2})
+print("END")
