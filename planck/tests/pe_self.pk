@@ -488,6 +488,54 @@ evaluating := body_of('(module evaluating {
     export size(t) := t.len()
 }))
 check(loads_in(pe::specialize(evaluating, 'size, [])), 0)
+reading_library := body_of('(module reading_library {
+    import table
+    made() := table::new()
+    export size(t) := t.len()
+}))
+check(loads_in(pe::specialize(reading_library, 'size, [])), 0)
+reading_evaluator := body_of('(module reading_evaluator {
+    import table
+    kept() := pe
+    export size(t) := t.len()
+}))
+check(loads_in(pe::specialize(reading_evaluator, 'size, [])), 0)
+reading_outside := body_of('(module reading_outside {
+    import table
+    kept() := sized
+    export size(t) := t.len()
+}))
+check(loads_in(pe::specialize(reading_outside, 'size, [])), 0)
+assigning_outside := body_of('(module assigning_outside {
+    import table
+    kept(x) := { os = x; x }
+    export size(t) := t.len()
+}))
+check(loads_in(pe::specialize(assigning_outside, 'size, [])), 0)
+listing_members := body_of('(module listing_members {
+    import table
+    _import_defs(_import_module("table", 'table), 'nope)
+    export size(t) := t.len()
+}))
+check(loads_in(pe::specialize(listing_members, 'size, [])), 0)
+naming_members := body_of('(module naming_members {
+    import table
+    junk := _import_defs(_import_module("table", 'table), 'Tuple{})
+    export size(t) := t.len()
+}))
+check(loads_in(pe::specialize(naming_members, 'size, [])), 0)
+naming_everything := body_of('(module naming_everything {
+    import table
+    everything := eval(_import_defs(_import_module("list", 'list), 'Tuple{}), env_global())
+    export size(t) := t.len()
+}))
+check(loads_in(pe::specialize(naming_everything, 'size, [])), 0)
+everything_inside := body_of('(module everything_inside {
+    import table
+    inside() := { import list (*); 0 }
+    export size(t) := t.len()
+}))
+check(loads_in(pe::specialize(everything_inside, 'size, [])), 0)
 usual_import := _import_module
 _import_module = (file, m) -> usual_import(file, m)
 r = pe::specialize(recorded, 'size, [])

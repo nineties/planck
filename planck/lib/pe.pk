@@ -90,6 +90,12 @@ module pe {
 
     own_libs := ['list, 'string, 'symbol, 'table]
 
+    own_modules := own_libs.map(m -> (m, eval(m, env_global())))
+
+    ambient := steady.append(relied.filter(x -> x != 'symbol and x != 'table)).append(
+        trusted.filter(f -> type(f) == Symbol)).append(
+        ['_nomatch, '_module, 'type_new, 'Int, 'String, 'List, 'MExpr, 'Symbol])
+
     known_types := [('Int, Int), ('String, String), ('List, List),
         ('MExpr, MExpr), ('Symbol, Symbol)]
 
@@ -986,29 +992,26 @@ module pe {
                 is_head(arg(arg(e, 1), 1), 'Quote)) [e] else []
         } else if (head(e) == 'Do) parts(e).concat_map(loads)
         else if (is_head(e, 'Def) and arity(e) == 2) loads(arg(e, 1))
-        else if ((is_call_of(e, '_member) or is_call_of(e, 'eval) or is_call_of(e, '_import_defs)) and
-            is_head(arg(e, 1), 'Tuple) and arity(arg(e, 1)) == 2) loads(arg(arg(e, 1), 0))
+        else if (is_call_of(e, '_member) and is_head(arg(e, 1), 'Tuple) and arity(arg(e, 1)) == 2)
+            loads(arg(arg(e, 1), 0))
         else if (is_inner_module(e)) loads(arg(arg(e, 0), 1))
         else []
 
     is_pair(e) := is_head(e, 'Tuple) and arity(e) == 2
 
-    exports_now(e, x) := {
+    exports(e, x) := {
         m := arg(arg(arg(e, 1), 1), 0)
-        type(m) == Symbol and own_libs.member(m) and arg(arg(e, 1), 0) == symbol::name(m) and
-            table::has(_module_members(eval(m, env_global())), x)
+        own := own_modules.find(p -> arg(p, 0) == m)
+        type(m) == Symbol and own != none and arg(arg(e, 1), 0) == symbol::name(m) and
+            table::has(_module_members(arg(own, 1)), x)
     }
 
     is_load(e) := is_call_of(e, '_import_module) and loads(e) != []
 
-    is_import(e) := is_load(e) or
-        is_call_of(e, '_member) and is_pair(arg(e, 1)) and is_head(arg(arg(e, 1), 1), 'Quote) and
-            is_load(arg(arg(e, 1), 0)) and exports_now(arg(arg(e, 1), 0), arg(arg(arg(e, 1), 1), 0)) or
-        is_call_of(e, '_import_defs) and is_pair(arg(e, 1)) and
-            is_head(arg(arg(e, 1), 1), 'Quote) and is_load(arg(arg(e, 1), 0)) or
-        is_call_of(e, 'eval) and is_pair(arg(e, 1)) and is_call_of(arg(arg(e, 1), 0), '_import_defs) and
-            is_import(arg(arg(e, 1), 0)) and is_call_of(arg(arg(e, 1), 1), 'env_global) and
-            arity(arg(arg(arg(e, 1), 1), 1)) == 0
+    picks(e, x) := is_call_of(e, '_member) and is_pair(arg(e, 1)) and is_load(arg(arg(e, 1), 0)) and
+        arg(arg(e, 1), 1) == term('Quote, [x]) and exports(arg(arg(e, 1), 0), x)
+
+    is_import(d) := is_head(d, 'Def) and arity(d) == 2 and (is_load(arg(d, 1)) or picks(arg(d, 1), arg(d, 0)))
 
     names_own_type(d) := is_call_of(arg(d, 1), 'type_new) and is_head(arg(arg(d, 1), 1), 'Tuple) and
         arity(arg(arg(d, 1), 1)) == 1 and is_head(arg(arg(arg(d, 1), 1), 0), 'Quote)
@@ -1023,8 +1026,6 @@ module pe {
 
     table_writers := ['_module, 'type_new, 'arg]
 
-    has_value(x) := handle { eval(x, env_global()); true } with (Error{_, _}, k) -> false
-
     defined_within(e) := if (type(e) != MExpr or head(e) == 'Quote) []
         else if (defines(e)) arg(e, 0) :: defined_within(arg(e, 1))
         else parts(e).concat_map(defined_within)
@@ -1033,11 +1034,14 @@ module pe {
 
     target(x) := type(x) == Symbol and not(constant_names.member(x))
 
-    resolved(x, seen, later) := seen.member(x) or not(later.member(x)) and has_value(x)
+    resolved(x, seen, later) := seen.member(x) or not(later.member(x)) and ambient.member(x)
 
     fun reads
 
     reads_each(es, seen, later) := es.foldl((acc, e) -> reads(e, acc, later), seen)
+
+    reads_steps(es, seen, later) := es.foldl((acc, e) -> if (acc != none and is_load(e)) acc
+        else reads(e, acc, later), seen)
 
     reads_within(e, seen, later) := if (reads(e, seen, later) == none) none else seen
 
@@ -1062,13 +1066,13 @@ module pe {
             if (h == 'Quote) { if (n == 1) seen else none }
             else if (h == float_tag) seen
             else if (h == 'Def and n == 2 and target(arg(e, 0))) {
-                after := reads(arg(e, 1), seen, later)
+                after := if (is_import(e)) seen else reads(arg(e, 1), seen, later)
                 if (after == none) none else arg(e, 0) :: after
             } else if (h == 'Defun and n == 2 and target(arg(e, 0))) reads(arg(e, 1), arg(e, 0) :: seen, later)
             else if (h == 'Set and n == 2 and target(arg(e, 0))) {
                 after := reads(arg(e, 1), seen, later)
                 if (after == none or not(resolved(arg(e, 0), after, later))) none else after
-            } else if (h == 'Do) reads_each(parts(e), seen, later)
+            } else if (h == 'Do) reads_steps(parts(e), seen, later)
             else if (h == 'If and n == 3) {
                 after := reads(arg(e, 0), seen, later)
                 if (reads_within(arg(e, 1), after, later) == none) none else reads_within(arg(e, 2), after, later)
@@ -1099,15 +1103,15 @@ module pe {
 
     shaped(items) := {
         tags := items.filter(d -> defines(d) and arg(d, 0) == module_tag)
-        plain(d) := type(d) != MExpr or is_import(d) and not(is_call_of(d, 'eval)) or
+        plain(d) := type(d) != MExpr or is_load(d) or is_import(d) or
             registers(d) and tags != [] and registers_own_type(d) or
-            defines(d) and (arg(d, 0) == module_tag or quiet(d) or is_import(arg(d, 1)) or
+            defines(d) and (arg(d, 0) == module_tag or quiet(d) or
                 is_inner_module(arg(d, 1)) and shaped(parts(arg(arg(arg(d, 1), 0), 1))))
         tags.length() <= 1 and tags.all(names_own_type) and not(fuses_value(items)) and
             not(items.concat_map(visible).any(x -> table_writers.member(x))) and items.all(plain)
     }
 
-    settled(items) := shaped(items) and reads_each(items, [], defined_within(term('Do, items))) != none
+    settled(items) := shaped(items) and reads_steps(items, [], defined_within(term('Do, items))) != none
 
     extended := ['_method, '_index_get, '_index_set, '_iter, 'planck_for]
 
