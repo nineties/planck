@@ -1,0 +1,179 @@
+import asm
+import asm::x86_64
+import asm::elf
+import asm::linker
+import native
+import native::bignum
+import native::fm
+import native::heap
+import vm::num
+import vm::obj
+import vm::gc
+import vm::env
+import vm::verify
+import vm::builtin
+import vm::prim_str
+import vm::prim_array
+import vm::sys
+import vm::interp
+import vm::compile
+import vm::reader
+import vm::print
+import os
+import string
+import pe::emit
+
+exe := "tmp-pt-hd.bin"
+
+hand := ['Apply{Lambda{Tuple{}, Do{Def{gcarg, none}, Set{gcarg, Lambda{Tuple{x}, Do{Def{c, Apply{list_cons, Tuple{x, Apply{list_new, Tuple{}}}}}, Apply{list_cons, Tuple{Set{c, Apply{list_cons, Tuple{1, c}}}, Do{Do{Def{i, 0}, While{Apply{int_lt, Tuple{i, 3000}}, Do{Def{g, Apply{list_cons, Tuple{i, c}}}, Set{i, Apply{int_add, Tuple{i, 1}}}}}}, Def{r, Apply{plain, Tuple{0}}}, Set{c, Apply{list_cons, Tuple{r, c}}}, Do{Def{i, 0}, While{Apply{int_lt, Tuple{i, 3000}}, Do{Def{g, Apply{list_cons, Tuple{i, c}}}, Set{i, Apply{int_add, Tuple{i, 1}}}}}}, c}}}}}}, gcarg}}, Tuple{}},
+ 'Apply{Lambda{Tuple{}, Do{Def{gctwo, none}, Set{gctwo, Lambda{Tuple{x}, Do{Def{c, Apply{list_cons, Tuple{x, Apply{list_new, Tuple{}}}}}, Def{r, Apply{plain, Tuple{0}}}, Set{c, Apply{list_cons, Tuple{r, c}}}, Do{Def{i, 0}, While{Apply{int_lt, Tuple{i, 2000}}, Do{Def{g, Apply{list_cons, Tuple{i, c}}}, Set{i, Apply{int_add, Tuple{i, 1}}}}}}, Def{s, Apply{plain, Tuple{1}}}, Set{c, Apply{list_cons, Tuple{s, c}}}, Do{Def{i, 0}, While{Apply{int_lt, Tuple{i, 2000}}, Do{Def{g, Apply{list_cons, Tuple{i, c}}}, Set{i, Apply{int_add, Tuple{i, 1}}}}}}, c}}}, gctwo}}, Tuple{}},
+ 'Apply{Lambda{Tuple{}, Do{Def{gcn, none}, Set{gcn, Lambda{Tuple{x, n}, Do{Def{c, Apply{list_cons, Tuple{x, Apply{list_new, Tuple{}}}}}, Do{Def{i, 0}, While{Apply{int_lt, Tuple{i, n}}, Do{Def{g, Apply{list_cons, Tuple{i, c}}}, Set{i, Apply{int_add, Tuple{i, 1}}}}}}, Def{r, Apply{plain, Tuple{0}}}, Set{c, Apply{list_cons, Tuple{r, c}}}, Do{Def{i, 0}, While{Apply{int_lt, Tuple{i, n}}, Do{Def{g, Apply{list_cons, Tuple{i, c}}}, Set{i, Apply{int_add, Tuple{i, 1}}}}}}, Set{c, Apply{list_cons, Tuple{n, c}}}, c}}}, gcn}}, Tuple{}},
+ 'Apply{Lambda{Tuple{}, Do{Def{gcrec, none}, Set{gcrec, Lambda{Tuple{n}, If{Apply{equal, Tuple{n, 0}}, Apply{plain, Tuple{0}}, Do{Def{c, n}, Def{l, Apply{list_cons, Tuple{n, Apply{list_new, Tuple{}}}}}, Def{r, Apply{gcrec, Tuple{Apply{int_sub, Tuple{n, 1}}}}}, Set{c, Apply{int_add, Tuple{c, r}}}, Set{l, Apply{list_cons, Tuple{c, l}}}, c}}}}, gcrec}}, Tuple{}},
+ 'Apply{Lambda{Tuple{}, Do{Def{gcargs2, none}, Set{gcargs2, Lambda{Tuple{x}, Do{Def{c, Apply{list_cons, Tuple{x, Apply{list_new, Tuple{}}}}}, Def{r, Apply{plain, Tuple{0}}}, Apply{list_cons, Tuple{Apply{list_cons, Tuple{Set{c, Apply{list_cons, Tuple{r, c}}}, Do{Apply{churn, Tuple{3000}}, Set{c, Apply{list_cons, Tuple{2, c}}}, c}}}, c}}}}}, gcargs2}}, Tuple{}}]
+entry := native{| import "planck/lib/vm/types.native";
+    extern fn alloc(n: u64) -> *u8;
+    extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
+    extern fn alloc_obj(h: *Heap, kind: Kind, size: u64) -> u64;
+    extern fn mk_int(n: i64) -> u64;
+    extern fn new_string(h: *Heap, n: u64) -> u64;
+    extern fn set_byte(h: *Heap, s: u64, i: u64, b: u64) -> i64;
+    extern fn fin_string(h: *Heap, s: u64) -> u64;
+    extern fn intern_sym(h: *Heap, s: u64) -> u64;
+    extern fn new_mexpr(h: *Heap, head: u64, n: u64) -> u64;
+    extern fn set_arg(h: *Heap, m: u64, i: u64, v: u64) -> i64;
+    extern fn fin_mexpr(h: *Heap, m: u64) -> u64;
+    extern fn parse_one(h: *Heap, s: *u8, n: u64, at: *u64) -> u64;
+    extern fn etab_new(h: *Heap, tty: u64, cap: u64) -> u64;
+    extern fn etab_define(h: *Heap, t: u64, cty: u64, sym: u64) -> u64;
+    extern fn cell_set(h: *Heap, c: u64, v: u64) -> i64;
+    extern fn new_builtin(h: *Heap, id: u64, arity: u64, ref: u64) -> u64;
+    extern fn obj_put(h: *Heap, o: u64, j: u64, v: u64) -> i64;
+    extern fn compile_expr(h: *Heap, scope: u64, global: u64, cty: u64, kty: u64, e: u64) -> u64;
+    extern fn vm_run(h: *Heap, f: u64, rcap: u64, fcap: u64) -> u64;
+    extern fn die(m: [u8]) -> i64;
+
+    fn sym(h: *Heap, t: [u8]) -> u64 {
+        let s = new_string(h, t.len);
+        let mut i = 0 as u64;
+        while i < t.len {
+            set_byte(h, s, i, t[i] as u64);
+            i = i + 1;
+        }
+        intern_sym(h, fin_string(h, s))
+    }
+
+    fn fail_value(h: *Heap, msg: [u8], v: u64) -> i64 {
+        let s = new_string(h, msg.len);
+        let mut i = 0 as u64;
+        while i < msg.len {
+            set_byte(h, s, i, msg[i] as u64);
+            i = i + 1;
+        }
+        let e = new_mexpr(h, sym(h, "Error"), 2);
+        set_arg(h, e, 0, sym(h, "none"));
+        set_arg(h, e, 1, fin_string(h, s));
+        h.pending = fin_mexpr(h, e);
+        0
+    }
+
+    fn define(h: *Heap, name: [u8], id: u64, arity: u64) -> i64 {
+        cell_set(h, etab_define(h, h.w[0], h.w[1], sym(h, name)), new_builtin(h, id, arity, sym(h, name)))
+    }
+
+    fn run_text(h: *Heap, t: [u8]) -> u64 { run_at(h, t, 64) }
+
+    fn run_at(h: *Heap, t: [u8], frames: u64) -> u64 {
+        let at = alloc(8) as *u64;
+        at[0] = 0;
+        let l = alloc_obj(h, Kind::Lambda, 3);
+        obj_put(h, l, 2, compile_expr(h, 0, h.w[0], h.w[1], h.w[4], parse_one(h, t.ptr, t.len, at)));
+        obj_put(h, l, 3, sym(h, "none"));
+        vm_run(h, l, 64 * frames, frames)
+    }
+
+    fn new_vm(words: u64, nursery: u64, rem: u64) -> *Heap {
+        let h = heap_new(words, nursery, 16384, rem, 4096);
+        h.w[7] = alloc_obj(h, Kind::Type, 4);
+        h.w[1] = alloc_obj(h, Kind::Type, 4);
+        h.w[2] = alloc_obj(h, Kind::Type, 4);
+        h.w[4] = alloc_obj(h, Kind::Type, 4);
+        h.w[0] = etab_new(h, h.w[2], 64);
+        define(h, "call_residual", BuiltinId::CallResidual as u64, 2);
+        define(h, "int_add", BuiltinId::NumAdd as u64, 2);
+        define(h, "int_sub", BuiltinId::NumSub as u64, 2);
+        define(h, "int_mul", BuiltinId::NumMul as u64, 2);
+        define(h, "int_lt", BuiltinId::NumLt as u64, 2);
+        define(h, "equal", BuiltinId::Equal as u64, 2);
+        define(h, "list_new", BuiltinId::ListNew as u64, 0);
+        define(h, "list_cons", BuiltinId::ListCons as u64, 2);
+        run_text(h, "Do{Def{plain, none}, Set{plain, Lambda{Tuple{x}, Apply{int_add, Tuple{x, Perform{Amb{}}}}}}}");
+        run_text(h, "Do{Def{plainb, none}, Set{plainb, Lambda{Tuple{x}, Apply{int_add, Tuple{x, Perform{7}}}}}}");
+        run_text(h, "Do{Def{sub2, none}, Set{sub2, Lambda{Tuple{x, y}, Apply{int_sub, Tuple{y, x}}}}}");
+        run_text(h, "Do{Def{churn, none}, Set{churn, Lambda{Tuple{n}, Do{Def{i, 0}, Def{l, Apply{list_new, Tuple{}}}, While{Apply{int_lt, Tuple{i, n}}, Do{Set{l, Apply{list_cons, Tuple{i, l}}}, Set{i, Apply{int_add, Tuple{i, 1}}}}}, 0}}}}");
+        run_text(h, "Do{Def{gcarg, none}, Set{gcarg, Lambda{Tuple{x}, Do{Def{c, Apply{list_cons, Tuple{x, Apply{list_new, Tuple{}}}}}, Apply{list_cons, Tuple{Set{c, Apply{list_cons, Tuple{1, c}}}, Do{Do{Def{i, 0}, While{Apply{int_lt, Tuple{i, 3000}}, Do{Def{g, Apply{list_cons, Tuple{i, c}}}, Set{i, Apply{int_add, Tuple{i, 1}}}}}}, Def{r, Apply{plain, Tuple{0}}}, Set{c, Apply{list_cons, Tuple{r, c}}}, Do{Def{i, 0}, While{Apply{int_lt, Tuple{i, 3000}}, Do{Def{g, Apply{list_cons, Tuple{i, c}}}, Set{i, Apply{int_add, Tuple{i, 1}}}}}}, c}}}}}}}");
+        run_text(h, "Do{Def{gctwo, none}, Set{gctwo, Lambda{Tuple{x}, Do{Def{c, Apply{list_cons, Tuple{x, Apply{list_new, Tuple{}}}}}, Def{r, Apply{plain, Tuple{0}}}, Set{c, Apply{list_cons, Tuple{r, c}}}, Do{Def{i, 0}, While{Apply{int_lt, Tuple{i, 2000}}, Do{Def{g, Apply{list_cons, Tuple{i, c}}}, Set{i, Apply{int_add, Tuple{i, 1}}}}}}, Def{s, Apply{plain, Tuple{1}}}, Set{c, Apply{list_cons, Tuple{s, c}}}, Do{Def{i, 0}, While{Apply{int_lt, Tuple{i, 2000}}, Do{Def{g, Apply{list_cons, Tuple{i, c}}}, Set{i, Apply{int_add, Tuple{i, 1}}}}}}, c}}}}");
+        run_text(h, "Do{Def{gcn, none}, Set{gcn, Lambda{Tuple{x, n}, Do{Def{c, Apply{list_cons, Tuple{x, Apply{list_new, Tuple{}}}}}, Do{Def{i, 0}, While{Apply{int_lt, Tuple{i, n}}, Do{Def{g, Apply{list_cons, Tuple{i, c}}}, Set{i, Apply{int_add, Tuple{i, 1}}}}}}, Def{r, Apply{plain, Tuple{0}}}, Set{c, Apply{list_cons, Tuple{r, c}}}, Do{Def{i, 0}, While{Apply{int_lt, Tuple{i, n}}, Do{Def{g, Apply{list_cons, Tuple{i, c}}}, Set{i, Apply{int_add, Tuple{i, 1}}}}}}, Set{c, Apply{list_cons, Tuple{n, c}}}, c}}}}");
+        run_text(h, "Do{Def{gcrec, none}, Set{gcrec, Lambda{Tuple{n}, If{Apply{equal, Tuple{n, 0}}, Apply{plain, Tuple{0}}, Do{Def{c, n}, Def{l, Apply{list_cons, Tuple{n, Apply{list_new, Tuple{}}}}}, Def{r, Apply{gcrec, Tuple{Apply{int_sub, Tuple{n, 1}}}}}, Set{c, Apply{int_add, Tuple{c, r}}}, Set{l, Apply{list_cons, Tuple{c, l}}}, c}}}}}");
+        run_text(h, "Do{Def{gcargs2, none}, Set{gcargs2, Lambda{Tuple{x}, Do{Def{c, Apply{list_cons, Tuple{x, Apply{list_new, Tuple{}}}}}, Def{r, Apply{plain, Tuple{0}}}, Apply{list_cons, Tuple{Apply{list_cons, Tuple{Set{c, Apply{list_cons, Tuple{r, c}}}, Do{Apply{churn, Tuple{3000}}, Set{c, Apply{list_cons, Tuple{2, c}}}, c}}}, c}}}}}}");
+        h
+    }
+
+    fn num(v: i64) -> i64 {
+        let b = alloc(32);
+        let mut n = v as u64;
+        let mut i = 31 as u64;
+        b[i] = 10;
+        if v < 0 { n = (0 - v) as u64; }
+        if n == 0 { i = i - 1; b[i] = 48; }
+        while n > 0 { i = i - 1; b[i] = (48 + n % 10) as u8; n = n / 10; }
+        if v < 0 { i = i - 1; b[i] = 45; }
+        syscall(1, 1, (b as u64) + i, 32 - i);
+        0
+    }
+
+    fn say(t: [u8]) -> i64 { syscall(1, 1, t.ptr as u64, t.len); 0 }
+
+    fn show(h: *Heap, tag: [u8], t: [u8]) -> i64 {
+        say(tag);
+        let v = run_at(h, t, 4096);
+        if (v & 1) == 1 { num((v as i64) >> 1); } else { say("not an integer\n"); }
+        0
+    }
+
+    fn same(h: *Heap, tag: [u8], t: [u8]) -> i64 {
+        say(tag);
+        if run_at(h, t, 4096) == sym(h, "true") { say("true\n"); } else { say("false\n"); }
+        0
+    }
+
+    fn main() -> i64 {
+        let h = new_vm(65536, 4096, 4096);
+        same(h, "gcarg h2: same ", "Apply{equal, Tuple{Handle{Apply{gcarg, Tuple{3}}, Lambda{Tuple{e, q}, Apply{list_cons, Tuple{Apply{q, Tuple{10}}, Apply{list_cons, Tuple{Apply{q, Tuple{20}}, Apply{list_new, Tuple{}}}}}}}}, Handle{Apply{call_residual, Tuple{0, Tuple{3}}}, Lambda{Tuple{e, q}, Apply{list_cons, Tuple{Apply{q, Tuple{10}}, Apply{list_cons, Tuple{Apply{q, Tuple{20}}, Apply{list_new, Tuple{}}}}}}}}}}");
+        same(h, "gctwo churn handler: same ", "Apply{equal, Tuple{Handle{Apply{gctwo, Tuple{3}}, Lambda{Tuple{e, q}, Do{Apply{churn, Tuple{3000}}, Def{a, Apply{q, Tuple{10}}}, Apply{churn, Tuple{3000}}, Def{b, Apply{q, Tuple{20}}}, Apply{churn, Tuple{3000}}, Apply{list_cons, Tuple{a, Apply{list_cons, Tuple{b, Apply{list_new, Tuple{}}}}}}}}}, Handle{Apply{call_residual, Tuple{1, Tuple{3}}}, Lambda{Tuple{e, q}, Do{Apply{churn, Tuple{3000}}, Def{a, Apply{q, Tuple{10}}}, Apply{churn, Tuple{3000}}, Def{b, Apply{q, Tuple{20}}}, Apply{churn, Tuple{3000}}, Apply{list_cons, Tuple{a, Apply{list_cons, Tuple{b, Apply{list_new, Tuple{}}}}}}}}}}}");
+        same(h, "gcargs2 churn handler: same ", "Apply{equal, Tuple{Handle{Apply{gcargs2, Tuple{3}}, Lambda{Tuple{e, q}, Do{Apply{churn, Tuple{3000}}, Def{a, Apply{q, Tuple{10}}}, Apply{churn, Tuple{3000}}, Def{b, Apply{q, Tuple{20}}}, Apply{churn, Tuple{3000}}, Apply{list_cons, Tuple{a, Apply{list_cons, Tuple{b, Apply{list_new, Tuple{}}}}}}}}}, Handle{Apply{call_residual, Tuple{4, Tuple{3}}}, Lambda{Tuple{e, q}, Do{Apply{churn, Tuple{3000}}, Def{a, Apply{q, Tuple{10}}}, Apply{churn, Tuple{3000}}, Def{b, Apply{q, Tuple{20}}}, Apply{churn, Tuple{3000}}, Apply{list_cons, Tuple{a, Apply{list_cons, Tuple{b, Apply{list_new, Tuple{}}}}}}}}}}}");
+        same(h, "gcn 1: same ", "Apply{equal, Tuple{Handle{Apply{gcn, Tuple{3, 1}}, Lambda{Tuple{e, q}, Do{Apply{churn, Tuple{3000}}, Def{a, Apply{q, Tuple{10}}}, Apply{churn, Tuple{3000}}, Def{b, Apply{q, Tuple{20}}}, Apply{churn, Tuple{3000}}, Apply{list_cons, Tuple{a, Apply{list_cons, Tuple{b, Apply{list_new, Tuple{}}}}}}}}}, Handle{Apply{call_residual, Tuple{2, Tuple{3, 1}}}, Lambda{Tuple{e, q}, Do{Apply{churn, Tuple{3000}}, Def{a, Apply{q, Tuple{10}}}, Apply{churn, Tuple{3000}}, Def{b, Apply{q, Tuple{20}}}, Apply{churn, Tuple{3000}}, Apply{list_cons, Tuple{a, Apply{list_cons, Tuple{b, Apply{list_new, Tuple{}}}}}}}}}}}");
+        same(h, "gcn 700: same ", "Apply{equal, Tuple{Handle{Apply{gcn, Tuple{3, 700}}, Lambda{Tuple{e, q}, Do{Apply{churn, Tuple{3000}}, Def{a, Apply{q, Tuple{10}}}, Apply{churn, Tuple{3000}}, Def{b, Apply{q, Tuple{20}}}, Apply{churn, Tuple{3000}}, Apply{list_cons, Tuple{a, Apply{list_cons, Tuple{b, Apply{list_new, Tuple{}}}}}}}}}, Handle{Apply{call_residual, Tuple{2, Tuple{3, 700}}}, Lambda{Tuple{e, q}, Do{Apply{churn, Tuple{3000}}, Def{a, Apply{q, Tuple{10}}}, Apply{churn, Tuple{3000}}, Def{b, Apply{q, Tuple{20}}}, Apply{churn, Tuple{3000}}, Apply{list_cons, Tuple{a, Apply{list_cons, Tuple{b, Apply{list_new, Tuple{}}}}}}}}}}}");
+        same(h, "gcn 1300: same ", "Apply{equal, Tuple{Handle{Apply{gcn, Tuple{3, 1300}}, Lambda{Tuple{e, q}, Do{Apply{churn, Tuple{3000}}, Def{a, Apply{q, Tuple{10}}}, Apply{churn, Tuple{3000}}, Def{b, Apply{q, Tuple{20}}}, Apply{churn, Tuple{3000}}, Apply{list_cons, Tuple{a, Apply{list_cons, Tuple{b, Apply{list_new, Tuple{}}}}}}}}}, Handle{Apply{call_residual, Tuple{2, Tuple{3, 1300}}}, Lambda{Tuple{e, q}, Do{Apply{churn, Tuple{3000}}, Def{a, Apply{q, Tuple{10}}}, Apply{churn, Tuple{3000}}, Def{b, Apply{q, Tuple{20}}}, Apply{churn, Tuple{3000}}, Apply{list_cons, Tuple{a, Apply{list_cons, Tuple{b, Apply{list_new, Tuple{}}}}}}}}}}}");
+        same(h, "gcn 1340: same ", "Apply{equal, Tuple{Handle{Apply{gcn, Tuple{3, 1340}}, Lambda{Tuple{e, q}, Do{Apply{churn, Tuple{3000}}, Def{a, Apply{q, Tuple{10}}}, Apply{churn, Tuple{3000}}, Def{b, Apply{q, Tuple{20}}}, Apply{churn, Tuple{3000}}, Apply{list_cons, Tuple{a, Apply{list_cons, Tuple{b, Apply{list_new, Tuple{}}}}}}}}}, Handle{Apply{call_residual, Tuple{2, Tuple{3, 1340}}}, Lambda{Tuple{e, q}, Do{Apply{churn, Tuple{3000}}, Def{a, Apply{q, Tuple{10}}}, Apply{churn, Tuple{3000}}, Def{b, Apply{q, Tuple{20}}}, Apply{churn, Tuple{3000}}, Apply{list_cons, Tuple{a, Apply{list_cons, Tuple{b, Apply{list_new, Tuple{}}}}}}}}}}}");
+        same(h, "gcn 1365: same ", "Apply{equal, Tuple{Handle{Apply{gcn, Tuple{3, 1365}}, Lambda{Tuple{e, q}, Do{Apply{churn, Tuple{3000}}, Def{a, Apply{q, Tuple{10}}}, Apply{churn, Tuple{3000}}, Def{b, Apply{q, Tuple{20}}}, Apply{churn, Tuple{3000}}, Apply{list_cons, Tuple{a, Apply{list_cons, Tuple{b, Apply{list_new, Tuple{}}}}}}}}}, Handle{Apply{call_residual, Tuple{2, Tuple{3, 1365}}}, Lambda{Tuple{e, q}, Do{Apply{churn, Tuple{3000}}, Def{a, Apply{q, Tuple{10}}}, Apply{churn, Tuple{3000}}, Def{b, Apply{q, Tuple{20}}}, Apply{churn, Tuple{3000}}, Apply{list_cons, Tuple{a, Apply{list_cons, Tuple{b, Apply{list_new, Tuple{}}}}}}}}}}}");
+        same(h, "gcn 1400: same ", "Apply{equal, Tuple{Handle{Apply{gcn, Tuple{3, 1400}}, Lambda{Tuple{e, q}, Do{Apply{churn, Tuple{3000}}, Def{a, Apply{q, Tuple{10}}}, Apply{churn, Tuple{3000}}, Def{b, Apply{q, Tuple{20}}}, Apply{churn, Tuple{3000}}, Apply{list_cons, Tuple{a, Apply{list_cons, Tuple{b, Apply{list_new, Tuple{}}}}}}}}}, Handle{Apply{call_residual, Tuple{2, Tuple{3, 1400}}}, Lambda{Tuple{e, q}, Do{Apply{churn, Tuple{3000}}, Def{a, Apply{q, Tuple{10}}}, Apply{churn, Tuple{3000}}, Def{b, Apply{q, Tuple{20}}}, Apply{churn, Tuple{3000}}, Apply{list_cons, Tuple{a, Apply{list_cons, Tuple{b, Apply{list_new, Tuple{}}}}}}}}}}}");
+        show(h, "gcrec(20) churn: vm ", "Handle{Apply{gcrec, Tuple{20}}, Lambda{Tuple{e, q}, Do{Apply{churn, Tuple{3000}}, Def{a, Apply{q, Tuple{10}}}, Apply{churn, Tuple{3000}}, Def{b, Apply{q, Tuple{20}}}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, a}}, b}}}}}");
+        show(h, "gcrec(20) churn: c ", "Handle{Apply{call_residual, Tuple{3, Tuple{20}}}, Lambda{Tuple{e, q}, Do{Apply{churn, Tuple{3000}}, Def{a, Apply{q, Tuple{10}}}, Apply{churn, Tuple{3000}}, Def{b, Apply{q, Tuple{20}}}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, a}}, b}}}}}");
+        let k = new_vm(1048576, 4096, 64);
+        show(k, "gcrec(600) small remembered set: vm ", "Handle{Apply{gcrec, Tuple{600}}, Lambda{Tuple{e, q}, Do{Apply{churn, Tuple{3000}}, Def{a, Apply{q, Tuple{10}}}, Apply{churn, Tuple{3000}}, Def{b, Apply{q, Tuple{20}}}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, a}}, b}}}}}");
+        show(k, "gcrec(600) small remembered set: c ", "Handle{Apply{call_residual, Tuple{3, Tuple{600}}}, Lambda{Tuple{e, q}, Do{Apply{churn, Tuple{3000}}, Def{a, Apply{q, Tuple{10}}}, Apply{churn, Tuple{3000}}, Def{b, Apply{q, Tuple{20}}}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, a}}, b}}}}}");
+        same(k, "gctwo small remembered set: same ", "Apply{equal, Tuple{Handle{Apply{gctwo, Tuple{3}}, Lambda{Tuple{e, q}, Do{Apply{churn, Tuple{3000}}, Def{a, Apply{q, Tuple{10}}}, Apply{churn, Tuple{3000}}, Def{b, Apply{q, Tuple{20}}}, Apply{churn, Tuple{3000}}, Apply{list_cons, Tuple{a, Apply{list_cons, Tuple{b, Apply{list_new, Tuple{}}}}}}}}}, Handle{Apply{call_residual, Tuple{1, Tuple{3}}}, Lambda{Tuple{e, q}, Do{Apply{churn, Tuple{3000}}, Def{a, Apply{q, Tuple{10}}}, Apply{churn, Tuple{3000}}, Def{b, Apply{q, Tuple{20}}}, Apply{churn, Tuple{3000}}, Apply{list_cons, Tuple{a, Apply{list_cons, Tuple{b, Apply{list_new, Tuple{}}}}}}}}}}}");
+        say("END\n");
+        0
+    }
+|}
+
+results := (() -> {
+    lib_object := asm::assemble_object(x86_64::machine, asm::link([interp::program, compile::program, reader::program, printer::program, verify::program, env::program, prim_str::program, prim_array::program, sys::program, builtin::program, num::program, gc::program, obj::program, bignum::program, fm::program, heap::program]))
+    tests_object := asm::assemble_object(x86_64::machine, asm::link([entry, emit::program(hand)]))
+    os::write_bytes(exe, elf::x86_64_executable(linker::link([tests_object, lib_object], [], "main", elf::code_address), "main"))
+    os::chmod(exe, 493)
+    os::run(f"./{exe}", (), "", "")
+})()
+print(results)
+print("DONE")
