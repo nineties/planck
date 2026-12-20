@@ -134,8 +134,10 @@ has_while(e) := type(e) == MExpr and {
     while (i < arity(e) and not(found)) { found = has_while(arg(e, i)); i = i + 1 }
     found
 }
-for (f in ['printing, 'texts, 'products, 'sums, 'stores, 'same_key, 'lengths])
+for (f in ['printing, 'texts, 'products, 'stores])
     check((f, has_while(pe::specialize(loops, f, [('n, 3)]))), (f, false))
+for (f in ['sums, 'same_key, 'lengths])
+    check((f, has_while(pe::specialize(loops, f, [('n, 3)]))), (f, true))
 check(run(pe::specialize(loops, 'texts, [('n, 3)]))(5), " 5 6 7")
 check(run(pe::specialize(loops, 'products, [('n, 3)]))((1, 2, 3), (4, 5, 6)), 32)
 check(run(pe::specialize(loops, 'sums, [('n, 3)]))((1, 2), (4, 5)), 42)
@@ -159,6 +161,8 @@ one_more(v) := v + amb()
 eval(mapping, env_global())
 same_twice(mapping, 'mapped, [0])
 same_twice(mapping, 'mapped_by_name, [0])
+usual_index_get := _index_get
+usual_show := show
 extended := pe{|
 amb() := perform Amb{}
 _index_get = (Matrix{_}, _) -> amb() | _index_get
@@ -171,6 +175,8 @@ eval(extended, env_global())
 same_twice(extended, 'first_of, Matrix{0})
 same_twice(extended, 'shown, Box{0})
 same_twice(extended, 'printed, Box{0})
+_index_get = usual_index_get
+show = usual_show
 
 section("a function of the program that reaches an outside function inside another value")
 apply_to(f, v) := f(v)
@@ -269,7 +275,7 @@ applied_twice(n, xs) := { s := 0; i := 0; while (i < n) { s = s + app_twice(twic
 eval(quiet, env_global())
 for (f in ['lam_app, 'composed, 'returning, 'folded, 'applied_twice]) {
     r = pe::specialize(quiet, f, [('n, 3)])
-    check((f, has_while(r), run(r)([4, 5])), (f, false, eval(f, env_global())(3, [4, 5])))
+    check((f, has_while(r), run(r)([4, 5])), (f, true, eval(f, env_global())(3, [4, 5])))
 }
 
 section("a static loop that names a method or a keyword like something of the program")
@@ -284,8 +290,9 @@ calls_keyword(n, x) := { s := 0; i := 0; while (i < n) { s = s + x * i; reports(
 reports(v) := report(v, end = " ")
 |}
 eval(named, env_global())
-for (f in ['length_kept, 'looked_up, 'with_keyword, 'calls_keyword])
-    check((f, has_while(pe::specialize(named, f, [('n, 3)]))), (f, false))
+for (f in ['length_kept, 'looked_up, 'calls_keyword])
+    check((f, has_while(pe::specialize(named, f, [('n, 3)]))), (f, true))
+check(('with_keyword, has_while(pe::specialize(named, 'with_keyword, [('n, 3)]))), ('with_keyword, false))
 check(run(pe::specialize(named, 'length_kept, [('n, 3)]))([4, 5]), 8)
 check(run(pe::specialize(named, 'calls_keyword, [('n, 3)]))(4), 12)
 
@@ -443,5 +450,67 @@ performed_by_replaced(x, y) := { c := y; i := 0; while (i < 2) { r := list::firs
 |}
 same_once_and_twice(outside_replaced, 'performed_by_replaced, 3)
 range = usual_range
+
+section("a function the program relies on that is defined again outside it, one form in each program")
+range := (a, b) -> [a + perform Amb{}]
+range_defined_again := pe{|
+ranged_by_definition(x, y) := { c := y; i := 0; while (i < 2) { r := list::first(range(i, 9)); c = c + r; i = i + 1 }; c }
+|}
+same_once_and_twice(range_defined_again, 'ranged_by_definition, 3)
+range := usual_range
+range = usual_range
+range(a, 9) := [a + perform Amb{}]
+range_clause_added := pe{|
+ranged_by_clause(x, y) := { c := y; i := 0; while (i < 2) { r := list::first(range(i, 9)); c = c + r; i = i + 1 }; c }
+|}
+same_once_and_twice(range_clause_added, 'ranged_by_clause, 3)
+range = usual_range
+planck_for := (ys, f) -> if (ys == [77]) { keep_outside(f); 0 } else usual_for(ys, f)
+for_defined_again := pe{|
+keeps(y) := { for (w in [77]) { break }; 0 }
+break_by_defined_for(x, y) := { keeps(y); c := x; r := fire_kept(0); c = c + r; c }
+|}
+same_resumed(break_first, for_defined_again, 'break_by_defined_for)
+planck_for := usual_for
+planck_for = usual_for
+planck_for(ys, f) := if (ys == [77]) { keep_outside(f); 0 } else usual_for(ys, f)
+for_clause_added := pe{|
+keeps(y) := { for (w in [77]) { break }; 0 }
+break_by_added_clause(x, y) := { keeps(y); c := x; r := fire_kept(0); c = c + r; c }
+|}
+same_resumed(break_first, for_clause_added, 'break_by_added_clause)
+planck_for = usual_for
+
+section("a return resumed after its function has ended, one form in each program")
+return_first(thunk, vs) := handle { v := thunk(); [v] } with (Return{w}, k) ->
+    vs.foldl((acc, v) -> acc.append(k(v)), [])
+return_by_hand := pe{|
+gives(y) := perform Return{y}
+returned_by_hand(x, y) := { 0; c := x; r := gives(y); c = c + r; c }
+|}
+same_resumed(return_first, return_by_hand, 'returned_by_hand)
+return_in_local_for := pe{|
+keeps(y) := { planck_for := (ys, f) -> { keep_outside(f) }; for (w in [1]) { return 5 }; 0 }
+return_by_local_for(x, y) := { keeps(y); c := x; r := fire_kept(0); c = c + r; c }
+|}
+same_resumed(return_first, return_in_local_for, 'return_by_local_for)
+return_in_given_for := pe{|
+keeper(ys, f) := { keep_outside(f) }
+keeps(planck_for) := { for (w in [1]) { return 5 }; 0 }
+return_by_given_for(x, y) := { keeps(keeper); c := x; r := fire_kept(0); c = c + r; c }
+|}
+same_resumed(return_first, return_in_given_for, 'return_by_given_for)
+return_in_kept_lambda := pe{|
+keeps(y) := { keep_outside(v -> perform Return{v}); 0 }
+return_by_kept_lambda(x, y) := { keeps(y); c := x; r := fire_kept(0); c = c + r; c }
+|}
+same_resumed(return_first, return_in_kept_lambda, 'return_by_kept_lambda)
+planck_for = (ys, f) -> if (ys == [77]) { keep_outside(f); 0 } else usual_for(ys, f)
+return_for_replaced := pe{|
+keeps(y) := { for (w in [77]) { return 5 }; 0 }
+return_by_kept_body(x, y) := { keeps(y); c := x; r := fire_kept(0); c = c + r; c }
+|}
+same_resumed(return_first, return_for_replaced, 'return_by_kept_body)
+planck_for = usual_for
 
 finish()
