@@ -1,0 +1,115 @@
+import pe
+import string
+import list
+import table
+print("LOADED")
+dfs(f, vs) := handle { r := f(); [r] } with (Amb{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+dfs_break(f, vs) := handle { r := f(); [r] } with (Break{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+dfs_continue(f, vs) := handle { r := f(); [r] } with (Continue{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+out_call(f, v) := f(v)
+out_call0(f) := f()
+out_list(fs, v) := fs.first()(v)
+out_term(b, v) := arg(b, 0)(v)
+kept_outside := table::new()
+out_keep(f) := { kept_outside.set("a", f); 0 }
+out_fire(v) := kept_outside.get("a", none)(v)
+out_fire0() := kept_outside.get("a", none)()
+out_pause() := perform Pause{}
+helper(v) := v + 1
+describe(v) := 5
+out_describe(v) := describe(v)
+out_loop(xs) := { s := 0; for (v in xs) { s = s + v }; s }
+run(r) := eval(r, env_global())
+whiles(e) := if (type(e) != MExpr) 0 else {
+    n := if (head(e) == 'While) 1 else 0
+    i := 0
+    while (i < arity(e)) { n = n + whiles(arg(e, i)); i = i + 1 }
+    n
+}
+nodes(e) := if (type(e) != MExpr) 1 else {
+    n := 1
+    i := 0
+    while (i < arity(e)) { n = n + nodes(arg(e, i)); i = i + 1 }
+    n
+}
+multi(d, p, f, y) := {
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(1, y), [10, 20])
+    b := pe::specialize(p, f, [('x, 1)])
+    g := run(b)
+    n := d(() -> g(y), [10, 20])
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+plain(p, f, n, y) := {
+    eval(p, env_global())
+    o := eval(f, env_global())(n, y)
+    b := pe::specialize(p, f, [('n, n)])
+    r := run(b)(y)
+    print((if (o == r) "same" else "DIFF", f, o, r, ("while", whiles(b)), ("nodes", nodes(b))))
+}
+dfs_return(f, vs) := handle { r := f(); [r] } with (Return{w0}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+usual_for := planck_for
+keeper77 := (ys, f) -> if (ys == [77]) { out_keep(f); 0 } else usual_for(ys, f)
+out_swap() := { planck_for = keeper77; 0 }
+restore() := { planck_for = usual_for; 0 }
+multi_first(d, p, f, y) := {
+    print(("usual before specialize", planck_for == usual_for))
+    b := pe::specialize(p, f, [('x, 1)])
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(1, y), [10, 20])
+    g := run(b)
+    n := d(() -> g(y), [10, 20])
+    restore()
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+out_amb(v) := v + perform Amb{}
+out_sub(v @ Int) := v + perform Amb{}
+multi3(d, p, f, y) := {
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(1, y), [10, 20, 30])
+    b := pe::specialize(p, f, [('x, 1)])
+    g := run(b)
+    n := d(() -> g(y), [10, 20, 30])
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+multi_s(d, p, f, xv, y) := {
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(xv, y), [10, 20])
+    b := pe::specialize(p, f, [('x, xv)])
+    g := run(b)
+    n := d(() -> g(y), [10, 20])
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+amb2(a, b) := a + b + perform Amb{}
+out_thunk() := 5 + perform Amb{}
+print("START")
+p0 := pe{|
+k1_kwarg_block_thunk_given(x, y) := { 0; c := x; r := ({ 0; _kwarg })((7, 8), 5, 'a, y); c = c * r; c }
+|}
+multi(dfs, p0, 'k1_kwarg_block_thunk_given, out_thunk)
+p1 := pe{|
+k2_kwarg_branch(x, y) := { 0; c := x; r := (if (x == 1) _kwarg else print)((7, 8), 5, 'a, () -> out_amb(y)); c = c * r; c }
+|}
+multi(dfs, p1, 'k2_kwarg_branch, 3)
+p6 := pe{|
+lp(g) := ({ 0; planck_for })([3], g)
+k7_for_block_last_call(x, y) := { c := x; c = c + 1; lp(out_amb); c = c * 2; c }
+|}
+multi(dfs, p6, 'k7_for_block_last_call, 3)
+p7 := pe{|
+fw(h @ Int, a, g) := 0
+fw(h, a, g) := h(a, g)
+k8_for_block_through_clauses(x, y) := { c := x; c = c + 1; fw({ 0; planck_for }, [3], out_amb); c = c * 2; c }
+|}
+multi(dfs, p7, 'k8_for_block_through_clauses, 3)
+p8 := pe{|
+run0(th) := th()
+k9_for_block_in_lambda(x, y) := { c := x; c = c + 1; run0(() -> ({ 0; planck_for })([3], out_amb)); c = c * 2; c }
+|}
+multi(dfs, p8, 'k9_for_block_in_lambda, 3)
+p9 := pe{|
+module mm { export go(a, g) := ({ 0; planck_for })(a, g) }
+k10_for_block_in_module(x, y) := { c := x; c = c + 1; mm::go([3], out_amb); c = c * 2; c }
+|}
+multi(dfs, p9, 'k10_for_block_in_module, 3)
+print("END")

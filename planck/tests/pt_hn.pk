@@ -1,0 +1,121 @@
+import pe
+import string
+import list
+import table
+print("LOADED")
+dfs(f, vs) := handle { r := f(); [r] } with (Amb{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+dfs_break(f, vs) := handle { r := f(); [r] } with (Break{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+dfs_continue(f, vs) := handle { r := f(); [r] } with (Continue{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+out_call(f, v) := f(v)
+out_call0(f) := f()
+out_list(fs, v) := fs.first()(v)
+out_term(b, v) := arg(b, 0)(v)
+kept_outside := table::new()
+out_keep(f) := { kept_outside.set("a", f); 0 }
+out_fire(v) := kept_outside.get("a", none)(v)
+out_fire0() := kept_outside.get("a", none)()
+out_pause() := perform Pause{}
+helper(v) := v + 1
+describe(v) := 5
+out_describe(v) := describe(v)
+out_loop(xs) := { s := 0; for (v in xs) { s = s + v }; s }
+run(r) := eval(r, env_global())
+whiles(e) := if (type(e) != MExpr) 0 else {
+    n := if (head(e) == 'While) 1 else 0
+    i := 0
+    while (i < arity(e)) { n = n + whiles(arg(e, i)); i = i + 1 }
+    n
+}
+nodes(e) := if (type(e) != MExpr) 1 else {
+    n := 1
+    i := 0
+    while (i < arity(e)) { n = n + nodes(arg(e, i)); i = i + 1 }
+    n
+}
+multi(d, p, f, y) := {
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(1, y), [10, 20])
+    b := pe::specialize(p, f, [('x, 1)])
+    g := run(b)
+    n := d(() -> g(y), [10, 20])
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+plain(p, f, n, y) := {
+    eval(p, env_global())
+    o := eval(f, env_global())(n, y)
+    b := pe::specialize(p, f, [('n, n)])
+    r := run(b)(y)
+    print((if (o == r) "same" else "DIFF", f, o, r, ("while", whiles(b)), ("nodes", nodes(b))))
+}
+dfs_return(f, vs) := handle { r := f(); [r] } with (Return{w0}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+usual_for := planck_for
+keeper77 := (ys, f) -> if (ys == [77]) { out_keep(f); 0 } else usual_for(ys, f)
+out_swap() := { planck_for = keeper77; 0 }
+restore() := { planck_for = usual_for; 0 }
+multi_first(d, p, f, y) := {
+    print(("usual before specialize", planck_for == usual_for))
+    b := pe::specialize(p, f, [('x, 1)])
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(1, y), [10, 20])
+    g := run(b)
+    n := d(() -> g(y), [10, 20])
+    restore()
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+out_amb(v) := v + perform Amb{}
+out_sub(v @ Int) := v + perform Amb{}
+multi3(d, p, f, y) := {
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(1, y), [10, 20, 30])
+    b := pe::specialize(p, f, [('x, 1)])
+    g := run(b)
+    n := d(() -> g(y), [10, 20, 30])
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+multi_s(d, p, f, xv, y) := {
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(xv, y), [10, 20])
+    b := pe::specialize(p, f, [('x, xv)])
+    g := run(b)
+    n := d(() -> g(y), [10, 20])
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+usual_add := int_add
+performing_add(a, b) := if (a == 7700) usual_add(usual_add(a, b), perform Amb{}) else usual_add(a, b)
+out_swap_add() := { int_add = performing_add; 0 }
+restore_add() := { int_add = usual_add; 0 }
+mfa(d, p, f, y, mid) := {
+    b := pe::specialize(p, f, [('x, 1)])
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(1, y), [10, 20])
+    if (mid) restore_add() else 0
+    g := run(b)
+    n := d(() -> g(y), [10, 20])
+    restore_add()
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+print("START")
+p0 := pe{|
+n1_add_set_inside_function(x, y) := { int_add = performing_add; c := x; r := 7700 + y; c = c * r; c }
+|}
+mfa(dfs, p0, 'n1_add_set_inside_function, 3, true)
+p1 := pe{|
+int_add = performing_add
+n2_add_set_at_top(x, y) := { 0; c := x; r := 7700 + y; c = c * r; c }
+|}
+mfa(dfs, p1, 'n2_add_set_at_top, 3, false)
+p2 := pe{|
+n4_add_swapped_by_outside_call(x, y) := { out_swap_add(); c := x; r := 7700 + y; c = c * r; c }
+|}
+mfa(dfs, p2, 'n4_add_swapped_by_outside_call, 3, true)
+p3 := pe{|
+n5_add_swapped_then_static(x, y) := { out_swap_add(); c := x; r := 7700 + x; c = c * r; c }
+|}
+mfa(dfs, p3, 'n5_add_swapped_then_static, 3, true)
+p4 := pe{|
+(int_add, spare) := (performing_add, 0)
+n3_add_destructured_at_top(x, y) := { 0; c := x; r := 7700 + y; c = c * r; c }
+|}
+mfa(dfs, p4, 'n3_add_destructured_at_top, 3, false)
+int_add := usual_add
+print("END")
