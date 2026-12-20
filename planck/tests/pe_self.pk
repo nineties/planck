@@ -412,6 +412,69 @@ early := body_of('(module early {
     export size(t) := t.len()
 }))
 check(loads_in(pe::specialize(early, 'size, [])), 0)
+bare := body_of('(module bare {
+    import table
+    nowhere_defined
+    export size(t) := t.len()
+}))
+check(loads_in(pe::specialize(bare, 'size, [])), 0)
+calling_unbound := body_of('(module calling_unbound {
+    import table
+    export other(x) := nowhere_fn(x)
+    export size(t) := t.len()
+}))
+check(loads_in(pe::specialize(calling_unbound, 'size, [])), 0)
+deep_lambda := body_of('(module deep_lambda {
+    import table
+    pick := a -> b -> a + nowhere_defined
+    export size(t) := t.len()
+}))
+check(loads_in(pe::specialize(deep_lambda, 'size, [])), 0)
+deep_module := body_of('(module deep_module {
+    import table
+    module deep {
+        export one(q) := q + nowhere_defined
+    }
+    export size(t) := t.len()
+}))
+check(loads_in(pe::specialize(deep_module, 'size, [])), 0)
+handling := body_of('(module handling {
+    import table
+    held(x) := handle { x } with (Stop{}, k) -> nowhere_defined
+    export size(t) := t.len()
+}))
+check(loads_in(pe::specialize(handling, 'size, [])), 0)
+forward := body_of('(module forward {
+    import table
+    before(x) := behind(x)
+    behind(x) := x
+    export size(t) := t.len()
+}))
+check(loads_in(pe::specialize(forward, 'size, [])), 0)
+branch_local := body_of('(module branch_local {
+    import table
+    held(x) := { if (x > 0) { inside := 1 } else 0; inside }
+    export size(t) := t.len()
+}))
+check(loads_in(pe::specialize(branch_local, 'size, [])), 0)
+fusing := body_of('(module fusing {
+    import table
+    limit := 5
+    limit(x) := x
+    export size(t) := t.len()
+}))
+check(loads_in(pe::specialize(fusing, 'size, [])), 0)
+bound_names := body_of('(module bound_names {
+    import table
+    fun odd
+    even(n) := if (n == 0) true else odd(n - 1)
+    odd(n) := if (n == 0) false else even(n - 1)
+    held(nowhere_fn) := { nowhere_defined := nowhere_fn; nowhere_defined }
+    picked := nowhere_defined -> nowhere_defined
+    export size(t) := t.len()
+}))
+r = same(bound_names, 'size, f -> f(sized))
+check(loads_in(r), 1)
 shadowing := body_of('(module shadowing {
     _member(m, name) := 0
     import table (new)

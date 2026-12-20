@@ -1023,25 +1023,91 @@ module pe {
 
     table_writers := ['_module, 'type_new, 'arg]
 
-    reads_unbound(items) := {
-        seen := ['true, 'false, 'none]
+    has_value(x) := handle { eval(x, env_global()); true } with (Error{_, _}, k) -> false
+
+    defined_within(e) := if (type(e) != MExpr or head(e) == 'Quote) []
+        else if (defines(e)) arg(e, 0) :: defined_within(arg(e, 1))
+        else parts(e).concat_map(defined_within)
+
+    constant_names := ['true, 'false, 'none]
+
+    target(x) := type(x) == Symbol and not(constant_names.member(x))
+
+    resolved(x, seen, later) := seen.member(x) or not(later.member(x)) and has_value(x)
+
+    fun reads
+
+    reads_each(es, seen, later) := es.foldl((acc, e) -> reads(e, acc, later), seen)
+
+    reads_within(e, seen, later) := if (reads(e, seen, later) == none) none else seen
+
+    reads_lambda(e, seen, later) := if (not(lambda_form(e))) none else {
+        ps := parts(arg(e, 0))
+        final := if (ps == []) none else ps.last()
+        spread := is_head(final, 'Rest) and arity(final) == 1 and target(arg(final, 0))
+        fixed := if (spread) ps.take(ps.length() - 1) else ps
+        names := fixed.concat_map(pattern_names).append(if (spread) [arg(final, 0)] else [])
+        if (not(fixed.all(pattern)) or not(distinct(names)) or
+            reads_each(fixed.concat_map(pattern_types), seen, later) == none) none
+        else reads_within(arg(e, 1), names.append(seen), later)
+    }
+
+    reads = (e, seen, later) -> if (seen == none) none
+        else if (type(e) == Symbol) {
+            if (constant_names.member(e) or resolved(e, seen, later)) seen else none
+        } else if (type(e) != MExpr) seen
+        else {
+            h := head(e)
+            n := arity(e)
+            if (h == 'Quote) { if (n == 1) seen else none }
+            else if (h == float_tag) seen
+            else if (h == 'Def and n == 2 and target(arg(e, 0))) {
+                after := reads(arg(e, 1), seen, later)
+                if (after == none) none else arg(e, 0) :: after
+            } else if (h == 'Defun and n == 2 and target(arg(e, 0))) reads(arg(e, 1), arg(e, 0) :: seen, later)
+            else if (h == 'Set and n == 2 and target(arg(e, 0))) {
+                after := reads(arg(e, 1), seen, later)
+                if (after == none or not(resolved(arg(e, 0), after, later))) none else after
+            } else if (h == 'Do) reads_each(parts(e), seen, later)
+            else if (h == 'If and n == 3) {
+                after := reads(arg(e, 0), seen, later)
+                if (reads_within(arg(e, 1), after, later) == none) none else reads_within(arg(e, 2), after, later)
+            } else if (h == 'While and n == 2) reads_within(arg(e, 1), reads(arg(e, 0), seen, later), later)
+            else if (h == 'Lambda) { if (reads_lambda(e, seen, later) == none) none else seen }
+            else if (h == 'Apply and n == 2 and is_head(arg(e, 1), 'Tuple))
+                reads_each(arg(e, 0) :: parts(arg(e, 1)), seen, later)
+            else if (h == 'Fusion and n == 2 or h == 'Perform and n == 1) reads_each(parts(e), seen, later)
+            else if (h == 'Handle and n == 2) reads(arg(e, 1), reads_within(arg(e, 0), seen, later), later)
+            else if (constructor(h)) reads_each(parts(e), seen, later)
+            else none
+        }
+
+    fuses_value(items) := {
+        values := []
         found := false
         for (d in items) {
-            if (defines(d) and type(arg(d, 1)) == Symbol and not(seen.member(arg(d, 1)))) found = true else 0
-            seen = visible(d).append(seen)
+            if (defines(d) and head(d) == 'Defun) {
+                if (values.member(arg(d, 0))) found = true else 0
+            } else if (defines(d)) {
+                e := arg(d, 1)
+                values = if (e == none or e == 'none or lambda_form(e)) minus(values, [arg(d, 0)])
+                    else arg(d, 0) :: values
+            } else 0
         }
         found
     }
 
-    settled(items) := {
+    shaped(items) := {
         tags := items.filter(d -> defines(d) and arg(d, 0) == module_tag)
-        plain(d) := type(d) != MExpr or is_import(d) or
+        plain(d) := type(d) != MExpr or is_import(d) and not(is_call_of(d, 'eval)) or
             registers(d) and tags != [] and registers_own_type(d) or
             defines(d) and (arg(d, 0) == module_tag or quiet(d) or is_import(arg(d, 1)) or
-                is_inner_module(arg(d, 1)) and settled(parts(arg(arg(arg(d, 1), 0), 1))))
-        tags.length() <= 1 and tags.all(names_own_type) and not(reads_unbound(items)) and
+                is_inner_module(arg(d, 1)) and shaped(parts(arg(arg(arg(d, 1), 0), 1))))
+        tags.length() <= 1 and tags.all(names_own_type) and not(fuses_value(items)) and
             not(items.concat_map(visible).any(x -> table_writers.member(x))) and items.all(plain)
     }
+
+    settled(items) := shaped(items) and reads_each(items, [], defined_within(term('Do, items))) != none
 
     extended := ['_method, '_index_get, '_index_set, '_iter, 'planck_for]
 
