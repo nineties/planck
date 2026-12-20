@@ -130,8 +130,7 @@ agree(state, 'parity1, [('i, 5)], f -> f(5), f -> f())
 same(state, 'parity1, f -> (f(7), f(8)))
 same(state, 'choice, f -> f(1))
 r = pe::specialize(state, 'plain, [])
-check(arity(inner(r)), 2)
-check(arg(inner(r), 0), '(_import_module("list", 'list)))
+check(has_definitions(r), false)
 check(observe(() -> run(r)(1)), (2, []))
 
 section("the syntax of a module in its definitions")
@@ -292,6 +291,8 @@ measured := body_of('(module measured {
     export size(t) := t.len()
     export later(t) := { import table; t.len() }
     export plain(x) := x + 1
+    export at(t) := t[1]
+    export total(xs) := { n := 0; for (x in xs) n = n + x; n }
 }))
 r = same(measured, 'size, f -> f(sized))
 check(loads_in(r), 1)
@@ -299,6 +300,10 @@ check(arity(inner(r)), 2)
 r = same(measured, 'later, f -> f(sized))
 check(loads_in(r), 2)
 r = same(measured, 'plain, f -> f(1))
+check(has_definitions(r), false)
+r = same(measured, 'at, f -> f(sized))
+check(loads_in(r), 1)
+r = same(measured, 'total, f -> f([1, 2, 3]))
 check(loads_in(r), 1)
 within := body_of('(module within {
     module deep {
