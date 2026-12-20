@@ -1,0 +1,109 @@
+import pe
+import os
+print("LOADED")
+elements(e) := {
+    r := []
+    i := arity(e)
+    while (i > 0) {
+        i = i - 1
+        r = arg(e, i) :: r
+    }
+    r
+}
+body_of(m) := arg(arg(arg(m, 1), 0), 1)
+written(x) := if (x == none) "none" else if (x == true) "true" else if (x == false) "false"
+    else if (type(x) == Int) { if (x < 0) f"(0 - {0 - x})" else f"{x}" }
+    else if (type(x) == String) pretty::quote_string(x)
+    else if (type(x) == Symbol) string::concat("intern(", string::concat(pretty::quote_string(symbol::name(x)), ")"))
+    else if (type(x) == List) string::concat("[", string::concat(x.map(written).join(", "), "]"))
+    else if (type(x) == MExpr) string::concat("built(intern(", string::concat(pretty::quote_string(symbol::name(head(x))),
+        string::concat("), [", string::concat(elements(x).map(written).join(", "), "])"))))
+    else panic(f"a value that cannot be written: {type(x)}")
+prelude := "intern := sym_intern\nfill(a, i, []) := a\nfill(a, i, x :: xs) := { array_set(a, i, x); fill(a, i + 1, xs) }\ncount([]) := 0\ncount(x :: xs) := 1 + count(xs)\nbuilt(h, xs) := mexpr_new(h, fill(array_new(count(xs)), 0, xs))\n"
+cat(xs) := xs.foldl((acc, x) -> string::concat(acc, x), "")
+fresh(label, text) := {
+    file := f"tmp-hawk14-{label}.pk"
+    unwrap(os::write_file(file, text))
+    out := unwrap(os::run("./planck-bin/planck", Tuple{file}, "", ""))
+    print((label, "exit", out[0], "OUT", out[1], "ERR", out[2]))
+}
+whole(b, f) := `Apply{Lambda{Tuple{}, !mexpr_new('Do, elements(b).append([f]).list_to_array())}, Tuple{}}
+source(label, setup, src, call) := fresh(f"{label}_orig", cat([setup, src, "\n", call, "\n"]))
+alone(label, b, f, setup, call) := {
+    r := pe::specialize(b, f, [])
+    print((label, "residual", r))
+    fresh(f"{label}_resid", cat([prelude, setup, "r := ", written(r), "\ng := eval(r, env_global())\n", call, "\n"]))
+}
+handled(label, b, f, setup, before, after) := {
+    o := whole(b, f)
+    fresh(f"{label}_orig", cat([prelude, setup, "r := ", written(o), "\n", before, "eval(r, env_global())", after, "\n"]))
+    r := pe::specialize(b, f, [])
+    print((label, "residual", r))
+    fresh(f"{label}_resid", cat([prelude, setup, "r := ", written(r), "\n", before, "eval(r, env_global())", after, "\n"]))
+}
+alone2(label, b, f, setup, before, after) := {
+    r := pe::specialize(b, f, [])
+    print((label, "residual", r))
+    fresh(f"{label}_resid", cat([prelude, setup, "r := ", written(r), "\n", before, "eval(r, env_global())", after, "\n"]))
+}
+print("START")
+
+fresh("c1_orig", "t := table_new()\ntable_set(t, 1, 2)\nres := handle { eval('(module cm1 {\n    import hkp\n    import table\n    export f(t) := t.len()\n}), env_global()); g := eval('(cm1::f), env_global()); g(t) } with (HkAsk{}, k) -> { print(\"handler\"); k(5) }\nprint((\"answer\", res))\n")
+alone2("c1", body_of('(module cm1 {
+    import hkp
+    import table
+    export f(t) := t.len()
+})), 'f, "t := table_new()\ntable_set(t, 1, 2)\n", "res := handle { g := ", "; g(t) } with (HkAsk{}, k) -> { print(\"handler\"); k(5) }\nprint((\"answer\", res))")
+fresh("c2_orig", "t := table_new()\ntable_set(t, 1, 2)\nres := handle { eval('(module cm2 {\n    import hkp\n    import table\n    export f(t) := t.len()\n}), env_global()); g := eval('(cm2::f), env_global()); g(t) } with (HkAsk{}, k) -> { print(\"handler\"); a := k(10); b := k(20); (a, b) }\nprint((\"answer\", res))\n")
+alone2("c2", body_of('(module cm2 {
+    import hkp
+    import table
+    export f(t) := t.len()
+})), 'f, "t := table_new()\ntable_set(t, 1, 2)\n", "res := handle { g := ", "; g(t) } with (HkAsk{}, k) -> { print(\"handler\"); a := k(10); b := k(20); (a, b) }\nprint((\"answer\", res))")
+fresh("c3_orig", "t := table_new()\ntable_set(t, 1, 2)\nres := handle { eval('(module cm3 {\n    import hknone\n    import table\n    export f(t) := t.len()\n}), env_global()); g := eval('(cm3::f), env_global()); g(t) } with (e, k) -> { print((\"handler got\", e)); 7 }\nprint((\"answer\", res))\n")
+alone2("c3", body_of('(module cm3 {
+    import hknone
+    import table
+    export f(t) := t.len()
+})), 'f, "t := table_new()\ntable_set(t, 1, 2)\n", "res := handle { g := ", "; g(t) } with (e, k) -> { print((\"handler got\", e)); 7 }\nprint((\"answer\", res))")
+fresh("c4_orig", "t := table_new()\ntable_set(t, 1, 2)\nres := handle { eval('(module cm4 {\n    import hknone\n    import table\n    export f(t) := t.len()\n}), env_global()); g := eval('(cm4::f), env_global()); g(t) } with (e, k) -> { print((\"handler got\", e)); k(0) }\nprint((\"answer\", res))\n")
+alone2("c4", body_of('(module cm4 {
+    import hknone
+    import table
+    export f(t) := t.len()
+})), 'f, "t := table_new()\ntable_set(t, 1, 2)\n", "res := handle { g := ", "; g(t) } with (e, k) -> { print((\"handler got\", e)); k(0) }\nprint((\"answer\", res))")
+fresh("c5_orig", "t := table_new()\ntable_set(t, 1, 2)\nres := handle { eval('(module cm5 {\n    import hkf\n    import table\n    export f(t) := t.len()\n}), env_global()); g := eval('(cm5::f), env_global()); g(t) } with (e, k) -> { print((\"handler got\", e)); k(0) }\nprint((\"answer\", res))\n")
+alone2("c5", body_of('(module cm5 {
+    import hkf
+    import table
+    export f(t) := t.len()
+})), 'f, "t := table_new()\ntable_set(t, 1, 2)\n", "res := handle { g := ", "; g(t) } with (e, k) -> { print((\"handler got\", e)); k(0) }\nprint((\"answer\", res))")
+fresh("c6_orig", "t := table_new()\ntable_set(t, 1, 2)\nres := handle { eval('(module cm6 {\n    import hkf\n    import hkf\n    import table\n    export f(t) := t.len()\n}), env_global()); g := eval('(cm6::f), env_global()); g(t) } with (e, k) -> { print((\"handler got\", e)); k(0) }\nprint((\"answer\", res))\n")
+alone2("c6", body_of('(module cm6 {
+    import hkf
+    import hkf
+    import table
+    export f(t) := t.len()
+})), 'f, "t := table_new()\ntable_set(t, 1, 2)\n", "res := handle { g := ", "; g(t) } with (e, k) -> { print((\"handler got\", e)); k(0) }\nprint((\"answer\", res))")
+fresh("c7_orig", "t := table_new()\ntable_set(t, 1, 2)\nres := handle { eval('(module cm7 {\n    import hkp\n    import table\n    import hkp\n    export f(t) := t.len()\n}), env_global()); g := eval('(cm7::f), env_global()); g(t) } with (HkAsk{}, k) -> { print(\"handler\"); a := k(10); b := k(20); (a, b) }\nprint((\"answer\", res))\n")
+alone2("c7", body_of('(module cm7 {
+    import hkp
+    import table
+    import hkp
+    export f(t) := t.len()
+})), 'f, "t := table_new()\ntable_set(t, 1, 2)\n", "res := handle { g := ", "; g(t) } with (HkAsk{}, k) -> { print(\"handler\"); a := k(10); b := k(20); (a, b) }\nprint((\"answer\", res))")
+fresh("c8_orig", "t := table_new()\ntable_set(t, 1, 2)\nres := handle { eval('(module cm8 {\n    import hkp\n    import table\n    export f(t) := { c := t.len(); c = c + perform HkAsk{}; c }\n}), env_global()); g := eval('(cm8::f), env_global()); g(t) } with (HkAsk{}, k) -> { print(\"handler\"); a := k(10); b := k(20); (a, b) }\nprint((\"answer\", res))\n")
+alone2("c8", body_of('(module cm8 {
+    import hkp
+    import table
+    export f(t) := { c := t.len(); c = c + perform HkAsk{}; c }
+})), 'f, "t := table_new()\ntable_set(t, 1, 2)\n", "res := handle { g := ", "; g(t) } with (HkAsk{}, k) -> { print(\"handler\"); a := k(10); b := k(20); (a, b) }\nprint((\"answer\", res))")
+fresh("c9_orig", "t := table_new()\ntable_set(t, 1, 2)\nres := handle { eval('(module cm9 {\n    import hka\n    import hkp\n    import hkb\n    import table\n    export f(t) := t.len()\n}), env_global()); g := eval('(cm9::f), env_global()); g(t) } with (HkAsk{}, k) -> { print(\"handler\"); a := k(10); b := k(20); (a, b) }\nprint((\"answer\", res))\n")
+alone2("c9", body_of('(module cm9 {
+    import hka
+    import hkp
+    import hkb
+    import table
+    export f(t) := t.len()
+})), 'f, "t := table_new()\ntable_set(t, 1, 2)\n", "res := handle { g := ", "; g(t) } with (HkAsk{}, k) -> { print(\"handler\"); a := k(10); b := k(20); (a, b) }\nprint((\"answer\", res))")
+print("END")

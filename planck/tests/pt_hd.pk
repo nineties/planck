@@ -1,0 +1,77 @@
+import pe
+import os
+print("LOADED")
+elements(e) := {
+    r := []
+    i := arity(e)
+    while (i > 0) {
+        i = i - 1
+        r = arg(e, i) :: r
+    }
+    r
+}
+body_of(m) := arg(arg(arg(m, 1), 0), 1)
+written(x) := if (x == none) "none" else if (x == true) "true" else if (x == false) "false"
+    else if (type(x) == Int) { if (x < 0) f"(0 - {0 - x})" else f"{x}" }
+    else if (type(x) == String) pretty::quote_string(x)
+    else if (type(x) == Symbol) string::concat("intern(", string::concat(pretty::quote_string(symbol::name(x)), ")"))
+    else if (type(x) == List) string::concat("[", string::concat(x.map(written).join(", "), "]"))
+    else if (type(x) == MExpr) string::concat("built(intern(", string::concat(pretty::quote_string(symbol::name(head(x))),
+        string::concat("), [", string::concat(elements(x).map(written).join(", "), "])"))))
+    else panic("a value that cannot be written")
+prelude := "intern := sym_intern\nfill(a, i, []) := a\nfill(a, i, x :: xs) := { array_set(a, i, x); fill(a, i + 1, xs) }\ncount([]) := 0\ncount(x :: xs) := 1 + count(xs)\nbuilt(h, xs) := mexpr_new(h, fill(array_new(count(xs)), 0, xs))\n"
+cat(xs) := xs.foldl((acc, x) -> string::concat(acc, x), "")
+fresh(label, text) := {
+    file := f"tmp-hawk14-{label}.pk"
+    unwrap(os::write_file(file, text))
+    out := unwrap(os::run("./planck-bin/planck", Tuple{file}, "", ""))
+    print((label, "exit", out[0], "OUT", out[1], "ERR", out[2]))
+}
+whole(b, f) := `Apply{Lambda{Tuple{}, !mexpr_new('Do, elements(b).append([f]).list_to_array())}, Tuple{}}
+source(label, setup, src, call) := fresh(f"{label}_orig", cat([setup, src, "\n", call, "\n"]))
+alone(label, b, f, setup, call) := {
+    r := pe::specialize(b, f, [])
+    print((label, "residual", r))
+    fresh(f"{label}_resid", cat([prelude, setup, "r := ", written(r), "\ng := eval(r, env_global())\n", call, "\n"]))
+}
+handled(label, b, f, setup, before, after) := {
+    o := whole(b, f)
+    fresh(f"{label}_orig", cat([prelude, setup, "r := ", written(o), "\n", before, "eval(r, env_global())", after, "\n"]))
+    r := pe::specialize(b, f, [])
+    print((label, "residual", r))
+    fresh(f"{label}_resid", cat([prelude, setup, "r := ", written(r), "\n", before, "eval(r, env_global())", after, "\n"]))
+}
+print("START")
+
+source("d1", "t := table_new()\ntable_set(t, 1, 2)\n", "module dm1 {\n    import hkc (*)\n    export f(x) := twice(x)\n}", "print((\"answer\", dm1::f(5)))")
+alone("d1", body_of('(module dm1 {
+    import hkc (*)
+    export f(x) := twice(x)
+})), 'f, "t := table_new()\ntable_set(t, 1, 2)\n", "print((\"answer\", g(5)))")
+source("d4", "t := table_new()\ntable_set(t, 1, 2)\n", "module dm4 {\n    import list\n    export f(xs) := { n := 0; for (x in xs) n = n + x; n }\n}", "print((\"answer\", dm4::f([1, 2, 3])))")
+alone("d4", body_of('(module dm4 {
+    import list
+    export f(xs) := { n := 0; for (x in xs) n = n + x; n }
+})), 'f, "t := table_new()\ntable_set(t, 1, 2)\n", "print((\"answer\", g([1, 2, 3])))")
+source("d5", "t := table_new()\ntable_set(t, 1, 2)\n", "module dm5 {\n    import hka\n    import string\n    export f(s) := s.len()\n}", "print((\"answer\", dm5::f(\"abc\")))")
+alone("d5", body_of('(module dm5 {
+    import hka
+    import string
+    export f(s) := s.len()
+})), 'f, "t := table_new()\ntable_set(t, 1, 2)\n", "print((\"answer\", g(\"abc\")))")
+source("d6", "t := table_new()\ntable_set(t, 1, 2)\n", "module dm6 {\n    export f(t) := t.len()\n}", "print((\"answer\", dm6::f(t)))")
+alone("d6", body_of('(module dm6 {
+    export f(t) := t.len()
+})), 'f, "t := table_new()\ntable_set(t, 1, 2)\n", "print((\"answer\", g(t)))")
+source("d7", "t := table_new()\ntable_set(t, 1, 2)\n", "module dm7 {\n    later() := { import table; 0 }\n    export f(t) := { later(); t.len() }\n}", "print((\"answer\", dm7::f(t)))")
+alone("d7", body_of('(module dm7 {
+    later() := { import table; 0 }
+    export f(t) := { later(); t.len() }
+})), 'f, "t := table_new()\ntable_set(t, 1, 2)\n", "print((\"answer\", g(t)))")
+source("d8", "t := table_new()\ntable_set(t, 1, 2)\n", "module dm8 {\n    import hka\n    import table\n    export f(t) := if (t == none) t.len() else 3\n}", "print((\"answer\", dm8::f(t)))")
+alone("d8", body_of('(module dm8 {
+    import hka
+    import table
+    export f(t) := if (t == none) t.len() else 3
+})), 'f, "t := table_new()\ntable_set(t, 1, 2)\n", "print((\"answer\", g(t)))")
+print("END")
