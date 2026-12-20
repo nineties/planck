@@ -1,0 +1,44 @@
+import pe
+import string
+import list
+import table
+print("LOADED")
+dfs(f, vs) := handle { r := f(); [r] } with (Amb{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+run(r) := eval(r, env_global())
+whiles(e) := if (type(e) != MExpr) 0 else {
+    n := if (head(e) == 'While) 1 else 0
+    i := 0
+    while (i < arity(e)) { n = n + whiles(arg(e, i)); i = i + 1 }
+    n
+}
+ev_top := pe{|
+ev_weights := Pk{1, 2, 3}
+ev_weighted(n, y) := { s := 0; i := 0; while (i < n) { s = s + ev_weights[i] * y; i = i + 1 }; s }
+|}
+eval(ev_top, env_global())
+ev_rem := pe{|
+ev_remainders(n, y) := { c := 1; i := 0; while (i < n) { c = c * 2 + int_mod(i, 3) + y; i = i + 1 }; c }
+|}
+eval(ev_rem, env_global())
+shown(tag, p, f, y) := {
+    o := dfs(() -> eval(f, env_global())(3, y), [10, 20])
+    print(("original", tag, o))
+    b := pe::specialize(p, f, [('n, 3)])
+    print(("made", tag, ("while", whiles(b))))
+    g := run(b)
+    n := dfs(() -> g(y), [10, 20])
+    print((if (o == n) "same" else "DIFF", tag, o, n))
+}
+usual_mod := int_mod
+shown("weights, nothing replaced", ev_top, 'ev_weighted, 5)
+shown("remainders, nothing replaced", ev_rem, 'ev_remainders, 5)
+int_mod = (a, b) -> usual_mod(a, b)
+shown("weights, int_mod replaced by a function that acts the same", ev_top, 'ev_weighted, 5)
+int_mod = usual_mod
+shown("weights, int_mod set back", ev_top, 'ev_weighted, 5)
+shown("remainders, int_mod set back", ev_rem, 'ev_remainders, 5)
+int_mod = (a, b) -> if (a == 1) usual_mod(perform Amb{}, b) else usual_mod(a, b)
+shown("weights, int_mod replaced by a function that performs", ev_top, 'ev_weighted, 5)
+shown("remainders, int_mod replaced by a function that performs", ev_rem, 'ev_remainders, 5)
+int_mod = usual_mod
+print("END")
