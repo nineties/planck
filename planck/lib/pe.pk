@@ -946,8 +946,9 @@ module pe {
             else trusted.filter(f -> if (type(f) == Symbol) not(shadowed.member(f))
                 else not(shadowed.member('_member) or shadowed.member(arg(arg(f, 1), 0))))
         steady_now := steady_values()
-        calm := list::range(0, steady.length()).filter(i -> steady_now.nth(i) == steady_usual.nth(i)).map(i ->
-            steady.nth(i)).filter(f -> not(opaque.member(f) or binds(prog, [f])))
+        calm := if (mentions('_import_defs, prog)) []
+            else list::range(0, steady.length()).filter(i -> steady_now.nth(i) == steady_usual.nth(i)).map(i ->
+                steady.nth(i)).filter(f -> not(opaque.member(f) or binds(prog, [f])))
         known_for := safe.member('planck_for)
         leaving := items.map(d -> without_loop_exits(d, known_for))
         performs := leaving.any(captures)
@@ -1214,18 +1215,21 @@ module pe {
             given.map(i -> Given{f, if (named) i else -1, target_of(xs.nth(i))})
         }
 
-        hide(calls, known, values) := calls.concat_map(c -> {
-            x := arg(c, 0)
-            if (is_head(c, 'Given)) {
-                v := arg(c, 2)
-                if (known.member(x) or values.member(x) or known.member(v)) []
-                else if (values.member(v)) [Given{x, arg(c, 1), none}]
-                else [c]
-            } else if (known.member(x)) []
-            else if (not(values.member(x))) [c]
-            else if (is_head(c, 'Held)) []
-            else [Called{none}]
-        })
+        hide(calls, known, values) := {
+            listed_in(xs, x) := x != none and xs.member(x)
+            calls.concat_map(c -> {
+                x := arg(c, 0)
+                if (is_head(c, 'Given)) {
+                    v := arg(c, 2)
+                    if (listed_in(known, x) or listed_in(values, x) or listed_in(known, v)) []
+                    else if (listed_in(values, v)) [Given{x, arg(c, 1), none}]
+                    else [c]
+                } else if (listed_in(known, x)) []
+                else if (not(listed_in(values, x))) [c]
+                else if (is_head(c, 'Held)) []
+                else [Called{none}]
+            })
+        }
 
         fun calls_in
 
