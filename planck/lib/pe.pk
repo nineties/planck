@@ -324,6 +324,19 @@ module pe {
 
     quoted_targets(e) := targets_at(e, false)
 
+    holed(e) := type(e) == MExpr and (head(e) == 'UnQuote or parts(e).any(holed))
+
+    unread_eval(e, quoted) := if (type(e) != MExpr) not(quoted) and e == 'eval
+        else if (head(e) == 'UnQuote) parts(e).any(a -> unread_eval(a, false))
+        else if (quoted or head(e) == 'Quote or head(e) == 'QuasiQuote) parts(e).any(a -> unread_eval(a, true))
+        else if (head(e) == 'Apply and arg(e, 0) == 'eval and arity(e) == 2 and is_head(arg(e, 1), 'Tuple) and
+                arity(arg(e, 1)) > 0) {
+            tree := arg(arg(e, 1), 0)
+            not((is_head(tree, 'Quote) or is_head(tree, 'QuasiQuote)) and arity(tree) == 1 and
+                not(holed(arg(tree, 0))) and not(unread_eval(arg(tree, 0), false))) or
+                parts(arg(e, 1)).drop(1).any(a -> unread_eval(a, false))
+        } else parts(e).any(a -> unread_eval(a, false))
+
     bindings(e, x) := if (type(e) != MExpr) 0
         else if (head(e) == 'Quote or head(e) == 'QuasiQuote) { if (mentions(x, e)) 1 else 0 }
         else {
@@ -1042,7 +1055,9 @@ module pe {
         items := parts(prog)
         section := section_names(items)
         listed := '_member :: trusted.map(f -> if (type(f) == Symbol) f else arg(arg(f, 1), 0))
-        rewritten := quoted_targets(prog).filter(x -> relied.append(steady).append(listed).member(x))
+        loose := unread_eval(prog, false)
+        rewritten := if (loose) relied.append(steady).append(listed)
+            else quoted_targets(prog).filter(x -> relied.append(steady).append(listed).member(x))
         replaced := union(items.concat_map(set_outside).append(rewritten), [])
         opaque := union(items.concat_map(redefined).append(rewritten), [])
         claimed := section.append(replaced).append(opaque)
@@ -1062,7 +1077,7 @@ module pe {
         performers := if (performs) performing(leaving.concat_map(function_values)) else []
         handed_out := performs and (leaving.any(keeps_continuation) or
             leaving.any(d -> hands_out(term('Do, [d, none]), performers, bound(d))) or
-            names_quoted(prog, performers) or open_selectors.any(x -> performers.member(x)))
+            names_quoted(prog, performers) or open_selectors.any(x -> performers.member(x)) or loose)
         names := if (is_module_body(items)) union(items.concat_map(visible), []) else []
         numbered := names.filter(x -> string::find_from(symbol::name(x), "%", 1) != none)
         plain_guards := not(binds(prog, ['equal, 'none]))
@@ -1075,7 +1090,7 @@ module pe {
         top_kinds := table::new()
         union(outer_names.append(rebound).append(whole_names), []).each(x -> top_kinds.set(x,
             if (section.member(x)) 'Clauses
-            else if (not(bindings(prog, x) == 1 and not(open_selectors.member(x)))) 'Other
+            else if (loose or not(bindings(prog, x) == 1 and not(open_selectors.member(x)))) 'Other
             else if (items.any(d -> is_head(d, 'Def) and arity(d) == 2 and arg(d, 0) == x and
                 type(arg(d, 1)) == Int)) 'Whole
             else if (items.any(d -> is_head(d, 'Def) and arg(d, 0) == x and written_value(arg(d, 1)))) 'Literal

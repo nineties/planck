@@ -1048,4 +1048,33 @@ calls_moved_in_hole(x, y) := { moves_standard_in_hole(); c := x; r := range(y, y
 same_once_and_twice(quoted_set_in_hole, 'calls_moved_in_hole, 3)
 range = usual_range
 
+section("an expression that eval takes without a quote that can be read")
+target_from_hole := pe{|
+moves_by_hole_target() := { t := 'range; eval(`Set{!t, outside_pair_pick}, env_global()); 0 }
+calls_moved_by_hole_target(x, y) := { moves_by_hole_target(); c := x; r := range(y, y); c = c + r; c + y }
+|}
+same_once_and_twice(target_from_hole, 'calls_moved_by_hole_target, 3)
+range = usual_range
+names_interned := pe{|
+interned_box := Pk{1, 2}
+interned_picks(v) := perform Amb{}
+interned_place := 0
+moves_by_interned() := {
+    eval(mexpr_new('Set, [symbol::intern("interned_place"), symbol::intern("interned_picks")].list_to_array()),
+        env_global())
+    0
+}
+reads_moved_by_interned(x, y) := { moves_by_interned(); c := x; r := interned_box[interned_place]; c = c + r; c + y }
+|}
+same_once_and_twice(names_interned, 'reads_moved_by_interned, 3)
+evaluated_twice := pe{|
+moves_by_two_evals() := {
+    eval(eval('QuasiQuote{Do{UnQuote{Set{range, outside_pair_pick}}}}, env_global()), env_global())
+    0
+}
+calls_moved_by_two_evals(x, y) := { moves_by_two_evals(); c := x; r := range(y, y); c = c + r; c + y }
+|}
+same_once_and_twice(evaluated_twice, 'calls_moved_by_two_evals, 3)
+range = usual_range
+
 finish()
