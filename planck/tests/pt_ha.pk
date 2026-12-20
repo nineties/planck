@@ -1,0 +1,151 @@
+import pe
+import string
+import list
+import table
+print("LOADED")
+dfs(f, vs) := handle { r := f(); [r] } with (Amb{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+dfs_break(f, vs) := handle { r := f(); [r] } with (Break{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+dfs_continue(f, vs) := handle { r := f(); [r] } with (Continue{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+out_call(f, v) := f(v)
+out_call0(f) := f()
+out_list(fs, v) := fs.first()(v)
+out_term(b, v) := arg(b, 0)(v)
+kept_outside := table::new()
+out_keep(f) := { kept_outside.set("a", f); 0 }
+out_fire(v) := kept_outside.get("a", none)(v)
+out_fire0() := kept_outside.get("a", none)()
+out_pause() := perform Pause{}
+helper(v) := v + 1
+describe(v) := 5
+out_describe(v) := describe(v)
+out_loop(xs) := { s := 0; for (v in xs) { s = s + v }; s }
+run(r) := eval(r, env_global())
+whiles(e) := if (type(e) != MExpr) 0 else {
+    n := if (head(e) == 'While) 1 else 0
+    i := 0
+    while (i < arity(e)) { n = n + whiles(arg(e, i)); i = i + 1 }
+    n
+}
+nodes(e) := if (type(e) != MExpr) 1 else {
+    n := 1
+    i := 0
+    while (i < arity(e)) { n = n + nodes(arg(e, i)); i = i + 1 }
+    n
+}
+multi(d, p, f, y) := {
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(1, y), [10, 20])
+    b := pe::specialize(p, f, [('x, 1)])
+    g := run(b)
+    n := d(() -> g(y), [10, 20])
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+plain(p, f, n, y) := {
+    eval(p, env_global())
+    o := eval(f, env_global())(n, y)
+    b := pe::specialize(p, f, [('n, n)])
+    r := run(b)(y)
+    print((if (o == r) "same" else "DIFF", f, o, r, ("while", whiles(b)), ("nodes", nodes(b))))
+}
+dfs_return(f, vs) := handle { r := f(); [r] } with (Return{w0}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+fresh(d, p, f, y) := {
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(1, y), [10, 20])
+    eval(p, env_global())
+    b := pe::specialize(p, f, [('x, 1)])
+    g := run(b)
+    n := d(() -> g(y), [10, 20])
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+q_moved_place := 0
+q_whole_place := 0
+q_outside_pick(v) := perform Amb{}
+q_outside_mover() := { q_moved_place = q_outside_pick; 0 }
+q_outside_whole() := { q_whole_place = 1; 0 }
+dfs_later(f, vs) := {
+    first := handle { r := f(); [r] } with (Amb{}, k) -> { kept_outside.set("k", k); [] }
+    k := kept_outside.get("k", none)
+    vs.foldl((acc, v) -> acc.append(k(v)), first)
+}
+h1 := pe{|
+h1_box := Pk{1, 2}
+h1_picks(v) := perform Amb{}
+h1_place := 0
+h1_moves() := { es := ['Set{h1_place, h1_picks}]; eval(es.first(), env_global()); 0 }
+h1_listed(x, y) := { h1_moves(); c := x; r := h1_box[h1_place]; c = c + r; c + y }
+|}
+fresh(dfs, h1, 'h1_listed, 3)
+h2 := pe{|
+h2_box := Pk{1, 2}
+h2_picks(v) := perform Amb{}
+h2_place := 0
+h2_expr() := 'Set{h2_place, h2_picks}
+h2_moves() := { eval(h2_expr(), env_global()); 0 }
+h2_returned(x, y) := { h2_moves(); c := x; r := h2_box[h2_place]; c = c + r; c + y }
+|}
+fresh(dfs, h2, 'h2_returned, 3)
+h3 := pe{|
+h3_box := Pk{1, 2}
+h3_picks(v) := perform Amb{}
+h3_place := 0
+h3_do(e) := { eval(e, env_global()); 0 }
+h3_passed(x, y) := { h3_do('Set{h3_place, h3_picks}); c := x; r := h3_box[h3_place]; c = c + r; c + y }
+|}
+fresh(dfs, h3, 'h3_passed, 3)
+h4 := pe{|
+h4_box := Pk{1, 2}
+h4_picks(v) := perform Amb{}
+h4_place := 0
+h4_moves(h4_place) := { eval('Set{h4_place, h4_picks}, env_global()); 0 }
+h4_argument(x, y) := { h4_moves(7); c := x; r := h4_box[h4_place]; c = c + r; c + y }
+|}
+fresh(dfs, h4, 'h4_argument, 3)
+h5 := pe{|
+h5_box := Pk{1, 2}
+h5_picks(v) := perform Amb{}
+h5_place := 0
+h5_moves() := { eval('Set{h5_place, 1}, env_global()); eval('Set{h5_place, h5_picks}, env_global()); 0 }
+h5_two_quotes(x, y) := { h5_moves(); c := x; r := h5_box[h5_place]; c = c + r; c + y }
+|}
+fresh(dfs, h5, 'h5_two_quotes, 3)
+h6 := pe{|
+h6_box := Pk{1, 2}
+h6_picks(v) := perform Amb{}
+h6_place := 0
+h6_moves() := { eval('Set{h6_place, h6_picks}, env_global()); 0 }
+h6_returns(x, y) := { h6_moves(); c := x; if (y > 0) { r := h6_box[h6_place]; c = c + r; return c + y } else 0; 0 }
+|}
+fresh(dfs, h6, 'h6_returns, 3)
+h7 := pe{|
+h7_box := Pk{1, 2}
+h7_picks(v) := perform Amb{}
+h7_place := 0
+h7_moves() := { eval('Set{h7_place, h7_picks}, env_global()); 0 }
+h7_breaks(x, y) := { h7_moves(); c := x; i := 0; while (i < 5) { r := h7_box[h7_place]; c = c + r; if (r > 5) break else 0; i = i + 1 }; c + y }
+|}
+fresh(dfs, h7, 'h7_breaks, 3)
+h8 := pe{|
+h8_box := Pk{1, 2}
+h8_picks(v) := perform Amb{}
+h8_place := 0
+h8_moves() := { g := (h8_place, h8_picks) -> eval('Set{h8_place, h8_picks}, env_global()); g(5, 6); 0 }
+h8_hidden(x, y) := { h8_moves(); c := x; r := h8_box[h8_place]; c = c + r; c + y }
+|}
+fresh(dfs, h8, 'h8_hidden, 3)
+h11 := pe{|
+h11_box := Pk{1, 2}
+h11_picks(v) := perform Amb{}
+h11_place := 0
+h11_moves() := { t := symbol::intern("h11_place"); eval(`Set{!t, h11_picks}, env_global()); 0 }
+h11_hole_target(x, y) := { h11_moves(); c := x; r := h11_box[h11_place]; c = c + r; c + y }
+|}
+fresh(dfs, h11, 'h11_hole_target, 3)
+h9 := pe{|
+h9_box := Pk{1, 2}
+h9_picks(v) := perform Amb{}
+h9_place := 0
+h9_moves() := { eval('Set{h9_place, h9_picks}, env_global()); 0 }
+h9_later(x, y) := { h9_moves(); c := x; r := h9_box[h9_place]; c = c + r; c + y }
+|}
+fresh(dfs_later, h9, 'h9_later, 3)
+print("END")
