@@ -1,0 +1,186 @@
+import pe
+import string
+import list
+import table
+print("LOADED")
+dfs(f, vs) := handle { r := f(); [r] } with (Amb{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+dfs_break(f, vs) := handle { r := f(); [r] } with (Break{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+dfs_continue(f, vs) := handle { r := f(); [r] } with (Continue{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+out_call(f, v) := f(v)
+out_call0(f) := f()
+out_list(fs, v) := fs.first()(v)
+out_term(b, v) := arg(b, 0)(v)
+kept_outside := table::new()
+out_keep(f) := { kept_outside.set("a", f); 0 }
+out_fire(v) := kept_outside.get("a", none)(v)
+out_fire0() := kept_outside.get("a", none)()
+out_pause() := perform Pause{}
+helper(v) := v + 1
+describe(v) := 5
+out_describe(v) := describe(v)
+out_loop(xs) := { s := 0; for (v in xs) { s = s + v }; s }
+run(r) := eval(r, env_global())
+whiles(e) := if (type(e) != MExpr) 0 else {
+    n := if (head(e) == 'While) 1 else 0
+    i := 0
+    while (i < arity(e)) { n = n + whiles(arg(e, i)); i = i + 1 }
+    n
+}
+nodes(e) := if (type(e) != MExpr) 1 else {
+    n := 1
+    i := 0
+    while (i < arity(e)) { n = n + nodes(arg(e, i)); i = i + 1 }
+    n
+}
+multi(d, p, f, y) := {
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(1, y), [10, 20])
+    b := pe::specialize(p, f, [('x, 1)])
+    g := run(b)
+    n := d(() -> g(y), [10, 20])
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+plain(p, f, n, y) := {
+    eval(p, env_global())
+    o := eval(f, env_global())(n, y)
+    b := pe::specialize(p, f, [('n, n)])
+    r := run(b)(y)
+    print((if (o == r) "same" else "DIFF", f, o, r, ("while", whiles(b)), ("nodes", nodes(b))))
+}
+dfs_return(f, vs) := handle { r := f(); [r] } with (Return{w0}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+usual_for := planck_for
+keeper77 := (ys, f) -> if (ys == [77]) { out_keep(f); 0 } else usual_for(ys, f)
+out_swap() := { planck_for = keeper77; 0 }
+restore() := { planck_for = usual_for; 0 }
+multi_first(d, p, f, y) := {
+    print(("usual before specialize", planck_for == usual_for))
+    b := pe::specialize(p, f, [('x, 1)])
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(1, y), [10, 20])
+    g := run(b)
+    n := d(() -> g(y), [10, 20])
+    restore()
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+out_amb(v) := v + perform Amb{}
+out_sub(v @ Int) := v + perform Amb{}
+multi3(d, p, f, y) := {
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(1, y), [10, 20, 30])
+    b := pe::specialize(p, f, [('x, 1)])
+    g := run(b)
+    n := d(() -> g(y), [10, 20, 30])
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+multi_s(d, p, f, xv, y) := {
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(xv, y), [10, 20])
+    b := pe::specialize(p, f, [('x, xv)])
+    g := run(b)
+    n := d(() -> g(y), [10, 20])
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+amb2(a, b) := a + b + perform Amb{}
+out_thunk() := 5 + perform Amb{}
+amb_for(ys, f) := ys.first() + 1 + perform Amb{}
+print("START")
+amb4(a, b, c2, d) := 5 + perform Amb{}
+module fakestr { export length(v) := 3 + perform Amb{} }
+out_quiet(v) := v + 1
+out_seven(v) := { perform Amb{}; 7 }
+ext_k1(n) := n + perform Amb{}
+ext_k2(n) := n + perform Amb{}
+ext_k3(a, b) := a + b + perform Amb{}
+usual_print := print
+multi_pf(d, p, f, y) := {
+    b := pe::specialize(p, f, [('x, 1)])
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(1, y), [10, 20])
+    g := run(b)
+    n := d(() -> g(y), [10, 20])
+    print = usual_print
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+fz := ((7, b) -> b) | amb2
+print(("type of fused", type(fz), type(amb2)))
+out_add2(a, b) := a + b
+out_inc(v) := v + 1
+note_box := table::new()
+note_box.set("n", [])
+out_note(v) := { note_box.set("n", v :: note_box.get("n", [])); v }
+out_notes() := { r := note_box.get("n", []); note_box.set("n", []); r }
+mk_tab() := { t := table::new(); t.set(0, 5); t.set(1, 6); t.set(2, 7); t }
+mk_ftab() := { t := table::new(); t.set(0, out_amb); t.set(1, out_amb); t }
+out_text() := "abc"
+later(f, vs) := {
+    kept_outside.set("k", none)
+    first := handle { r := f(); [r] } with (Amb{}, k) -> { kept_outside.set("k", k); k(5) }
+    k2 := kept_outside.get("k", none)
+    if (k2 == none) first else vs.foldl((acc, v) -> acc.append(k2(v)), first)
+}
+once(f, vs) := [f()]
+usual_get := _index_get
+out_swap_get() := { _index_get = ((f @ Function, i @ Int) -> f(i)) | _index_get; 0 }
+multi_get(d, p, f, y) := {
+    b := pe::specialize(p, f, [('x, 1)])
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(1, y), [10, 20])
+    _index_get = usual_get
+    g := run(b)
+    n := d(() -> g(y), [10, 20])
+    _index_get = usual_get
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+print("EXTRA")
+p1 := pe{|
+conf_h1 := Pk{1, 2, 3, 4}
+h1_index_counting_down_from_parameter(n, y) := { s := 0; i := n; while (i > 0) { i = i - 1; s = s + conf_h1[i] * y }; s }
+|}
+plain(p1, 'h1_index_counting_down_from_parameter, 3, 3)
+p2 := pe{|
+conf_h2 := Pk{1, 2, 3, 4}
+h2_index_by_static_parameter(n, y) := { s := 0; i := 0; while (i < n) { s = s + conf_h2[n] * y + i; i = i + 1 }; s }
+|}
+plain(p2, 'h2_index_by_static_parameter, 3, 3)
+p3 := pe{|
+k_h3 := 1
+conf_h3 := Pk{1, 2, 3}
+h3_index_by_top_constant(n, y) := { s := 0; i := 0; while (i < n) { s = s + conf_h3[k_h3] * y + i; i = i + 1 }; s }
+|}
+plain(p3, 'h3_index_by_top_constant, 3, 3)
+p4 := pe{|
+conf_h4 := Pk{1, 2, 3}
+h4_index_defined_inside_loop(n, y) := { s := 0; i := 0; while (i < n) { j := 2 - i; s = s + conf_h4[j] * y; i = i + 1 }; s }
+|}
+plain(p4, 'h4_index_defined_inside_loop, 3, 3)
+p5 := pe{|
+conf_h5 := Pk{1, 2, 3}
+h5_index_by_if_expression(n, y) := { s := 0; i := 0; while (i < n) { s = s + conf_h5[if (i < 1) 0 else 2] * y; i = i + 1 }; s }
+|}
+plain(p5, 'h5_index_by_if_expression, 3, 3)
+p6 := pe{|
+grid_h6 := Pk{Pk{1, 2}, Pk{3, 4}, Pk{5, 6}}
+h6_index_twice_over_top_term(n, y) := { s := 0; i := 0; while (i < n) { s = s + grid_h6[i][1] * y; i = i + 1 }; s }
+|}
+plain(p6, 'h6_index_twice_over_top_term, 3, 3)
+p7 := pe{|
+conf_h7 := Pk{1, 2, 3}
+h7_for_inside_while_over_top_term(n, y) := { s := 0; i := 0; while (i < n) { for (j in [0, 1]) { s = s + conf_h7[j] * y }; i = i + 1 }; s }
+|}
+plain(p7, 'h7_for_inside_while_over_top_term, 3, 3)
+p8 := pe{|
+tab_h8 := mk_tab()
+h8_index_over_top_table(n, y) := { s := 0; i := 0; while (i < n) { s = s + tab_h8[i] * y; i = i + 1 }; s }
+|}
+plain(p8, 'h8_index_over_top_table, 3, 3)
+p9 := pe{|
+str_h9 := out_text()
+h9_index_over_top_computed_string(n, y) := { s := 0; i := 0; while (i < n) { s = s + (if (str_h9[i] == "b") y else 1); i = i + 1 }; s }
+|}
+plain(p9, 'h9_index_over_top_computed_string, 3, 3)
+p10 := pe{|
+arr_h10 := array_new(3)
+h10_store_into_top_array(n, y) := { i := 0; while (i < n) { arr_h10[i] = y + i; i = i + 1 }; arr_h10[0] + arr_h10[1] * 10 + arr_h10[2] * 100 }
+|}
+plain(p10, 'h10_store_into_top_array, 3, 3)
+print("END")
