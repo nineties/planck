@@ -278,6 +278,47 @@ numbered := body_of('(module numbered {
 for (name in ["each%1", "xs%2", "x%3"])
     same(renamed(numbered, 'limit, symbol::intern(name)), 'each, f -> f([1, 2]))
 
+section("an import of the module that a residual without the names of the module needs")
+loads_in(e) := if (type(e) != MExpr) 0
+    else elements(e).foldl((n, a) -> n + loads_in(a), if (head(e) == 'Apply and arg(e, 0) == '_import_module) 1 else 0)
+sized := table::new()
+sized.set(1, 2)
+measured := body_of('(module measured {
+    import table
+    import table
+    switch := false
+    if (switch) { import symbol }
+    export size(t) := t.len()
+    export later(t) := { import table; t.len() }
+    export plain(x) := x + 1
+}))
+r = same(measured, 'size, f -> f(sized))
+check(loads_in(r), 1)
+check(arity(inner(r)), 2)
+r = same(measured, 'later, f -> f(sized))
+check(loads_in(r), 2)
+r = same(measured, 'plain, f -> f(1))
+check(loads_in(r), 1)
+within := body_of('(module within {
+    module deep {
+        import table
+        export one := 1
+    }
+    import symbol as marks
+    export size(t) := t.len()
+}))
+r = same(within, 'size, f -> f(sized))
+check(loads_in(r), 2)
+check(arity(inner(r)), 3)
+own_loader := body_of('(module own_loader {
+    _import_module(file, m) := note(file)
+    import table
+    export size(t) := t.len()
+}))
+r = pe::specialize(own_loader, 'size, [])
+check(has_definitions(r), false)
+check(run(r)(sized), 1)
+
 section("a small partial evaluator")
 tiny := body_of('(module tiny {
     ops := ['Add, 'Mul]
