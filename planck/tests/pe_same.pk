@@ -334,4 +334,57 @@ for (p in [(with_break, 'positions), (with_continue, 'counts), (with_for, 'sums)
         (arg(p, 1), false, eval(arg(p, 1), env_global())(3, (4, 5, 6, 7))))
 }
 
+section("a break or a continue resumed after its loop has ended, one form in each program")
+pause() := perform Pause{}
+term_to(b, v) := arg(b, 0)(v)
+break_first(thunk, vs) := handle { v := thunk(); [v] } with (Break{}, k) ->
+    vs.foldl((acc, v) -> acc.append(k(v)), [])
+continue_first(thunk, vs) := handle { v := thunk(); [v] } with (Continue{}, k) ->
+    vs.foldl((acc, v) -> acc.append(k(v)), [])
+same_resumed(order, program, f) := {
+    eval(program, env_global())
+    original := eval(f, env_global())
+    g := run(pe::specialize(program, f, [('x, 1)]))
+    check((f, order(() -> g(3), [10, 20])), (f, order(() -> original(1, 3), [10, 20])))
+}
+break_kept := pe{|
+waits(y) := { i := 0; while (i < 1) { i = i + 1; handle { pause(); break } with (Pause{}, k) -> { keep_outside(k); 0 } }; 0 }
+break_after_while(x, y) := { waits(y); c := x; r := fire_kept(0); c = c + r; c }
+|}
+same_resumed(break_first, break_kept, 'break_after_while)
+continue_kept := pe{|
+waits(y) := { i := 0; while (i < 1) { i = i + 1; handle { pause(); continue } with (Pause{}, k) -> { keep_outside(k); 0 } }; 0 }
+continue_after_while(x, y) := { waits(y); c := x; r := fire_kept(0); c = c + r; c }
+|}
+same_resumed(continue_first, continue_kept, 'continue_after_while)
+break_kept_in_for := pe{|
+waits(y) := { for (w in [1]) { handle { pause(); break } with (Pause{}, k) -> { keep_outside(k); 0 } }; 0 }
+break_after_for(x, y) := { waits(y); c := x; r := fire_kept(0); c = c + r; c }
+|}
+same_resumed(break_first, break_kept_in_for, 'break_after_for)
+continuation_returned := pe{|
+waits(y) := { g := 0; i := 0; while (i < 1) { i = i + 1; g = handle { pause(); break } with (Pause{}, k) -> k }; g }
+break_by_returned(x, y) := { g := waits(y); c := x; r := apply_to(g, 0); c = c + r; c }
+|}
+same_resumed(break_first, continuation_returned, 'break_by_returned)
+break_in_term := pe{|
+wraps(y) := { g := 0; i := 0; while (i < 1) { i = i + 1; (p -> { g = `Quote{!p}; 0 })(v -> { break }); if (y > 100) break }; g }
+break_by_term(x, y) := { 0; c := x; r := term_to(wraps(y), 0); c = c + r; c }
+|}
+same_resumed(break_first, break_in_term, 'break_by_term)
+continuation_kept := pe{|
+amb() := perform Amb{}
+waits(y) := { handle { pause(); amb() } with (Pause{}, k) -> { keep_outside(k); 0 } }
+amb_after_call(x, y) := { waits(y); c := x; r := fire_kept(0); c = c + r; c }
+|}
+same_resumed(depth_first, continuation_kept, 'amb_after_call)
+usual_for := planck_for
+planck_for = (ys, f) -> if (ys == [77]) { keep_outside(f); 0 } else usual_for(ys, f)
+for_replaced := pe{|
+keeps(y) := { for (w in [77]) { break }; 0 }
+break_by_kept_body(x, y) := { keeps(y); c := x; r := fire_kept(0); c = c + r; c }
+|}
+same_resumed(break_first, for_replaced, 'break_by_kept_body)
+planck_for = usual_for
+
 finish()
