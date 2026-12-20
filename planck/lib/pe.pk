@@ -78,6 +78,10 @@ module pe {
 
     usual := watched()
 
+    steady_values() := steady.map(f -> eval(f, env_global()))
+
+    steady_usual := steady_values()
+
     callers := [('planck_for, 1), ('_kwarg, 3), ('_index_get, 1)]
 
     run_by(f, xs) := {
@@ -938,6 +942,9 @@ module pe {
                 relied.append(steady).append(listed).any(x -> claimed.member(x))) []
             else trusted.filter(f -> if (type(f) == Symbol) not(shadowed.member(f))
                 else not(shadowed.member('_member) or shadowed.member(arg(arg(f, 1), 0))))
+        steady_now := steady_values()
+        calm := list::range(0, steady.length()).filter(i -> steady_now.nth(i) == steady_usual.nth(i)).map(i ->
+            steady.nth(i)).filter(f -> not(opaque.member(f)))
         known_for := safe.member('planck_for)
         leaving := items.map(d -> without_loop_exits(d, known_for))
         performs := leaving.any(captures)
@@ -1221,7 +1228,7 @@ module pe {
         calls_of(f, xs) := {
             fs := here_parts(f)
             own := if (type(f) == Symbol) {
-                    if (steady.member(f) and not(opaque.member(f))) [] else Called{f} :: handed(f, xs)
+                    if (calm.member(f)) [] else Called{f} :: handed(f, xs)
                 } else if (is_member_call(f)) union(if (safe.member(f)) [] else [Called{none}], calls_in(f))
                 else if (fs == []) union([Called{none}], calls_in(f))
                 else fs.foldl((acc, g) -> union(if (type(g) == Symbol) [Called{g}]
@@ -1526,7 +1533,7 @@ module pe {
 
         changes(e, x) := type(e) == MExpr and head(e) != 'Quote and head(e) != 'Lambda and not(is_slot(e)) and
             (head(e) == 'Set and arg(e, 0) == x or head(e) == 'Perform or
-                head(e) == 'Apply and (not(steady.member(arg(e, 0))) or opaque.member(arg(e, 0))) or
+                head(e) == 'Apply and not(calm.member(arg(e, 0))) or
                 parts(e).any(a -> changes(a, x)))
 
         ev_do(es, env, hist) := {
@@ -1946,15 +1953,15 @@ module pe {
             vals := arg(a, 1)
             cur := arg(a, 2)
             fn := fn_named(f)
-            folded := if (opaque.member(f)) none else fold(f, vals)
+            folded := if (calm.member(f)) fold(f, vals) else none
             k := if (f == cons_name and folded != none and not(holdable(arg(folded, 0)))) none else folded
             if (k == none and (fn == none or not(arg(fn, 3))) and
-                    (not(steady.member(f)) or opaque.member(f)) and arg(a, 0).any(s -> changes(s, f))) {
+                    not(calm.member(f)) and arg(a, 0).any(s -> changes(s, f))) {
                 n := fresh(f)
                 after(term('Def, [n, f]) :: arg(a, 0), grab(call(n, vals.map(expr)), cur))
             } else if (fn != none) after(arg(a, 0), call_user(fn, vals, cur, hist))
             else if (k != none) Res{arg(a, 0), Static{arg(k, 0)}, cur}
-            else if (steady.member(f) and not(opaque.member(f)))
+            else if (calm.member(f))
                 Res{arg(a, 0), Dyn{call(f, vals.map(expr))}, cur}
             else after(arg(a, 0), call_outside(f, not(noisy_name(f)), xs.append(run_by(f, xs)), vals, cur, hist))
         }
