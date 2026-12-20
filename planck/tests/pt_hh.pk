@@ -1,0 +1,112 @@
+import pe
+import string
+import list
+import table
+print("LOADED")
+dfs(f, vs) := handle { r := f(); [r] } with (Amb{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+dfs_break(f, vs) := handle { r := f(); [r] } with (Break{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+dfs_continue(f, vs) := handle { r := f(); [r] } with (Continue{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+out_call(f, v) := f(v)
+out_call0(f) := f()
+out_list(fs, v) := fs.first()(v)
+out_term(b, v) := arg(b, 0)(v)
+kept_outside := table::new()
+out_keep(f) := { kept_outside.set("a", f); 0 }
+out_fire(v) := kept_outside.get("a", none)(v)
+out_fire0() := kept_outside.get("a", none)()
+out_pause() := perform Pause{}
+helper(v) := v + 1
+describe(v) := 5
+out_describe(v) := describe(v)
+out_loop(xs) := { s := 0; for (v in xs) { s = s + v }; s }
+run(r) := eval(r, env_global())
+whiles(e) := if (type(e) != MExpr) 0 else {
+    n := if (head(e) == 'While) 1 else 0
+    i := 0
+    while (i < arity(e)) { n = n + whiles(arg(e, i)); i = i + 1 }
+    n
+}
+nodes(e) := if (type(e) != MExpr) 1 else {
+    n := 1
+    i := 0
+    while (i < arity(e)) { n = n + nodes(arg(e, i)); i = i + 1 }
+    n
+}
+multi(d, p, f, y) := {
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(1, y), [10, 20])
+    b := pe::specialize(p, f, [('x, 1)])
+    g := run(b)
+    n := d(() -> g(y), [10, 20])
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+plain(p, f, n, y) := {
+    eval(p, env_global())
+    o := eval(f, env_global())(n, y)
+    b := pe::specialize(p, f, [('n, n)])
+    r := run(b)(y)
+    print((if (o == r) "same" else "DIFF", f, o, r, ("while", whiles(b)), ("nodes", nodes(b))))
+}
+dfs_return(f, vs) := handle { r := f(); [r] } with (Return{w0}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+fresh(d, p, f, y) := {
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(1, y), [10, 20])
+    eval(p, env_global())
+    b := pe::specialize(p, f, [('x, 1)])
+    g := run(b)
+    n := d(() -> g(y), [10, 20])
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+q_moved_place := 0
+q_whole_place := 0
+q_outside_pick(v) := perform Amb{}
+q_outside_mover() := { q_moved_place = q_outside_pick; 0 }
+q_outside_whole() := { q_whole_place = 1; 0 }
+w1 := pe{|
+w1_w := Pk{1, 2, 3, 4}
+w1_touch() := { q := 'Do{0}; eval(q, env_global()) }
+w1_variable_evaluated(n, y) := { w1_touch(); s := 0; i := 0; while (i < n) { s = s + w1_w[i] * y; i = i + 1 }; s }
+|}
+plain(w1, 'w1_variable_evaluated, 3, 3)
+w2 := pe{|
+w2_w := Pk{1, 2, 3, 4}
+w2_touch() := eval(mexpr_new('Do, [0].list_to_array()), env_global())
+w2_built_evaluated(n, y) := { w2_touch(); s := 0; i := 0; while (i < n) { s = s + w2_w[i] * y; i = i + 1 }; s }
+|}
+plain(w2, 'w2_built_evaluated, 3, 3)
+w3 := pe{|
+w3_w := Pk{1, 2, 3, 4}
+w3_touch() := { z := 0; eval(`Do{!z}, env_global()) }
+w3_holed_evaluated(n, y) := { w3_touch(); s := 0; i := 0; while (i < n) { s = s + w3_w[i] * y; i = i + 1 }; s }
+|}
+plain(w3, 'w3_holed_evaluated, 3, 3)
+w4 := pe{|
+w4_w := Pk{1, 2, 3, 4}
+w4_touch() := { f := eval; 0 }
+w4_eval_as_value(n, y) := { w4_touch(); s := 0; i := 0; while (i < n) { s = s + w4_w[i] * y; i = i + 1 }; s }
+|}
+plain(w4, 'w4_eval_as_value, 3, 3)
+w5 := pe{|
+w5_w := Pk{1, 2, 3, 4}
+w5_unused(q) := eval(q, env_global())
+w5_eval_never_called(n, y) := { s := 0; i := 0; while (i < n) { s = s + w5_w[i] * y; i = i + 1 }; s }
+|}
+plain(w5, 'w5_eval_never_called, 3, 3)
+w6 := pe{|
+w6_w := Pk{1, 2, 3, 4}
+w6_touch() := eval('Do{eval(mexpr_new('Do, [0].list_to_array()), env_global())}, env_global())
+w6_unread_inside_read(n, y) := { w6_touch(); s := 0; i := 0; while (i < n) { s = s + w6_w[i] * y; i = i + 1 }; s }
+|}
+plain(w6, 'w6_unread_inside_read, 3, 3)
+w7 := pe{|
+w7_w := Pk{1, 2, 3, 4}
+w7_touch() := eval('Do{0}, env_global())
+w7_read_literal(n, y) := { w7_touch(); s := 0; i := 0; while (i < n) { s = s + w7_w[i] * y; i = i + 1 }; s }
+|}
+plain(w7, 'w7_read_literal, 3, 3)
+w8 := pe{|
+w8_w := Pk{1, 2, 3, 4}
+w8_touch() := { q := 'Do{0}; 0 }
+w8_quote_without_eval(n, y) := { w8_touch(); s := 0; i := 0; while (i < n) { s = s + w8_w[i] * y; i = i + 1 }; s }
+|}
+plain(w8, 'w8_quote_without_eval, 3, 3)
