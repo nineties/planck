@@ -61,7 +61,7 @@ module pe {
         '_iter, 'mexpr_subst, 'string, 'strbuf, 'vector, 'list, 'symbol, 'table, 'array_new, 'array_set, 'array_get,
         'array_len, 'array_copy]
 
-    quiet := ['print, '_to_text, 'reverse, 'range, 'panic, 'mexpr_new, '_member, '_method, '_kwcheck, '_kwarg,
+    trusted := ['print, '_to_text, 'reverse, 'range, 'panic, 'mexpr_new, '_member, '_method, '_kwcheck, '_kwarg,
         'planck_for, '_index_get, '_index_set].append(
         ['length, 'char_code, 'substring, 'concat, 'join_array, 'find_from, 'parse_int, 'char, 'string_cmp,
             'int_to_string].map(f -> member_of('string, f)).append(
@@ -74,7 +74,7 @@ module pe {
         ['new, 'add, 'string].map(f -> member_of('strbuf, f))).append(
         ['new, 'push, 'len, 'get].map(f -> member_of('vector, f))).append(
         ['map, 'join, 'each, 'foldl, 'list_to_array, 'length].map(f -> method_of([], f))).append(
-        [method_of("", 'string_repeat)]).append(quiet).map(e -> eval(e, env_global()))
+        [method_of("", 'string_repeat)]).append(trusted).map(e -> eval(e, env_global()))
 
     usual := watched()
 
@@ -932,11 +932,11 @@ module pe {
         replaced := union(items.concat_map(set_outside), [])
         opaque := union(items.concat_map(redefined), [])
         claimed := section.append(replaced).append(opaque)
-        listed := '_member :: quiet.map(f -> if (type(f) == Symbol) f else arg(arg(f, 1), 0))
+        listed := '_member :: trusted.map(f -> if (type(f) == Symbol) f else arg(arg(f, 1), 0))
         shadowed := union(listed, []).filter(x -> binds(prog, [x]))
         safe := if (watched() != usual or mentions('_import_defs, prog) or items.any(extends_types) or
                 relied.append(steady).append(listed).any(x -> claimed.member(x))) []
-            else quiet.filter(f -> if (type(f) == Symbol) not(shadowed.member(f))
+            else trusted.filter(f -> if (type(f) == Symbol) not(shadowed.member(f))
                 else not(shadowed.member('_member) or shadowed.member(arg(arg(f, 1), 0))))
         known_for := safe.member('planck_for)
         leaving := items.map(d -> without_loop_exits(d, known_for))
