@@ -947,8 +947,7 @@ module pe {
                 else not(shadowed.member('_member) or shadowed.member(arg(arg(f, 1), 0))))
         steady_now := steady_values()
         calm := list::range(0, steady.length()).filter(i -> steady_now.nth(i) == steady_usual.nth(i)).map(i ->
-            steady.nth(i)).filter(f -> not(opaque.member(f)))
-        masked := steady.filter(x -> binds(prog, [x]))
+            steady.nth(i)).filter(f -> not(opaque.member(f) or binds(prog, [f])))
         known_for := safe.member('planck_for)
         leaving := items.map(d -> without_loop_exits(d, known_for))
         performs := leaving.any(captures)
@@ -1987,7 +1986,6 @@ module pe {
                 vals := arg(a, 1).rest()
                 cur := arg(a, 2)
                 if (is_function(v)) after(arg(a, 0), call_function(v, vals, cur, hist))
-                else if (masked.member(expr(v))) after(arg(a, 0), grab(call(expr(v), vals.map(expr)), cur))
                 else after(arg(a, 0), call_outside(expr(v), xs, vals, cur, hist))
             }
         }
