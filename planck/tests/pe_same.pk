@@ -134,9 +134,9 @@ has_while(e) := type(e) == MExpr and {
     while (i < arity(e) and not(found)) { found = has_while(arg(e, i)); i = i + 1 }
     found
 }
-for (f in ['printing, 'texts, 'products, 'stores])
+for (f in ['printing, 'texts, 'products, 'sums, 'stores])
     check((f, has_while(pe::specialize(loops, f, [('n, 3)]))), (f, false))
-for (f in ['sums, 'same_key, 'lengths])
+for (f in ['same_key, 'lengths])
     check((f, has_while(pe::specialize(loops, f, [('n, 3)]))), (f, true))
 check(run(pe::specialize(loops, 'texts, [('n, 3)]))(5), " 5 6 7")
 check(run(pe::specialize(loops, 'products, [('n, 3)]))((1, 2, 3), (4, 5, 6)), 32)
@@ -718,5 +718,46 @@ return_by_kept_body(x, y) := { keeps(y); c := x; r := fire_kept(0); c = c + r; c
 |}
 same_resumed(return_first, return_for_replaced, 'return_by_kept_body)
 planck_for = usual_for
+
+section("a basic operation that an import inside the program brings in again, one form in each program")
+module remainder_brought {
+    export int_mod(a, b) := int_mul(a, 1000)
+}
+module quotient_brought {
+    export int_quo(a, b) := int_mul(a, 1000)
+}
+used_libs.set("remainder_brought", true)
+used_libs.set("quotient_brought", true)
+usual_mod := int_mod
+usual_quo := int_quo
+same_after_import(program, f) := {
+    residual := pe::specialize(program, f, [('n, 7)])
+    eval(program, env_global())
+    original := eval(f, env_global())(7, 5)
+    int_mod = usual_mod
+    int_quo = usual_quo
+    specialized := run(residual)(5)
+    int_mod = usual_mod
+    int_quo = usual_quo
+    check((f, specialized), (f, original))
+}
+import_in_function := pe{|
+remainder_after_import(n, y) := { import remainder_brought (*); int_mod(n, 3) + y }
+|}
+same_after_import(import_in_function, 'remainder_after_import)
+import_at_top := pe{|
+import quotient_brought (*)
+quotient_after_import(n, y) := int_quo(n, 3) + y
+|}
+same_after_import(import_at_top, 'quotient_after_import)
+
+section("a function of the program named again by a definition of a pair")
+outside_sum(a, b) := a + b + perform Amb{}
+pair_names_again := pe{|
+paired(a, b) := a + b
+(paired, paired_count) := (outside_sum, 1)
+calls_paired(x, y) := { c := x; r := paired(3, y); c = c * r + paired_count; c }
+|}
+same_once_and_twice(pair_names_again, 'calls_paired, 2)
 
 finish()
