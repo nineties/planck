@@ -1,0 +1,272 @@
+import asm
+import asm::x86_64
+import asm::elf
+import asm::linker
+import native
+import native::bignum
+import native::fm
+import native::heap
+import vm::num
+import vm::obj
+import vm::gc
+import vm::env
+import vm::verify
+import vm::builtin
+import vm::prim_str
+import vm::prim_array
+import vm::sys
+import vm::interp
+import vm::compile
+import vm::reader
+import vm::print
+import os
+import string
+import pe::emit
+
+exe := "tmp-pt-nb.bin"
+
+hand := ['Apply{Lambda{Tuple{}, Do{Def{loopbody, none}, Set{loopbody, Lambda{Tuple{x}, Do{Def{d, x}, Def{s, 0}, Def{i, 0}, While{Apply{int_lt, Tuple{i, 3}}, Do{Def{r, Apply{plain, Tuple{i}}}, If{If{Apply{equal, Tuple{i, 1}}, true, Do{Def{d, Apply{int_add, Tuple{10, i}}}, true}}, Set{s, Apply{int_add, Tuple{s, d}}}, none}, Set{i, Apply{int_add, Tuple{i, 1}}}}}, s}}}, loopbody}}, Tuple{}},
+ 'Apply{Lambda{Tuple{}, Do{Def{anduninit, none}, Set{anduninit, Lambda{Tuple{x}, Do{Def{d, x}, Def{r, Apply{plain, Tuple{0}}}, If{If{Apply{equal, Tuple{r, 10}}, Do{Def{d, 5}, true}, false}, 1, 2}, d}}}, anduninit}}, Tuple{}},
+ 'Apply{Lambda{Tuple{}, Do{Def{orleak, none}, Set{orleak, Lambda{Tuple{x}, Do{Def{d, x}, Def{r, Apply{plain, Tuple{0}}}, If{If{Apply{equal, Tuple{r, 10}}, true, Do{Def{d, 5}, true}}, Apply{int_add, Tuple{d, 1}}, 77}}}}, orleak}}, Tuple{}},
+ 'Apply{Lambda{Tuple{}, Do{Def{andleak, none}, Set{andleak, Lambda{Tuple{x}, Do{Def{d, x}, Def{r, Apply{plain, Tuple{0}}}, If{If{Apply{equal, Tuple{r, 10}}, Do{Def{d, 5}, true}, false}, Apply{int_add, Tuple{d, 1}}, 77}}}}, andleak}}, Tuple{}},
+ 'Apply{Lambda{Tuple{}, Do{Def{ornest, none}, Set{ornest, Lambda{Tuple{x}, Do{Def{d, x}, Def{r, Apply{plain, Tuple{0}}}, If{If{If{Apply{equal, Tuple{r, 10}}, true, Do{Def{d, 5}, true}}, Do{Def{u, Apply{int_add, Tuple{d, 1}}}, true}, false}, Apply{int_add, Tuple{d, u}}, 77}}}}, ornest}}, Tuple{}},
+ 'Apply{Lambda{Tuple{}, Do{Def{paramskip, none}, Set{paramskip, Lambda{Tuple{x}, Do{Def{r, Apply{plain, Tuple{0}}}, If{If{Apply{equal, Tuple{r, 10}}, true, Do{Def{x, 5}, true}}, Apply{int_add, Tuple{x, 1}}, 77}}}}, paramskip}}, Tuple{}},
+ 'Apply{Lambda{Tuple{}, Do{Def{whiledone, none}, Set{whiledone, Lambda{Tuple{x}, Do{Def{d, x}, Def{i, 0}, Def{s, 0}, Def{r, Apply{plain, Tuple{0}}}, While{If{Apply{int_lt, Tuple{i, 3}}, If{Apply{int_lt, Tuple{0, i}}, true, Do{Def{d, 40}, true}}, false}, Do{If{Apply{equal, Tuple{i, 0}}, Do{Def{d, 7}, none}, none}, Set{s, Apply{int_add, Tuple{s, d}}}, Set{i, Apply{int_add, Tuple{i, 1}}}}}, s}}}, whiledone}}, Tuple{}}]
+entry := native{| import "planck/lib/vm/types.native";
+    extern fn alloc(n: u64) -> *u8;
+    extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
+    extern fn alloc_obj(h: *Heap, kind: Kind, size: u64) -> u64;
+    extern fn mk_int(n: i64) -> u64;
+    extern fn new_string(h: *Heap, n: u64) -> u64;
+    extern fn set_byte(h: *Heap, s: u64, i: u64, b: u64) -> i64;
+    extern fn fin_string(h: *Heap, s: u64) -> u64;
+    extern fn intern_sym(h: *Heap, s: u64) -> u64;
+    extern fn new_mexpr(h: *Heap, head: u64, n: u64) -> u64;
+    extern fn set_arg(h: *Heap, m: u64, i: u64, v: u64) -> i64;
+    extern fn fin_mexpr(h: *Heap, m: u64) -> u64;
+    extern fn parse_one(h: *Heap, s: *u8, n: u64, at: *u64) -> u64;
+    extern fn etab_new(h: *Heap, tty: u64, cap: u64) -> u64;
+    extern fn etab_define(h: *Heap, t: u64, cty: u64, sym: u64) -> u64;
+    extern fn cell_set(h: *Heap, c: u64, v: u64) -> i64;
+    extern fn new_builtin(h: *Heap, id: u64, arity: u64, ref: u64) -> u64;
+    extern fn obj_put(h: *Heap, o: u64, j: u64, v: u64) -> i64;
+    extern fn compile_expr(h: *Heap, scope: u64, global: u64, cty: u64, kty: u64, e: u64) -> u64;
+    extern fn vm_run(h: *Heap, f: u64, rcap: u64, fcap: u64) -> u64;
+    extern fn die(m: [u8]) -> i64;
+
+    fn sym(h: *Heap, t: [u8]) -> u64 {
+        let s = new_string(h, t.len);
+        let mut i = 0 as u64;
+        while i < t.len {
+            set_byte(h, s, i, t[i] as u64);
+            i = i + 1;
+        }
+        intern_sym(h, fin_string(h, s))
+    }
+
+    fn fail_value(h: *Heap, msg: [u8], v: u64) -> i64 {
+        let s = new_string(h, msg.len);
+        let mut i = 0 as u64;
+        while i < msg.len {
+            set_byte(h, s, i, msg[i] as u64);
+            i = i + 1;
+        }
+        let e = new_mexpr(h, sym(h, "Error"), 2);
+        set_arg(h, e, 0, sym(h, "none"));
+        set_arg(h, e, 1, fin_string(h, s));
+        h.pending = fin_mexpr(h, e);
+        0
+    }
+
+    fn define(h: *Heap, name: [u8], id: u64, arity: u64) -> i64 {
+        cell_set(h, etab_define(h, h.w[0], h.w[1], sym(h, name)), new_builtin(h, id, arity, sym(h, name)))
+    }
+
+    fn run_text(h: *Heap, t: [u8]) -> u64 { run_at(h, t, 64) }
+
+    fn run_at(h: *Heap, t: [u8], frames: u64) -> u64 {
+        let at = alloc(8) as *u64;
+        at[0] = 0;
+        let l = alloc_obj(h, Kind::Lambda, 3);
+        obj_put(h, l, 2, compile_expr(h, 0, h.w[0], h.w[1], h.w[4], parse_one(h, t.ptr, t.len, at)));
+        obj_put(h, l, 3, sym(h, "none"));
+        vm_run(h, l, 64 * frames, frames)
+    }
+
+    fn new_vm(words: u64, nursery: u64, rem: u64) -> *Heap {
+        let h = heap_new(words, nursery, 16384, rem, 4096);
+        h.w[7] = alloc_obj(h, Kind::Type, 4);
+        h.w[1] = alloc_obj(h, Kind::Type, 4);
+        h.w[2] = alloc_obj(h, Kind::Type, 4);
+        h.w[4] = alloc_obj(h, Kind::Type, 4);
+        h.w[0] = etab_new(h, h.w[2], 64);
+        define(h, "call_residual", BuiltinId::CallResidual as u64, 2);
+        define(h, "int_add", BuiltinId::NumAdd as u64, 2);
+        define(h, "int_sub", BuiltinId::NumSub as u64, 2);
+        define(h, "int_mul", BuiltinId::NumMul as u64, 2);
+        define(h, "int_lt", BuiltinId::NumLt as u64, 2);
+        define(h, "equal", BuiltinId::Equal as u64, 2);
+        define(h, "list_new", BuiltinId::ListNew as u64, 0);
+        define(h, "list_cons", BuiltinId::ListCons as u64, 2);
+        etab_define(h, h.w[0], h.w[1], sym(h, "missing"));
+        etab_define(h, h.w[0], h.w[1], sym(h, "missing2"));
+        run_text(h, "Do{Def{plain, none}, Set{plain, Lambda{Tuple{x}, Apply{int_add, Tuple{x, Perform{Amb{}}}}}}}");
+        run_text(h, "Do{Def{plainb, none}, Set{plainb, Lambda{Tuple{x}, Apply{int_add, Tuple{x, Perform{7}}}}}}");
+        run_text(h, "Do{Def{sub2, none}, Set{sub2, Lambda{Tuple{x, y}, Apply{int_sub, Tuple{y, x}}}}}");
+        run_text(h, "Do{Def{churn, none}, Set{churn, Lambda{Tuple{n}, Do{Def{i, 0}, Def{l, Apply{list_new, Tuple{}}}, While{Apply{int_lt, Tuple{i, n}}, Do{Set{l, Apply{list_cons, Tuple{i, l}}}, Set{i, Apply{int_add, Tuple{i, 1}}}}}, 0}}}}");
+        run_text(h, "Def{loopbody, none}");
+        run_text(h, "Set{loopbody, Lambda{Tuple{x}, Do{Def{d, x}, Def{s, 0}, Def{i, 0}, While{Apply{int_lt, Tuple{i, 3}}, Do{Def{r, Apply{plain, Tuple{i}}}, If{If{Apply{equal, Tuple{i, 1}}, true, Do{Def{d, Apply{int_add, Tuple{10, i}}}, true}}, Set{s, Apply{int_add, Tuple{s, d}}}, none}, Set{i, Apply{int_add, Tuple{i, 1}}}}}, s}}}");
+        run_text(h, "Def{anduninit, none}");
+        run_text(h, "Set{anduninit, Lambda{Tuple{x}, Do{Def{d, x}, Def{r, Apply{plain, Tuple{0}}}, If{If{Apply{equal, Tuple{r, 10}}, Do{Def{d, 5}, true}, false}, 1, 2}, d}}}");
+        run_text(h, "Def{orleak, none}");
+        run_text(h, "Set{orleak, Lambda{Tuple{x}, Do{Def{d, x}, Def{r, Apply{plain, Tuple{0}}}, If{If{Apply{equal, Tuple{r, 10}}, true, Do{Def{d, 5}, true}}, Apply{int_add, Tuple{d, 1}}, 77}}}}");
+        run_text(h, "Def{andleak, none}");
+        run_text(h, "Set{andleak, Lambda{Tuple{x}, Do{Def{d, x}, Def{r, Apply{plain, Tuple{0}}}, If{If{Apply{equal, Tuple{r, 10}}, Do{Def{d, 5}, true}, false}, Apply{int_add, Tuple{d, 1}}, 77}}}}");
+        run_text(h, "Def{ornest, none}");
+        run_text(h, "Set{ornest, Lambda{Tuple{x}, Do{Def{d, x}, Def{r, Apply{plain, Tuple{0}}}, If{If{If{Apply{equal, Tuple{r, 10}}, true, Do{Def{d, 5}, true}}, Do{Def{u, Apply{int_add, Tuple{d, 1}}}, true}, false}, Apply{int_add, Tuple{d, u}}, 77}}}}");
+        run_text(h, "Def{paramskip, none}");
+        run_text(h, "Set{paramskip, Lambda{Tuple{x}, Do{Def{r, Apply{plain, Tuple{0}}}, If{If{Apply{equal, Tuple{r, 10}}, true, Do{Def{x, 5}, true}}, Apply{int_add, Tuple{x, 1}}, 77}}}}");
+        run_text(h, "Def{whiledone, none}");
+        run_text(h, "Set{whiledone, Lambda{Tuple{x}, Do{Def{d, x}, Def{i, 0}, Def{s, 0}, Def{r, Apply{plain, Tuple{0}}}, While{If{Apply{int_lt, Tuple{i, 3}}, If{Apply{int_lt, Tuple{0, i}}, true, Do{Def{d, 40}, true}}, false}, Do{If{Apply{equal, Tuple{i, 0}}, Do{Def{d, 7}, none}, none}, Set{s, Apply{int_add, Tuple{s, d}}}, Set{i, Apply{int_add, Tuple{i, 1}}}}}, s}}}");
+        h
+    }
+
+    fn num(v: i64) -> i64 {
+        let b = alloc(32);
+        let mut n = v as u64;
+        let mut i = 31 as u64;
+        b[i] = 10;
+        if v < 0 { n = (0 - v) as u64; }
+        if n == 0 { i = i - 1; b[i] = 48; }
+        while n > 0 { i = i - 1; b[i] = (48 + n % 10) as u8; n = n / 10; }
+        if v < 0 { i = i - 1; b[i] = 45; }
+        syscall(1, 1, (b as u64) + i, 32 - i);
+        0
+    }
+
+    fn say(t: [u8]) -> i64 { syscall(1, 1, t.ptr as u64, t.len); 0 }
+
+    fn show(h: *Heap, tag: [u8], t: [u8]) -> i64 {
+        say(tag);
+        let v = run_at(h, t, 4096);
+        if (v & 1) == 1 { num((v as i64) >> 1); } else { say("not an integer\n"); }
+        0
+    }
+
+    fn same(h: *Heap, tag: [u8], t: [u8]) -> i64 {
+        say(tag);
+        if run_at(h, t, 4096) == sym(h, "true") { say("true\n"); } else { say("false\n"); }
+        0
+    }
+
+    fn waitc() -> i64 {
+        let st = alloc(8) as *u64;
+        st[0] = 0;
+        syscall(61, 0 - 1, st as u64, 0, 0);
+        if st[0] != 0 { say("  child status "); num(st[0] as i64); }
+        0
+    }
+
+    fn main() -> i64 {
+        let h = new_vm(4194304, 262144, 4096);
+        if syscall(57) == 0 { show(h, "loopbody(3) h1: vm ", "Handle{Apply{loopbody, Tuple{3}}, Lambda{Tuple{e, q}, Apply{q, Tuple{10}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "loopbody(3) h1: c ", "Handle{Apply{call_residual, Tuple{0, Tuple{3}}}, Lambda{Tuple{e, q}, Apply{q, Tuple{10}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "loopbody(3) h1b: vm ", "Handle{Apply{loopbody, Tuple{3}}, Lambda{Tuple{e, q}, Apply{q, Tuple{20}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "loopbody(3) h1b: c ", "Handle{Apply{call_residual, Tuple{0, Tuple{3}}}, Lambda{Tuple{e, q}, Apply{q, Tuple{20}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "loopbody(3) h2: vm ", "Handle{Apply{loopbody, Tuple{3}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "loopbody(3) h2: c ", "Handle{Apply{call_residual, Tuple{0, Tuple{3}}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "anduninit(3) h1: vm ", "Handle{Apply{anduninit, Tuple{3}}, Lambda{Tuple{e, q}, Apply{q, Tuple{10}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "anduninit(3) h1: c ", "Handle{Apply{call_residual, Tuple{1, Tuple{3}}}, Lambda{Tuple{e, q}, Apply{q, Tuple{10}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "anduninit(3) h1b: vm ", "Handle{Apply{anduninit, Tuple{3}}, Lambda{Tuple{e, q}, Apply{q, Tuple{20}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "anduninit(3) h1b: c ", "Handle{Apply{call_residual, Tuple{1, Tuple{3}}}, Lambda{Tuple{e, q}, Apply{q, Tuple{20}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "anduninit(3) h2: vm ", "Handle{Apply{anduninit, Tuple{3}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "anduninit(3) h2: c ", "Handle{Apply{call_residual, Tuple{1, Tuple{3}}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "orleak(3) h1: vm ", "Handle{Apply{orleak, Tuple{3}}, Lambda{Tuple{e, q}, Apply{q, Tuple{10}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "orleak(3) h1: c ", "Handle{Apply{call_residual, Tuple{2, Tuple{3}}}, Lambda{Tuple{e, q}, Apply{q, Tuple{10}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "orleak(3) h1b: vm ", "Handle{Apply{orleak, Tuple{3}}, Lambda{Tuple{e, q}, Apply{q, Tuple{20}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "orleak(3) h1b: c ", "Handle{Apply{call_residual, Tuple{2, Tuple{3}}}, Lambda{Tuple{e, q}, Apply{q, Tuple{20}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "orleak(3) h2: vm ", "Handle{Apply{orleak, Tuple{3}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "orleak(3) h2: c ", "Handle{Apply{call_residual, Tuple{2, Tuple{3}}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "andleak(3) h1: vm ", "Handle{Apply{andleak, Tuple{3}}, Lambda{Tuple{e, q}, Apply{q, Tuple{10}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "andleak(3) h1: c ", "Handle{Apply{call_residual, Tuple{3, Tuple{3}}}, Lambda{Tuple{e, q}, Apply{q, Tuple{10}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "andleak(3) h1b: vm ", "Handle{Apply{andleak, Tuple{3}}, Lambda{Tuple{e, q}, Apply{q, Tuple{20}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "andleak(3) h1b: c ", "Handle{Apply{call_residual, Tuple{3, Tuple{3}}}, Lambda{Tuple{e, q}, Apply{q, Tuple{20}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "andleak(3) h2: vm ", "Handle{Apply{andleak, Tuple{3}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "andleak(3) h2: c ", "Handle{Apply{call_residual, Tuple{3, Tuple{3}}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "ornest(3) h1: vm ", "Handle{Apply{ornest, Tuple{3}}, Lambda{Tuple{e, q}, Apply{q, Tuple{10}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "ornest(3) h1: c ", "Handle{Apply{call_residual, Tuple{4, Tuple{3}}}, Lambda{Tuple{e, q}, Apply{q, Tuple{10}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "ornest(3) h1b: vm ", "Handle{Apply{ornest, Tuple{3}}, Lambda{Tuple{e, q}, Apply{q, Tuple{20}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "ornest(3) h1b: c ", "Handle{Apply{call_residual, Tuple{4, Tuple{3}}}, Lambda{Tuple{e, q}, Apply{q, Tuple{20}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "ornest(3) h2: vm ", "Handle{Apply{ornest, Tuple{3}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "ornest(3) h2: c ", "Handle{Apply{call_residual, Tuple{4, Tuple{3}}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "paramskip(3) h1: vm ", "Handle{Apply{paramskip, Tuple{3}}, Lambda{Tuple{e, q}, Apply{q, Tuple{10}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "paramskip(3) h1: c ", "Handle{Apply{call_residual, Tuple{5, Tuple{3}}}, Lambda{Tuple{e, q}, Apply{q, Tuple{10}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "paramskip(3) h1b: vm ", "Handle{Apply{paramskip, Tuple{3}}, Lambda{Tuple{e, q}, Apply{q, Tuple{20}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "paramskip(3) h1b: c ", "Handle{Apply{call_residual, Tuple{5, Tuple{3}}}, Lambda{Tuple{e, q}, Apply{q, Tuple{20}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "paramskip(3) h2: vm ", "Handle{Apply{paramskip, Tuple{3}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "paramskip(3) h2: c ", "Handle{Apply{call_residual, Tuple{5, Tuple{3}}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "whiledone(3) h1: vm ", "Handle{Apply{whiledone, Tuple{3}}, Lambda{Tuple{e, q}, Apply{q, Tuple{10}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "whiledone(3) h1: c ", "Handle{Apply{call_residual, Tuple{6, Tuple{3}}}, Lambda{Tuple{e, q}, Apply{q, Tuple{10}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "whiledone(3) h1b: vm ", "Handle{Apply{whiledone, Tuple{3}}, Lambda{Tuple{e, q}, Apply{q, Tuple{20}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "whiledone(3) h1b: c ", "Handle{Apply{call_residual, Tuple{6, Tuple{3}}}, Lambda{Tuple{e, q}, Apply{q, Tuple{20}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "whiledone(3) h2: vm ", "Handle{Apply{whiledone, Tuple{3}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "whiledone(3) h2: c ", "Handle{Apply{call_residual, Tuple{6, Tuple{3}}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}"); syscall(231, 0); }
+        waitc();
+        say("END\n");
+        0
+    }
+|}
+
+results := (() -> {
+    lib_object := asm::assemble_object(x86_64::machine, asm::link([interp::program, compile::program, reader::program, printer::program, verify::program, env::program, prim_str::program, prim_array::program, sys::program, builtin::program, num::program, gc::program, obj::program, bignum::program, fm::program, heap::program]))
+    tests_object := asm::assemble_object(x86_64::machine, asm::link([entry, emit::program(hand)]))
+    os::write_bytes(exe, elf::x86_64_executable(linker::link([tests_object, lib_object], [], "main", elf::code_address), "main"))
+    os::chmod(exe, 493)
+    os::run(f"./{exe}", (), "", "")
+})()
+print(unwrap(results)[1])
+print(unwrap(results)[0])
+print("STDERR")
+print(unwrap(results)[2])
+print("DONE")
