@@ -82,15 +82,6 @@ module pe {
 
     steady_usual := steady_values()
 
-    callers := [('planck_for, 1), ('_kwarg, 3), ('_index_get, 1)]
-
-    run_by(f, xs) := {
-        c := callers.find(c -> arg(c, 0) == f)
-        x := if (c == none or xs.length() <= arg(c, 1)) 0 else xs.nth(arg(c, 1))
-        if (type(x) != Symbol and (type(x) != MExpr or head(x) == 'Quote or head(x) == float_tag)) []
-        else [term('Apply, [x, term('Tuple, [])])]
-    }
-
     known_types := [('Int, Int), ('String, String), ('List, List),
         ('MExpr, MExpr), ('Symbol, Symbol)]
 
@@ -112,6 +103,18 @@ module pe {
         string::substring(symbol::name(h), 0, 1) != "%"
 
     plain_arg(a) := not(is_head(a, '_Kw) or is_head(a, 'Rest))
+
+    callers := [('planck_for, 1), ('_kwarg, 3), ('_index_get, 1)]
+
+    run_by(f, xs) := {
+        c := callers.find(c -> arg(c, 0) == f)
+        given := if (c == none) []
+            else if (not(xs.all(plain_arg))) xs
+            else if (xs.length() <= arg(c, 1)) []
+            else [xs.nth(arg(c, 1))]
+        given.filter(x -> type(x) == Symbol or type(x) == MExpr and head(x) != 'Quote and head(x) != float_tag).map(x ->
+            term('Apply, [x, term('Tuple, [])]))
+    }
 
     names_constant(x) := x == true or x == false or x == none
 
@@ -945,6 +948,7 @@ module pe {
         steady_now := steady_values()
         calm := list::range(0, steady.length()).filter(i -> steady_now.nth(i) == steady_usual.nth(i)).map(i ->
             steady.nth(i)).filter(f -> not(opaque.member(f)))
+        masked := steady.filter(x -> binds(prog, [x]))
         known_for := safe.member('planck_for)
         leaving := items.map(d -> without_loop_exits(d, known_for))
         performs := leaving.any(captures)
@@ -1200,6 +1204,9 @@ module pe {
 
         target_of(x) := if (type(x) == Symbol) x else none
 
+        quiet_outside(f) := calm.member(f) or
+            safe.member(f) and not(handed_out or performers.member(f) or replaced.member(f))
+
         handed(f, xs) := if (not(section.member(f))) [] else {
             n := xs.length()
             given := list::range(0, n).filter(i -> type(xs.nth(i)) == Symbol and not(names_constant(xs.nth(i))) or
@@ -1229,7 +1236,7 @@ module pe {
             fs := here_parts(f)
             own := if (type(f) == Symbol) {
                     if (calm.member(f)) [] else Called{f} :: handed(f, xs)
-                } else if (is_member_call(f)) union(if (safe.member(f)) [] else [Called{none}], calls_in(f))
+                } else if (is_member_call(f)) union(if (quiet_outside(f)) [] else [Called{none}], calls_in(f))
                 else if (fs == []) union([Called{none}], calls_in(f))
                 else fs.foldl((acc, g) -> union(if (type(g) == Symbol) [Called{g}]
                     else calls_under(parts(arg(g, 0)), arg(g, 1)), acc), [])
@@ -1292,7 +1299,7 @@ module pe {
             own_clauses(f).any(c -> list::range(0, arity(arg(c, 1))).any(i -> calls_given(f, i)))
 
         noisy_name(x) := if (section.member(x)) noisy_function(x)
-            else not(safe.member(x)) or handed_out or performers.member(x) or replaced.member(x)
+            else not(quiet_outside(x))
 
         noisy_call(c, env, hist) := {
             x := arg(c, 0)
@@ -1942,9 +1949,9 @@ module pe {
             after(first.append(arg(a, 0)), dispatch(here.append(more), arg(a, 1), same_tail, '_nomatch, cur, hist))
         }
 
-        call_outside(f, quiet_call, given, vals, cur, hist) := {
+        call_outside(f, xs, vals, cur, hist) := {
             e := call(f, vals.map(expr))
-            if (quiet_call and not(noisy(term('Tuple, given), cur, hist))) Res{[], Dyn{e}, cur}
+            if (quiet_outside(f) and not(noisy(term('Tuple, xs.append(run_by(f, xs))), cur, hist))) Res{[], Dyn{e}, cur}
             else grab(e, cur)
         }
 
@@ -1963,7 +1970,7 @@ module pe {
             else if (k != none) Res{arg(a, 0), Static{arg(k, 0)}, cur}
             else if (calm.member(f))
                 Res{arg(a, 0), Dyn{call(f, vals.map(expr))}, cur}
-            else after(arg(a, 0), call_outside(f, not(noisy_name(f)), xs.append(run_by(f, xs)), vals, cur, hist))
+            else after(arg(a, 0), call_outside(f, xs, vals, cur, hist))
         }
 
         ev_apply(f, xs, env, hist) := {
@@ -1980,8 +1987,8 @@ module pe {
                 vals := arg(a, 1).rest()
                 cur := arg(a, 2)
                 if (is_function(v)) after(arg(a, 0), call_function(v, vals, cur, hist))
-                else after(arg(a, 0), call_outside(expr(v), not(handed_out) and safe.member(expr(v)),
-                    xs, vals, cur, hist))
+                else if (masked.member(expr(v))) after(arg(a, 0), grab(call(expr(v), vals.map(expr)), cur))
+                else after(arg(a, 0), call_outside(expr(v), xs, vals, cur, hist))
             }
         }
 
