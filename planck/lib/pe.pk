@@ -86,13 +86,11 @@ module pe {
 
     module_makers := ['_module, 'type_new]
 
-    readers_now() := import_readers.append(module_makers).map(f -> eval(f, env_global()))
+    table_writers := ['arg, nil_name, cons_name].append(module_makers)
+
+    readers_now() := import_readers.append(table_writers).map(f -> eval(f, env_global()))
 
     readers_usual := readers_now()
-
-    own_libs := ['list, 'string, 'symbol, 'table]
-
-    own_modules := own_libs.map(m -> (m, eval(m, env_global())))
 
     ambient := steady.append(relied.filter(x -> x != 'symbol and x != 'table)).append(
         trusted.filter(f -> type(f) == Symbol)).append(
@@ -1020,6 +1018,10 @@ module pe {
         read_early(items, names).append(changed).append(expanding)
     }
 
+    constant_names := ['true, 'false, 'none]
+
+    target(x) := type(x) == Symbol and not(constant_names.member(x))
+
     is_inner_module(e) := is_head(e, 'Apply) and arity(e) == 2 and lambda_form(arg(e, 0)) and
         arity(arg(arg(e, 0), 0)) == 0 and is_head(arg(e, 1), 'Tuple) and arity(arg(e, 1)) == 0 and
         is_head(arg(arg(e, 0), 1), 'Do) and is_module_body(parts(arg(arg(e, 0), 1)))
@@ -1032,22 +1034,12 @@ module pe {
         type(arg(arg(e, 1), 0)) == String and names_one(arg(arg(e, 1), 1)) and
         arg(arg(e, 1), 0) == symbol::name(arg(arg(arg(e, 1), 1), 0))
 
-    exports(e, x) := {
-        m := arg(arg(arg(e, 1), 1), 0)
-        own := own_modules.find(p -> arg(p, 0) == m)
-        type(m) == Symbol and own != none and arg(arg(e, 1), 0) == symbol::name(m) and
-            table::has(_module_members(arg(own, 1)), x)
-    }
-
-    picks(e, x) := is_call_of(e, '_member) and is_pair(arg(e, 1)) and is_load(arg(arg(e, 1), 0)) and
-        arg(arg(e, 1), 1) == term('Quote, [x]) and exports(arg(arg(e, 1), 0), x)
-
-    is_import(d) := is_head(d, 'Def) and arity(d) == 2 and (is_load(arg(d, 1)) or picks(arg(d, 1), arg(d, 0)))
+    is_import(d) := is_head(d, 'Def) and arity(d) == 2 and target(arg(d, 0)) and arg(d, 0) != module_tag and
+        is_load(arg(d, 1))
 
     loads(d) := if (is_load(d)) [d]
         else if (not(is_head(d, 'Def)) or arity(d) != 2) []
         else if (is_load(arg(d, 1))) [arg(d, 1)]
-        else if (picks(arg(d, 1), arg(d, 0))) [arg(arg(arg(d, 1), 1), 0)]
         else if (is_inner_module(arg(d, 1))) parts(arg(arg(arg(d, 1), 0), 1)).concat_map(loads)
         else []
 
@@ -1075,17 +1067,13 @@ module pe {
         arg(arg(arg(arg(d, 1), 0), 1), 1) == arg(arg(arg(arg(d, 1), 0), 0), 0) and
         arg(arg(d, 1), 1) == previous(arg(d, 0))
 
-    rewriting := ['Macro, 'Export, 'At]
+    guarded(e) := type(e) == MExpr and head(e) != 'Quote and (guards(e) or parts(e).any(guarded))
 
-    table_writers := 'arg :: module_makers
+    rewriting := ['Macro, 'Export, 'At]
 
     defined_within(e) := if (type(e) != MExpr or head(e) == 'Quote) []
         else if (defines(e)) arg(e, 0) :: defined_within(arg(e, 1))
         else parts(e).concat_map(defined_within)
-
-    constant_names := ['true, 'false, 'none]
-
-    target(x) := type(x) == Symbol and not(constant_names.member(x))
 
     resolved(x, seen, later) := seen.member(x) or not(later.member(x)) and ambient.member(x)
 
@@ -1165,7 +1153,7 @@ module pe {
         n >= 2 and names_own_type(items.first()) and registers_own_type(items.last()) and
             not(fuses_value(items)) and items.take(n - 1).drop(1).all(plain) and
             not(binds(term('Do, items), import_readers.append(table_writers))) and
-            (not(items.any(guards)) or not(binds(term('Do, items), ['equal, '_nomatch])))
+            (not(guarded(term('Do, items))) or not(binds(term('Do, items), ['equal, '_nomatch])))
     }
 
     settled(items) := shaped(items) and reads_steps(items, [], defined_within(term('Do, items))) != none
