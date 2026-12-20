@@ -1,0 +1,100 @@
+import pe
+import string
+import list
+import table
+print("LOADED")
+dfs(f, vs) := handle { r := f(); [r] } with (Amb{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+run(r) := eval(r, env_global())
+
+hawk_say := print
+hawk_term(h, xs) := mexpr_new(h, xs.list_to_array())
+hawk_member(m, f) := hawk_term('Apply, ['_member, hawk_term('Tuple, [m, hawk_term('Quote, [f])])])
+hawk_method(x, f) := hawk_term('Apply, ['_method, hawk_term('Tuple, [hawk_term('Quote, [x]), hawk_term('Quote, [f])])])
+hawk_names := ['write_text, 'line_text, 'text, 'show, 'typename, 'int_to_str, 'ftos, '_own_get, '_own_set,
+    '_iter, 'mexpr_subst, 'string, 'strbuf, 'vector, 'list, 'symbol, 'table, 'array_new, 'array_set, 'array_get,
+    'array_len, 'array_copy, 'equal, 'not_equal, 'not, 'type, 'head, 'arity, 'arg, 'int_add, 'int_sub,
+    'int_mul, 'int_lt, 'int_le, 'int_gt, 'int_ge, 'int_quo, 'int_div, 'int_mod,
+    symbol::intern("%list_new"), symbol::intern("%list_cons"), symbol::intern("%list_is_empty"),
+    symbol::intern("%list_head"), symbol::intern("%list_tail"), symbol::intern("%str_cat"),
+    'print, '_to_text, 'reverse, 'range, 'panic, 'mexpr_new, '_member, '_method, '_kwcheck, '_kwarg,
+    'planck_for, '_index_get, '_index_set, '_import_defs].append(
+    ['new, 'add, 'string].map(f -> hawk_member('strbuf, f))).append(
+    ['new, 'push, 'len, 'get].map(f -> hawk_member('vector, f))).append(
+    ['map, 'join, 'each, 'foldl, 'list_to_array, 'length].map(f -> hawk_method([], f))).append(
+    [hawk_method("", 'string_repeat)]).append(
+    ['length, 'char_code, 'substring, 'concat, 'join_array, 'find_from, 'parse_int, 'char, 'string_cmp,
+        'int_to_string].map(f -> hawk_member('string, f))).append(
+    ['intern, 'name].map(f -> hawk_member('symbol, f))).append(
+    ['new, 'get, 'set, 'len, 'has].map(f -> hawk_member('table, f))).append(
+    ['new, 'cons, 'first, 'rest, 'is_nil, 'range].map(f -> hawk_member('list, f)))
+hawk_values() := hawk_names.map(e -> eval(e, env_global()))
+hawk_start := hawk_values()
+hawk_whiles(e) := if (type(e) != MExpr) 0 else {
+    n := if (head(e) == 'While) 1 else 0
+    i := 0
+    while (i < arity(e)) { n = n + hawk_whiles(arg(e, i)); i = i + 1 }
+    n
+}
+hawk_top := pe{|
+hawk_weights := Pk{1, 2, 3}
+hawk_weighted(n, y) := { s := 0; i := 0; while (i < n) { s = s + hawk_weights[i] * y; i = i + 1 }; s }
+|}
+eval(hawk_top, env_global())
+hawk_given := pe{|
+hawk_products(n, a, b) := { s := 0; i := 0; while (i < n) { s = s + a[i] * b[i]; i = i + 1 }; s }
+|}
+eval(hawk_given, env_global())
+hawk_plain := pe{|
+hawk_added(n, y) := { s := 0; i := 0; while (i < n) { s = s + i * y; i = i + 1 }; s }
+|}
+eval(hawk_plain, env_global())
+hawk_looped := pe{|
+hawk_ranged(n, y) := { s := 0; for (v in list::range(0, n)) { s = s + v * y }; s }
+|}
+eval(hawk_looped, env_global())
+hawk_probe(tag) := {
+    now := hawk_values()
+    changed := list::range(0, hawk_names.length()).filter(i -> now.nth(i) != hawk_start.nth(i)).map(i -> hawk_names.nth(i))
+    hawk_say(("HAWK", tag, "weighted", hawk_whiles(pe::specialize(hawk_top, 'hawk_weighted, [('n, 3)])),
+        "products", hawk_whiles(pe::specialize(hawk_given, 'hawk_products, [('n, 3)])),
+        "added", hawk_whiles(pe::specialize(hawk_plain, 'hawk_added, [('n, 3)])),
+        "ranged", hawk_whiles(pe::specialize(hawk_looped, 'hawk_ranged, [('n, 3)])),
+        "changed", changed))
+}
+
+hawk_probe("start")
+usual_for := planck_for
+usual_range := range
+usual_print := print
+module for_brought {
+    export planck_for(ys, f) := if (ys == [77]) 0 else usual_for(ys, f)
+}
+module listed_brought {
+    export range(a, b) := [a + perform Amb{}]
+    export print(v) := v + perform Amb{}
+}
+hawk_probe("modules defined")
+eval(_import_defs(for_brought, []), env_global())
+hawk_probe("for brought by import all")
+planck_for := usual_for
+planck_for = usual_for
+hawk_probe("for back")
+planck_for := _member(for_brought, 'planck_for)
+hawk_probe("for brought by name")
+planck_for := usual_for
+planck_for = usual_for
+hawk_probe("for back again")
+eval(_import_defs(listed_brought, []), env_global())
+print := usual_print
+print = usual_print
+range := usual_range
+range = usual_range
+hawk_probe("listed brought and back")
+range := _member(listed_brought, 'range)
+print := _member(listed_brought, 'print)
+print := usual_print
+print = usual_print
+range := usual_range
+range = usual_range
+hawk_probe("listed by name and back")
+print("END")
