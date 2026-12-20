@@ -1,0 +1,149 @@
+import pe
+import string
+import list
+import table
+print("LOADED")
+dfs(f, vs) := handle { r := f(); [r] } with (Amb{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+dfs_break(f, vs) := handle { r := f(); [r] } with (Break{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+dfs_continue(f, vs) := handle { r := f(); [r] } with (Continue{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+out_call(f, v) := f(v)
+out_call0(f) := f()
+out_list(fs, v) := fs.first()(v)
+out_term(b, v) := arg(b, 0)(v)
+kept_outside := table::new()
+out_keep(f) := { kept_outside.set("a", f); 0 }
+out_fire(v) := kept_outside.get("a", none)(v)
+out_fire0() := kept_outside.get("a", none)()
+out_pause() := perform Pause{}
+helper(v) := v + 1
+describe(v) := 5
+out_describe(v) := describe(v)
+out_loop(xs) := { s := 0; for (v in xs) { s = s + v }; s }
+run(r) := eval(r, env_global())
+whiles(e) := if (type(e) != MExpr) 0 else {
+    n := if (head(e) == 'While) 1 else 0
+    i := 0
+    while (i < arity(e)) { n = n + whiles(arg(e, i)); i = i + 1 }
+    n
+}
+nodes(e) := if (type(e) != MExpr) 1 else {
+    n := 1
+    i := 0
+    while (i < arity(e)) { n = n + nodes(arg(e, i)); i = i + 1 }
+    n
+}
+multi(d, p, f, y) := {
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(1, y), [10, 20])
+    b := pe::specialize(p, f, [('x, 1)])
+    g := run(b)
+    n := d(() -> g(y), [10, 20])
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+plain(p, f, n, y) := {
+    eval(p, env_global())
+    o := eval(f, env_global())(n, y)
+    b := pe::specialize(p, f, [('n, n)])
+    r := run(b)(y)
+    print((if (o == r) "same" else "DIFF", f, o, r, ("while", whiles(b)), ("nodes", nodes(b))))
+}
+dfs_return(f, vs) := handle { r := f(); [r] } with (Return{w0}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+usual_for := planck_for
+keeper77 := (ys, f) -> if (ys == [77]) { out_keep(f); 0 } else usual_for(ys, f)
+out_swap() := { planck_for = keeper77; 0 }
+restore() := { planck_for = usual_for; 0 }
+multi_first(d, p, f, y) := {
+    print(("usual before specialize", planck_for == usual_for))
+    b := pe::specialize(p, f, [('x, 1)])
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(1, y), [10, 20])
+    g := run(b)
+    n := d(() -> g(y), [10, 20])
+    restore()
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+out_amb(v) := v + perform Amb{}
+out_sub(v @ Int) := v + perform Amb{}
+multi3(d, p, f, y) := {
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(1, y), [10, 20, 30])
+    b := pe::specialize(p, f, [('x, 1)])
+    g := run(b)
+    n := d(() -> g(y), [10, 20, 30])
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+multi_s(d, p, f, xv, y) := {
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(xv, y), [10, 20])
+    b := pe::specialize(p, f, [('x, xv)])
+    g := run(b)
+    n := d(() -> g(y), [10, 20])
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+amb2(a, b) := a + b + perform Amb{}
+out_thunk() := 5 + perform Amb{}
+amb_for(ys, f) := ys.first() + 1 + perform Amb{}
+print("START")
+amb4(a, b, c2, d) := 5 + perform Amb{}
+module fakestr { export length(v) := 3 + perform Amb{} }
+out_quiet(v) := v + 1
+out_seven(v) := { perform Amb{}; 7 }
+ext_k1(n) := n + perform Amb{}
+ext_k2(n) := n + perform Amb{}
+ext_k3(a, b) := a + b + perform Amb{}
+usual_print := print
+multi_pf(d, p, f, y) := {
+    b := pe::specialize(p, f, [('x, 1)])
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(1, y), [10, 20])
+    g := run(b)
+    n := d(() -> g(y), [10, 20])
+    print = usual_print
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+fz := ((7, b) -> b) | amb2
+print(("type of fused", type(fz), type(amb2)))
+p1 := pe{|
+y1_whole_reassigned_through_lambda(x, y) := { 0; c := x; i := 0; put := (v) -> { i = v; 0 }; r := if (arg(y, 1) == 2) { put(arg(y, 0)); Pk{1, 2}[i] } else 0; c = c * r + 1; c }
+|}
+multi(dfs, p1, 'y1_whole_reassigned_through_lambda, Pk{out_seven, 2})
+p2 := pe{|
+y2_whole_reassigned_in_map_lambda(x, y) := { 0; c := x; i := 0; r := if (arg(y, 1) == 2) { [arg(y, 0)].map(v -> { i = v; 0 }); Pk{1, 2}[i] } else 0; c = c * r + 1; c }
+|}
+multi(dfs, p2, 'y2_whole_reassigned_in_map_lambda, Pk{out_seven, 2})
+p3 := pe{|
+y3_whole_name_redefined_in_inner_block(x, y) := { 0; c := x; i := 0; t := Pk{4, 5}[i]; r := if (arg(y, 1) == 2) { i := arg(y, 0); Pk{1, 2}[i] } else 0; c = c * r + t; c }
+|}
+multi(dfs, p3, 'y3_whole_name_redefined_in_inner_block, Pk{out_seven, 2})
+p4 := pe{|
+y4_whole_name_bound_by_match_clause(x, y) := { 0; c := x; i := 0; t := Pk{4, 5}[i]; r := if (arg(y, 1) == 2) (match arg(y, 0) { i if (arg(y, 1) > 5) -> 0 | i -> Pk{1, 2}[i] }) else 0; c = c * r + t; c }
+|}
+multi(dfs, p4, 'y4_whole_name_bound_by_match_clause, Pk{out_seven, 2})
+p5 := pe{|
+y5_whole_name_is_for_variable(x, y) := { 0; c := x; i := 0; t := Pk{4, 5}[i]; r := 0; if (arg(y, 1) == 2) { for (i in [arg(y, 0)]) { r = r + Pk{1, 2}[i] } }; c = c * r + t; c }
+|}
+multi(dfs, p5, 'y5_whole_name_is_for_variable, Pk{out_seven, 2})
+p6 := pe{|
+y6_guard_inside_map_lambda(x, y) := { 0; c := x; g := arg(y, 0); r := if (arg(y, 1) == 2) [3].map(v -> match v { n if (g(n, 1) > 0) -> n | n -> 0 }).first() else 0; c = c * r + 1; c }
+|}
+multi(dfs, p6, 'y6_guard_inside_map_lambda, Pk{amb2, 2})
+p7 := pe{|
+k_y7(0, h) := 0
+k_y7(n, h) := match n { m if (m > 5) -> h(m, 1) | m -> k_y7(m - 1, h) + h(3, 1) }
+y7_guard_inside_recursion(x, y) := { 0; c := x; r := k_y7(arg(y, 1) - 1, arg(y, 0)); c = c * r + 1; c }
+|}
+multi(dfs, p7, 'y7_guard_inside_recursion, Pk{amb2, 2})
+p8 := pe{|
+y8_nested_function_in_guarded_clause(x, y) := { 0; c := x; g := arg(y, 0); r := match arg(y, 1) { n if (n > 5) -> 0 | n -> { inner_y8(v) := g(v, 1); inner_y8(3) } }; c = c * r + 1; c }
+|}
+multi(dfs, p8, 'y8_nested_function_in_guarded_clause, Pk{amb2, 2})
+p9 := pe{|
+k_y9(n, h, i = 0) := if (n == 2) Pk{1, 2}[i] else 0
+y9_default_value_whole_index(x, y) := { 0; c := x; r := k_y9(arg(y, 1), 0, i = arg(y, 0)); c = c * r + 1; c }
+|}
+multi(dfs, p9, 'y9_default_value_whole_index, Pk{out_seven, 2})
+p10 := pe{|
+y10_compared_then_stored_then_called(x, y) := { 0; c := x; g := arg(y, 0); same := g == none; kept := Pk{g}; r := if (arg(y, 1) == 2) { if (same) 0 else arg(kept, 0)(3, 1) } else 0; c = c * r + 1; c }
+|}
+multi(dfs, p10, 'y10_compared_then_stored_then_called, Pk{amb2, 2})
+print("END")
