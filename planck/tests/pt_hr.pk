@@ -1,0 +1,98 @@
+import pe
+import os
+print("LOADED")
+elements(e) := {
+    r := []
+    i := arity(e)
+    while (i > 0) {
+        i = i - 1
+        r = arg(e, i) :: r
+    }
+    r
+}
+body_of(m) := arg(arg(arg(m, 1), 0), 1)
+written(x) := if (x == none) "none" else if (x == true) "true" else if (x == false) "false"
+    else if (type(x) == Int) { if (x < 0) f"(0 - {0 - x})" else f"{x}" }
+    else if (type(x) == String) pretty::quote_string(x)
+    else if (type(x) == Symbol) string::concat("intern(", string::concat(pretty::quote_string(symbol::name(x)), ")"))
+    else if (type(x) == List) string::concat("[", string::concat(x.map(written).join(", "), "]"))
+    else if (type(x) == MExpr) string::concat("built(intern(", string::concat(pretty::quote_string(symbol::name(head(x))),
+        string::concat("), [", string::concat(elements(x).map(written).join(", "), "])"))))
+    else panic(f"a value that cannot be written: {type(x)}")
+prelude := "intern := sym_intern\nfill(a, i, []) := a\nfill(a, i, x :: xs) := { array_set(a, i, x); fill(a, i + 1, xs) }\ncount([]) := 0\ncount(x :: xs) := 1 + count(xs)\nbuilt(h, xs) := mexpr_new(h, fill(array_new(count(xs)), 0, xs))\n"
+cat(xs) := xs.foldl((acc, x) -> string::concat(acc, x), "")
+fresh(label, text) := {
+    file := f"tmp-hawk17-{label}.pk"
+    unwrap(os::write_file(file, text))
+    out := unwrap(os::run("./planck-bin/planck", Tuple{file}, "", ""))
+    print((label, "exit", out[0], "OUT", out[1], "ERR", out[2]))
+}
+whole(b, f) := `Apply{Lambda{Tuple{}, !mexpr_new('Do, elements(b).append([f]).list_to_array())}, Tuple{}}
+source(label, setup, src, call) := fresh(f"{label}_orig", cat([setup, src, "\n", call, "\n"]))
+alone(label, b, f, setup, call) := {
+    r := pe::specialize(b, f, [])
+    print((label, "residual", r))
+    fresh(f"{label}_resid", cat([prelude, setup, "r := ", written(r), "\ng := eval(r, env_global())\n", call, "\n"]))
+}
+handled(label, b, f, setup, before, after) := {
+    o := whole(b, f)
+    fresh(f"{label}_orig", cat([prelude, setup, "r := ", written(o), "\n", before, "eval(r, env_global())", after, "\n"]))
+    r := pe::specialize(b, f, [])
+    print((label, "residual", r))
+    fresh(f"{label}_resid", cat([prelude, setup, "r := ", written(r), "\n", before, "eval(r, env_global())", after, "\n"]))
+}
+alone2(label, b, f, setup, before, after) := {
+    r := pe::specialize(b, f, [])
+    print((label, "residual", r))
+    fresh(f"{label}_resid", cat([prelude, setup, "r := ", written(r), "\n", before, "eval(r, env_global())", after, "\n"]))
+}
+print("START")
+
+fresh("r2_orig", "t := table_new()\ntable_set(t, 1, 2)\nres := handle { eval('(module rm2 {\n    import table\n    export f(t) := { c := t.len(); r := perform HkAsk{}; c = c + r; i := 0; while (i < 2) { c = c + t[1]; i = i + 1 }; c }\n}), env_global()); g := eval('(rm2::f), env_global()); g(t) } with (HkAsk{}, k) -> { print(\"handler\"); a := k(10); b := k(20); (a, b) }\nprint((\"answer\", res))\n")
+alone2("r2", body_of('(module rm2 {
+    import table
+    export f(t) := { c := t.len(); r := perform HkAsk{}; c = c + r; i := 0; while (i < 2) { c = c + t[1]; i = i + 1 }; c }
+})), 'f, "t := table_new()\ntable_set(t, 1, 2)\n", "res := handle { g := ", "; g(t) } with (HkAsk{}, k) -> { print(\"handler\"); a := k(10); b := k(20); (a, b) }\nprint((\"answer\", res))")
+fresh("r3_orig", "t := table_new()\ntable_set(t, 1, 2)\nres := handle { eval('(module rm3 {\n    import table\n    export f(t) := { xs := [3, 4, 5]; i := 0; s := 0; while (true) { if (i == 3) break; s = s + xs[i] * (perform HkAsk{}); i = i + 1 }; s + t.len() }\n}), env_global()); g := eval('(rm3::f), env_global()); g(t) } with (HkAsk{}, k) -> { print(\"handler\"); a := k(10); b := k(20); (a, b) }\nprint((\"answer\", res))\n")
+alone2("r3", body_of('(module rm3 {
+    import table
+    export f(t) := { xs := [3, 4, 5]; i := 0; s := 0; while (true) { if (i == 3) break; s = s + xs[i] * (perform HkAsk{}); i = i + 1 }; s + t.len() }
+})), 'f, "t := table_new()\ntable_set(t, 1, 2)\n", "res := handle { g := ", "; g(t) } with (HkAsk{}, k) -> { print(\"handler\"); a := k(10); b := k(20); (a, b) }\nprint((\"answer\", res))")
+fresh("r4_orig", "t := table_new()\ntable_set(t, 1, 2)\nres := handle { eval('(module rm4 {\n    import table\n    export f(t) := { for (x in [1, 2]) { t[x + 10] = perform HkAsk{} }; t.len() }\n}), env_global()); g := eval('(rm4::f), env_global()); g(t) } with (HkAsk{}, k) -> { print(\"handler\"); a := k(10); b := k(20); (a, b) }\nprint((\"answer\", res))\n")
+alone2("r4", body_of('(module rm4 {
+    import table
+    export f(t) := { for (x in [1, 2]) { t[x + 10] = perform HkAsk{} }; t.len() }
+})), 'f, "t := table_new()\ntable_set(t, 1, 2)\n", "res := handle { g := ", "; g(t) } with (HkAsk{}, k) -> { print(\"handler\"); a := k(10); b := k(20); (a, b) }\nprint((\"answer\", res))")
+fresh("r5_orig", "t := table_new()\ntable_set(t, 1, 2)\nres := handle { eval('(module rm5 {\n    import table\n    helper(u) := u.len() + (perform HkAsk{})\n    export f(t) := helper(t) * 100 + helper(t)\n}), env_global()); g := eval('(rm5::f), env_global()); g(t) } with (HkAsk{}, k) -> { print(\"handler\"); a := k(10); b := k(20); (a, b) }\nprint((\"answer\", res))\n")
+alone2("r5", body_of('(module rm5 {
+    import table
+    helper(u) := u.len() + (perform HkAsk{})
+    export f(t) := helper(t) * 100 + helper(t)
+})), 'f, "t := table_new()\ntable_set(t, 1, 2)\n", "res := handle { g := ", "; g(t) } with (HkAsk{}, k) -> { print(\"handler\"); a := k(10); b := k(20); (a, b) }\nprint((\"answer\", res))")
+fresh("r7_orig", "t := table_new()\ntable_set(t, 1, 2)\nres := handle { eval('(module rm7 {\n    import hkp\n    import table\n    export f(t) := { xs := [1, 2]; s := 0; for (i in [0, 1]) s = s + xs[i]; s + t.len() }\n}), env_global()); g := eval('(rm7::f), env_global()); g(t) } with (HkAsk{}, k) -> { print(\"handler\"); a := k(10); b := k(20); (a, b) }\nprint((\"answer\", res))\n")
+alone2("r7", body_of('(module rm7 {
+    import hkp
+    import table
+    export f(t) := { xs := [1, 2]; s := 0; for (i in [0, 1]) s = s + xs[i]; s + t.len() }
+})), 'f, "t := table_new()\ntable_set(t, 1, 2)\n", "res := handle { g := ", "; g(t) } with (HkAsk{}, k) -> { print(\"handler\"); a := k(10); b := k(20); (a, b) }\nprint((\"answer\", res))")
+source("r9", "t := table_new()\ntable_set(t, 1, 2)\n", "module rm9 {\n    import table\n    export f(t) := if (t.len() > 3) t.len() else { t[t.len() + 10] = 0; f(t) }\n}", "print((\"answer\", rm9::f(t)))")
+alone("r9", body_of('(module rm9 {
+    import table
+    export f(t) := if (t.len() > 3) t.len() else { t[t.len() + 10] = 0; f(t) }
+})), 'f, "t := table_new()\ntable_set(t, 1, 2)\n", "print((\"answer\", g(t)))")
+source("r10", "t := table_new()\ntable_set(t, 1, 2)\n", "module rm10 {\n    import table\n    export f(t) := { for (kv in t) { if (arg(kv, 0) == 1) return t.len() + 100 }; 0 }\n}", "print((\"answer\", rm10::f(t)))")
+alone("r10", body_of('(module rm10 {
+    import table
+    export f(t) := { for (kv in t) { if (arg(kv, 0) == 1) return t.len() + 100 }; 0 }
+})), 'f, "t := table_new()\ntable_set(t, 1, 2)\n", "print((\"answer\", g(t)))")
+source("r12", "t := table_new()\ntable_set(t, 1, 2)\n", "module rm12 {\n    import table\n    export f(t) := { xs := [5, 6, 7]; s := 0; i := 0; while (i < 3) { i = i + 1; if (i == 2) continue; s = s + xs[i - 1] }; for (kv in t) s = s + arg(kv, 1); s }\n}", "print((\"answer\", rm12::f(t)))")
+alone("r12", body_of('(module rm12 {
+    import table
+    export f(t) := { xs := [5, 6, 7]; s := 0; i := 0; while (i < 3) { i = i + 1; if (i == 2) continue; s = s + xs[i - 1] }; for (kv in t) s = s + arg(kv, 1); s }
+})), 'f, "t := table_new()\ntable_set(t, 1, 2)\n", "print((\"answer\", g(t)))")
+source("r6", "t := table_new()\ntable_set(t, 1, 2)\n", "module rm6 {\n    import table\n    export f(t) := handle { t.len() + (perform HkAsk{}) } with (HkAsk{}, k) -> { k(1) * 10 + k(2) }\n}", "print((\"answer\", rm6::f(t)))")
+alone("r6", body_of('(module rm6 {
+    import table
+    export f(t) := handle { t.len() + (perform HkAsk{}) } with (HkAsk{}, k) -> { k(1) * 10 + k(2) }
+})), 'f, "t := table_new()\ntable_set(t, 1, 2)\n", "print((\"answer\", g(t)))")
+print("END")
