@@ -1,0 +1,146 @@
+import pe
+import string
+import list
+import table
+print("LOADED")
+dfs(f, vs) := handle { r := f(); [r] } with (Amb{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+dfs_break(f, vs) := handle { r := f(); [r] } with (Break{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+dfs_continue(f, vs) := handle { r := f(); [r] } with (Continue{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+out_call(f, v) := f(v)
+out_call0(f) := f()
+out_list(fs, v) := fs.first()(v)
+out_term(b, v) := arg(b, 0)(v)
+kept_outside := table::new()
+out_keep(f) := { kept_outside.set("a", f); 0 }
+out_fire(v) := kept_outside.get("a", none)(v)
+out_fire0() := kept_outside.get("a", none)()
+out_pause() := perform Pause{}
+helper(v) := v + 1
+describe(v) := 5
+out_describe(v) := describe(v)
+out_loop(xs) := { s := 0; for (v in xs) { s = s + v }; s }
+run(r) := eval(r, env_global())
+whiles(e) := if (type(e) != MExpr) 0 else {
+    n := if (head(e) == 'While) 1 else 0
+    i := 0
+    while (i < arity(e)) { n = n + whiles(arg(e, i)); i = i + 1 }
+    n
+}
+nodes(e) := if (type(e) != MExpr) 1 else {
+    n := 1
+    i := 0
+    while (i < arity(e)) { n = n + nodes(arg(e, i)); i = i + 1 }
+    n
+}
+multi(d, p, f, y) := {
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(1, y), [10, 20])
+    b := pe::specialize(p, f, [('x, 1)])
+    g := run(b)
+    n := d(() -> g(y), [10, 20])
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+plain(p, f, n, y) := {
+    eval(p, env_global())
+    o := eval(f, env_global())(n, y)
+    b := pe::specialize(p, f, [('n, n)])
+    r := run(b)(y)
+    print((if (o == r) "same" else "DIFF", f, o, r, ("while", whiles(b)), ("nodes", nodes(b))))
+}
+dfs_return(f, vs) := handle { r := f(); [r] } with (Return{w0}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+usual_for := planck_for
+keeper77 := (ys, f) -> if (ys == [77]) { out_keep(f); 0 } else usual_for(ys, f)
+out_swap() := { planck_for = keeper77; 0 }
+restore() := { planck_for = usual_for; 0 }
+multi_first(d, p, f, y) := {
+    print(("usual before specialize", planck_for == usual_for))
+    b := pe::specialize(p, f, [('x, 1)])
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(1, y), [10, 20])
+    g := run(b)
+    n := d(() -> g(y), [10, 20])
+    restore()
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+out_amb(v) := v + perform Amb{}
+out_sub(v @ Int) := v + perform Amb{}
+multi3(d, p, f, y) := {
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(1, y), [10, 20, 30])
+    b := pe::specialize(p, f, [('x, 1)])
+    g := run(b)
+    n := d(() -> g(y), [10, 20, 30])
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+multi_s(d, p, f, xv, y) := {
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(xv, y), [10, 20])
+    b := pe::specialize(p, f, [('x, xv)])
+    g := run(b)
+    n := d(() -> g(y), [10, 20])
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+amb2(a, b) := a + b + perform Amb{}
+out_thunk() := 5 + perform Amb{}
+amb_for(ys, f) := ys.first() + 1 + perform Amb{}
+print("START")
+amb4(a, b, c2, d) := 5 + perform Amb{}
+module fakestr { export length(v) := 3 + perform Amb{} }
+p1 := pe{|
+q(v, n, y) := { g := (a, b) -> a + b; g = arg(y, 0); if (n == 0) g(v, 1) else q(v, n - 1, y) }
+b1_local_function_assigned_again_in_kept_function(x, y) := { 0; c := x; r := q(3, arg(y, 1), y); c = c * r; c }
+|}
+multi(dfs, p1, 'b1_local_function_assigned_again_in_kept_function, Pk{amb2, 2})
+p2 := pe{|
+q(v, n, y) := { g := (a, b) -> a + b; if (arg(y, 1) == 2) { g = arg(y, 0) } else 0; if (n == 0) g(v, 1) else q(v, n - 1, y) }
+b2_local_function_assigned_again_inside_if(x, y) := { 0; c := x; r := q(3, arg(y, 1), y); c = c * r; c }
+|}
+multi(dfs, p2, 'b2_local_function_assigned_again_inside_if, Pk{amb2, 2})
+p3 := pe{|
+ap(h, v) := h(v, 1)
+q(v, n, y) := { g := (a, b) -> a + b; g = arg(y, 0); if (n == 0) ap(g, v) else q(v, n - 1, y) }
+b3_local_function_assigned_again_then_handed_on(x, y) := { 0; c := x; r := q(3, arg(y, 1), y); c = c * r; c }
+|}
+multi(dfs, p3, 'b3_local_function_assigned_again_then_handed_on, Pk{amb2, 2})
+p4 := pe{|
+h2(a, b) := a + b
+h2 = amb2
+q(v, n) := if (n == 0) h2(v, 1) else q(v, n - 1)
+b4_program_function_assigned_outside_function_at_top(x, y) := { 0; c := x; r := q(3, arg(y, 1)); c = c * r; c }
+|}
+multi(dfs, p4, 'b4_program_function_assigned_outside_function_at_top, Pk{amb2, 2})
+p5 := pe{|
+h3(a, b) := a + b
+h3 := amb2
+q(v, n) := if (n == 0) h3(v, 1) else q(v, n - 1)
+b5_program_function_defined_again_as_outside_function(x, y) := { 0; c := x; r := q(3, arg(y, 1)); c = c * r; c }
+|}
+multi(dfs, p5, 'b5_program_function_defined_again_as_outside_function, Pk{amb2, 2})
+p6 := pe{|
+q(v, n, y) := if (n == 0) (handle { v + perform Ask{} } with (Ask{}, k) -> k(arg(y, 0)(v, 1))) else q(v, n - 1, y)
+b6_given_function_called_in_handler_clause(x, y) := { 0; c := x; r := q(3, arg(y, 1), y); c = c * r; c }
+|}
+multi(dfs, p6, 'b6_given_function_called_in_handler_clause, Pk{amb2, 2})
+p7 := pe{|
+mk(y) := (a, b) -> arg(y, 0)(a, b)
+q(v, n, y) := if (n == 0) mk(y)(v, 1) else q(v, n - 1, y)
+b7_function_returned_by_lambda_maker(x, y) := { 0; c := x; r := q(3, arg(y, 1), y); c = c * r; c }
+|}
+multi(dfs, p7, 'b7_function_returned_by_lambda_maker, Pk{amb2, 2})
+p8 := pe{|
+ev(h, v, n) := if (n == 0) h(v, 1) else od(h, v, n - 1)
+od(h, v, n) := if (n == 0) h(v, 1) else ev(h, v, n - 1)
+b8_two_kept_functions_calling_each_other(x, y) := { 0; c := x; r := ev(arg(y, 0), 3, arg(y, 1)); c = c * r; c }
+|}
+multi(dfs, p8, 'b8_two_kept_functions_calling_each_other, Pk{amb2, 2})
+p9 := pe{|
+q(v, n, p) := match (p) { Pk{g, k} -> if (n == 0) g(v, 1) else q(v, n - 1, p) }
+b9_term_match_binds_function_in_kept_function(x, y) := { 0; c := x; r := q(3, arg(y, 1), y); c = c * r; c }
+|}
+multi(dfs, p9, 'b9_term_match_binds_function_in_kept_function, Pk{amb2, 2})
+p10 := pe{|
+q(v, n, y) := { t := (arg(y, 0), 1); match t { ((g, one)) -> if (n == 0) g(v, one) else q(v, n - 1, y) } }
+b10_tuple_match_binds_function_in_kept_function(x, y) := { 0; c := x; r := q(3, arg(y, 1), y); c = c * r; c }
+|}
+multi(dfs, p10, 'b10_tuple_match_binds_function_in_kept_function, Pk{amb2, 2})
+print("END")
