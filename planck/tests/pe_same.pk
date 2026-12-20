@@ -289,4 +289,49 @@ for (f in ['length_kept, 'looked_up, 'with_keyword, 'calls_keyword])
 check(run(pe::specialize(named, 'length_kept, [('n, 3)]))([4, 5]), 8)
 check(run(pe::specialize(named, 'calls_keyword, [('n, 3)]))(4), 12)
 
+section("a definition whose value or name is used, one form in each program")
+redefined_parameter := pe{|
+amb() := perform Amb{}
+kept_in_parameter(x, y) := { y := v -> v + amb(); h := [y]; c := x; r := first_to(h, 0); c = c + r; c }
+|}
+eval(redefined_parameter, env_global())
+same_twice(redefined_parameter, 'kept_in_parameter, 3)
+definition_returned := pe{|
+amb() := perform Amb{}
+make() := { f := v -> v + amb() }
+kept_from_call(x, y) := { h := [make()]; c := x; r := first_to(h, 0); c = c + r; c }
+|}
+eval(definition_returned, env_global())
+same_twice(definition_returned, 'kept_from_call, 3)
+definition_of_definition := pe{|
+amb() := perform Amb{}
+kept_by_two_names(x, y) := { f := g := v -> v + amb(); h := [f]; c := x; r := first_to(h, 0); c = c + r; c }
+|}
+eval(definition_of_definition, env_global())
+same_twice(definition_of_definition, 'kept_by_two_names, 3)
+
+section("a static loop that calls a function with break or continue in its own loop")
+with_break := pe{|
+position(xs, v) := { i := 0; while (true) { if (i >= 4) break; if (xs[i] == v) break; i = i + 1 }; i }
+positions(n, xs) := { s := 0; i := 0; while (i < n) { s = s + position(xs, i + 4) * i; i = i + 1 }; s }
+|}
+with_continue := pe{|
+count_large(xs) := { c := 0; i := 0; while (i < 4) { i = i + 1; if (xs[i - 1] < 5) continue; c = c + 1 }; c }
+counts(n, xs) := { s := 0; i := 0; while (i < n) { s = s + count_large(xs) * i; i = i + 1 }; s }
+|}
+with_for := pe{|
+sum_until(xs, v) := { c := 0; for (w in [4, 5, 6]) { if (w == v) break; if (w == 4) continue; c = c + w }; c }
+sums(n, xs) := { s := 0; i := 0; while (i < n) { s = s + sum_until(xs, i + 5) * xs[i]; i = i + 1 }; s }
+|}
+with_guard := pe{|
+place(xs, v) := { i := 0; while (true) { match xs[i] { w if (w > v) -> { break } | 5 -> { i = i + 1; continue } | _ -> 0 }; i = i + 1 }; i }
+places(n, xs) := { s := 0; i := 0; while (i < n) { s = s + place(xs, i + 3) * xs[i]; i = i + 1 }; s }
+|}
+for (p in [(with_break, 'positions), (with_continue, 'counts), (with_for, 'sums), (with_guard, 'places)]) {
+    eval(arg(p, 0), env_global())
+    r = pe::specialize(arg(p, 0), arg(p, 1), [('n, 3)])
+    check((arg(p, 1), has_while(r), run(r)((4, 5, 6, 7))),
+        (arg(p, 1), false, eval(arg(p, 1), env_global())(3, (4, 5, 6, 7))))
+}
+
 finish()
