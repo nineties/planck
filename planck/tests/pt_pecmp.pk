@@ -1,0 +1,19 @@
+import os
+
+cmp_shell(command) := unwrap(os::run("/bin/sh", ("-c", command), "", ""))
+
+cmp_run(version, test) := {
+    cmp_shell(f"cp planck/tests/cmp/{version}.txt planck/lib/pe.pk")
+    start := os::time_ns()
+    r := unwrap(os::run("./planck-bin/planck", Tuple{f"planck/tests/cmp/{test}.pk"}, "", ""))
+    print(f"RUN {version} {test} exit {r[0]} start {start} end {os::time_ns()}")
+    print(r[1])
+    print(r[2])
+}
+
+print(cmp_shell("grep -m1 'model name' /proc/cpuinfo; nproc; sha256sum planck/tests/cmp/*")[1])
+cmp_run("both", "shared")
+cmp_run("entry", "shared")
+cmp_run("resume", "shared")
+cmp_run("both", "full")
+cmp_run("both", "shared")
