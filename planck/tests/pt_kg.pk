@@ -1,0 +1,1075 @@
+import asm
+import asm::x86_64
+import asm::elf
+import asm::linker
+import native
+import native::bignum
+import native::fm
+import native::heap
+import vm::num
+import vm::obj
+import vm::gc
+import vm::env
+import vm::verify
+import vm::builtin
+import vm::prim_str
+import vm::prim_array
+import vm::sys
+import vm::interp
+import vm::compile
+import vm::reader
+import vm::print
+import os
+import string
+import pe::emit
+
+import list
+import symbol
+import pe
+
+rs := [
+    pe::specialize(pe{|
+e4(x, n) := { s := 0; i := 0; while (i < n and { t := asks(i); 0 < t }) { s = s + t; t := 0; i = i + 1 }; s + x }
+|}, 'e4, []),
+    pe::specialize(pe{|
+e7(x, n) := { v := x; u := if ({ v := asks(1); 100 < v } or 0 < n) { v := v + 1; v } else v; u * 100 + v }
+|}, 'e7, []),
+    pe::specialize(pe{|
+e8(x) := { a := x; r := asks(0); z := (if (r < 15) { a := a + 1; a = a + r; a } else { a := 9; a }) + { a := a + 2; a = a * 2; a } + a; z }
+|}, 'e8, [])
+]
+print(("RESIDUAL", "e4", rs.nth(0)))
+print(("RESIDUAL", "e7", rs.nth(1)))
+print(("RESIDUAL", "e8", rs.nth(2)))
+entry := native{| import "planck/lib/vm/types.native";
+    extern fn alloc(n: u64) -> *u8;
+    extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
+    extern fn alloc_obj(h: *Heap, kind: Kind, size: u64) -> u64;
+    extern fn mk_int(n: i64) -> u64;
+    extern fn new_string(h: *Heap, n: u64) -> u64;
+    extern fn set_byte(h: *Heap, s: u64, i: u64, b: u64) -> i64;
+    extern fn fin_string(h: *Heap, s: u64) -> u64;
+    extern fn intern_sym(h: *Heap, s: u64) -> u64;
+    extern fn new_mexpr(h: *Heap, head: u64, n: u64) -> u64;
+    extern fn set_arg(h: *Heap, m: u64, i: u64, v: u64) -> i64;
+    extern fn fin_mexpr(h: *Heap, m: u64) -> u64;
+    extern fn parse_one(h: *Heap, s: *u8, n: u64, at: *u64) -> u64;
+    extern fn etab_new(h: *Heap, tty: u64, cap: u64) -> u64;
+    extern fn etab_define(h: *Heap, t: u64, cty: u64, sym: u64) -> u64;
+    extern fn cell_set(h: *Heap, c: u64, v: u64) -> i64;
+    extern fn new_builtin(h: *Heap, id: u64, arity: u64, ref: u64) -> u64;
+    extern fn obj_put(h: *Heap, o: u64, j: u64, v: u64) -> i64;
+    extern fn compile_expr(h: *Heap, scope: u64, global: u64, cty: u64, kty: u64, e: u64) -> u64;
+    extern fn vm_run(h: *Heap, f: u64, rcap: u64, fcap: u64) -> u64;
+    extern fn die(m: [u8]) -> i64;
+
+    fn sym(h: *Heap, t: [u8]) -> u64 {
+        let s = new_string(h, t.len);
+        let mut i = 0 as u64;
+        while i < t.len {
+            set_byte(h, s, i, t[i] as u64);
+            i = i + 1;
+        }
+        intern_sym(h, fin_string(h, s))
+    }
+
+    fn fail_value(h: *Heap, msg: [u8], v: u64) -> i64 {
+        let s = new_string(h, msg.len);
+        let mut i = 0 as u64;
+        while i < msg.len {
+            set_byte(h, s, i, msg[i] as u64);
+            i = i + 1;
+        }
+        let e = new_mexpr(h, sym(h, "Error"), 2);
+        set_arg(h, e, 0, sym(h, "none"));
+        set_arg(h, e, 1, fin_string(h, s));
+        h.pending = fin_mexpr(h, e);
+        0
+    }
+
+    fn define(h: *Heap, name: [u8], id: u64, arity: u64) -> i64 {
+        cell_set(h, etab_define(h, h.w[0], h.w[1], sym(h, name)), new_builtin(h, id, arity, sym(h, name)))
+    }
+
+    fn run_text(h: *Heap, t: [u8]) -> u64 { run_at(h, t, 64) }
+
+    fn run_at(h: *Heap, t: [u8], frames: u64) -> u64 {
+        let at = alloc(8) as *u64;
+        at[0] = 0;
+        let l = alloc_obj(h, Kind::Lambda, 3);
+        obj_put(h, l, 2, compile_expr(h, 0, h.w[0], h.w[1], h.w[4], parse_one(h, t.ptr, t.len, at)));
+        obj_put(h, l, 3, sym(h, "none"));
+        vm_run(h, l, 64 * frames, frames)
+    }
+
+    fn new_vm(words: u64, nursery: u64, rem: u64) -> *Heap {
+        let h = heap_new(words, nursery, 16384, rem, 4096);
+        h.w[7] = alloc_obj(h, Kind::Type, 4);
+        h.w[1] = alloc_obj(h, Kind::Type, 4);
+        h.w[2] = alloc_obj(h, Kind::Type, 4);
+        h.w[4] = alloc_obj(h, Kind::Type, 4);
+        h.w[0] = etab_new(h, h.w[2], 64);
+        define(h, "call_residual", BuiltinId::CallResidual as u64, 2);
+        define(h, "int_add", BuiltinId::NumAdd as u64, 2);
+        define(h, "int_sub", BuiltinId::NumSub as u64, 2);
+        define(h, "int_mul", BuiltinId::NumMul as u64, 2);
+        define(h, "int_lt", BuiltinId::NumLt as u64, 2);
+        define(h, "equal", BuiltinId::Equal as u64, 2);
+        define(h, "list_new", BuiltinId::ListNew as u64, 0);
+        define(h, "list_cons", BuiltinId::ListCons as u64, 2);
+        define(h, "int_le", BuiltinId::NumLe as u64, 2);
+        define(h, "int_gt", BuiltinId::NumGt as u64, 2);
+        define(h, "int_ge", BuiltinId::NumGe as u64, 2);
+        define(h, "not_equal", BuiltinId::NotEqual as u64, 2);
+        etab_define(h, h.w[0], h.w[1], sym(h, "missing"));
+        etab_define(h, h.w[0], h.w[1], sym(h, "missing2"));
+        run_text(h, "Do{Def{plain, none}, Set{plain, Lambda{Tuple{x}, Apply{int_add, Tuple{x, Perform{Amb{}}}}}}}");
+        run_text(h, "Do{Def{plainb, none}, Set{plainb, Lambda{Tuple{x}, Apply{int_add, Tuple{x, Perform{7}}}}}}");
+        run_text(h, "Do{Def{sub2, none}, Set{sub2, Lambda{Tuple{x, y}, Apply{int_sub, Tuple{y, x}}}}}");
+        run_text(h, "Do{Def{churn, none}, Set{churn, Lambda{Tuple{n}, Do{Def{i, 0}, Def{l, Apply{list_new, Tuple{}}}, While{Apply{int_lt, Tuple{i, n}}, Do{Set{l, Apply{list_cons, Tuple{i, l}}}, Set{i, Apply{int_add, Tuple{i, 1}}}}}, 0}}}}");
+        run_text(h, "Do{Def{three, none}, Set{three, Lambda{Tuple{a, b, c}, Apply{int_add, Tuple{Apply{int_add, Tuple{Apply{int_mul, Tuple{a, 10000}}, Apply{int_mul, Tuple{b, 100}}}}, c}}}}}");
+        run_text(h, "Do{Def{asks, none}, Set{asks, Lambda{Tuple{x}, Apply{int_add, Tuple{x, Perform{Amb{}}}}}}}");
+        run_text(h, "Def{gv, 7}");
+        run_text(h, "Def{gw, 9}");
+        h
+    }
+
+    fn num(v: i64) -> i64 {
+        let b = alloc(32);
+        let mut n = v as u64;
+        let mut i = 31 as u64;
+        b[i] = 10;
+        if v < 0 { n = (0 - v) as u64; }
+        if n == 0 { i = i - 1; b[i] = 48; }
+        while n > 0 { i = i - 1; b[i] = (48 + n % 10) as u8; n = n / 10; }
+        if v < 0 { i = i - 1; b[i] = 45; }
+        syscall(1, 1, (b as u64) + i, 32 - i);
+        0
+    }
+
+    fn say(t: [u8]) -> i64 { syscall(1, 1, t.ptr as u64, t.len); 0 }
+
+    fn show(h: *Heap, tag: [u8], t: [u8]) -> i64 {
+        say(tag);
+        let v = run_at(h, t, 4096);
+        if (v & 1) == 1 { num((v as i64) >> 1); } else { say("not an integer\n"); }
+        0
+    }
+
+    fn same(h: *Heap, tag: [u8], t: [u8]) -> i64 {
+        say(tag);
+        if run_at(h, t, 4096) == sym(h, "true") { say("true\n"); } else { say("false\n"); }
+        0
+    }
+
+    fn waitc() -> i64 {
+        let st = alloc(8) as *u64;
+        st[0] = 0;
+        syscall(61, 0 - 1, st as u64, 0, 0);
+        if st[0] != 0 { say("  child status "); num(st[0] as i64); }
+        0
+    }
+
+    fn main() -> i64 {
+        let h = new_vm(4194304, 262144, 4096);
+        if syscall(57) == 0 { show(h, "e4 h1: vmskip ", "Handle{Apply{e4, Tuple{3, 3}}, Lambda{Tuple{e, q}, Apply{q, Tuple{10}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "e4 h1: c ", "Handle{Apply{call_residual, Tuple{0, Tuple{3, 3}}}, Lambda{Tuple{e, q}, Apply{q, Tuple{10}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "e4 h1b: vmskip ", "Handle{Apply{e4, Tuple{3, 3}}, Lambda{Tuple{e, q}, Apply{q, Tuple{20}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "e4 h1b: c ", "Handle{Apply{call_residual, Tuple{0, Tuple{3, 3}}}, Lambda{Tuple{e, q}, Apply{q, Tuple{20}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "e4 h2: vmskip ", "Handle{Apply{e4, Tuple{3, 3}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{3, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "e4 h2: c ", "Handle{Apply{call_residual, Tuple{0, Tuple{3, 3}}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{3, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "e4 h3: vmskip ", "Handle{Apply{e4, Tuple{3, 3}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_add, Tuple{Apply{int_mul, Tuple{5, Apply{q, Tuple{10}}}}, Apply{int_mul, Tuple{3, Apply{q, Tuple{20}}}}}}, Apply{q, Tuple{30}}}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "e4 h3: c ", "Handle{Apply{call_residual, Tuple{0, Tuple{3, 3}}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_add, Tuple{Apply{int_mul, Tuple{5, Apply{q, Tuple{10}}}}, Apply{int_mul, Tuple{3, Apply{q, Tuple{20}}}}}}, Apply{q, Tuple{30}}}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "e7 h1: vmskip ", "Handle{Apply{e7, Tuple{3, 1}}, Lambda{Tuple{e, q}, Apply{q, Tuple{10}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "e7 h1: c ", "Handle{Apply{call_residual, Tuple{1, Tuple{3, 1}}}, Lambda{Tuple{e, q}, Apply{q, Tuple{10}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "e7 h1b: vmskip ", "Handle{Apply{e7, Tuple{3, 1}}, Lambda{Tuple{e, q}, Apply{q, Tuple{20}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "e7 h1b: c ", "Handle{Apply{call_residual, Tuple{1, Tuple{3, 1}}}, Lambda{Tuple{e, q}, Apply{q, Tuple{20}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "e7 h2: vmskip ", "Handle{Apply{e7, Tuple{3, 1}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{3, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "e7 h2: c ", "Handle{Apply{call_residual, Tuple{1, Tuple{3, 1}}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{3, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "e7 h3: vmskip ", "Handle{Apply{e7, Tuple{3, 1}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_add, Tuple{Apply{int_mul, Tuple{5, Apply{q, Tuple{10}}}}, Apply{int_mul, Tuple{3, Apply{q, Tuple{20}}}}}}, Apply{q, Tuple{30}}}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "e7 h3: c ", "Handle{Apply{call_residual, Tuple{1, Tuple{3, 1}}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_add, Tuple{Apply{int_mul, Tuple{5, Apply{q, Tuple{10}}}}, Apply{int_mul, Tuple{3, Apply{q, Tuple{20}}}}}}, Apply{q, Tuple{30}}}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "e8 h1: vmskip ", "Handle{Apply{e8, Tuple{3}}, Lambda{Tuple{e, q}, Apply{q, Tuple{10}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "e8 h1: c ", "Handle{Apply{call_residual, Tuple{2, Tuple{3}}}, Lambda{Tuple{e, q}, Apply{q, Tuple{10}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "e8 h1b: vmskip ", "Handle{Apply{e8, Tuple{3}}, Lambda{Tuple{e, q}, Apply{q, Tuple{20}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "e8 h1b: c ", "Handle{Apply{call_residual, Tuple{2, Tuple{3}}}, Lambda{Tuple{e, q}, Apply{q, Tuple{20}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "e8 h2: vmskip ", "Handle{Apply{e8, Tuple{3}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{3, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "e8 h2: c ", "Handle{Apply{call_residual, Tuple{2, Tuple{3}}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{3, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "e8 h3: vmskip ", "Handle{Apply{e8, Tuple{3}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_add, Tuple{Apply{int_mul, Tuple{5, Apply{q, Tuple{10}}}}, Apply{int_mul, Tuple{3, Apply{q, Tuple{20}}}}}}, Apply{q, Tuple{30}}}}}}"); syscall(231, 0); }
+        waitc();
+        if syscall(57) == 0 { show(h, "e8 h3: c ", "Handle{Apply{call_residual, Tuple{2, Tuple{3}}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_add, Tuple{Apply{int_mul, Tuple{5, Apply{q, Tuple{10}}}}, Apply{int_mul, Tuple{3, Apply{q, Tuple{20}}}}}}, Apply{q, Tuple{30}}}}}}"); syscall(231, 0); }
+        waitc();
+        say("END\n");
+        0
+    }
+|}
+
+lib_object := asm::assemble_object(x86_64::machine, asm::link([interp::program, compile::program, reader::program, printer::program, verify::program, env::program, prim_str::program, prim_array::program, sys::program, builtin::program, num::program, gc::program, obj::program, bignum::program, fm::program, heap::program]))
+trivial := 'Apply{Lambda{Tuple{}, Do{Def{triv, none}, Set{triv, Lambda{Tuple{x}, 424242}}, triv}}, Tuple{}}
+failed(p) := if (type(p) == MExpr) head(p) == 'Err else false
+whole(make, rs) := {
+    p := make(rs)
+    if (failed(p)) {
+        print(p)
+        kept := rs.map(r -> {
+            o := make([r])
+            if (failed(o)) { print(("REPLACED", o)); trivial } else r
+        })
+        make(kept)
+    } else p
+}
+shown(label, p, exe) := {
+    print(label)
+    tests_object := asm::assemble_object(x86_64::machine, asm::link([entry, p]))
+    os::write_bytes(exe, elf::x86_64_executable(linker::link([tests_object, lib_object], [], "main", elf::code_address), "main"))
+    os::chmod(exe, 493)
+    r := unwrap(os::run(f"./{exe}", (), "", ""))
+    print(r[1])
+    print(r[0])
+    print("STDERR")
+    print(r[2])
+    print(f"{label} DONE")
+}
+shown("FIXED", whole(xs -> emit::program(xs), rs), "tmp-pt-kg-a.bin")
+module emitmain {
+    runtime := native{| import "planck/lib/vm/types.native";
+        extern fn alloc(n: u64) -> *u8;
+        extern fn free(p: *u8) -> i64;
+        extern fn mk_int(n: i64) -> u64;
+        extern fn is_kind(h: *Heap, v: u64, k: Kind) -> u64;
+        extern fn obj_get(h: *Heap, o: u64, j: u64) -> u64;
+        extern fn new_mexpr(h: *Heap, head: u64, n: u64) -> u64;
+        extern fn set_arg(h: *Heap, m: u64, i: u64, v: u64) -> i64;
+        extern fn fin_mexpr(h: *Heap, m: u64) -> u64;
+        extern fn mexpr_head(h: *Heap, m: u64) -> u64;
+        extern fn mexpr_arity(h: *Heap, m: u64) -> u64;
+        extern fn mexpr_arg(h: *Heap, m: u64, i: u64) -> u64;
+        extern fn new_string(h: *Heap, n: u64) -> u64;
+        extern fn set_byte(h: *Heap, s: u64, i: u64, b: u64) -> i64;
+        extern fn fin_string(h: *Heap, s: u64) -> u64;
+        extern fn intern_sym(h: *Heap, s: u64) -> u64;
+        extern fn etab_find(h: *Heap, t: u64, sym: u64) -> u64;
+        extern fn cell_value(h: *Heap, c: u64) -> u64;
+        extern fn cell_set(h: *Heap, c: u64, v: u64) -> i64;
+        extern fn cell_new(h: *Heap, cty: u64, name: u64) -> u64;
+        extern fn fail_value(h: *Heap, msg: [u8], v: u64) -> i64;
+        extern fn die(m: [u8]) -> i64;
+        extern fn p_str_to_int(h: *Heap, s: u64) -> u64;
+        extern fn p_int_add(h: *Heap, a: u64, b: u64) -> u64;
+        extern fn p_int_sub(h: *Heap, a: u64, b: u64) -> u64;
+        extern fn p_int_mul(h: *Heap, a: u64, b: u64) -> u64;
+        extern fn p_int_div(h: *Heap, a: u64, b: u64) -> u64;
+        extern fn p_int_quo(h: *Heap, a: u64, b: u64) -> u64;
+        extern fn p_int_mod(h: *Heap, a: u64, b: u64) -> u64;
+        extern fn p_int_lt(h: *Heap, a: u64, b: u64) -> u64;
+        extern fn p_int_le(h: *Heap, a: u64, b: u64) -> u64;
+        extern fn p_int_gt(h: *Heap, a: u64, b: u64) -> u64;
+        extern fn p_int_ge(h: *Heap, a: u64, b: u64) -> u64;
+        extern fn p_equal(h: *Heap, a: u64, b: u64) -> u64;
+        extern fn p_not_equal(h: *Heap, a: u64, b: u64) -> u64;
+        extern fn p_identical(h: *Heap, a: u64, b: u64) -> u64;
+        extern fn fl_new_bits(h: *Heap, b: u64) -> u64;
+        extern fn p_list_new(h: *Heap) -> u64;
+        extern fn p_list_cons(h: *Heap, x: u64, t: u64) -> u64;
+        extern fn pe_ctx_size() -> u64;
+        extern fn pe_consts(h: *Heap, x: *u64) -> u64;
+        extern fn pe_run(h: *Heap, x: *u64, key: u64, args: u64, s: u64, r: u64) -> u64;
+
+        fn pe_str(h: *Heap, t: [u8]) -> u64 {
+            let s = new_string(h, t.len);
+            let mut i = 0 as u64;
+            while i < t.len {
+                set_byte(h, s, i, t[i] as u64);
+                i = i + 1;
+            }
+            fin_string(h, s)
+        }
+
+        fn pe_sym(h: *Heap, t: [u8]) -> u64 { intern_sym(h, pe_str(h, t)) }
+
+        fn pe_failed(h: *Heap) -> u64 {
+            if h.pending != 0 { return 1; }
+            0
+        }
+
+        fn pe_global(h: *Heap, s: u64) -> u64 {
+            let c = etab_find(h, h.w[0], s);
+            if c <= 1 { return 0; }
+            cell_value(h, c)
+        }
+
+        fn pe_set_global(h: *Heap, s: u64, v: u64) -> u64 {
+            let c = etab_find(h, h.w[0], s);
+            if c <= 1 { return fail_value(h, "undefined variable: ", s) as u64; }
+            cell_set(h, c, v);
+            v
+        }
+
+        fn pe_fast2(h: *Heap, f: u64, a: u64, b: u64) -> u64 {
+            if is_kind(h, f, Kind::Builtin) == 0 { return 0; }
+            if obj_get(h, f, 3) != mk_int(2) { return 0; }
+            let id = obj_get(h, f, 2) >> 1;
+            let mut y = 0 as u64;
+            if id == BuiltinId::NumAdd as u64 { y = p_int_add(h, a, b); }
+            if id == BuiltinId::NumSub as u64 { y = p_int_sub(h, a, b); }
+            if id == BuiltinId::NumMul as u64 { y = p_int_mul(h, a, b); }
+            if id == BuiltinId::NumDiv as u64 { y = p_int_div(h, a, b); }
+            if id == BuiltinId::IntQuo as u64 { y = p_int_quo(h, a, b); }
+            if id == BuiltinId::NumMod as u64 { y = p_int_mod(h, a, b); }
+            if id == BuiltinId::NumLt as u64 { y = p_int_lt(h, a, b); }
+            if id == BuiltinId::NumLe as u64 { y = p_int_le(h, a, b); }
+            if id == BuiltinId::NumGt as u64 { y = p_int_gt(h, a, b); }
+            if id == BuiltinId::NumGe as u64 { y = p_int_ge(h, a, b); }
+            if id == BuiltinId::Equal as u64 { y = p_equal(h, a, b); }
+            if id == BuiltinId::NotEqual as u64 { y = p_not_equal(h, a, b); }
+            if id == BuiltinId::Identical as u64 { y = p_identical(h, a, b); }
+            if h.pending != 0 {
+                h.pending = 0;
+                return 0;
+            }
+            y
+        }
+
+        fn pe_tuple(h: *Heap, x: *u64, n: u64) -> u64 { new_mexpr(h, x[3], n) }
+
+        fn pe_put(h: *Heap, t: u64, i: u64, v: u64) -> u64 {
+            set_arg(h, t, i, v);
+            0
+        }
+
+        fn pe_fin(h: *Heap, t: u64) -> u64 { fin_mexpr(h, t) }
+
+        fn pe_arg(h: *Heap, t: u64, i: u64) -> u64 { mexpr_arg(h, t, i) }
+
+        fn pe_bounce(h: *Heap, x: *u64, f: u64, a: u64) -> u64 {
+            x[0] = f;
+            x[1] = a;
+            0
+        }
+
+        fn pe_ask(h: *Heap, x: *u64, s: u64) -> u64 {
+            x[0] = s;
+            x[1] = 0;
+            0
+        }
+
+        fn pe_deep(h: *Heap) -> u64 { die("stack overflow") as u64 }
+
+        fn pe_far(h: *Heap, x: *u64, rs: u64) -> u64 {
+            if rs == 0 && x[7] >= 512 { return 1; }
+            0
+        }
+
+        fn pe_hop(h: *Heap, x: *u64, s: u64, key: u64, t: u64) -> u64 {
+            let c = etab_find(h, h.w[0], s);
+            if c <= 1 {
+                fail_value(h, "undefined variable: ", s);
+                return 0;
+            }
+            let f = cell_value(h, c);
+            if f == 0 {
+                fail_value(h, "variable used before definition: ", s);
+                return 0;
+            }
+            let a = new_mexpr(h, x[3], 2);
+            set_arg(h, a, 0, key);
+            set_arg(h, a, 1, t);
+            x[0] = f;
+            x[1] = fin_mexpr(h, a);
+            1
+        }
+
+        fn pe_int(h: *Heap, t: [u8]) -> u64 { p_str_to_int(h, pe_str(h, t)) }
+
+        fn pe_new(h: *Heap, head: u64, n: u64) -> u64 { new_mexpr(h, head, n) }
+
+        fn pe_float(h: *Heap, hi: u64, lo: u64) -> u64 { fl_new_bits(h, (hi << 32) | lo) }
+
+        fn pe_nil(h: *Heap) -> u64 { p_list_new(h) }
+
+        fn pe_cons(h: *Heap, x: u64, t: u64) -> u64 { p_list_cons(h, x, t) }
+
+        fn pe_push(h: *Heap, x: *u64, frame: u64) -> u64 {
+            let t = new_mexpr(h, x[3], 2);
+            set_arg(h, t, 0, frame);
+            set_arg(h, t, 1, x[2]);
+            x[2] = fin_mexpr(h, t);
+            0
+        }
+
+        fn pe_keep(h: *Heap, x: *u64, c: u64, t: u64) -> u64 {
+            let mut k = c;
+            if k == 1 { k = cell_new(h, h.w[1], x[4]); }
+            cell_set(h, k, fin_mexpr(h, t));
+            k
+        }
+
+        fn pe_kept(h: *Heap, c: u64, i: u64) -> u64 { mexpr_arg(h, cell_value(h, c), i) }
+
+        fn pe_takes(h: *Heap, x: *u64, args: u64, n: u64) -> u64 {
+            if is_kind(h, args, Kind::MExpr) == 1 {
+                if mexpr_head(h, args) == x[3] && mexpr_arity(h, args) == n { return 1; }
+            }
+            fail_value(h, "call_residual: wrong arguments: ", args);
+            0
+        }
+
+        fn pe_no_key(h: *Heap, key: u64) -> u64 { fail_value(h, "call_residual: no residual program: ", key) as u64 }
+
+        fn call_residual(h: *Heap, key: u64, args: u64, s: u64, r: u64) -> u64 {
+            let x = alloc(8 * pe_ctx_size()) as *u64;
+            x[0] = 0;
+            x[1] = 0;
+            x[2] = 1;
+            x[3] = pe_sym(h, "Tuple");
+            x[4] = pe_sym(h, "none");
+            x[5] = pe_sym(h, "true");
+            x[6] = pe_sym(h, "false");
+            x[7] = 0;
+            pe_consts(h, x);
+            let y = pe_run(h, x, key, args, s, r);
+            let mut out = 0 as u64;
+            if y != 0 {
+                out = new_mexpr(h, x[3], 1);
+                set_arg(h, out, 0, y);
+                out = fin_mexpr(h, out);
+            }
+            if y == 0 && h.pending == 0 {
+                if x[1] == 0 {
+                    out = new_mexpr(h, x[3], 2);
+                    set_arg(h, out, 0, x[0]);
+                    set_arg(h, out, 1, x[2]);
+                } else {
+                    out = new_mexpr(h, x[3], 3);
+                    set_arg(h, out, 0, x[0]);
+                    set_arg(h, out, 1, x[1]);
+                    set_arg(h, out, 2, x[2]);
+                }
+                out = fin_mexpr(h, out);
+            }
+            free(x as *u8);
+            out
+        }
+    |}
+
+    word(n) := if (n < 0) CastE{NegE{IntE{0 - n}}, "u64"} else CastE{IntE{n}, "u64"}
+
+    small_int(n) := n >= 0 - 4611686018427387904 and n <= 4611686018427387903
+
+    int_word(n) := word(2 * n + 1)
+
+    text_bytes(s) := {
+        r := []
+        i := string::length(s) - 1
+        while (i >= 0) {
+            r = string::char_code(s, i) :: r
+            i = i - 1
+        }
+        r
+    }
+
+    term_parts(e) := {
+        r := []
+        i := arity(e) - 1
+        while (i >= 0) {
+            r = arg(e, i) :: r
+            i = i - 1
+        }
+        r
+    }
+
+    position(xs, v) := {
+        i := 0
+        found := -1
+        for (x in xs) {
+            if (found < 0 and x == v) found = i
+            i = i + 1
+        }
+        found
+    }
+
+    const_position(xs, v) := {
+        fun same_const
+        same_const = (a, b) -> if (type(a) != type(b)) false
+            else if (type(a) == Float) ftobits(a) == ftobits(b)
+            else if (type(a) == List) {
+                ok := a.length() == b.length()
+                ys := b
+                for (x in a) if (ok) {
+                    ok = same_const(x, ys.first())
+                    ys = ys.rest()
+                }
+                ok
+            }
+            else if (type(a) == MExpr) same_const(head(a), head(b)) and same_const(term_parts(a), term_parts(b))
+            else a == b
+        i := 0
+        found := -1
+        for (x in xs) {
+            if (found < 0 and same_const(x, v)) found = i
+            i = i + 1
+        }
+        found
+    }
+
+    upto(n) := {
+        r := []
+        i := n - 1
+        while (i >= 0) {
+            r = i :: r
+            i = i - 1
+        }
+        r
+    }
+
+    is_form(e, h, n) := type(e) == MExpr and head(e) == h and arity(e) == n
+
+    has_closure(e) := type(e) == Function
+        or (type(e) == List and e.any(p -> has_closure(p)))
+        or (type(e) == MExpr and (has_closure(head(e)) or term_parts(e).any(p -> has_closure(p))))
+
+    written := ['Do, 'Def, 'Set, 'If, 'While]
+
+    constant_pattern(p) := p == true or p == false or p == none or type(p) == Int or type(p) == String
+        or (is_form(p, 'Quote, 1) and (type(arg(p, 0)) == Symbol or type(arg(p, 0)) == Int or type(arg(p, 0)) == String))
+
+    answers(e, b) := is_form(e, 'Lambda, 2) and type(arg(e, 0)) == MExpr and head(arg(e, 0)) == 'Tuple
+        and is_form(arg(e, 1), 'Quote, 1) and arg(arg(e, 1), 0) == b
+
+    is_constant_test(e) := is_form(e, 'Apply, 2) and is_form(arg(e, 0), 'Fusion, 2)
+        and answers(arg(arg(e, 0), 0), true) and answers(arg(arg(e, 0), 1), false)
+        and term_parts(arg(arg(arg(e, 0), 0), 0)).all(constant_pattern)
+        and term_parts(arg(arg(arg(e, 0), 1), 0)).all(p -> p == '_)
+        and arity(arg(arg(arg(e, 0), 0), 0)) == arity(arg(e, 1))
+        and arity(arg(arg(arg(e, 0), 1), 0)) == arity(arg(e, 1))
+
+    fun unwritten
+
+    unwritten_in(es) := es.foldl((acc, e) -> if (acc == none) unwritten(e) else acc, none)
+
+    unwritten = e -> if (type(e) != MExpr or head(e) == 'Quote) none
+        else if (is_constant_test(e)) unwritten_in(term_parts(arg(e, 1)))
+        else if (is_form(e, 'Apply, 2)) unwritten_in([arg(e, 0)].append(term_parts(arg(e, 1))))
+        else if (written.member(head(e))) unwritten_in(term_parts(e))
+        else head(e)
+
+    quotable(v) := v == true or v == false or v == none or type(v) == Int or type(v) == Float or type(v) == Symbol or type(v) == String
+        or (type(v) == List and not(v.any(p -> not(quotable(p)))))
+        or (type(v) == MExpr and quotable(head(v)) and not(term_parts(v).any(p -> not(quotable(p)))))
+
+    zero := word(0)
+    one := word(1)
+    heap_var := VarE{"h"}
+    ctx_var := VarE{"x"}
+    ctx_at(i) := IndexE{ctx_var, IntE{i}}
+    none_word := ctx_at(4)
+    true_word := ctx_at(5)
+    false_word := ctx_at(6)
+    const_base := 8
+    depth := ctx_at(7)
+    stmt_block(ss) := Block{ss, UnitE{}}
+    when(c, ss) := IfS{c, stmt_block(ss), none}
+    either(c, ss, ts) := IfS{c, stmt_block(ss), stmt_block(ts)}
+    same(a, b) := CmpE{"eq", a, b}
+    differ(a, b) := CmpE{"ne", a, b}
+    u64_params(names) := names.map(n -> (n, "u64"))
+    heap_params(names) := [("h", "*Heap")].append(u64_params(names))
+    word_params := [("h", "*Heap"), ("x", "*u64")]
+    room := FieldE{heap_var, "room"}
+
+    externs := [
+        ImportDef{"planck/lib/vm/types.native"},
+        ExternDef{"pe_global", heap_params(["s"]), "u64"},
+        ExternDef{"pe_set_global", heap_params(["s", "v"]), "u64"},
+        ExternDef{"value_equal", heap_params(["a", "b"]), "u64"},
+        ExternDef{"pe_fast2", heap_params(["f", "a", "b"]), "u64"},
+        ExternDef{"pe_tuple", word_params.append(u64_params(["n"])), "u64"},
+        ExternDef{"pe_put", heap_params(["t", "i", "v"]), "u64"},
+        ExternDef{"pe_fin", heap_params(["t"]), "u64"},
+        ExternDef{"pe_arg", heap_params(["t", "i"]), "u64"},
+        ExternDef{"pe_bounce", word_params.append(u64_params(["f", "a"])), "u64"},
+        ExternDef{"pe_ask", word_params.append(u64_params(["s"])), "u64"},
+        ExternDef{"pe_push", word_params.append(u64_params(["frame"])), "u64"},
+        ExternDef{"pe_keep", word_params.append(u64_params(["c", "t"])), "u64"},
+        ExternDef{"pe_kept", heap_params(["c", "i"]), "u64"},
+        ExternDef{"pe_failed", heap_params([]), "u64"},
+        ExternDef{"pe_deep", heap_params([]), "u64"},
+        ExternDef{"pe_far", word_params.append(u64_params(["rs"])), "u64"},
+        ExternDef{"pe_hop", word_params.append(u64_params(["s", "key", "t"])), "u64"},
+        ExternDef{"pe_takes", word_params.append(u64_params(["args", "n"])), "u64"},
+        ExternDef{"pe_no_key", heap_params(["key"]), "u64"},
+        ExternDef{"pe_new", heap_params(["head", "n"]), "u64"},
+        ExternDef{"pe_float", heap_params(["hi", "lo"]), "u64"},
+        ExternDef{"pe_nil", heap_params([]), "u64"},
+        ExternDef{"pe_cons", heap_params(["x", "t"]), "u64"},
+        ExternDef{"pe_sym", [("h", "*Heap"), ("t", "[u8]")], "u64"},
+        ExternDef{"pe_str", [("h", "*Heap"), ("t", "[u8]")], "u64"},
+        ExternDef{"pe_int", [("h", "*Heap"), ("t", "[u8]")], "u64"}
+    ]
+
+    shape_error() := panic("pe::emit: a residual is Apply{Lambda{Tuple{}, Do{Def{f, none}, ..., Set{f, Lambda{Tuple{x, ...}, e}}, ..., f}}, Tuple{}}")
+
+    residual_functions(r) := {
+        lam := if (is_form(r, 'Apply, 2)) arg(r, 0) else none
+        body := if (is_form(lam, 'Lambda, 2)) arg(lam, 1) else none
+        if (not(type(body) == MExpr and head(body) == 'Do and arity(body) > 0)) shape_error()
+        es := term_parts(body)
+        fns := es.filter(d -> is_form(d, 'Set, 2)).map(d -> {
+            l := arg(d, 1)
+            if (not(is_form(l, 'Lambda, 2) and type(arg(l, 0)) == MExpr and head(arg(l, 0)) == 'Tuple)) shape_error()
+            Fun{arg(d, 0), term_parts(arg(l, 0)), arg(l, 1)}
+        })
+        Residual{fns, es.last()}
+    }
+
+    assigned(e) := if (type(e) != MExpr or head(e) == 'Quote) []
+        else if (is_form(e, 'Set, 2)) arg(e, 0) :: assigned(arg(e, 1))
+        else term_parts(e).concat_map(assigned)
+
+    has_call(e) := type(e) == MExpr and head(e) != 'Quote and (head(e) == 'Apply or term_parts(e).any(has_call))
+
+    gen_function(name, params, fbody, callee, konst) := {
+        slots := params
+        blocks := []
+        cur := 0
+        stmts := []
+        labels := 1
+        slot_name(i) := f"v{i}"
+        slot_var(i) := VarE{slot_name(i)}
+        temp() := {
+            slots = slots.append([Tmp{slots.length()}])
+            slots.length() - 1
+        }
+        local(s) := position(slots, s)
+        put(s) := {
+            stmts = stmts.append([s])
+        }
+        label() := {
+            labels = labels + 1
+            labels - 1
+        }
+        jump(l) := AssignS{"pc", word(l)}
+        start(l) := {
+            blocks = blocks.append([(cur, stmts)])
+            cur = l
+            stmts = []
+        }
+        go(l) := {
+            put(jump(l))
+            start(l)
+        }
+        bail(d) := put(when(same(slot_var(d), zero), [Leave{zero}]))
+        konst_word(v) := ctx_at(const_base + konst(v))
+        integer(n) := if (small_int(n)) int_word(n) else konst_word(n)
+        collect_point() := {
+            p := label()
+            go(p)
+            put(either(same(VarE{"back"}, one), [AssignS{"back", zero}],
+                [when(same(FieldE{heap_var, "want"}, one), [
+                    ExprS{CallE{"pe_ask", [heap_var, ctx_var, one]}},
+                    Save{p},
+                    ReturnS{zero}
+                ])]))
+        }
+        global(s) := {
+            d := temp()
+            p := label()
+            go(p)
+            put(either(same(VarE{"back"}, one),
+                [AssignS{"back", zero}, AssignS{slot_name(d), VarE{"r"}}],
+                [AssignS{"y", CallE{"pe_global", [heap_var, konst_word(s)]}},
+                    either(differ(VarE{"y"}, zero), [AssignS{slot_name(d), VarE{"y"}}], [
+                        ExprS{CallE{"pe_ask", [heap_var, ctx_var, konst_word(s)]}},
+                        Save{p},
+                        ReturnS{zero}
+                    ])]))
+            slot_var(d)
+        }
+        quoted(v) := if (v == true) true_word
+            else if (v == false) false_word
+            else if (v == none) none_word
+            else if (type(v) == Int) integer(v)
+            else if (quotable(v)) konst_word(v)
+            else panic(f"pe::emit: the constant {v} of the residual is not an integer, a float, a string, a symbol, or a list or an M-expression of them")
+
+        fun gx
+
+        names_slot(e) := if (type(e) == Symbol) local(e) >= 0
+            else if (is_form(e, 'Def, 2)) true
+            else if (is_form(e, 'Set, 2)) local(arg(e, 0)) >= 0
+            else type(e) == MExpr and head(e) == 'Do and arity(e) > 0 and names_slot(arg(e, arity(e) - 1))
+
+        copied(e) := {
+            o := gx(e)
+            if (names_slot(e)) {
+                d := temp()
+                put(AssignS{slot_name(d), o})
+                slot_var(d)
+            } else o
+        }
+
+        args_of(xs) := {
+            os := []
+            for (a in xs) os = os.append([copied(a)])
+            os
+        }
+
+        bounce(fo, os) := {
+            d := temp()
+            p := label()
+            q := label()
+            go(p)
+            n := os.length()
+            fast := if (n == 2) AssignS{"y", CallE{"pe_fast2", [heap_var, fo, os.nth(0), os.nth(1)]}}
+                else AssignS{"y", zero}
+            build := [AssignS{"t", CallE{"pe_tuple", [heap_var, ctx_var, word(n)]}}]
+            i := 0
+            for (o in os) {
+                build = build.append([ExprS{CallE{"pe_put", [heap_var, VarE{"t"}, word(i), o]}}])
+                i = i + 1
+            }
+            build = build.append([
+                AssignS{"t", CallE{"pe_fin", [heap_var, VarE{"t"}]}},
+                ExprS{CallE{"pe_bounce", [heap_var, ctx_var, fo, VarE{"t"}]}},
+                Save{p},
+                ReturnS{zero}
+            ])
+            put(either(same(VarE{"back"}, one),
+                [AssignS{"back", zero}, AssignS{slot_name(d), VarE{"r"}}],
+                [fast, either(differ(VarE{"y"}, zero), [AssignS{slot_name(d), VarE{"y"}}], build)]))
+            go(q)
+            slot_var(d)
+        }
+
+        direct(g, key, os) := {
+            d := temp()
+            p := label()
+            go(p)
+            n := os.length()
+            call := [
+                AssignS{"y", CallE{g, [heap_var, ctx_var, VarE{"rs"}, VarE{"r"}].append(os)}},
+                AssignS{"rs", zero},
+                when(same(VarE{"y"}, zero), [
+                    when(differ(CallE{"pe_failed", [heap_var]}, zero), [Leave{zero}]),
+                    Save{p},
+                    ReturnS{zero}
+                ])
+            ]
+            fill := upto(n).map(i -> ExprS{CallE{"pe_put", [heap_var, VarE{"t"}, word(i), os.nth(i)]}})
+            send := [
+                AssignS{"t", CallE{"pe_fin", [heap_var, VarE{"t"}]}},
+                when(same(CallE{"pe_hop", [heap_var, ctx_var, konst_word('call_residual), int_word(key), VarE{"t"}]}, zero), [Leave{zero}]),
+                Save{p},
+                ReturnS{zero}
+            ]
+            hop := [AssignS{"t", CallE{"pe_tuple", [heap_var, ctx_var, word(n)]}}].append(fill).append(send)
+            put(either(same(VarE{"back"}, one), [AssignS{"back", zero}, AssignS{"y", VarE{"r"}}],
+                [either(same(CallE{"pe_far", [heap_var, ctx_var, VarE{"rs"}]}, one), hop, call)]))
+            put(AssignS{slot_name(d), VarE{"y"}})
+            slot_var(d)
+        }
+
+        constant_test(ps, xs) := {
+            os := args_of(xs)
+            d := temp()
+            hit := ps.zip(os).foldl((ss, q) ->
+                [when(differ(CallE{"value_equal", [heap_var, arg(q, 1), gx(arg(q, 0))]}, zero), ss)],
+                [AssignS{slot_name(d), true_word}])
+            put(AssignS{slot_name(d), false_word})
+            for (s in hit) put(s)
+            slot_var(d)
+        }
+
+        gx = e -> if (type(e) == Int) integer(e)
+            else if (type(e) == String or type(e) == Float) konst_word(e)
+            else if (e == true) true_word
+            else if (e == false) false_word
+            else if (e == none) none_word
+            else if (type(e) == Symbol) {
+                i := local(e)
+                if (i >= 0) slot_var(i)
+                else if (callee(e) != none) panic(f"pe::emit: the residual function {e} is used as a value")
+                else global(e)
+            } else if (type(e) != MExpr) panic(f"pe::emit: {e} of the residual cannot be emitted")
+            else {
+                h := head(e)
+                if (h == 'Quote) quoted(arg(e, 0))
+                else if (h == 'Do) {
+                    o := none_word
+                    for (x in term_parts(e)) o = gx(x)
+                    o
+                } else if (h == 'Def) {
+                    o := gx(arg(e, 1))
+                    i := local(arg(e, 0))
+                    d := if (i >= 0) i else {
+                        slots = slots.append([arg(e, 0)])
+                        slots.length() - 1
+                    }
+                    put(AssignS{slot_name(d), o})
+                    slot_var(d)
+                } else if (h == 'Set) {
+                    o := gx(arg(e, 1))
+                    i := local(arg(e, 0))
+                    if (i >= 0) {
+                        put(AssignS{slot_name(i), o})
+                        slot_var(i)
+                    } else {
+                        d := temp()
+                        put(AssignS{slot_name(d), CallE{"pe_set_global", [heap_var, konst_word(arg(e, 0)), o]}})
+                        bail(d)
+                        slot_var(d)
+                    }
+                } else if (h == 'If) {
+                    c := gx(arg(e, 0))
+                    d := temp()
+                    lt := label()
+                    le := label()
+                    lj := label()
+                    put(either(same(c, false_word), [jump(le)], [jump(lt)]))
+                    start(lt)
+                    a := gx(arg(e, 1))
+                    put(AssignS{slot_name(d), a})
+                    put(jump(lj))
+                    start(le)
+                    b := gx(arg(e, 2))
+                    put(AssignS{slot_name(d), b})
+                    go(lj)
+                    slot_var(d)
+                } else if (h == 'While) {
+                    lh := label()
+                    lb := label()
+                    lx := label()
+                    go(lh)
+                    collect_point()
+                    c := gx(arg(e, 0))
+                    put(either(same(c, false_word), [jump(lx)], [jump(lb)]))
+                    start(lb)
+                    if (arg(e, 1) != none) gx(arg(e, 1))
+                    put(jump(lh))
+                    start(lx)
+                    none_word
+                } else if (is_constant_test(e)) constant_test(term_parts(arg(arg(arg(e, 0), 0), 0)), term_parts(arg(e, 1)))
+                else if (h == 'Apply) {
+                    f := arg(e, 0)
+                    xs := term_parts(arg(e, 1))
+                    g := if (type(f) == Symbol and local(f) < 0) callee(f) else none
+                    if (g != none) {
+                        if (arg(g, 2) != xs.length()) panic(f"pe::emit: {f} takes {arg(g, 2)} arguments")
+                        direct(arg(g, 1), arg(g, 3), args_of(xs))
+                    } else {
+                        fo := copied(f)
+                        bounce(fo, args_of(xs))
+                    }
+                } else panic(f"pe::emit: {e} of the residual cannot be emitted")
+            }
+
+        collect_point()
+        put(AssignS{"y", gx(fbody)})
+        put(StoreF{heap_var, "room", BinE{"add", room, one}})
+        put(StoreS{ctx_var, IntE{7}, BinE{"sub", depth, one}})
+        put(Leave{VarE{"y"}})
+        start(0 - 1)
+        n := slots.length()
+        np := params.length()
+        save_name := f"{name}_save"
+        keep_name := f"{name}_keep"
+        kept := VarE{"kept"}
+        sets := if (has_call(fbody)) assigned(fbody) else []
+        is_shared(i) := type(slots.nth(i)) == Symbol and sets.member(slots.nth(i))
+        shared := upto(n).filter(is_shared)
+        own := upto(n).filter(i -> not(is_shared(i)))
+        saved := own.map(slot_var).append(if (shared == []) [] else [kept])
+        keep := if (shared == []) [] else [AssignS{"kept", CallE{keep_name, [heap_var, ctx_var, kept].append(shared.map(slot_var))}}]
+        leaving := if (shared == []) [] else [when(differ(kept, one), keep)]
+
+        fun expand
+        expand = ss -> ss.concat_map(s -> if (head(s) == 'Save)
+                keep.append([ExprS{CallE{save_name, [heap_var, ctx_var, word(2 * arg(s, 0) + 1)].append(saved)}}])
+            else if (head(s) == 'Leave) leaving.append([ReturnS{arg(s, 0)}])
+            else if (head(s) == 'IfS)
+                [IfS{arg(s, 0), stmt_block(expand(arg(arg(s, 1), 0))),
+                    if (arg(s, 2) == none) none else stmt_block(expand(arg(arg(s, 2), 0)))}]
+            else [s])
+
+        decls := upto(n).map(i -> MutS{slot_name(i), if (i < np) VarE{f"a{i}"} else one})
+        pops := [
+            LetS{"fr", CallE{"pe_arg", [heap_var, VarE{"rc"}, zero]}},
+            LetS{"rest", CallE{"pe_arg", [heap_var, VarE{"rc"}, one]}},
+            AssignS{"pc", BinE{"shr", CallE{"pe_arg", [heap_var, VarE{"fr"}, zero]}, one}}
+        ]
+        load_own := saved.zip(upto(saved.length())).map(q -> AssignS{arg(arg(q, 0), 0), CallE{"pe_arg", [heap_var, VarE{"fr"}, word(arg(q, 1) + 1)]}})
+        load_shared := shared.zip(upto(shared.length())).map(q -> AssignS{slot_name(arg(q, 0)), CallE{"pe_kept", [heap_var, kept, word(arg(q, 1))]}})
+        resume := either(same(VarE{"rest"}, one), [AssignS{"back", one}], [AssignS{"rs", VarE{"rest"}}])
+        restore := pops.append(load_own).append(load_shared).append([resume])
+        chain := blocks.map(b -> when(same(VarE{"pc"}, word(arg(b, 0))), expand(arg(b, 1))))
+        locals := ["pc", "back", "rs", "y", "t"].map(v -> MutS{v, zero})
+        entry := FnDef{name,
+            word_params.append(u64_params(["rc", "r"])).append(u64_params(upto(np).map(i -> f"a{i}"))),
+            "u64",
+            Block{locals.append(decls).append(if (shared == []) [] else [MutS{"kept", one}]).append([
+                when(same(room, zero), [ExprS{CallE{"pe_deep", [heap_var]}}]),
+                StoreF{heap_var, "room", BinE{"sub", room, one}},
+                StoreS{ctx_var, IntE{7}, BinE{"add", depth, one}},
+                when(differ(VarE{"rc"}, zero), restore),
+                WhileS{same(one, one), stmt_block(chain)}
+            ]), zero}}
+        filled(values, at) := upto(values.length()).map(i -> ExprS{CallE{"pe_put", [heap_var, VarE{"t"}, word(i + at), values.nth(i)]}})
+        tuple_of(count) := LetS{"t", CallE{"pe_tuple", [heap_var, ctx_var, word(count)]}}
+        opening := [tuple_of(saved.length() + 1), ExprS{CallE{"pe_put", [heap_var, VarE{"t"}, zero, VarE{"pc"}]}}]
+        closing := [ExprS{CallE{"pe_push", [heap_var, ctx_var, CallE{"pe_fin", [heap_var, VarE{"t"}]}]}}]
+        save := FnDef{save_name,
+            word_params.append(u64_params(["pc"])).append(u64_params(saved.map(v -> arg(v, 0)))),
+            "u64",
+            Block{opening.append(filled(saved, 1)).append(closing), zero}}
+        keeping := if (shared == []) [] else [FnDef{keep_name,
+            word_params.append(u64_params(["kept"])).append(u64_params(shared.map(slot_name))),
+            "u64",
+            Block{[tuple_of(shared.length())].append(filled(shared.map(slot_var), 0)), CallE{"pe_keep", [heap_var, ctx_var, kept, VarE{"t"}]}}}]
+        [entry, save].append(keeping)
+    }
+
+    definition_in(e) := if (is_form(e, 'Def, 2) or is_form(e, 'Defun, 2)) arg(e, 0)
+        else if (type(e) != MExpr) none
+        else term_parts(e).foldl((acc, a) -> if (acc == none) definition_in(a) else acc, none)
+
+    definition_held(r) := {
+        body := if (is_form(r, 'Apply, 2) and is_form(arg(r, 0), 'Lambda, 2)) arg(arg(r, 0), 1) else none
+        es := if (type(body) == MExpr and head(body) == 'Do) term_parts(body) else []
+        if (es == [] or not(is_form(es.last(), 'Apply, 2))) none else definition_in(body)
+    }
+
+    export program(residuals) := {
+        held := upto(residuals.length()).filter(i -> definition_held(residuals.nth(i)) != none)
+        if (held.length() > 0)
+            return Err{f"pe::emit: the residual {held.first()} has the definition of {definition_held(residuals.nth(held.first()))}"}
+        closed := upto(residuals.length()).filter(i -> has_closure(residuals.nth(i)))
+        if (closed.length() > 0) return Err{f"pe::emit: the residual {closed.first()} has a closure in a constant"}
+        kept := residuals.map(r -> unwritten_in(arg(residual_functions(r), 0).map(f -> arg(f, 2))))
+        left := upto(kept.length()).filter(i -> kept.nth(i) != none)
+        if (left.length() > 0)
+            return Err{f"pe::emit: the residual {left.first()} has {kept.nth(left.first())} in the body of a function"}
+        consts := []
+        fun konst
+        konst = v -> {
+            i := const_position(consts, v)
+            if (i >= 0) i else {
+                if (type(v) == MExpr) {
+                    konst(head(v))
+                    for (q in term_parts(v)) konst(q)
+                }
+                if (type(v) == List) {
+                    for (q in v) konst(q)
+                }
+                consts = consts.append([v])
+                consts.length() - 1
+            }
+        }
+        items := []
+        roots := []
+        hops := []
+        k := 0
+        for (r in residuals) {
+            res := residual_functions(r)
+            names := []
+            j := 0
+            for (f in arg(res, 0)) {
+                key := 0 - 1 - hops.length() - names.length()
+                names = names.append([Name{arg(f, 0), f"pe_r{k}_{j}", arg(f, 1).length(), key}])
+                j = j + 1
+            }
+            callee := s -> names.find(m -> arg(m, 0) == s)
+            for (f in arg(res, 0)) {
+                g := callee(arg(f, 0))
+                items = items.append(gen_function(arg(g, 1), arg(f, 1), arg(f, 2), callee, konst))
+            }
+            root := callee(arg(res, 1))
+            if (root == none) shape_error()
+            roots = roots.append([Root{k, arg(root, 1), arg(root, 2)}])
+            hops = hops.append(names.map(m -> Root{arg(m, 3), arg(m, 1), arg(m, 2)}))
+            k = k + 1
+        }
+        run := FnDef{"pe_run", word_params.append(u64_params(["key", "args", "s", "r"])), "u64",
+            Block{roots.append(hops).map(t -> when(same(VarE{"key"}, int_word(arg(t, 0))), [
+                when(same(CallE{"pe_takes", [heap_var, ctx_var, VarE{"args"}, word(arg(t, 2))]}, zero), [ReturnS{zero}]),
+                ReturnS{CallE{arg(t, 1), [heap_var, ctx_var, VarE{"s"}, VarE{"r"}].append(upto(arg(t, 2)).map(i -> CallE{"pe_arg", [heap_var, VarE{"args"}, word(i)]}))}}
+            ])), CallE{"pe_no_key", [heap_var, VarE{"key"}]}}}
+        const_at(c) := ctx_at(const_base + const_position(consts, c))
+        fills := upto(consts.length()).concat_map(i -> {
+            c := consts.nth(i)
+            store(e) := [StoreS{ctx_var, IntE{const_base + i}, e}]
+            if (c == true) store(true_word)
+            else if (c == false) store(false_word)
+            else if (c == none) store(none_word)
+            else if (type(c) == Int) store(if (small_int(c)) int_word(c) else CallE{"pe_int", [heap_var, StrE{text_bytes(f"{c}")}]})
+            else if (type(c) == Symbol) store(CallE{"pe_sym", [heap_var, StrE{text_bytes(symbol::name(c))}]})
+            else if (type(c) == String) store(CallE{"pe_str", [heap_var, StrE{text_bytes(c)}]})
+            else if (type(c) == Float) {
+                bits := ftobits(c)
+                store(CallE{"pe_float", [heap_var, word(bits // 4294967296), word(bits % 4294967296)]})
+            } else if (type(c) == List) {
+                conses := reverse(c).map(q -> AssignS{"t", CallE{"pe_cons", [heap_var, const_at(q), VarE{"t"}]}})
+                [AssignS{"t", CallE{"pe_nil", [heap_var]}}].append(conses).append(store(VarE{"t"}))
+            } else {
+                xs := term_parts(c)
+                puts := upto(xs.length()).map(j -> ExprS{CallE{"pe_put", [heap_var, VarE{"t"}, word(j), const_at(xs.nth(j))]}})
+                [AssignS{"t", CallE{"pe_new", [heap_var, const_at(head(c)), word(xs.length())]}}].append(puts).append(store(CallE{"pe_fin", [heap_var, VarE{"t"}]}))
+            }
+        })
+        fill := FnDef{"pe_consts", word_params, "u64", Block{[MutS{"t", zero}].append(fills), zero}}
+        size := FnDef{"pe_ctx_size", [], "u64", Block{[], word(const_base + consts.length())}}
+        generated := native::compile(externs.append(items).append([run, fill, size]), none)
+        asm::link([runtime, generated])
+    }
+}
+
+shown("MAIN", whole(xs -> emitmain::program(xs), rs), "tmp-pt-kg-b.bin")
+asks := eval('Lambda{Tuple{x}, Apply{int_add, Tuple{x, Perform{Amb{}}}}}, env_global())
+r0 := rs.nth(0)
+r1 := rs.nth(1)
+print(("e7 h1: host", eval(`Handle{Apply{!r1, Tuple{3, 1}}, Lambda{Tuple{e, q}, Apply{q, Tuple{10}}}}, env_global())))
+print(("e7 h1b: host", eval(`Handle{Apply{!r1, Tuple{3, 1}}, Lambda{Tuple{e, q}, Apply{q, Tuple{20}}}}, env_global())))
+print(("e7 h2: host", eval(`Handle{Apply{!r1, Tuple{3, 1}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{3, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}, env_global())))
+print(("e7 h3: host", eval(`Handle{Apply{!r1, Tuple{3, 1}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_add, Tuple{Apply{int_mul, Tuple{5, Apply{q, Tuple{10}}}}, Apply{int_mul, Tuple{3, Apply{q, Tuple{20}}}}}}, Apply{q, Tuple{30}}}}}}, env_global())))
+r2 := rs.nth(2)
+print(("e8 h1: host", eval(`Handle{Apply{!r2, Tuple{3}}, Lambda{Tuple{e, q}, Apply{q, Tuple{10}}}}, env_global())))
+print(("e8 h1b: host", eval(`Handle{Apply{!r2, Tuple{3}}, Lambda{Tuple{e, q}, Apply{q, Tuple{20}}}}, env_global())))
+print(("e8 h2: host", eval(`Handle{Apply{!r2, Tuple{3}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{3, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}, env_global())))
+print(("e8 h3: host", eval(`Handle{Apply{!r2, Tuple{3}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_add, Tuple{Apply{int_mul, Tuple{5, Apply{q, Tuple{10}}}}, Apply{int_mul, Tuple{3, Apply{q, Tuple{20}}}}}}, Apply{q, Tuple{30}}}}}}, env_global())))
+print("HOSTPART")
+o4(x, n) := { s := 0; i := 0; while (i < n and { t := asks(i); 0 < t }) { s = s + t; t := 0; i = i + 1 }; s + x }
+o7(x, n) := { v := x; u := if ({ v := asks(1); 100 < v } or 0 < n) { v := v + 1; v } else v; u * 100 + v }
+o8(x) := { a := x; r := asks(0); z := (if (r < 15) { a := a + 1; a = a + r; a } else { a := 9; a }) + { a := a + 2; a = a * 2; a } + a; z }
+print(("o7 h1: source", eval('Handle{Apply{o7, Tuple{3, 1}}, Lambda{Tuple{e, q}, Apply{q, Tuple{10}}}}, env_global())))
+print(("o7 h1b: source", eval('Handle{Apply{o7, Tuple{3, 1}}, Lambda{Tuple{e, q}, Apply{q, Tuple{20}}}}, env_global())))
+print(("o8 h1: source", eval('Handle{Apply{o8, Tuple{3}}, Lambda{Tuple{e, q}, Apply{q, Tuple{10}}}}, env_global())))
+print(("o8 h1b: source", eval('Handle{Apply{o8, Tuple{3}}, Lambda{Tuple{e, q}, Apply{q, Tuple{20}}}}, env_global())))
+print(("o4 h1: source", eval('Handle{Apply{o4, Tuple{3, 3}}, Lambda{Tuple{e, q}, Apply{q, Tuple{10}}}}, env_global())))
+print(("o4 h1b: source", eval('Handle{Apply{o4, Tuple{3, 3}}, Lambda{Tuple{e, q}, Apply{q, Tuple{20}}}}, env_global())))
+print("SOURCEDONE")
+print(("e4 h1: host", eval(`Handle{Apply{!r0, Tuple{3, 3}}, Lambda{Tuple{e, q}, Apply{q, Tuple{10}}}}, env_global())))
+print(("e4 h1b: host", eval(`Handle{Apply{!r0, Tuple{3, 3}}, Lambda{Tuple{e, q}, Apply{q, Tuple{20}}}}, env_global())))
+print(("e4 h2: host", eval(`Handle{Apply{!r0, Tuple{3, 3}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{3, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}}, env_global())))
+print(("e4 h3: host", eval(`Handle{Apply{!r0, Tuple{3, 3}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_add, Tuple{Apply{int_mul, Tuple{5, Apply{q, Tuple{10}}}}, Apply{int_mul, Tuple{3, Apply{q, Tuple{20}}}}}}, Apply{q, Tuple{30}}}}}}, env_global())))
+print("HOSTDONE")
+print("ALLDONE")
