@@ -1,0 +1,156 @@
+import pe
+import string
+import list
+import table
+print("LOADED")
+dfs(f, vs) := handle { r := f(); [r] } with (Amb{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+dfs_break(f, vs) := handle { r := f(); [r] } with (Break{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+dfs_continue(f, vs) := handle { r := f(); [r] } with (Continue{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+out_call(f, v) := f(v)
+out_call0(f) := f()
+out_list(fs, v) := fs.first()(v)
+out_term(b, v) := arg(b, 0)(v)
+kept_outside := table::new()
+out_keep(f) := { kept_outside.set("a", f); 0 }
+out_fire(v) := kept_outside.get("a", none)(v)
+out_fire0() := kept_outside.get("a", none)()
+out_pause() := perform Pause{}
+helper(v) := v + 1
+describe(v) := 5
+out_describe(v) := describe(v)
+out_loop(xs) := { s := 0; for (v in xs) { s = s + v }; s }
+run(r) := eval(r, env_global())
+whiles(e) := if (type(e) != MExpr) 0 else {
+    n := if (head(e) == 'While) 1 else 0
+    i := 0
+    while (i < arity(e)) { n = n + whiles(arg(e, i)); i = i + 1 }
+    n
+}
+nodes(e) := if (type(e) != MExpr) 1 else {
+    n := 1
+    i := 0
+    while (i < arity(e)) { n = n + nodes(arg(e, i)); i = i + 1 }
+    n
+}
+multi(d, p, f, y) := {
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(1, y), [10, 20])
+    b := pe::specialize(p, f, [('x, 1)])
+    g := run(b)
+    n := d(() -> g(y), [10, 20])
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+plain(p, f, n, y) := {
+    eval(p, env_global())
+    o := eval(f, env_global())(n, y)
+    b := pe::specialize(p, f, [('n, n)])
+    r := run(b)(y)
+    print((if (o == r) "same" else "DIFF", f, o, r, ("while", whiles(b)), ("nodes", nodes(b))))
+}
+dfs_return(f, vs) := handle { r := f(); [r] } with (Return{w0}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+usual_for := planck_for
+keeper77 := (ys, f) -> if (ys == [77]) { out_keep(f); 0 } else usual_for(ys, f)
+out_swap() := { planck_for = keeper77; 0 }
+restore() := { planck_for = usual_for; 0 }
+multi_first(d, p, f, y) := {
+    print(("usual before specialize", planck_for == usual_for))
+    b := pe::specialize(p, f, [('x, 1)])
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(1, y), [10, 20])
+    g := run(b)
+    n := d(() -> g(y), [10, 20])
+    restore()
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+print("START")
+p0 := pe{|
+q(xs, v) := { c := 0; for (w in [1, 2, 3, 4]) { if (w > v + 1) break; c = c + w }; c }
+p1_for_break(n, xs) := { s := 0; i := 0; while (i < n) { s = s + q(xs, i) * i; i = i + 1 }; s }
+|}
+plain(p0, 'p1_for_break, 3, 5)
+p1 := pe{|
+q(xs, v) := { c := 0; for (w in [1, 2, 3, 4]) { if (w == v + 1) continue; c = c + w }; c }
+p2_for_continue(n, xs) := { s := 0; i := 0; while (i < n) { s = s + q(xs, i) * i; i = i + 1 }; s }
+|}
+plain(p1, 'p2_for_continue, 3, 5)
+p2 := pe{|
+q(xs, v) := { c := 0; i := 0; while (i < 4) { i = i + 1; for (w in [1, 2, 3]) { if (w == 2) continue; if (w > v + 1) break; j := 0; while (j < 2) { j = j + 1; if (j == i) break; c = c + w } }; if (i == 3) break }; c }
+p3_nested(n, xs) := { s := 0; i := 0; while (i < n) { s = s + q(xs, i) * i; i = i + 1 }; s }
+|}
+plain(p2, 'p3_nested, 3, 5)
+p3 := pe{|
+q(xs, v) := { c := 0; while (c < 5) { c = c + 1; match c { 3 -> { break } | _ -> 0 } }; c + v }
+p4_match_arm(n, xs) := { s := 0; i := 0; while (i < n) { s = s + q(xs, i) * i; i = i + 1 }; s }
+|}
+plain(p3, 'p4_match_arm, 3, 5)
+p4 := pe{|
+q(xs, v) := { c := 0; while (c < 5) { c = c + 1; match c { a if (a > v + 1) -> { break } | _ -> 0 } }; c }
+p5_guarded_arm(n, xs) := { s := 0; i := 0; while (i < n) { s = s + q(xs, i) * i; i = i + 1 }; s }
+|}
+plain(p4, 'p5_guarded_arm, 3, 5)
+p5 := pe{|
+q(xs, v) := { c := 0; while (c < 5) { c = c + 1; handle { if (c > v + 1) break; 1 } with (Oops{m}, k) -> { 0 } }; c }
+p6_handle_abort(n, xs) := { s := 0; i := 0; while (i < n) { s = s + q(xs, i) * i; i = i + 1 }; s }
+|}
+plain(p5, 'p6_handle_abort, 3, 5)
+p6 := pe{|
+q(xs, v) := { c := 0; while (c < 5) { c = c + 1; handle { if (c > v + 1) break; 1 } with (Ask{}, k) -> { k(1) } }; c }
+p7_handle_resume(n, xs) := { s := 0; i := 0; while (i < n) { s = s + q(xs, i) * i; i = i + 1 }; s }
+|}
+plain(p6, 'p7_handle_resume, 3, 5)
+p7 := pe{|
+q(xs, v) := { h := (e, k) -> 0; c := 0; while (c < 5) { c = c + 1; handle { if (c > v + 1) break; 1 } with h }; c }
+p8_handle_named(n, xs) := { s := 0; i := 0; while (i < n) { s = s + q(xs, i) * i; i = i + 1 }; s }
+|}
+plain(p7, 'p8_handle_named, 3, 5)
+p8 := pe{|
+q(xs, v) := { c := 0; while (c < 5) { c = c + 1; handle { if (c > v + 1) break; 1 } with (e, k) -> match e { Oops{} -> 0 | _ -> k(0) } }; c }
+p9_handle_match_clause(n, xs) := { s := 0; i := 0; while (i < n) { s = s + q(xs, i) * i; i = i + 1 }; s }
+|}
+plain(p8, 'p9_handle_match_clause, 3, 5)
+p9 := pe{|
+q(xs, v) := { c := 0; t := []; while (c < 5) { c = c + 1; t = [if (c > v + 1) break else c] }; c }
+p10_list_literal(n, xs) := { s := 0; i := 0; while (i < n) { s = s + q(xs, i) * i; i = i + 1 }; s }
+|}
+plain(p9, 'p10_list_literal, 3, 5)
+p10 := pe{|
+q(xs, v) := { c := 0; t := 0; while (c < 5) { c = c + 1; t = (c, if (c > v + 1) break else c) }; c }
+p11_tuple_literal(n, xs) := { s := 0; i := 0; while (i < n) { s = s + q(xs, i) * i; i = i + 1 }; s }
+|}
+plain(p10, 'p11_tuple_literal, 3, 5)
+p11 := pe{|
+q(xs, v) := { c := 0; while (c < 5) { c = c + 1; if (c > v + 1 and { break; true }) 0 else 0 }; c }
+p12_short_circuit(n, xs) := { s := 0; i := 0; while (i < n) { s = s + q(xs, i) * i; i = i + 1 }; s }
+|}
+plain(p11, 'p12_short_circuit, 3, 5)
+p12 := pe{|
+q(xs, v) := { c := 0; z := 0; while (c < 5) { c = c + 1; z = f"{if (c > v + 1) break else c}" }; c }
+p13_text(n, xs) := { s := 0; i := 0; while (i < n) { s = s + q(xs, i) * i; i = i + 1 }; s }
+|}
+plain(p12, 'p13_text, 3, 5)
+p13 := pe{|
+q(xs, v) := { c := 0; for ((a, b) in [(1, 2), (3, 4), (5, 6)]) { if (a > v + 1) break; c = c + b }; c }
+p14_for_pairs(n, xs) := { s := 0; i := 0; while (i < n) { s = s + q(xs, i) * i; i = i + 1 }; s }
+|}
+plain(p13, 'p14_for_pairs, 3, 5)
+p14 := pe{|
+q(xs, v) := { c := 0; while ({ if (c > v + 1) break; c < 5 }) { c = c + 1 }; c }
+p15_in_condition(n, xs) := { s := 0; i := 0; while (i < n) { s = s + q(xs, i) * i; i = i + 1 }; s }
+|}
+plain(p14, 'p15_in_condition, 3, 5)
+p15 := pe{|
+q(xs, v) := { c := 0; while (c < 5) { c = c + 1; if (c > v + 1) break; if (c > 50) return 99 }; c }
+p16_with_return(n, xs) := { s := 0; i := 0; while (i < n) { s = s + q(xs, i) * i; i = i + 1 }; s }
+|}
+plain(p15, 'p16_with_return, 3, 5)
+p16 := pe{|
+q(xs, v) := { c := 0; t := 0; while (c < 5) { c = c + 1; t = Box{if (c > v + 1) break else c} }; c }
+p17_constructor(n, xs) := { s := 0; i := 0; while (i < n) { s = s + q(xs, i) * i; i = i + 1 }; s }
+|}
+plain(p16, 'p17_constructor, 3, 5)
+p17 := pe{|
+q(xs, v) := { c := 0; t := [7, 8]; while (c < 5) { c = c + 1; c = c + t[if (c > v + 1) break else 0] - 7 }; c }
+p18_index(n, xs) := { s := 0; i := 0; while (i < n) { s = s + q(xs, i) * i; i = i + 1 }; s }
+|}
+plain(p17, 'p18_index, 3, 5)
+print("END")
