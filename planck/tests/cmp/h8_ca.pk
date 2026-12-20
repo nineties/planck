@@ -1,0 +1,102 @@
+import pe
+import string
+import list
+import table
+print("LOADED")
+dfs(f, vs) := handle { r := f(); [r] } with (Amb{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+dfs_break(f, vs) := handle { r := f(); [r] } with (Break{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+dfs_continue(f, vs) := handle { r := f(); [r] } with (Continue{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+out_call(f, v) := f(v)
+out_call0(f) := f()
+out_list(fs, v) := fs.first()(v)
+out_term(b, v) := arg(b, 0)(v)
+kept_outside := table::new()
+out_keep(f) := { kept_outside.set("a", f); 0 }
+out_fire(v) := kept_outside.get("a", none)(v)
+out_fire0() := kept_outside.get("a", none)()
+out_pause() := perform Pause{}
+helper(v) := v + 1
+describe(v) := 5
+out_describe(v) := describe(v)
+out_loop(xs) := { s := 0; for (v in xs) { s = s + v }; s }
+run(r) := eval(r, env_global())
+whiles(e) := if (type(e) != MExpr) 0 else {
+    n := if (head(e) == 'While) 1 else 0
+    i := 0
+    while (i < arity(e)) { n = n + whiles(arg(e, i)); i = i + 1 }
+    n
+}
+nodes(e) := if (type(e) != MExpr) 1 else {
+    n := 1
+    i := 0
+    while (i < arity(e)) { n = n + nodes(arg(e, i)); i = i + 1 }
+    n
+}
+multi(d, p, f, y) := {
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(1, y), [10, 20])
+    b := pe::specialize(p, f, [('x, 1)])
+    g := run(b)
+    n := d(() -> g(y), [10, 20])
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+plain(p, f, n, y) := {
+    eval(p, env_global())
+    o := eval(f, env_global())(n, y)
+    b := pe::specialize(p, f, [('n, n)])
+    r := run(b)(y)
+    print((if (o == r) "same" else "DIFF", f, o, r, ("while", whiles(b)), ("nodes", nodes(b))))
+}
+out_amb(v) := v + perform Amb{}
+print("START")
+p1 := pe{|
+q(y) := { s := y; i := 0; while (i < 2) { i = i + 1; handle { s = s + 1; if (i == 1) break; s = s + 10 } with (e, k) -> { k(0); k(0) } }; s }
+ca1_twice_in_place(x, y) := { c := x; r := q(y); c = c + r; c }
+|}
+multi(dfs, p1, 'ca1_twice_in_place, 3)
+p2 := pe{|
+q(y) := { s := y; i := 0; while (i < 2) { i = i + 1; handle { s = s + 1; perform Pause{}; if (i == 1) break; s = s + 10 } with (Pause{}, k) -> { k(0); k(0) } }; s }
+ca2_twice_own_pause(x, y) := { c := x; r := q(y); c = c + r; c }
+|}
+multi(dfs, p2, 'ca2_twice_own_pause, 3)
+p3 := pe{|
+q(y) := { s := y; i := 0; while (i < 2) { i = i + 1; handle { s = s + 1; out_pause(); if (i == 1) break; s = s + 10 } with (Pause{}, k) -> { k(0); k(0) } }; s }
+ca3_twice_outside_pause(x, y) := { c := x; r := q(y); c = c + r; c }
+|}
+multi(dfs, p3, 'ca3_twice_outside_pause, 3)
+p4 := pe{|
+q(y) := { s := 0; i := 0; while (i < 2) { i = i + 1; s = s + (handle { t := perform Pause{}; if (t > 15) break; t } with (Pause{}, k) -> { v := perform Amb{}; k(v) }) }; s }
+ca4_clause_performs_outside(x, y) := { c := x; r := q(y); c = c + r; c }
+|}
+multi(dfs, p4, 'ca4_clause_performs_outside, 3)
+p5 := pe{|
+q(y) := { s := 0; i := 0; while (i < 3) { i = i + 1; j := 0; while (j < 3) { j = j + 1; handle { if (j == 2) break; if (i == 2) continue; s = s + 1 } with (e, k) -> { k(0); k(0) }; s = s + 100 }; if (i == 2) break; s = s + 1000 }; s }
+ca5_nested_exits_caught(x, y) := { c := x; r := q(y); c = c + r; c }
+|}
+multi(dfs, p5, 'ca5_nested_exits_caught, 3)
+p6 := pe{|
+q(y) := { s := 0; i := 0; while (i < 4) { i = i + 1; for (v in [1, 2, 3]) { if (v == 3) break; if (i == 2) continue; j := 0; while (j < 2) { j = j + 1; if (j == i) break; s = s + v } }; if (i == 3) break; s = s + 1000 }; s }
+ca6_nested_exits(x, y) := { c := x; r := q(y); c = c + r; c }
+|}
+multi(dfs, p6, 'ca6_nested_exits, 3)
+p7 := pe{|
+q(y) := { s := 0; i := 0; while (i < 3) { i = i + 1; j := 0; while (j < 3) { j = j + 1; handle { if (j == 2) break; s = s + amb() } with (Pause{}, k) -> { k(0); k(0) } }; if (i == 2) break }; s }
+amb() := perform Amb{}
+ca7_nested_exits_amb(x, y) := { c := x; r := q(y); c = c + r; c }
+|}
+multi(dfs, p7, 'ca7_nested_exits_amb, 3)
+p8 := pe{|
+q(v) := { s := 0; j := 0; while (j < 3) { j = j + 1; handle { if (j == 2) break; s = s + v } with (e, k) -> { k(0); k(0) } }; s }
+ca8_static_loop_twice_in_place(n, y) := { s := 0; i := 0; while (i < n) { s = s + q(y) * i; i = i + 1 }; s }
+|}
+plain(p8, 'ca8_static_loop_twice_in_place, 3, 5)
+p9 := pe{|
+q(v) := { s := 0; i := 0; while (i < 3) { i = i + 1; j := 0; while (j < 3) { j = j + 1; if (j == i) continue; if (j > i) break; s = s + v }; if (i == 3) break }; s }
+ca9_static_loop_nested_exits(n, y) := { s := 0; i := 0; while (i < n) { s = s + q(y) * i; i = i + 1 }; s }
+|}
+plain(p9, 'ca9_static_loop_nested_exits, 3, 5)
+p10 := pe{|
+ca10_outside_function_performs(x, y) := { c := y; i := 0; while (i < 2) { r := out_amb(i); c = c + r; i = i + 1 }; c }
+|}
+multi(dfs, p10, 'ca10_outside_function_performs, 3)
+print("END")
