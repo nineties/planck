@@ -1,0 +1,145 @@
+import pe
+import string
+import list
+import table
+print("LOADED")
+dfs(f, vs) := handle { r := f(); [r] } with (Amb{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+dfs_break(f, vs) := handle { r := f(); [r] } with (Break{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+dfs_continue(f, vs) := handle { r := f(); [r] } with (Continue{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+out_call(f, v) := f(v)
+out_call0(f) := f()
+out_list(fs, v) := fs.first()(v)
+out_term(b, v) := arg(b, 0)(v)
+kept_outside := table::new()
+out_keep(f) := { kept_outside.set("a", f); 0 }
+out_fire(v) := kept_outside.get("a", none)(v)
+out_fire0() := kept_outside.get("a", none)()
+out_pause() := perform Pause{}
+helper(v) := v + 1
+describe(v) := 5
+out_describe(v) := describe(v)
+out_loop(xs) := { s := 0; for (v in xs) { s = s + v }; s }
+run(r) := eval(r, env_global())
+whiles(e) := if (type(e) != MExpr) 0 else {
+    n := if (head(e) == 'While) 1 else 0
+    i := 0
+    while (i < arity(e)) { n = n + whiles(arg(e, i)); i = i + 1 }
+    n
+}
+nodes(e) := if (type(e) != MExpr) 1 else {
+    n := 1
+    i := 0
+    while (i < arity(e)) { n = n + nodes(arg(e, i)); i = i + 1 }
+    n
+}
+multi(d, p, f, y) := {
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(1, y), [10, 20])
+    b := pe::specialize(p, f, [('x, 1)])
+    g := run(b)
+    n := d(() -> g(y), [10, 20])
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+plain(p, f, n, y) := {
+    eval(p, env_global())
+    o := eval(f, env_global())(n, y)
+    b := pe::specialize(p, f, [('n, n)])
+    r := run(b)(y)
+    print((if (o == r) "same" else "DIFF", f, o, r, ("while", whiles(b)), ("nodes", nodes(b))))
+}
+dfs_return(f, vs) := handle { r := f(); [r] } with (Return{w0}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+usual_for := planck_for
+keeper77 := (ys, f) -> if (ys == [77]) { out_keep(f); 0 } else usual_for(ys, f)
+out_swap() := { planck_for = keeper77; 0 }
+restore() := { planck_for = usual_for; 0 }
+multi_first(d, p, f, y) := {
+    print(("usual before specialize", planck_for == usual_for))
+    b := pe::specialize(p, f, [('x, 1)])
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(1, y), [10, 20])
+    g := run(b)
+    n := d(() -> g(y), [10, 20])
+    restore()
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+out_amb(v) := v + perform Amb{}
+out_sub(v @ Int) := v + perform Amb{}
+multi3(d, p, f, y) := {
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(1, y), [10, 20, 30])
+    b := pe::specialize(p, f, [('x, 1)])
+    g := run(b)
+    n := d(() -> g(y), [10, 20, 30])
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+multi_s(d, p, f, xv, y) := {
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(xv, y), [10, 20])
+    b := pe::specialize(p, f, [('x, xv)])
+    g := run(b)
+    n := d(() -> g(y), [10, 20])
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+amb2(a, b) := a + b + perform Amb{}
+out_thunk() := 5 + perform Amb{}
+amb_for(ys, f) := ys.first() + 1 + perform Amb{}
+print("START")
+amb4(a, b, c2, d) := 5 + perform Amb{}
+module fakestr { export length(v) := 3 + perform Amb{} }
+p_a_break_and_index := pe{|
+position(xs, v) := { i := 0; while (true) { if (i >= 4) break; if (xs[i] == v) break; i = i + 1 }; i }
+a_break_and_index(n, xs) := { s := 0; i := 0; while (i < n) { s = s + position(xs, i + 4) * i; i = i + 1 }; s }
+|}
+eval(p_a_break_and_index, env_global())
+b_a_break_and_index := pe::specialize(p_a_break_and_index, 'a_break_and_index, [('n, 3)])
+print(('a_break_and_index, ("while", whiles(b_a_break_and_index)), run(b_a_break_and_index)((4, 5, 6, 7)), a_break_and_index(3, (4, 5, 6, 7))))
+p_b_break_and_arg := pe{|
+position(xs, v) := { i := 0; while (true) { if (i >= 4) break; if (arg(xs, i) == v) break; i = i + 1 }; i }
+b_break_and_arg(n, xs) := { s := 0; i := 0; while (i < n) { s = s + position(xs, i + 4) * i; i = i + 1 }; s }
+|}
+eval(p_b_break_and_arg, env_global())
+b_b_break_and_arg := pe::specialize(p_b_break_and_arg, 'b_break_and_arg, [('n, 3)])
+print(('b_break_and_arg, ("while", whiles(b_b_break_and_arg)), run(b_b_break_and_arg)((4, 5, 6, 7)), b_break_and_arg(3, (4, 5, 6, 7))))
+p_c_loop_without_break := pe{|
+position(xs, v) := { c := 0; i := 0; while (i < 4) { c = c + xs[i]; i = i + 1 }; c }
+c_loop_without_break(n, xs) := { s := 0; i := 0; while (i < n) { s = s + position(xs, i + 4) * i; i = i + 1 }; s }
+|}
+eval(p_c_loop_without_break, env_global())
+b_c_loop_without_break := pe::specialize(p_c_loop_without_break, 'c_loop_without_break, [('n, 3)])
+print(('c_loop_without_break, ("while", whiles(b_c_loop_without_break)), run(b_c_loop_without_break)((4, 5, 6, 7)), c_loop_without_break(3, (4, 5, 6, 7))))
+p_d_one_break := pe{|
+position(xs, v) := { i := 0; while (i < 4) { if (xs[i] == v) break; i = i + 1 }; i }
+d_one_break(n, xs) := { s := 0; i := 0; while (i < n) { s = s + position(xs, i + 4) * i; i = i + 1 }; s }
+|}
+eval(p_d_one_break, env_global())
+b_d_one_break := pe::specialize(p_d_one_break, 'd_one_break, [('n, 3)])
+print(('d_one_break, ("while", whiles(b_d_one_break)), run(b_d_one_break)((4, 5, 6, 7)), d_one_break(3, (4, 5, 6, 7))))
+p_e_no_loop := pe{|
+position(xs, v) := xs[0] + v
+e_no_loop(n, xs) := { s := 0; i := 0; while (i < n) { s = s + position(xs, i + 4) * i; i = i + 1 }; s }
+|}
+eval(p_e_no_loop, env_global())
+b_e_no_loop := pe::specialize(p_e_no_loop, 'e_no_loop, [('n, 3)])
+print(('e_no_loop, ("while", whiles(b_e_no_loop)), run(b_e_no_loop)((4, 5, 6, 7)), e_no_loop(3, (4, 5, 6, 7))))
+p_f_assignment_only := pe{|
+position(xs, v) := { i := 0; i = i + v; i + xs[0] }
+f_assignment_only(n, xs) := { s := 0; i := 0; while (i < n) { s = s + position(xs, i + 4) * i; i = i + 1 }; s }
+|}
+eval(p_f_assignment_only, env_global())
+b_f_assignment_only := pe::specialize(p_f_assignment_only, 'f_assignment_only, [('n, 3)])
+print(('f_assignment_only, ("while", whiles(b_f_assignment_only)), run(b_f_assignment_only)((4, 5, 6, 7)), f_assignment_only(3, (4, 5, 6, 7))))
+p_g_static_break_only := pe{|
+position(xs, v) := { i := 0; while (true) { if (i >= 4) break; i = i + 1 }; i + xs[0] }
+g_static_break_only(n, xs) := { s := 0; i := 0; while (i < n) { s = s + position(xs, i + 4) * i; i = i + 1 }; s }
+|}
+eval(p_g_static_break_only, env_global())
+b_g_static_break_only := pe::specialize(p_g_static_break_only, 'g_static_break_only, [('n, 3)])
+print(('g_static_break_only, ("while", whiles(b_g_static_break_only)), run(b_g_static_break_only)((4, 5, 6, 7)), g_static_break_only(3, (4, 5, 6, 7))))
+p_h_continue := pe{|
+position(xs, v) := { c := 0; i := 0; while (i < 4) { i = i + 1; if (xs[i - 1] < 5) continue; c = c + 1 }; c }
+h_continue(n, xs) := { s := 0; i := 0; while (i < n) { s = s + position(xs, i + 4) * i; i = i + 1 }; s }
+|}
+eval(p_h_continue, env_global())
+b_h_continue := pe::specialize(p_h_continue, 'h_continue, [('n, 3)])
+print(('h_continue, ("while", whiles(b_h_continue)), run(b_h_continue)((4, 5, 6, 7)), h_continue(3, (4, 5, 6, 7))))
+print("END")
