@@ -1,0 +1,95 @@
+import pe
+import string
+import list
+import table
+print("LOADED")
+dfs(f, vs) := handle { r := f(); [r] } with (Amb{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+out_call(f, v) := f(v)
+out_list(fs, v) := fs.first()(v)
+out_term(b, v) := arg(b, 0)(v)
+out_table(t, v) := t.get("a", none)(v)
+out_boxed(b, v) := arg(b, 0).get("a", none)(v)
+out_put(b, f) := { arg(b, 0).set("a", f); 0 }
+out_both(f, g) := f(g)
+out_first_both(fs, g) := fs.first()(g)
+kept_outside := table::new()
+out_keep(f) := { kept_outside.set("a", f); 0 }
+out_kept() := kept_outside.get("a", none)
+out_fire(v) := kept_outside.get("a", none)(v)
+run(r) := eval(r, env_global())
+whiles(e) := if (type(e) != MExpr) 0 else {
+    n := if (head(e) == 'While) 1 else 0
+    i := 0
+    while (i < arity(e)) { n = n + whiles(arg(e, i)); i = i + 1 }
+    n
+}
+nodes(e) := if (type(e) != MExpr) 1 else {
+    n := 1
+    i := 0
+    while (i < arity(e)) { n = n + nodes(arg(e, i)); i = i + 1 }
+    n
+}
+
+multi(p, f, y) := {
+    eval(p, env_global())
+    o := dfs(() -> eval(f, env_global())(1, y), [10, 20])
+    b := pe::specialize(p, f, [('x, 1)])
+    g := run(b)
+    n := dfs(() -> g(y), [10, 20])
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+plain(p, f, n, y) := {
+    eval(p, env_global())
+    o := eval(f, env_global())(n, y)
+    b := pe::specialize(p, f, [('n, n)])
+    r := run(b)(y)
+    print((if (o == r) "same" else "DIFF", f, o, r, ("while", whiles(b)), ("nodes", nodes(b))))
+}
+print("START")
+w31 := pe{|
+find_pos(xs, v) := { i := 0; while (true) { if (i >= 4) break; if (xs[i] == v) break; i = i + 1 }; i }
+l31(n, xs) := { s := 0; i := 0; while (i < n) { s = s + xs[i] * i; i = i + 1 }; s }
+|}
+plain(w31, 'l31, 3, (4, 5, 6, 7))
+w32 := pe{|
+find_pos(xs, v) := { i := 0; while (true) { if (i >= 4) break; if (xs[i] == v) break; i = i + 1 }; i }
+all_found(ys) := ys.map(v -> find_pos((4, 5, 6, 7), v))
+l32(n, xs) := { s := 0; i := 0; while (i < n) { s = s + xs[i] * i; i = i + 1 }; s }
+|}
+plain(w32, 'l32, 3, (4, 5, 6, 7))
+w33 := pe{|
+count_pos(xs) := { c := 0; i := 0; while (i < 4) { i = i + 1; if (xs[i - 1] < 5) continue; c = c + 1 }; c }
+l33(n, xs) := { s := 0; i := 0; while (i < n) { s = s + count_pos(xs) * i; i = i + 1 }; s }
+|}
+plain(w33, 'l33, 3, (4, 5, 6, 7))
+w34 := pe{|
+find_pos(xs, v) := { i := 0; while (true) { if (i >= 4) break; if (xs[i] == v) break; i = i + 1 }; i }
+l34(n, xs) := { s := 0; i := 0; while (i < n) { print(i); s = s + find_pos(xs, i + 4); i = i + 1 }; s }
+|}
+plain(w34, 'l34, 3, (4, 5, 6, 7))
+w35 := pe{|
+find_pos(xs, v) := { i := 0; while (true) { if (i >= 4) break; if (xs[i] == v) break; i = i + 1 }; i }
+pw(n, v) := if (n == 0) 1 else find_pos(v, 5) * pw(n - 1, v)
+l35(n, xs) := { s := 0; s = s + pw(n, xs); s }
+|}
+plain(w35, 'l35, 3, (4, 5, 6, 7))
+w36 := pe{|
+find_pos(xs, v) := { i := 0; while (true) { if (i >= 4) break; if (xs[i] == v) break; i = i + 1 }; i }
+l36(n, xs) := { s := 0; i := 0; while (i < n) { s = s + find_pos(xs, i + 4) * i; i = i + 1 }; s }
+|}
+plain(w36, 'l36, 8, (4, 5, 6, 7))
+w37 := pe{|
+l37(n, xs) := { s := 0; i := 0; while (i < n) { if (i == 2) break; s = s + xs[i]; i = i + 1 }; s }
+|}
+plain(w37, 'l37, 3, (4, 5, 6, 7))
+
+mm := pe{| module holder {
+export checked(v) := if (v < 0) perform Error{none, "negative"} else v
+export total(n, xs) := { s := 0; i := 0; while (i < n) { t := xs[i]; t = t * 2; s = s + t; i = i + 1 }; s }
+}
+|}
+eval(mm, env_global())
+inner := arg(arg(arg(arg(mm, arity(mm) - 1), 1), 0), 1)
+b := pe::specialize(inner, 'total, [('n, 3)])
+print(("module", holder::total(3, (4, 5, 6)), run(b)((4, 5, 6)), ("while", whiles(b)), ("nodes", nodes(b))))
+print("END")

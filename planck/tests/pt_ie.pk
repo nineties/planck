@@ -1,0 +1,106 @@
+import pe
+import string
+import list
+import table
+print("LOADED")
+dfs(f, vs) := handle { r := f(); [r] } with (Amb{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+out_call(f, v) := f(v)
+out_list(fs, v) := fs.first()(v)
+out_term(b, v) := arg(b, 0)(v)
+out_table(t, v) := t.get("a", none)(v)
+out_boxed(b, v) := arg(b, 0).get("a", none)(v)
+out_put(b, f) := { arg(b, 0).set("a", f); 0 }
+out_both(f, g) := f(g)
+out_first_both(fs, g) := fs.first()(g)
+kept_outside := table::new()
+out_keep(f) := { kept_outside.set("a", f); 0 }
+out_kept() := kept_outside.get("a", none)
+out_fire(v) := kept_outside.get("a", none)(v)
+run(r) := eval(r, env_global())
+whiles(e) := if (type(e) != MExpr) 0 else {
+    n := if (head(e) == 'While) 1 else 0
+    i := 0
+    while (i < arity(e)) { n = n + whiles(arg(e, i)); i = i + 1 }
+    n
+}
+nodes(e) := if (type(e) != MExpr) 1 else {
+    n := 1
+    i := 0
+    while (i < arity(e)) { n = n + nodes(arg(e, i)); i = i + 1 }
+    n
+}
+
+multi(p, f, y) := {
+    eval(p, env_global())
+    o := dfs(() -> eval(f, env_global())(1, y), [10, 20])
+    b := pe::specialize(p, f, [('x, 1)])
+    g := run(b)
+    n := dfs(() -> g(y), [10, 20])
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+plain(p, f, n, y) := {
+    eval(p, env_global())
+    o := eval(f, env_global())(n, y)
+    b := pe::specialize(p, f, [('n, n)])
+    r := run(b)(y)
+    print((if (o == r) "same" else "DIFF", f, o, r, ("while", whiles(b)), ("nodes", nodes(b))))
+}
+print("START")
+w21 := pe{|
+amb() := perform Amb{}
+one(v) := v + amb()
+mapped(ys) := ys.map(one)
+l21(n, xs) := { s := 0; i := 0; while (i < n) { t := xs[i]; t = t * 2; s = s + t; i = i + 1 }; s }
+|}
+plain(w21, 'l21, 3, (4, 5, 6, 7))
+w22 := pe{|
+amb() := perform Amb{}
+one(v) := v + amb()
+l22(n, xs) := { s := 0; i := 0; while (i < n) { t := xs[i]; t = t * 2; s = s + t; i = i + 1 }; s }
+|}
+plain(w22, 'l22, 3, (4, 5, 6, 7))
+w23 := pe{|
+amb() := perform Amb{}
+one(v) := v + amb()
+mapped(ys) := ys.map(one)
+square(v) := { t := v[0]; t = t * t; t }
+l23(n, xs) := { s := 0; i := 0; while (i < n) { s = s + square(xs) * i; i = i + 1 }; s }
+|}
+plain(w23, 'l23, 3, (4, 5, 6, 7))
+w24 := pe{|
+checked(v) := if (v < 0) perform Error{none, "negative"} else v
+mapped(ys) := ys.map(checked)
+pw(n, v) := if (n == 0) 1 else v[0] * pw(n - 1, v)
+l24(n, xs) := { s := 0; s = s + pw(n, xs); s }
+|}
+plain(w24, 'l24, 3, (4, 5, 6, 7))
+w25 := pe{|
+checked(v) := if (v < 0) perform Error{none, "negative"} else v
+mapped(ys) := ys.map(checked)
+l25(n, xs) := { s := 0; i := 0; while (i < n) { for (a in [1, 2]) { s = s + xs[i] * a }; i = i + 1 }; s }
+|}
+plain(w25, 'l25, 3, (4, 5, 6, 7))
+w26 := pe{|
+l26(n, xs) := { s := 0; i := 0; while (i < n) { for (a in [1, 2]) { s = s + xs[i] * a }; i = i + 1 }; s }
+|}
+plain(w26, 'l26, 3, (4, 5, 6, 7))
+w27 := pe{|
+checked(v) := if (v < 0) perform Error{none, "negative"} else v
+mapped(ys) := ys.map(checked)
+l27(n, xs) := { s := 0; i := 0; while (i < n) { f := v -> v + i; s = s + f(xs[i]); i = i + 1 }; s }
+|}
+plain(w27, 'l27, 3, (4, 5, 6, 7))
+w28 := pe{|
+l28(n, xs) := { s := 0; i := 0; while (i < n) { f := v -> v + i; s = s + f(xs[i]); i = i + 1 }; s }
+|}
+plain(w28, 'l28, 3, (4, 5, 6, 7))
+
+mm := pe{| module holder {
+export checked(v) := if (v < 0) perform Error{none, "negative"} else v
+export total(n, xs) := { s := 0; i := 0; while (i < n) { t := xs[i]; t = t * 2; s = s + t; i = i + 1 }; s }
+} |}
+eval(mm, env_global())
+inner := arg(arg(arg(arg(mm, arity(mm) - 1), 1), 0), 1)
+b := pe::specialize(inner, 'total, [('n, 3)])
+print(("module", holder::total(3, (4, 5, 6)), run(b)((4, 5, 6)), ("while", whiles(b)), ("nodes", nodes(b))))
+print("END")
