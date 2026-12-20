@@ -1,0 +1,95 @@
+import pe
+import string
+import list
+import table
+print("LOADED")
+dfs(f, vs) := handle { r := f(); [r] } with (Amb{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+out_call(f, v) := f(v)
+out_list(fs, v) := fs.first()(v)
+out_term(b, v) := arg(b, 0)(v)
+out_table(t, v) := t.get("a", none)(v)
+out_boxed(b, v) := arg(b, 0).get("a", none)(v)
+out_put(b, f) := { arg(b, 0).set("a", f); 0 }
+out_both(f, g) := f(g)
+out_first_both(fs, g) := fs.first()(g)
+kept_outside := table::new()
+out_keep(f) := { kept_outside.set("a", f); 0 }
+out_kept() := kept_outside.get("a", none)
+out_fire(v) := kept_outside.get("a", none)(v)
+run(r) := eval(r, env_global())
+whiles(e) := if (type(e) != MExpr) 0 else {
+    n := if (head(e) == 'While) 1 else 0
+    i := 0
+    while (i < arity(e)) { n = n + whiles(arg(e, i)); i = i + 1 }
+    n
+}
+nodes(e) := if (type(e) != MExpr) 1 else {
+    n := 1
+    i := 0
+    while (i < arity(e)) { n = n + nodes(arg(e, i)); i = i + 1 }
+    n
+}
+
+multi(p, f, y) := {
+    eval(p, env_global())
+    o := dfs(() -> eval(f, env_global())(1, y), [10, 20])
+    b := pe::specialize(p, f, [('x, 1)])
+    g := run(b)
+    n := dfs(() -> g(y), [10, 20])
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+plain(p, f, n, y) := {
+    eval(p, env_global())
+    o := eval(f, env_global())(n, y)
+    b := pe::specialize(p, f, [('n, n)])
+    r := run(b)(y)
+    print((if (o == r) "same" else "DIFF", f, o, r, ("while", whiles(b)), ("nodes", nodes(b))))
+}
+print("START")
+p1 := pe{|
+amb() := perform Amb{}
+hid1(k) := { k := v -> v + amb(); out_call(k, 0) }
+t1(x, y) := { c := x; r := hid1(0); c = c + r; c }
+|}
+multi(p1, 't1, 3)
+p2 := pe{|
+amb() := perform Amb{}
+t2(x, y) := { c := x; r := match 0 { k -> { k := v -> v + amb(); out_call(k, 0) } }; c = c + r; c }
+|}
+multi(p2, 't2, 3)
+p3 := pe{|
+amb() := perform Amb{}
+hid3(k) := { k(v) := v + amb(); out_call(k, 0) }
+t3(x, y) := { c := x; r := hid3(0); c = c + r; c }
+|}
+multi(p3, 't3, 3)
+p4 := pe{|
+amb() := perform Amb{}
+mk4() := { f := v -> v + amb() }
+t4(x, y) := { c := x; r := out_call(mk4(), 0); c = c + r; c }
+|}
+multi(p4, 't4, 3)
+p5 := pe{|
+amb() := perform Amb{}
+mk5() := { f := g := v -> v + amb(); out_call(f, 0) }
+t5(x, y) := { c := x; r := mk5(); c = c + r; c }
+|}
+multi(p5, 't5, 3)
+p6 := pe{|
+amb() := perform Amb{}
+t6(x, y) := { c := x; r := out_call({ f := v -> v + amb() }, 0); c = c + r; c }
+|}
+multi(p6, 't6, 3)
+p7 := pe{|
+amb() := perform Amb{}
+base7 := v -> v + amb()
+same7 := twin7 := v -> v + amb()
+t7(x, y) := { c := x; r := out_call(same7, 0); c = c + r; c }
+|}
+multi(p7, 't7, 3)
+p8 := pe{|
+amb() := perform Amb{}
+t8(x, y) := { c := x; r := out_call(if (y > 0) { f := v -> v + amb() } else 0, 0); c = c + r; c }
+|}
+multi(p8, 't8, 3)
+print("END")
