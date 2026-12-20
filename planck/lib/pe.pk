@@ -313,15 +313,16 @@ module pe {
         else if (head(p) == 'UnQuote or head(p) == 'Quote) []
         else parts(p).concat_map(target_names)
 
-    targets_within(e) := if (type(e) != MExpr or head(e) == 'UnQuote) [] else {
-        own := if ((head(e) == 'Def or head(e) == 'Set or head(e) == 'Defun) and arity(e) > 0)
-            target_names(arg(e, 0)) else []
-        own.append(parts(e).concat_map(targets_within))
-    }
+    targets_at(e, quoted) := if (type(e) != MExpr) []
+        else if (head(e) == 'UnQuote) parts(e).concat_map(a -> targets_at(a, false))
+        else {
+            inside := quoted or head(e) == 'Quote or head(e) == 'QuasiQuote
+            own := if (quoted and (head(e) == 'Def or head(e) == 'Set or head(e) == 'Defun) and arity(e) > 0)
+                target_names(arg(e, 0)) else []
+            own.append(parts(e).concat_map(a -> targets_at(a, inside)))
+        }
 
-    quoted_targets(e) := if (type(e) != MExpr) []
-        else if (head(e) == 'Quote or head(e) == 'QuasiQuote) targets_within(e)
-        else parts(e).concat_map(quoted_targets)
+    quoted_targets(e) := targets_at(e, false)
 
     bindings(e, x) := if (type(e) != MExpr) 0
         else if (head(e) == 'Quote or head(e) == 'QuasiQuote) { if (mentions(x, e)) 1 else 0 }
