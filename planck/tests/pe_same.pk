@@ -534,6 +534,102 @@ range := usual_range
 range = usual_range
 for (pair in by_import_name) check(list::first(pair), list::first(list::rest(pair)))
 
+section("a function outside the program called through an expression, one form in each program")
+outside_held(v @ Int) := v + perform Amb{}
+for_in_block := pe{|
+for_by_block(x, y) := { c := x; c = c + 1; ({ 0; planck_for })([3], outside_amb); c = c * 2; c }
+|}
+same_once_and_twice(for_in_block, 'for_by_block, 3)
+for_in_block_given := pe{|
+for_by_block_given(x, y) := { c := x; c = c + 1; ({ 0; planck_for })([3], y); c = c * 2; c }
+|}
+same_once_and_twice(for_in_block_given, 'for_by_block_given, outside_amb)
+for_in_nested_block := pe{|
+for_by_nested_block(x, y) := { c := x; c = c + 1; ({ 0; { 1; planck_for } })([3], outside_amb); c = c * 2; c }
+|}
+same_once_and_twice(for_in_nested_block, 'for_by_nested_block, 3)
+for_in_assigning_block := pe{|
+for_by_assigning_block(x, y) := { c := x; c = c + 1; ({ c = c + 1; planck_for })([3], outside_amb); c = c * 2; c }
+|}
+same_once_and_twice(for_in_assigning_block, 'for_by_assigning_block, 3)
+for_in_branch := pe{|
+for_by_branch(x, y) := { c := x; c = c + 1; (if (x == 1) planck_for else print)([3], outside_amb); c = c * 2; c }
+|}
+same_once_and_twice(for_in_branch, 'for_by_branch, 3)
+for_from_function := pe{|
+pick_for() := planck_for
+for_by_function(x, y) := { c := x; c = c + 1; pick_for()([3], outside_amb); c = c * 2; c }
+|}
+same_once_and_twice(for_from_function, 'for_by_function, 3)
+index_in_block := pe{|
+held_by_block(x, y) := { c := x; r := match (({ 0; _index_get })(y, outside_held)) { Held{v} -> v }; c = c + r; c }
+|}
+same_once_and_twice(index_in_block, 'held_by_block, Held{3})
+index_in_branch := pe{|
+held_by_branch(x, y) := { c := x; r := match ((if (x == 1) _index_get else print)(y, outside_held)) { Held{v} -> v }; c = c + r; c }
+|}
+same_once_and_twice(index_in_branch, 'held_by_branch, Held{3})
+default_in_block := pe{|
+default_by_block(x, y) := { 0; c := x; c = c + 1; r := ({ 0; _kwarg })((7, 8), 5, 'a, () -> outside_amb(y)); c = c + r; c }
+|}
+same_once_and_twice(default_in_block, 'default_by_block, 3)
+quiet_in_block := pe{|
+quiet_for(n, y) := { s := 0; ({ 0; planck_for })(list::range(0, n), v -> { s = s + v * y }); s }
+quiet_add(n, y) := { s := 0; i := 0; while (i < n) { s = s + ({ 0; int_add })(i, y); i = i + 1 }; s }
+|}
+eval(quiet_in_block, env_global())
+for (f in ['quiet_for, 'quiet_add]) {
+    r = pe::specialize(quiet_in_block, f, [('n, 3)])
+    check((f, has_while(r), run(r)(5)), (f, false, eval(f, env_global())(3, 5)))
+}
+
+section("a primitive operation defined again outside the program, one form in each program")
+usual_add := int_add
+usual_less := int_lt
+usual_part := arg
+usual_kind := type
+performing_add(a, b) := if (a == 7700) usual_add(usual_add(a, b), perform Amb{}) else usual_add(a, b)
+int_add = performing_add
+add_replaced := pe{|
+added_by_replaced(x, y) := { 0; c := x; r := 7700 + y; c = c + r; c }
+|}
+same_once_and_twice(add_replaced, 'added_by_replaced, 3)
+add_replaced_in_block := pe{|
+added_by_block(x, y) := { 0; c := x; r := ({ 0; int_add })(7700, y); c = c + r; c }
+|}
+same_once_and_twice(add_replaced_in_block, 'added_by_block, 3)
+int_add = usual_add
+int_add := performing_add
+add_defined_again := pe{|
+added_by_definition(x, y) := { 0; c := x; r := 7700 + y; c = c + r; c }
+|}
+same_once_and_twice(add_defined_again, 'added_by_definition, 3)
+int_add := usual_add
+int_add = usual_add
+int_lt = (a, b) -> if (a == 7700) usual_less(perform Amb{}, b) else usual_less(a, b)
+less_replaced := pe{|
+compared_by_replaced(x, y) := { 0; c := x; r := if (7700 < y) 3 else 4; c = c + r; c }
+|}
+same_once_and_twice(less_replaced, 'compared_by_replaced, 15)
+int_lt = usual_less
+arg = (e, i) -> if (i == 77) usual_part(e, perform Amb{}) else usual_part(e, i)
+part_replaced := pe{|
+part_by_replaced(x, y) := { 0; c := x; r := arg(Pair{0, 1}, 77) + y; c = c + r; c }
+|}
+eval(part_replaced, env_global())
+part_residual := run(pe::specialize(part_replaced, 'part_by_replaced, [('x, 1)]))
+for (vs in [[0], [0, 1]])
+    check(depth_first(() -> part_residual(3), vs), depth_first(() -> part_by_replaced(1, 3), vs))
+arg = usual_part
+type = v -> if (v == 7700) perform Amb{} else usual_kind(v)
+kind_replaced := pe{|
+kind_by_replaced(x, y) := { 0; c := x; r := type(y); c = c + r; c }
+|}
+same_once_and_twice(kind_replaced, 'kind_by_replaced, 7700)
+type = usual_kind
+r = pe::specialize(quiet_in_block, 'quiet_add, [('n, 3)])
+check((has_while(r), run(r)(5)), (false, 18))
+
 section("a return resumed after its function has ended, one form in each program")
 return_first(thunk, vs) := handle { v := thunk(); [v] } with (Return{w}, k) ->
     vs.foldl((acc, v) -> acc.append(k(v)), [])
