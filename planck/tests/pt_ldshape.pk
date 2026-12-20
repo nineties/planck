@@ -1,0 +1,61 @@
+import pe
+import pe::emit
+import table
+import symbol
+body_of(m) := arg(arg(arg(m, 1), 0), 1)
+told(p) := if (type(p) == MExpr and head(p) == 'Err) arg(p, 0) else "written"
+tell(label, b, f) := {
+    r := pe::specialize(b, f, [])
+    print((label, f, told(emit::program([r]))))
+    r
+}
+print("START")
+one := body_of('(module one {
+    import table
+    export size(t) := t.len()
+    export at(t) := t[1]
+    export plain(x) := x + 1
+    export deep(t, n) := if (n == 0) t.len() else deep(t, n - 1)
+    export total(xs) := { n := 0; for (x in xs) n = n + x; n }
+}))
+two := body_of('(module two {
+    import table
+    import symbol
+    export size(t) := t.len()
+    export named(s) := symbol::name(s).length()
+}))
+shifted := body_of('(module shifted {
+    import table
+    shift(x) := x + 1
+    export mapped(xs) := xs.map(shift)
+    export called(x) := shift(x).to_string()
+}))
+t := table::new()
+t[1] = 40
+t[2] = 50
+rs := ['size, 'at, 'plain, 'deep, 'total].map(f -> tell("one", one, f))
+print(("one size", "residual in the VM", eval(rs.nth(0), env_global())(t), "expected", t.len()))
+print(("one at", "residual in the VM", eval(rs.nth(1), env_global())(t), "expected", t[1]))
+print(("one deep", "residual in the VM", eval(rs.nth(3), env_global())(t, 3), "expected", t.len()))
+print(("one total", "residual in the VM", eval(rs.nth(4), env_global())([1, 2, 3]), "expected", 6))
+ts := ['size, 'named].map(f -> tell("two", two, f))
+print(("two size", "residual", ts.nth(0)))
+print(("two size", "residual in the VM", eval(ts.nth(0), env_global())(t), "expected", t.len()))
+print(("two named", "residual", ts.nth(1)))
+ss := ['mapped, 'called].map(f -> tell("shifted", shifted, f))
+print(("shifted mapped", "residual", ss.nth(0)))
+print(("shifted called", "residual", ss.nth(1)))
+inner := 'Apply{Lambda{Tuple{}, Do{Def{f, none}, Set{f, Lambda{Tuple{x}, Apply{int_add, Tuple{x, 1}}}}, f}}, Tuple{}}
+ld := 'Apply{_import_module, Tuple{"table", Quote{table}}}
+hand(label, r) := print(("hand", label, told(emit::program([r]))))
+hand("a load then the block", `Apply{Lambda{Tuple{}, Do{!ld, !inner}}, Tuple{}})
+hand("two loads then the block", `Apply{Lambda{Tuple{}, Do{!ld, Apply{_import_module, Tuple{"symbol", Quote{symbol}}}, !inner}}, Tuple{}})
+hand("a load, a definition, the block", `Apply{Lambda{Tuple{}, Do{!ld, Def{g, 1}, !inner}}, Tuple{}})
+hand("a definition, a load, the block", `Apply{Lambda{Tuple{}, Do{Def{g, 1}, !ld, !inner}}, Tuple{}})
+hand("a load, another call, the block", `Apply{Lambda{Tuple{}, Do{!ld, Apply{print, Tuple{1}}, !inner}}, Tuple{}})
+hand("a load of a computed file", `Apply{Lambda{Tuple{}, Do{Apply{_import_module, Tuple{Apply{int_add, Tuple{1, 2}}, Quote{table}}}, !inner}}, Tuple{}})
+hand("a load of three arguments", `Apply{Lambda{Tuple{}, Do{Apply{_import_module, Tuple{"table", Quote{table}, 1}}, !inner}}, Tuple{}})
+hand("a load after the block", `Apply{Lambda{Tuple{}, Do{!inner, !ld}}, Tuple{}})
+hand("a load in a block with a parameter", `Apply{Lambda{Tuple{a}, Do{!ld, !inner}}, Tuple{1}})
+hand("the block alone", inner)
+print("END")
