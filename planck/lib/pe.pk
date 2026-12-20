@@ -55,32 +55,28 @@ module pe {
 
     member_of(m, f) := term('Apply, ['_member, term('Tuple, [m, term('Quote, [f])])])
 
-    members_at(m, t, fs) := fs.map(f -> (member_of(m, f), _member(t, f)))
-
-    watched() := [write_text, line_text, text, show, typename, int_to_str, ftos, _own_get, _own_set, _iter,
-            mexpr_subst,
-            string, strbuf, vector, list, symbol, table, array_new, array_set, array_get, array_len, array_copy,
-            equal, not_equal, not, type, head, arity, arg, int_add, int_sub, int_mul, int_lt, int_le, int_gt,
-            int_ge, int_quo, int_div, int_mod, _member(strbuf, 'new), _member(strbuf, 'add),
-            _member(strbuf, 'string), _member(vector, 'new), _member(vector, 'push), _member(vector, 'len),
-            _member(vector, 'get), _method([], 'map), _method([], 'join), _method([], 'each),
-            _method([], 'foldl), _method([], 'list_to_array), _method([], 'length),
-            _method("", 'string_repeat)].map(v -> (none, v)).append(
-        [('print, print), ('_to_text, _to_text), ('reverse, reverse), ('range, range), ('panic, panic),
-            ('mexpr_new, mexpr_new), ('_member, _member), ('_method, _method), ('_kwcheck, _kwcheck),
-            ('_kwarg, _kwarg), ('planck_for, planck_for), ('_index_get, _index_get),
-            ('_index_set, _index_set)].append(
-        members_at('string, string, ['length, 'char_code, 'substring, 'concat, 'join_array, 'find_from,
-            'parse_int, 'char, 'string_cmp, 'int_to_string]).append(
-        members_at('symbol, symbol, ['intern, 'name]).append(
-        members_at('table, table, ['new, 'get, 'set, 'len, 'has]).append(
-        members_at('list, list, ['new, 'cons, 'first, 'rest, 'is_nil, 'range]))))))
-
-    usual := watched()
+    method_of(x, f) := term('Apply, ['_method, term('Tuple, [term('Quote, [x]), term('Quote, [f])])])
 
     relied := ['write_text, 'line_text, 'text, 'show, 'typename, 'int_to_str, 'ftos, '_own_get, '_own_set,
         '_iter, 'mexpr_subst, 'string, 'strbuf, 'vector, 'list, 'symbol, 'table, 'array_new, 'array_set, 'array_get,
         'array_len, 'array_copy]
+
+    quiet := ['print, '_to_text, 'reverse, 'range, 'panic, 'mexpr_new, '_member, '_method, '_kwcheck, '_kwarg,
+        'planck_for, '_index_get, '_index_set].append(
+        ['length, 'char_code, 'substring, 'concat, 'join_array, 'find_from, 'parse_int, 'char, 'string_cmp,
+            'int_to_string].map(f -> member_of('string, f)).append(
+        ['intern, 'name].map(f -> member_of('symbol, f)).append(
+        ['new, 'get, 'set, 'len, 'has].map(f -> member_of('table, f)).append(
+        ['new, 'cons, 'first, 'rest, 'is_nil, 'range].map(f -> member_of('list, f))))))
+
+    watched() := relied.append(['equal, 'not_equal, 'not, 'type, 'head, 'arity, 'arg, 'int_add, 'int_sub,
+        'int_mul, 'int_lt, 'int_le, 'int_gt, 'int_ge, 'int_quo, 'int_div, 'int_mod]).append(
+        ['new, 'add, 'string].map(f -> member_of('strbuf, f))).append(
+        ['new, 'push, 'len, 'get].map(f -> member_of('vector, f))).append(
+        ['map, 'join, 'each, 'foldl, 'list_to_array, 'length].map(f -> method_of([], f))).append(
+        [method_of("", 'string_repeat)]).append(quiet).map(e -> eval(e, env_global()))
+
+    usual := watched()
 
     callers := [('planck_for, 1), ('_kwarg, 3), ('_index_get, 1)]
 
@@ -215,9 +211,10 @@ module pe {
     is_member_call(f) := is_head(f, 'Apply) and (arg(f, 0) == '_member or arg(f, 0) == '_method)
 
     captures(e) := type(e) == MExpr and head(e) != 'Quote and
-        (head(e) == 'Perform and not(is_head(arg(e, 0), 'Return)) or parts(e).any(captures))
+        (head(e) == 'Perform or parts(e).any(captures))
 
-    loop_exits := [('Break{}, 'Lambda{Tuple{Break{}, k}, none}), ('Continue{}, 'Lambda{Tuple{Continue{}, k}, none})]
+    loop_exits := [('Break{}, 'Lambda{Tuple{Break{}, k}, none}), ('Continue{}, 'Lambda{Tuple{Continue{}, k}, none}),
+        ('Return, 'Lambda{Tuple{Return{v}, k}, v})]
 
     evaluated := ['Do, 'If, 'While, 'Def, 'Set]
 
@@ -250,7 +247,9 @@ module pe {
 
     without_loop_exits(e, known_for) := {
         left(e, closed, depth) := if (type(e) != MExpr or head(e) == 'Quote) e
-            else if (head(e) == 'Perform and closed.member(arg(e, 0))) 0
+            else if (head(e) == 'Perform and type(arg(e, 0)) != Symbol and closed.member(arg(e, 0))) 0
+            else if (head(e) == 'Perform and is_head(arg(e, 0), 'Return) and arity(arg(e, 0)) == 1 and
+                closed.member('Return)) left(arg(arg(e, 0), 0), closed, 0)
             else if (head(e) == 'Handle and arity(e) == 2) {
                 exits := loop_exits.filter(p -> arg(p, 1) == arg(e, 1)).map(p -> arg(p, 0))
                 inner := if (exits != [] or resumes_here(arg(e, 1))) exits.append(closed) else []
@@ -933,12 +932,11 @@ module pe {
         replaced := union(items.concat_map(set_outside), [])
         opaque := union(items.concat_map(redefined), [])
         claimed := section.append(replaced).append(opaque)
-        callable := usual.map(p -> arg(p, 0)).filter(f -> f != none)
-        listed := '_member :: callable.map(f -> if (type(f) == Symbol) f else arg(arg(f, 1), 0))
+        listed := '_member :: quiet.map(f -> if (type(f) == Symbol) f else arg(arg(f, 1), 0))
         shadowed := union(listed, []).filter(x -> binds(prog, [x]))
         safe := if (watched() != usual or mentions('_import_defs, prog) or items.any(extends_types) or
                 relied.append(steady).append(listed).any(x -> claimed.member(x))) []
-            else callable.filter(f -> if (type(f) == Symbol) not(shadowed.member(f))
+            else quiet.filter(f -> if (type(f) == Symbol) not(shadowed.member(f))
                 else not(shadowed.member('_member) or shadowed.member(arg(arg(f, 1), 0))))
         known_for := safe.member('planck_for)
         leaving := items.map(d -> without_loop_exits(d, known_for))

@@ -1,0 +1,160 @@
+import pe
+import string
+import list
+import table
+print("LOADED")
+dfs(f, vs) := handle { r := f(); [r] } with (Amb{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+dfs_break(f, vs) := handle { r := f(); [r] } with (Break{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+dfs_continue(f, vs) := handle { r := f(); [r] } with (Continue{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+out_call(f, v) := f(v)
+out_call0(f) := f()
+out_list(fs, v) := fs.first()(v)
+out_term(b, v) := arg(b, 0)(v)
+kept_outside := table::new()
+out_keep(f) := { kept_outside.set("a", f); 0 }
+out_fire(v) := kept_outside.get("a", none)(v)
+out_fire0() := kept_outside.get("a", none)()
+out_pause() := perform Pause{}
+helper(v) := v + 1
+describe(v) := 5
+out_describe(v) := describe(v)
+out_loop(xs) := { s := 0; for (v in xs) { s = s + v }; s }
+run(r) := eval(r, env_global())
+whiles(e) := if (type(e) != MExpr) 0 else {
+    n := if (head(e) == 'While) 1 else 0
+    i := 0
+    while (i < arity(e)) { n = n + whiles(arg(e, i)); i = i + 1 }
+    n
+}
+nodes(e) := if (type(e) != MExpr) 1 else {
+    n := 1
+    i := 0
+    while (i < arity(e)) { n = n + nodes(arg(e, i)); i = i + 1 }
+    n
+}
+multi(d, p, f, y) := {
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(1, y), [10, 20])
+    b := pe::specialize(p, f, [('x, 1)])
+    g := run(b)
+    n := d(() -> g(y), [10, 20])
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+plain(p, f, n, y) := {
+    eval(p, env_global())
+    o := eval(f, env_global())(n, y)
+    b := pe::specialize(p, f, [('n, n)])
+    r := run(b)(y)
+    print((if (o == r) "same" else "DIFF", f, o, r, ("while", whiles(b)), ("nodes", nodes(b))))
+}
+out_amb(v) := v + perform Amb{}
+applies(e) := if (type(e) != MExpr) 0 else {
+    n := if (head(e) == 'Apply) 1 else 0
+    i := 0
+    while (i < arity(e)) { n = n + applies(arg(e, i)); i = i + 1 }
+    n
+}
+both(p, f, y) := {
+    eval(p, env_global())
+    b := pe::specialize(p, f, [('x, 1)])
+    g := run(b)
+    o1 := dfs(() -> eval(f, env_global())(1, y), [10])
+    n1 := dfs(() -> g(y), [10])
+    o2 := dfs(() -> eval(f, env_global())(1, y), [10, 20])
+    n2 := dfs(() -> g(y), [10, 20])
+    print((if (o1 == n1) "same" else "DIFF", f, "once", o1, n1))
+    print((if (o2 == n2) "same" else "DIFF", f, "twice", o2, n2, ("while", whiles(b)), ("apply", applies(b)), ("nodes", nodes(b))))
+}
+count(p, f, n, y) := {
+    eval(p, env_global())
+    o := eval(f, env_global())(n, y)
+    b := pe::specialize(p, f, [('n, n)])
+    r := run(b)(y)
+    print((if (o == r) "same" else "DIFF", f, o, r, ("while", whiles(b)), ("apply", applies(b)), ("nodes", nodes(b))))
+}
+module outm {
+    export amb(v) := v + perform Amb{}
+}
+module box {
+    init(self) := { self.v = 0 }
+    poke(self, i) := i + perform Amb{}
+}
+out_range(a, b) := [a + perform Amb{}]
+print("START")
+report(v, end = "") := v
+left(p, f) := print((f, ("while", whiles(pe::specialize(p, f, [('n, 3)])))))
+q1 := pe{|
+products(n, a, b) := { s := 0; i := 0; while (i < n) { s = s + a[i] * b[i]; i = i + 1 }; s }
+c01_sums(n, a, b) := { t := 0; j := 0; while (j < n) { t = t + products(2, a, b); j = j + 1 }; t }
+products_cut(n, a, b) := { s := 0; i := 0; while (i < n) { s = s + i * i; i = i + 1 }; s }
+c01_sums_cut(n, a, b) := { t := 0; j := 0; while (j < n) { t = t + products_cut(2, a, b); j = j + 1 }; t }
+c02_same_key(n, a, k) := { s := 0; i := 0; while (i < n) { s = s + a[k] * i; i = i + 1 }; s }
+c02_same_key_cut(n, a, k) := { s := 0; i := 0; while (i < n) { s = s + k * i; i = i + 1 }; s }
+c03_lengths(n, a) := { s := 0; i := 0; while (i < n) { s = s + a.length() * i; i = i + 1 }; s }
+c03_lengths_cut(n, a) := { s := 0; i := 0; while (i < n) { s = s + a * i; i = i + 1 }; s }
+|}
+for (f in ['c01_sums, 'c01_sums_cut, 'c02_same_key, 'c02_same_key_cut, 'c03_lengths, 'c03_lengths_cut]) left(q1, f)
+q2 := pe{|
+twice(v) := v * 2
+app(g, v) := g(v)
+app_twice(g, v) := app(g, app(g, v))
+early(v) := { if (v > 3) return 0; v }
+both(f, g) := v -> f(g(v))
+c04_lam_app(n, xs) := { s := 0; i := 0; while (i < n) { s = s + xs.map(v -> app(twice, v)).first() * i; i = i + 1 }; s }
+c04_lam_app_cut(n, xs) := { s := 0; i := 0; while (i < n) { s = s + (v -> app(twice, v))(xs) * i; i = i + 1 }; s }
+c05_composed(n, xs) := { h := both(twice, twice); s := 0; i := 0; while (i < n) { s = s + xs.map(h).first() * i; i = i + 1 }; s }
+c05_composed_cut(n, xs) := { h := both(twice, twice); s := 0; i := 0; while (i < n) { s = s + h(xs) * i; i = i + 1 }; s }
+c06_returning(n, xs) := { s := 0; i := 0; while (i < n) { s = s + xs.map(early).first() * i; i = i + 1 }; s }
+c06_returning_cut(n, xs) := { s := 0; i := 0; while (i < n) { s = s + early(xs) * i; i = i + 1 }; s }
+c07_folded(n, xs) := { s := 0; i := 0; while (i < n) { s = s + xs.foldl((a, v) -> app(w -> w + a, v), 0) * i; i = i + 1 }; s }
+c07_folded_cut(n, xs) := { s := 0; i := 0; while (i < n) { s = s + ((a, v) -> app(w -> w + a, v))(xs, 0) * i; i = i + 1 }; s }
+c08_applied_twice(n, xs) := { s := 0; i := 0; while (i < n) { s = s + app_twice(twice, xs.first()) * i; i = i + 1 }; s }
+c08_applied_twice_cut(n, xs) := { s := 0; i := 0; while (i < n) { s = s + app_twice(twice, xs) * i; i = i + 1 }; s }
+|}
+for (f in ['c04_lam_app, 'c04_lam_app_cut, 'c05_composed, 'c05_composed_cut, 'c06_returning, 'c06_returning_cut,
+        'c07_folded, 'c07_folded_cut, 'c08_applied_twice, 'c08_applied_twice_cut]) left(q2, f)
+q3 := pe{|
+amb() := perform Amb{}
+get(t, i) := t.get(i, amb())
+c09_length_kept(n, xs) := { length := xs.length(); s := length; i := 0; while (i < n) { s = s + xs.length() * i; i = i + 1 }; s }
+c09_length_kept_cut(n, xs) := { length := xs.length(); s := length; i := 0; while (i < n) { s = s + xs * i; i = i + 1 }; s }
+c10_looked_up(n, t) := { s := 0; i := 0; while (i < n) { s = s + t.get(i, 0); i = i + 1 }; s }
+c10_looked_up_cut(n, t) := { s := 0; i := 0; while (i < n) { s = s + t; i = i + 1 }; s }
+c11_calls_keyword(n, x) := { s := 0; i := 0; while (i < n) { s = s + x * i; reports(s); i = i + 1 }; s }
+reports(v) := report(v, end = " ")
+c11_calls_keyword_cut(n, x) := { s := 0; i := 0; while (i < n) { s = s + x * i; reports_cut(s); i = i + 1 }; s }
+reports_cut(v) := v
+c11_with_keyword(n, x) := { s := 0; i := 0; while (i < n) { s = s + x * i; report(s, end = " "); i = i + 1 }; s }
+|}
+for (f in ['c09_length_kept, 'c09_length_kept_cut, 'c10_looked_up, 'c10_looked_up_cut, 'c11_calls_keyword,
+        'c11_calls_keyword_cut, 'c11_with_keyword]) left(q3, f)
+q4 := pe{|
+position(xs, v) := { i := 0; while (true) { if (i >= 4) break; if (xs[i] == v) break; i = i + 1 }; i }
+c12_positions(n, xs) := { s := 0; i := 0; while (i < n) { s = s + position(xs, i + 4) * i; i = i + 1 }; s }
+position_cut(xs, v) := { i := 0; while (true) { if (i >= 4) break; if (i == v) break; i = i + 1 }; i }
+c12_positions_cut(n, xs) := { s := 0; i := 0; while (i < n) { s = s + position_cut(xs, i + 4) * i; i = i + 1 }; s }
+|}
+for (f in ['c12_positions, 'c12_positions_cut]) left(q4, f)
+q5 := pe{|
+count_large(xs) := { c := 0; i := 0; while (i < 4) { i = i + 1; if (xs[i - 1] < 5) continue; c = c + 1 }; c }
+c13_counts(n, xs) := { s := 0; i := 0; while (i < n) { s = s + count_large(xs) * i; i = i + 1 }; s }
+count_large_cut(xs) := { c := 0; i := 0; while (i < 4) { i = i + 1; if (i - 1 < 5) continue; c = c + 1 }; c }
+c13_counts_cut(n, xs) := { s := 0; i := 0; while (i < n) { s = s + count_large_cut(xs) * i; i = i + 1 }; s }
+|}
+for (f in ['c13_counts, 'c13_counts_cut]) left(q5, f)
+q6 := pe{|
+sum_until(xs, v) := { c := 0; for (w in [4, 5, 6]) { if (w == v) break; if (w == 4) continue; c = c + w }; c }
+c14_sums(n, xs) := { s := 0; i := 0; while (i < n) { s = s + sum_until(xs, i + 5) * xs[i]; i = i + 1 }; s }
+c14_sums_cut_index(n, xs) := { s := 0; i := 0; while (i < n) { s = s + sum_until(xs, i + 5) * i; i = i + 1 }; s }
+c14_sums_cut_call(n, xs) := { s := 0; i := 0; while (i < n) { s = s + (i + 5) * xs[i]; i = i + 1 }; s }
+|}
+for (f in ['c14_sums, 'c14_sums_cut_index, 'c14_sums_cut_call]) left(q6, f)
+q7 := pe{|
+place(xs, v) := { i := 0; while (true) { match xs[i] { w if (w > v) -> { break } | 5 -> { i = i + 1; continue } | _ -> 0 }; i = i + 1 }; i }
+c15_places(n, xs) := { s := 0; i := 0; while (i < n) { s = s + place(xs, i + 3) * xs[i]; i = i + 1 }; s }
+place_cut(xs, v) := { i := 0; while (true) { match i { w if (w > v) -> { break } | 5 -> { i = i + 1; continue } | _ -> 0 }; i = i + 1 }; i }
+c15_places_cut_inner(n, xs) := { s := 0; i := 0; while (i < n) { s = s + place_cut(xs, i + 3) * xs[i]; i = i + 1 }; s }
+c15_places_cut_both(n, xs) := { s := 0; i := 0; while (i < n) { s = s + place_cut(xs, i + 3) * i; i = i + 1 }; s }
+|}
+for (f in ['c15_places, 'c15_places_cut_inner, 'c15_places_cut_both]) left(q7, f)
+print("END")

@@ -1,0 +1,23 @@
+import string
+module m {
+    export cur(e) := eval(e, env_global())
+    export old() := [range, planck_for, print]
+    export all() := ['range, 'planck_for, 'print, 'Apply{_member, Tuple{string, Quote{length}}}, term('Apply, ['_method, term('Tuple, [term('Quote, [[]]), term('Quote, ['map])])])].map(e -> eval(e, env_global()))
+}
+first := m::all()
+print(("load", m::all() == first))
+u := range
+range := (a, b) -> [7]
+print(("def", m::cur('range) == u, m::old().nth(0) == u, m::all() == first))
+range := u
+print(("def back", m::all() == first))
+up := print
+print(x) := up(x)
+up(("clause", m::cur('print) == up, m::old().nth(2) == up, m::all() == first))
+uf := planck_for
+planck_for = (ys, f) -> uf(ys, f)
+up(("set", m::cur('planck_for) == uf, m::old().nth(1) == uf, m::all() == first))
+planck_for = uf
+up(("set back", m::all() == first))
+f() := { range := (a, b) -> [8]; m::cur('range) == u }
+up(("local", f()))
