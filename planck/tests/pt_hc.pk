@@ -1,0 +1,126 @@
+import pe
+import string
+import list
+import table
+print("LOADED")
+dfs(f, vs) := handle { r := f(); [r] } with (Amb{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+dfs_break(f, vs) := handle { r := f(); [r] } with (Break{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+dfs_continue(f, vs) := handle { r := f(); [r] } with (Continue{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+out_call(f, v) := f(v)
+out_call0(f) := f()
+out_list(fs, v) := fs.first()(v)
+out_term(b, v) := arg(b, 0)(v)
+kept_outside := table::new()
+out_keep(f) := { kept_outside.set("a", f); 0 }
+out_fire(v) := kept_outside.get("a", none)(v)
+out_fire0() := kept_outside.get("a", none)()
+out_pause() := perform Pause{}
+helper(v) := v + 1
+describe(v) := 5
+out_describe(v) := describe(v)
+out_loop(xs) := { s := 0; for (v in xs) { s = s + v }; s }
+run(r) := eval(r, env_global())
+whiles(e) := if (type(e) != MExpr) 0 else {
+    n := if (head(e) == 'While) 1 else 0
+    i := 0
+    while (i < arity(e)) { n = n + whiles(arg(e, i)); i = i + 1 }
+    n
+}
+nodes(e) := if (type(e) != MExpr) 1 else {
+    n := 1
+    i := 0
+    while (i < arity(e)) { n = n + nodes(arg(e, i)); i = i + 1 }
+    n
+}
+multi(d, p, f, y) := {
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(1, y), [10, 20])
+    b := pe::specialize(p, f, [('x, 1)])
+    g := run(b)
+    n := d(() -> g(y), [10, 20])
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+plain(p, f, n, y) := {
+    eval(p, env_global())
+    o := eval(f, env_global())(n, y)
+    b := pe::specialize(p, f, [('n, n)])
+    r := run(b)(y)
+    print((if (o == r) "same" else "DIFF", f, o, r, ("while", whiles(b)), ("nodes", nodes(b))))
+}
+dfs_return(f, vs) := handle { r := f(); [r] } with (Return{w0}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+fresh(d, p, f, y) := {
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(1, y), [10, 20])
+    eval(p, env_global())
+    b := pe::specialize(p, f, [('x, 1)])
+    g := run(b)
+    n := d(() -> g(y), [10, 20])
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+q_moved_place := 0
+q_whole_place := 0
+q_outside_pick(v) := perform Amb{}
+q_outside_mover() := { q_moved_place = q_outside_pick; 0 }
+q_outside_whole() := { q_whole_place = 1; 0 }
+module p5_mod {
+    export p5_at := 7
+}
+p1 := pe{|
+p1_expr := 'Add{Mul{x, 2}, 1}
+p1_ev(e, v) := if (type(e) == Int) e else if (type(e) == Symbol) v else if (head(e) == 'Add) p1_ev(arg(e, 0), v) + p1_ev(arg(e, 1), v) else p1_ev(arg(e, 0), v) * p1_ev(arg(e, 1), v)
+p1_mix(n, y) := { s := 0; i := 0; while (i < n) { s = s + p1_ev(p1_expr, y); i = i + 1 }; s }
+|}
+plain(p1, 'p1_mix, 3, 3)
+p2 := pe{|
+p2_w := Pk{1, 2, 3, 4}
+p2_amb() := perform Amb{}
+p2_expr := 'Add{Mul{x, 2}, 1}
+p2_ev(e, v) := if (type(e) == Int) e else if (type(e) == Symbol) v else if (head(e) == 'Add) p2_ev(arg(e, 0), v) + p2_ev(arg(e, 1), v) else p2_ev(arg(e, 0), v) * p2_ev(arg(e, 1), v)
+p2_mix_with_perform(n, y) := { s := 0; i := 0; while (i < n) { s = s + p2_ev(p2_expr, y) * p2_w[i]; i = i + 1 }; s }
+|}
+plain(p2, 'p2_mix_with_perform, 3, 3)
+p7 := pe{|
+p7_w := Pk{1, 2, 3, 4}
+p7_build(a) := `Add{!a, 1}
+p7_quasi(n, y) := { s := 0; i := 0; while (i < n) { s = s + p7_w[i] * y; i = i + 1 }; s + arg(p7_build(y), 0) }
+|}
+plain(p7, 'p7_quasi, 3, 3)
+p3 := pe{|
+p3_w := Pk{1, 2, 3, 4}
+p3_at := 1
+p3_method(n, y) := { s := 0; i := 0; while (i < n) { s = s + p3_w[p3_at] * y; i = i + 1 }; s + [5, 6].nth(0) }
+|}
+plain(p3, 'p3_method, 3, 3)
+p4 := pe{|
+p4_w := Pk{1, 2, 3, 4}
+p4_at := 1
+p4_scale(v, p4_at = 2) := v * p4_at
+p4_default_name(n, y) := { s := 0; i := 0; while (i < n) { s = s + p4_w[p4_at] * y; i = i + 1 }; s + p4_scale(1) }
+|}
+plain(p4, 'p4_default_name, 3, 3)
+p5 := pe{|
+p5_w := Pk{1, 2, 3, 4}
+p5_at := 1
+p5_member_name(n, y) := { s := 0; i := 0; while (i < n) { s = s + p5_w[p5_at] * y; i = i + 1 }; s + p5_mod::p5_at }
+|}
+plain(p5, 'p5_member_name, 3, 3)
+p8 := pe{|
+p8_local(n, y) := { g := v -> v * y; tag := 'g; s := 0; i := 0; while (i < n) { s = s + g(i); i = i + 1 }; s }
+|}
+plain(p8, 'p8_local, 3, 3)
+p6 := pe{|
+module p6_m {
+    export p6_amb(v) := v + perform Amb{}
+}
+p6_w := Pk{1, 2, 3, 4}
+p6_module(n, y) := { s := 0; i := 0; while (i < n) { s = s + p6_w[i] * y; i = i + 1 }; s }
+|}
+plain(p6, 'p6_module, 3, 3)
+p9 := pe{|
+p9_w := Pk{1, 2, 3, 4}
+p9_amb(v) := v + perform Amb{}
+p9_guarded(v) := handle p9_amb(v) with (Amb{}, k) -> k(1)
+p9_member_call(n, y) := { s := 0; i := 0; while (i < n) { s = s + p9_w[i] * y; i = i + 1 }; s + y.p9_guarded() }
+|}
+plain(p9, 'p9_member_call, 3, 3)
+print("END")
