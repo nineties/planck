@@ -18,8 +18,6 @@ import table
 "   evaluated before the residual is called. "
 
 module pe {
-    usual_for := planck_for
-
     parts(e) := {
         r := []
         i := arity(e) - 1
@@ -53,6 +51,40 @@ module pe {
         'int_sub, 'int_mul, 'int_lt, 'int_le, 'int_gt, 'int_ge, 'int_quo,
         'int_div, 'int_mod, nil_name, cons_name, empty_name, head_name, tail_name]
     max_list := 500
+
+    member_of(m, f) := term('Apply, ['_member, term('Tuple, [m, term('Quote, [f])])])
+
+    members_at(m, t, fs) := fs.map(f -> (member_of(m, f), _member(t, f)))
+
+    watched() := [write_text, line_text, text, show, typename, int_to_str, ftos, _own_get, _own_set, _iter,
+            string, strbuf, vector, list, symbol, table, array_new, array_set, array_get, array_len, array_copy,
+            equal, not_equal, not, type, head, arity, arg, int_add, int_sub, int_mul, int_lt, int_le, int_gt,
+            int_ge, int_quo, int_div, int_mod, _member(strbuf, 'new), _member(strbuf, 'add),
+            _member(strbuf, 'string), _member(vector, 'new), _member(vector, 'push), _member(vector, 'len),
+            _member(vector, 'get), _method([], 'map), _method([], 'join), _method([], 'each),
+            _method([], 'foldl), _method([], 'list_to_array), _method([], 'length),
+            _method("", 'string_repeat)].map(v -> (none, v)).append(
+        [('print, print), ('_to_text, _to_text), ('reverse, reverse), ('range, range), ('panic, panic),
+            ('mexpr_new, mexpr_new), ('_member, _member), ('_method, _method), ('_kwcheck, _kwcheck),
+            ('_kwarg, _kwarg), ('planck_for, planck_for)].append(
+        members_at('string, string, ['length, 'char_code, 'substring, 'concat, 'join_array, 'find_from,
+            'parse_int, 'char, 'string_cmp, 'int_to_string]).append(
+        members_at('symbol, symbol, ['intern, 'name]).append(
+        members_at('table, table, ['new, 'get, 'set, 'len, 'has]).append(
+        members_at('list, list, ['new, 'cons, 'first, 'rest, 'is_nil, 'range]))))))
+
+    usual := watched()
+
+    relied := ['write_text, 'line_text, 'text, 'show, 'typename, 'int_to_str, 'ftos, '_own_get, '_own_set,
+        '_iter, 'string, 'strbuf, 'vector, 'list, 'symbol, 'table, 'array_new, 'array_set, 'array_get,
+        'array_len, 'array_copy]
+
+    callers := [('planck_for, 1), ('_kwarg, 3)]
+
+    run_by(f, xs) := {
+        c := callers.find(c -> arg(c, 0) == f)
+        if (c == none or xs.length() <= arg(c, 1)) [] else [term('Apply, [xs.nth(arg(c, 1)), term('Tuple, [])])]
+    }
 
     known_types := [('Int, Int), ('String, String), ('List, List),
         ('MExpr, MExpr), ('Symbol, Symbol)]
@@ -893,17 +925,24 @@ module pe {
     export specialize(prog, entry, statics) := {
         items := parts(prog)
         section := section_names(items)
-        known_for := planck_for == usual_for and not(binds(prog, ['planck_for])) and
-            not(mentions('_import_defs, prog))
+        replaced := union(items.concat_map(set_outside), [])
+        opaque := union(items.concat_map(redefined), [])
+        defined := section.append(replaced).append(opaque)
+        callable := usual.map(p -> arg(p, 0)).filter(f -> f != none)
+        named := '_member :: callable.map(f -> if (type(f) == Symbol) f else arg(arg(f, 1), 0))
+        shadowed := union(named, []).filter(x -> binds(prog, [x]))
+        safe := if (watched() != usual or mentions('_import_defs, prog) or items.any(extends_types) or
+                relied.append(steady).append(named).any(x -> defined.member(x))) []
+            else callable.filter(f -> if (type(f) == Symbol) not(shadowed.member(f))
+                else not(shadowed.member('_member) or shadowed.member(arg(arg(f, 1), 0))))
+        known_for := safe.member('planck_for)
         leaving := items.map(d -> without_loop_exits(d, known_for))
         performs := leaving.any(captures)
         performers := if (performs) performing(leaving.concat_map(function_values)) else []
         handed_out := performs and (leaving.any(keeps_continuation) or
             leaving.any(d -> hands_out(term('Do, [d, none]), performers, bound(d))))
-        replaced := union(items.concat_map(set_outside), [])
         names := if (is_module_body(items)) union(items.concat_map(visible), []) else []
         numbered := names.filter(x -> string::find_from(symbol::name(x), "%", 1) != none)
-        opaque := union(items.concat_map(redefined), [])
         plain_guards := not(binds(prog, ['equal, 'none]))
         set_names := items.concat_map(d -> if (is_head(d, 'Defun)) assigned(d)
             else if (is_head(d, 'Def) or is_head(d, 'Set)) redefined(arg(d, 1))
@@ -1180,11 +1219,11 @@ module pe {
             fs := here_parts(f)
             own := if (type(f) == Symbol) {
                     if (steady.member(f) and not(opaque.member(f))) [] else Called{f} :: handed(f, xs)
-                } else if (is_member_call(f)) calls_in(f)
+                } else if (is_member_call(f)) union(if (safe.member(f)) [] else [Called{none}], calls_in(f))
                 else if (fs == []) union([Called{none}], calls_in(f))
                 else fs.foldl((acc, g) -> union(if (type(g) == Symbol) [Called{g}]
                     else calls_under(parts(arg(g, 0)), arg(g, 1)), acc), [])
-            xs.foldl((acc, x) -> union(calls_in(x), acc), own)
+            xs.append(run_by(f, xs)).foldl((acc, x) -> union(calls_in(x), acc), own)
         }
 
         calls_in_block(es) := reverse(es).foldl((acc, s) -> {
@@ -1243,7 +1282,7 @@ module pe {
             own_clauses(f).any(c -> list::range(0, arity(arg(c, 1))).any(i -> calls_given(f, i)))
 
         noisy_name(x) := if (section.member(x)) noisy_function(x)
-            else handed_out or performers.member(x) or replaced.member(x)
+            else not(safe.member(x)) or handed_out or performers.member(x) or replaced.member(x)
 
         noisy_call(c, env, hist) := {
             x := arg(c, 0)
@@ -1256,7 +1295,7 @@ module pe {
                 given := lookup(env, y)
                 y == none or (if (given != none) noisy_value(given, hist)
                     else if (section.member(y)) noisy_given(y)
-                    else noisy_name(y))
+                    else callers.any(c -> arg(c, 0) == y) or noisy_name(y))
             }
         }
 
@@ -1913,7 +1952,7 @@ module pe {
             else if (k != none) Res{arg(a, 0), Static{arg(k, 0)}, cur}
             else if (steady.member(f) and not(opaque.member(f)))
                 Res{arg(a, 0), Dyn{call(f, vals.map(expr))}, cur}
-            else after(arg(a, 0), call_outside(f, not(noisy_name(f)), xs, vals, cur, hist))
+            else after(arg(a, 0), call_outside(f, not(noisy_name(f)), xs.append(run_by(f, xs)), vals, cur, hist))
         }
 
         ev_apply(f, xs, env, hist) := {
@@ -1930,7 +1969,7 @@ module pe {
                 vals := arg(a, 1).rest()
                 cur := arg(a, 2)
                 if (is_function(v)) after(arg(a, 0), call_function(v, vals, cur, hist))
-                else after(arg(a, 0), call_outside(expr(v), not(handed_out) and is_member_call(expr(v)),
+                else after(arg(a, 0), call_outside(expr(v), not(handed_out) and safe.member(expr(v)),
                     xs, vals, cur, hist))
             }
         }

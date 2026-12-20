@@ -1,0 +1,88 @@
+import pe
+import string
+import list
+import table
+print("LOADED")
+dfs(f, vs) := handle { r := f(); [r] } with (Amb{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+dfs_break(f, vs) := handle { r := f(); [r] } with (Break{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+dfs_continue(f, vs) := handle { r := f(); [r] } with (Continue{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+out_call(f, v) := f(v)
+out_call0(f) := f()
+out_list(fs, v) := fs.first()(v)
+out_term(b, v) := arg(b, 0)(v)
+kept_outside := table::new()
+out_keep(f) := { kept_outside.set("a", f); 0 }
+out_fire(v) := kept_outside.get("a", none)(v)
+out_fire0() := kept_outside.get("a", none)()
+out_pause() := perform Pause{}
+helper(v) := v + 1
+describe(v) := 5
+out_describe(v) := describe(v)
+out_loop(xs) := { s := 0; for (v in xs) { s = s + v }; s }
+run(r) := eval(r, env_global())
+whiles(e) := if (type(e) != MExpr) 0 else {
+    n := if (head(e) == 'While) 1 else 0
+    i := 0
+    while (i < arity(e)) { n = n + whiles(arg(e, i)); i = i + 1 }
+    n
+}
+nodes(e) := if (type(e) != MExpr) 1 else {
+    n := 1
+    i := 0
+    while (i < arity(e)) { n = n + nodes(arg(e, i)); i = i + 1 }
+    n
+}
+multi(d, p, f, y) := {
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(1, y), [10, 20])
+    b := pe::specialize(p, f, [('x, 1)])
+    g := run(b)
+    n := d(() -> g(y), [10, 20])
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+plain(p, f, n, y) := {
+    eval(p, env_global())
+    o := eval(f, env_global())(n, y)
+    b := pe::specialize(p, f, [('n, n)])
+    r := run(b)(y)
+    print((if (o == r) "same" else "DIFF", f, o, r, ("while", whiles(b)), ("nodes", nodes(b))))
+}
+out_amb(v) := v + perform Amb{}
+applies(e) := if (type(e) != MExpr) 0 else {
+    n := if (head(e) == 'Apply) 1 else 0
+    i := 0
+    while (i < arity(e)) { n = n + applies(arg(e, i)); i = i + 1 }
+    n
+}
+both(p, f, y) := {
+    eval(p, env_global())
+    b := pe::specialize(p, f, [('x, 1)])
+    g := run(b)
+    o1 := dfs(() -> eval(f, env_global())(1, y), [10])
+    n1 := dfs(() -> g(y), [10])
+    o2 := dfs(() -> eval(f, env_global())(1, y), [10, 20])
+    n2 := dfs(() -> g(y), [10, 20])
+    print((if (o1 == n1) "same" else "DIFF", f, "once", o1, n1))
+    print((if (o2 == n2) "same" else "DIFF", f, "twice", o2, n2, ("while", whiles(b)), ("apply", applies(b)), ("nodes", nodes(b))))
+}
+count(p, f, n, y) := {
+    eval(p, env_global())
+    o := eval(f, env_global())(n, y)
+    b := pe::specialize(p, f, [('n, n)])
+    r := run(b)(y)
+    print((if (o == r) "same" else "DIFF", f, o, r, ("while", whiles(b)), ("apply", applies(b)), ("nodes", nodes(b))))
+}
+module outm {
+    export amb(v) := v + perform Amb{}
+}
+module box {
+    init(self) := { self.v = 0 }
+    poke(self, i) := i + perform Amb{}
+}
+out_range(a, b) := [a + perform Amb{}]
+print("START")
+p1 := pe{|
+rd1_replaced_inside(x, y) := { range = out_range; c := y; i := 0; while (i < 2) { r := list::first(range(i, 9)); c = c + r; i = i + 1 }; c }
+|}
+both(p1, 'rd1_replaced_inside, 3)
+print("END")

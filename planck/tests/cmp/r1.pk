@@ -1,0 +1,162 @@
+import pe
+import string
+import list
+import table
+print("LOADED")
+dfs(f, vs) := handle { r := f(); [r] } with (Amb{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+dfs_break(f, vs) := handle { r := f(); [r] } with (Break{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+dfs_continue(f, vs) := handle { r := f(); [r] } with (Continue{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+out_call(f, v) := f(v)
+out_call0(f) := f()
+out_list(fs, v) := fs.first()(v)
+out_term(b, v) := arg(b, 0)(v)
+kept_outside := table::new()
+out_keep(f) := { kept_outside.set("a", f); 0 }
+out_fire(v) := kept_outside.get("a", none)(v)
+out_fire0() := kept_outside.get("a", none)()
+out_pause() := perform Pause{}
+helper(v) := v + 1
+describe(v) := 5
+out_describe(v) := describe(v)
+out_loop(xs) := { s := 0; for (v in xs) { s = s + v }; s }
+run(r) := eval(r, env_global())
+whiles(e) := if (type(e) != MExpr) 0 else {
+    n := if (head(e) == 'While) 1 else 0
+    i := 0
+    while (i < arity(e)) { n = n + whiles(arg(e, i)); i = i + 1 }
+    n
+}
+nodes(e) := if (type(e) != MExpr) 1 else {
+    n := 1
+    i := 0
+    while (i < arity(e)) { n = n + nodes(arg(e, i)); i = i + 1 }
+    n
+}
+multi(d, p, f, y) := {
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(1, y), [10, 20])
+    b := pe::specialize(p, f, [('x, 1)])
+    g := run(b)
+    n := d(() -> g(y), [10, 20])
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+plain(p, f, n, y) := {
+    eval(p, env_global())
+    o := eval(f, env_global())(n, y)
+    b := pe::specialize(p, f, [('n, n)])
+    r := run(b)(y)
+    print((if (o == r) "same" else "DIFF", f, o, r, ("while", whiles(b)), ("nodes", nodes(b))))
+}
+out_amb(v) := v + perform Amb{}
+applies(e) := if (type(e) != MExpr) 0 else {
+    n := if (head(e) == 'Apply) 1 else 0
+    i := 0
+    while (i < arity(e)) { n = n + applies(arg(e, i)); i = i + 1 }
+    n
+}
+both(p, f, y) := {
+    eval(p, env_global())
+    b := pe::specialize(p, f, [('x, 1)])
+    g := run(b)
+    o1 := dfs(() -> eval(f, env_global())(1, y), [10])
+    n1 := dfs(() -> g(y), [10])
+    o2 := dfs(() -> eval(f, env_global())(1, y), [10, 20])
+    n2 := dfs(() -> g(y), [10, 20])
+    print((if (o1 == n1) "same" else "DIFF", f, "once", o1, n1))
+    print((if (o2 == n2) "same" else "DIFF", f, "twice", o2, n2, ("while", whiles(b)), ("apply", applies(b)), ("nodes", nodes(b))))
+}
+count(p, f, n, y) := {
+    eval(p, env_global())
+    o := eval(f, env_global())(n, y)
+    b := pe::specialize(p, f, [('n, n)])
+    r := run(b)(y)
+    print((if (o == r) "same" else "DIFF", f, o, r, ("while", whiles(b)), ("apply", applies(b)), ("nodes", nodes(b))))
+}
+module outm {
+    export amb(v) := v + perform Amb{}
+}
+module box {
+    init(self) := { self.v = 0 }
+    poke(self, i) := i + perform Amb{}
+}
+out_range(a, b) := [a + perform Amb{}]
+print("START")
+p1 := pe{|
+ra1_loop(x, y) := { c := y; i := 0; while (i < 2) { r := out_amb(i); c = c + r; i = i + 1 }; c }
+|}
+both(p1, 'ra1_loop, 3)
+p2 := pe{|
+ra2_before_and_after(x, y) := { c := x; c = c + 1; r := out_amb(c); c = c * 2; c + r + y }
+|}
+both(p2, 'ra2_before_and_after, 3)
+p3 := pe{|
+walk(k, y) := if (k == 0) y else { c := k; r := out_amb(k); c = c + r; c + walk(k - 1, y) }
+ra3_recursion(x, y) := walk(2, y) + x
+|}
+both(p3, 'ra3_recursion, 3)
+p4 := pe{|
+ra4_map_outside(x, y) := { c := x; c = c + 1; ys := [1, 2].map(out_amb); c = c * 2; c + ys.first() + y }
+|}
+both(p4, 'ra4_map_outside, 3)
+p5 := pe{|
+ra5_map_lambda(x, y) := { c := x; ys := [1, 2].map(v -> { r := out_amb(v); c = c + r; r }); c + y }
+|}
+both(p5, 'ra5_map_lambda, 3)
+p6 := pe{|
+ra6_for(x, y) := { c := y; for (v in [1, 2]) { r := out_amb(v); c = c + r }; c }
+|}
+both(p6, 'ra6_for, 3)
+p7 := pe{|
+ra7_module_member(x, y) := { c := y; i := 0; while (i < 2) { r := outm::amb(i); c = c + r; i = i + 1 }; c }
+|}
+both(p7, 'ra7_module_member, 3)
+p8 := pe{|
+ra8_chosen_at_run_time(x, y) := { c := y; f := if (y > 0) out_amb else helper; i := 0; while (i < 2) { r := f(i); c = c + r; i = i + 1 }; c }
+|}
+both(p8, 'ra8_chosen_at_run_time, 3)
+p9 := pe{|
+ra9_method(x, y) := { c := x; i := 0; while (i < 2) { r := y.poke(i); c = c + r; i = i + 1 }; c }
+|}
+both(p9, 'ra9_method, box::new())
+p10 := pe{|
+ra10_for_given_function(x, y) := { c := x; c = c + y; planck_for([1, 2], out_amb); c = c * 2; c }
+|}
+both(p10, 'ra10_for_given_function, 3)
+p11 := pe{|
+apply_to(f, v) := f(v)
+ra11_handed_to_own(x, y) := { c := y; i := 0; while (i < 2) { r := apply_to(out_amb, i); c = c + r; i = i + 1 }; c }
+|}
+both(p11, 'ra11_handed_to_own, 3)
+q1 := pe{|
+rb1_print(n, y) := { s := 0; i := 0; while (i < n) { print(i, end = ""); s = s + y * i; i = i + 1 }; s }
+|}
+count(q1, 'rb1_print, 3, 5)
+q2 := pe{|
+rb2_text(n, y) := { s := 0; i := 0; while (i < n) { s = s + string::length(f"{y}{i}"); i = i + 1 }; s }
+|}
+count(q2, 'rb2_text, 3, 5)
+q3 := pe{|
+rb3_method(n, y) := { s := 0; i := 0; while (i < n) { s = s + [y, i].length(); i = i + 1 }; s }
+|}
+count(q3, 'rb3_method, 3, 5)
+q4 := pe{|
+rb4_for(n, y) := { s := 0; for (v in [1, 2, 3]) { s = s + v * y * n }; s }
+|}
+count(q4, 'rb4_for, 3, 5)
+q5 := pe{|
+rb5_recursion(n, y) := if (n == 0) 1 else y * rb5_recursion(n - 1, y)
+|}
+count(q5, 'rb5_recursion, 3, 5)
+q6 := pe{|
+rb6_index(n, y) := { t := (1, 2, 3); s := 0; i := 0; while (i < n) { s = s + t[i] * y; i = i + 1 }; s }
+|}
+count(q6, 'rb6_index, 3, 5)
+q7 := pe{|
+rb7_unknown_outside(n, y) := { s := 0; i := 0; while (i < n) { s = s + helper(i) * y; i = i + 1 }; s }
+|}
+count(q7, 'rb7_unknown_outside, 3, 5)
+q8 := pe{|
+rb8_list_members(n, y) := { s := 0; i := 0; while (i < n) { s = s + list::first(list::cons(y, [])) + string::length(symbol::name('ab)); i = i + 1 }; s }
+|}
+count(q8, 'rb8_list_members, 3, 5)
+print("END")

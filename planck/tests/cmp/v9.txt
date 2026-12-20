@@ -18,6 +18,8 @@ import table
 "   evaluated before the residual is called. "
 
 module pe {
+    usual_for := planck_for
+
     parts(e) := {
         r := []
         i := arity(e) - 1
@@ -180,35 +182,52 @@ module pe {
 
     loop_exits := [('Break{}, 'Lambda{Tuple{Break{}, k}, none}), ('Continue{}, 'Lambda{Tuple{Continue{}, k}, none})]
 
+    evaluated := ['Do, 'If, 'While, 'Def, 'Set]
+
+    mentions(x, e) := if (type(e) == Symbol) e == x else type(e) == MExpr and parts(e).any(a -> mentions(x, a))
+
     only_called(x, e, depth) := if (type(e) == Symbol) e != x or depth > 0
-        else if (type(e) != MExpr or head(e) == 'Quote) true
-        else if (head(e) == 'Lambda and depth > 0)
-            parts(arg(e, 0)).concat_map(pattern_names).member(x) or only_called(x, arg(e, 1), depth - 1)
-        else if (head(e) == 'Lambda or head(e) == funs_tag) not(free(e).member(x))
-        else if (head(e) == 'Fusion) parts(e).all(f -> only_called(x, f, depth))
-        else if (head(e) == 'Apply) only_called(x, arg(e, 0), depth + 1) and only_called(x, arg(e, 1), 0)
-        else parts(e).all(a -> only_called(x, a, 0))
+        else if (type(e) != MExpr) true
+        else if (lambda_form(e) and depth > 0) parts(arg(e, 0)).concat_map(pattern_names).member(x) or
+            not(mentions(x, arg(e, 0))) and only_called(x, arg(e, 1), depth - 1)
+        else if (head(e) == 'Fusion and depth > 0) parts(e).all(f -> only_called(x, f, depth))
+        else if (head(e) == 'Apply and arity(e) == 2)
+            only_called(x, arg(e, 0), depth + 1) and only_called(x, arg(e, 1), 0)
+        else if (head(e) == 'Tuple or evaluated.member(head(e))) parts(e).all(a -> only_called(x, a, 0))
+        else not(mentions(x, e))
 
     only_calls(f, n, i, depth, known_for) := if (type(f) == Symbol) known_for and f == 'planck_for and n == 2 and i == 1
         else lambda_form(f) and arity(arg(f, 0)) == n and parts(arg(f, 0)).all(p -> type(p) == Symbol) and
             only_called(arg(arg(f, 0), i), arg(f, 1), depth)
+
+    resumes_here(h) := {
+        cs := here_parts(h)
+        cs != [] and cs.all(c -> type(c) != Symbol and arity(arg(c, 0)) == 2 and {
+            k := arg(arg(c, 0), 1)
+            type(k) == Symbol and not(mentions(k, arg(arg(c, 0), 0))) and only_called(k, arg(c, 1), 0)
+        })
+    }
+
+    keeps_continuation(e) := type(e) == MExpr and head(e) != 'Quote and
+        (head(e) == 'Handle and not(arity(e) == 2 and resumes_here(arg(e, 1))) or parts(e).any(keeps_continuation))
 
     without_loop_exits(e, known_for) := {
         left(e, closed, depth) := if (type(e) != MExpr or head(e) == 'Quote) e
             else if (head(e) == 'Perform and closed.member(arg(e, 0))) 0
             else if (head(e) == 'Handle and arity(e) == 2) {
                 exits := loop_exits.filter(p -> arg(p, 1) == arg(e, 1)).map(p -> arg(p, 0))
-                term('Handle, [left(arg(e, 0), exits.append(closed), 0), left(arg(e, 1), closed, 0)])
-            } else if (head(e) == 'Lambda and depth > 0) term('Lambda, [arg(e, 0), left(arg(e, 1), closed, depth - 1)])
-            else if (head(e) == 'Lambda or head(e) == funs_tag) term(head(e), parts(e).map(a -> left(a, [], 0)))
-            else if (head(e) == 'Fusion) term('Fusion, parts(e).map(f -> left(f, closed, depth)))
-            else if (head(e) == 'Apply and is_head(arg(e, 1), 'Tuple)) {
+                inner := if (exits != [] or resumes_here(arg(e, 1))) exits.append(closed) else []
+                term('Handle, [left(arg(e, 0), inner, 0), left(arg(e, 1), [], 0)])
+            } else if (lambda_form(e) and depth > 0) term('Lambda, [arg(e, 0), left(arg(e, 1), closed, depth - 1)])
+            else if (head(e) == 'Fusion and depth > 0) term('Fusion, parts(e).map(f -> left(f, closed, depth)))
+            else if (head(e) == 'Apply and arity(e) == 2 and is_head(arg(e, 1), 'Tuple)) {
                 f := arg(e, 0)
                 xs := parts(arg(e, 1))
                 n := xs.length()
                 term('Apply, [left(f, closed, depth + 1), term('Tuple, list::range(0, n).map(i ->
                     left(xs.nth(i), closed, if (only_calls(f, n, i, depth, known_for)) 1 else 0)))])
-            } else term(head(e), parts(e).map(a -> left(a, closed, 0)))
+            } else if (evaluated.member(head(e))) term(head(e), parts(e).map(a -> left(a, closed, 0)))
+            else term(head(e), parts(e).map(a -> left(a, [], 0)))
         left(e, [], 0)
     }
 
@@ -874,11 +893,13 @@ module pe {
     export specialize(prog, entry, statics) := {
         items := parts(prog)
         section := section_names(items)
-        known_for := not(binds(prog, ['planck_for]))
+        known_for := planck_for == usual_for and not(binds(prog, ['planck_for])) and
+            not(mentions('_import_defs, prog))
         leaving := items.map(d -> without_loop_exits(d, known_for))
         performs := leaving.any(captures)
         performers := if (performs) performing(leaving.concat_map(function_values)) else []
-        handed_out := performs and leaving.any(d -> hands_out(term('Do, [d, none]), performers, bound(d)))
+        handed_out := performs and (leaving.any(keeps_continuation) or
+            leaving.any(d -> hands_out(term('Do, [d, none]), performers, bound(d))))
         replaced := union(items.concat_map(set_outside), [])
         names := if (is_module_body(items)) union(items.concat_map(visible), []) else []
         numbered := names.filter(x -> string::find_from(symbol::name(x), "%", 1) != none)
