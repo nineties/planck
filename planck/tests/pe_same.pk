@@ -630,6 +630,35 @@ type = usual_kind
 r = pe::specialize(quiet_in_block, 'quiet_add, [('n, 3)])
 check((has_while(r), run(r)(5)), (false, 18))
 
+section("a parameter named like a primitive operation or a function that never performs, one form in each program")
+outside_add(a, b) := a + b + perform Amb{}
+outside_for(ys, f) := ys.first() + 1 + perform Amb{}
+named_add := pe{|
+kept_add(int_add, v, n) := if (n == 0) int_add(v, 1) else kept_add(int_add, v, n - 1)
+add_by_parameter(x, y) := { 0; c := x; r := kept_add(arg(y, 0), 3, arg(y, 1)); c = c * r; c }
+|}
+same_once_and_twice(named_add, 'add_by_parameter, Given{outside_add, 2})
+named_add_in_variable := pe{|
+kept_add_variable(h, v, n) := { int_add := h; if (n == 0) int_add(v, 1) else kept_add_variable(h, v, n - 1) }
+add_by_variable(x, y) := { 0; c := x; r := kept_add_variable(arg(y, 0), 3, arg(y, 1)); c = c * r; c }
+|}
+same_once_and_twice(named_add_in_variable, 'add_by_variable, Given{outside_add, 2})
+named_add_in_pattern := pe{|
+kept_add_pattern(h, v, n) := match (Given{h, 0}) { Given{int_add, _} -> if (n == 0) int_add(v, 1) else kept_add_pattern(int_add, v, n - 1) }
+add_by_pattern(x, y) := { 0; c := x; r := kept_add_pattern(arg(y, 0), 3, arg(y, 1)); c = c * r; c }
+|}
+same_once_and_twice(named_add_in_pattern, 'add_by_pattern, Given{outside_add, 2})
+named_for := pe{|
+kept_for(planck_for, v, n) := if (n == 0) planck_for([v], w -> w) else kept_for(planck_for, v, n - 1)
+for_by_parameter(x, y) := { 0; c := x; r := kept_for(arg(y, 0), 3, arg(y, 1)); c = c * r; c }
+|}
+same_once_and_twice(named_for, 'for_by_parameter, Given{outside_for, 2})
+named_print := pe{|
+kept_print(print, v, n) := if (n == 0) print(v) else kept_print(print, v, n - 1)
+print_by_parameter(x, y) := { 0; c := x; r := kept_print(arg(y, 0), 3, arg(y, 1)); c = c * r; c }
+|}
+same_once_and_twice(named_print, 'print_by_parameter, Given{outside_amb, 2})
+
 section("a return resumed after its function has ended, one form in each program")
 return_first(thunk, vs) := handle { v := thunk(); [v] } with (Return{w}, k) ->
     vs.foldl((acc, v) -> acc.append(k(v)), [])
