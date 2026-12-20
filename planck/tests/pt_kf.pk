@@ -1,0 +1,94 @@
+import pe
+import string
+import list
+import table
+print("LOADED")
+dfs(f, vs) := handle { r := f(); [r] } with (Amb{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+dfs_break(f, vs) := handle { r := f(); [r] } with (Break{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+dfs_continue(f, vs) := handle { r := f(); [r] } with (Continue{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+out_call(f, v) := f(v)
+out_call0(f) := f()
+out_list(fs, v) := fs.first()(v)
+out_term(b, v) := arg(b, 0)(v)
+kept_outside := table::new()
+out_keep(f) := { kept_outside.set("a", f); 0 }
+out_fire(v) := kept_outside.get("a", none)(v)
+out_fire0() := kept_outside.get("a", none)()
+out_pause() := perform Pause{}
+helper(v) := v + 1
+describe(v) := 5
+out_describe(v) := describe(v)
+out_loop(xs) := { s := 0; for (v in xs) { s = s + v }; s }
+run(r) := eval(r, env_global())
+whiles(e) := if (type(e) != MExpr) 0 else {
+    n := if (head(e) == 'While) 1 else 0
+    i := 0
+    while (i < arity(e)) { n = n + whiles(arg(e, i)); i = i + 1 }
+    n
+}
+nodes(e) := if (type(e) != MExpr) 1 else {
+    n := 1
+    i := 0
+    while (i < arity(e)) { n = n + nodes(arg(e, i)); i = i + 1 }
+    n
+}
+multi(d, p, f, y) := {
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(1, y), [10, 20])
+    b := pe::specialize(p, f, [('x, 1)])
+    g := run(b)
+    n := d(() -> g(y), [10, 20])
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+plain(p, f, n, y) := {
+    eval(p, env_global())
+    o := eval(f, env_global())(n, y)
+    b := pe::specialize(p, f, [('n, n)])
+    r := run(b)(y)
+    print((if (o == r) "same" else "DIFF", f, o, r, ("while", whiles(b)), ("nodes", nodes(b))))
+}
+print("START")
+p0 := pe{|
+amb() := perform Amb{}
+kf1_like_outside(x, y) := { helper := v -> v + amb(); h := [helper]; c := x; r := out_list(h, 0); c = c + r; c }
+|}
+multi(dfs, p0, 'kf1_like_outside, 3)
+p1 := pe{|
+amb() := perform Amb{}
+one(v) := v + 1
+kf2_like_section(x, y) := { one := v -> v + amb(); h := [one]; c := x; r := out_list(h, 0); c = c + r; c }
+|}
+multi(dfs, p1, 'kf2_like_section, 3)
+p2 := pe{|
+amb() := perform Amb{}
+kf3_block_value(x, y) := { h := [{ f := v -> v + amb(); f }]; c := x; r := out_list(h, 0); c = c + r; c }
+|}
+multi(dfs, p2, 'kf3_block_value, 3)
+p3 := pe{|
+amb() := perform Amb{}
+kf4_replaced(x, y) := { f := v -> v; f = v -> v + amb(); h := [f]; c := x; r := out_list(h, 0); c = c + r; c }
+|}
+multi(dfs, p3, 'kf4_replaced, 3)
+p4 := pe{|
+amb() := perform Amb{}
+kf5_replaced_by_closure(x, y) := { f := v -> v; put := () -> { f = v -> v + amb(); 0 }; put(); h := [f]; c := x; r := out_list(h, 0); c = c + r; c }
+|}
+multi(dfs, p4, 'kf5_replaced_by_closure, 3)
+p5 := pe{|
+amb() := perform Amb{}
+kf6_replaced_in_if(x, y) := { f := v -> v; if (y > 0) { f = v -> v + amb(); 0 } else 0; h := [f]; c := x; r := out_list(h, 0); c = c + r; c }
+|}
+multi(dfs, p5, 'kf6_replaced_in_if, 3)
+p6 := pe{|
+amb() := perform Amb{}
+kf7_destructured(x, y) := { (f, g) := (v -> v + amb(), 1); h := [f]; c := x; r := out_list(h, 0); c = c + r; c }
+|}
+multi(dfs, p6, 'kf7_destructured, 3)
+p7 := pe{|
+amb() := perform Amb{}
+kf8_inner_clauses(x, y) := { f(v) := v
+f(0) := amb()
+h := [f]; c := x; r := out_list(h, 0); c = c + r; c }
+|}
+multi(dfs, p7, 'kf8_inner_clauses, 3)
+print("END")

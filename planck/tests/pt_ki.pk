@@ -1,0 +1,92 @@
+import pe
+import string
+import list
+import table
+print("LOADED")
+dfs(f, vs) := handle { r := f(); [r] } with (Amb{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+dfs_break(f, vs) := handle { r := f(); [r] } with (Break{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+dfs_continue(f, vs) := handle { r := f(); [r] } with (Continue{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+out_call(f, v) := f(v)
+out_call0(f) := f()
+out_list(fs, v) := fs.first()(v)
+out_term(b, v) := arg(b, 0)(v)
+kept_outside := table::new()
+out_keep(f) := { kept_outside.set("a", f); 0 }
+out_fire(v) := kept_outside.get("a", none)(v)
+out_fire0() := kept_outside.get("a", none)()
+out_pause() := perform Pause{}
+helper(v) := v + 1
+describe(v) := 5
+out_describe(v) := describe(v)
+out_loop(xs) := { s := 0; for (v in xs) { s = s + v }; s }
+run(r) := eval(r, env_global())
+whiles(e) := if (type(e) != MExpr) 0 else {
+    n := if (head(e) == 'While) 1 else 0
+    i := 0
+    while (i < arity(e)) { n = n + whiles(arg(e, i)); i = i + 1 }
+    n
+}
+nodes(e) := if (type(e) != MExpr) 1 else {
+    n := 1
+    i := 0
+    while (i < arity(e)) { n = n + nodes(arg(e, i)); i = i + 1 }
+    n
+}
+multi(d, p, f, y) := {
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(1, y), [10, 20])
+    b := pe::specialize(p, f, [('x, 1)])
+    g := run(b)
+    n := d(() -> g(y), [10, 20])
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+plain(p, f, n, y) := {
+    eval(p, env_global())
+    o := eval(f, env_global())(n, y)
+    b := pe::specialize(p, f, [('n, n)])
+    r := run(b)(y)
+    print((if (o == r) "same" else "DIFF", f, o, r, ("while", whiles(b)), ("nodes", nodes(b))))
+}
+print("START")
+p0 := pe{|
+q(xs, v) := { i := 0; while (true) { i = i + 1; match i { a if (a > 5) -> { break } | a if (a > 4) -> { continue } | a if (a > 3 + v) -> { break } | a if (a > 2) -> { match v { b if (b > 1) -> { match a { c if (c > 1) -> { break } | _ -> 0 } } | _ -> { continue } } } | _ -> 0 } }; i }
+ki1_four_guards(n, xs) := { s := 0; i := 0; while (i < n) { s = s + q(xs, i) * i; i = i + 1 }; s }
+|}
+plain(p0, 'ki1_four_guards, 3, (4, 5, 6, 7))
+p1 := pe{|
+q(xs, v) := { i := 0; while (true) { i = i + 1; match i { a if ({ if (a > v) break; a > 5 }) -> 1 | _ -> 0 } }; i }
+ki2_break_in_guard(n, xs) := { s := 0; i := 0; while (i < n) { s = s + q(xs, i) * i; i = i + 1 }; s }
+|}
+plain(p1, 'ki2_break_in_guard, 3, (4, 5, 6, 7))
+p2 := pe{|
+q(xs, v) := { c := 0; for (p in [(1, 2), (3, 4)]) { match p { (a, b) if (a > v) -> { break } | (a, b) -> { c = c + b; continue } | _ -> 0 } }; c }
+ki3_for_guard_pairs(n, xs) := { s := 0; i := 0; while (i < n) { s = s + q(xs, i) * i; i = i + 1 }; s }
+|}
+plain(p2, 'ki3_for_guard_pairs, 3, (4, 5, 6, 7))
+p3 := pe{|
+q(xs, v, w = 2) := { i := 0; while (true) { i = i + 1; if (i > v + w) break }; i }
+ki4_default_parameter(n, xs) := { s := 0; i := 0; while (i < n) { s = s + q(xs, i) * i; i = i + 1 }; s }
+|}
+plain(p3, 'ki4_default_parameter, 3, (4, 5, 6, 7))
+p4 := pe{|
+module kim { export q(xs, v) := { i := 0; while (true) { i = i + 1; if (i > v) break }; i } }
+ki5_module_function(n, xs) := { s := 0; i := 0; while (i < n) { s = s + kim::q(xs, i) * i; i = i + 1 }; s }
+|}
+plain(p4, 'ki5_module_function, 3, (4, 5, 6, 7))
+p5 := pe{|
+q(xs, v) := { i := 0; while (true) { i = i + 1; match (if (i > v) { break } else i) { 1 -> 0 | _ -> 0 } }; i }
+ki6_scrutinee(n, xs) := { s := 0; i := 0; while (i < n) { s = s + q(xs, i) * i; i = i + 1 }; s }
+|}
+plain(p5, 'ki6_scrutinee, 3, (4, 5, 6, 7))
+p6 := pe{|
+each(ys, f) := { for (w in ys) f(w) }
+q(xs, v) := { c := 0; for (w in [1, 2, 3]) { if (w > v) break; c = c + w }; c }
+ki7_wrapped_for(n, xs) := { s := 0; i := 0; while (i < n) { s = s + q(xs, i) * i; i = i + 1 }; s }
+|}
+plain(p6, 'ki7_wrapped_for, 3, (4, 5, 6, 7))
+p7 := pe{|
+q(xs, v) := { c := 0; (ys -> { for (w in ys) { if (w > v) break; c = c + w } })([1, 2, 3]); c }
+ki8_handler_by_name(n, xs) := { s := 0; i := 0; while (i < n) { s = s + q(xs, i) * i; i = i + 1 }; s }
+|}
+plain(p7, 'ki8_handler_by_name, 3, (4, 5, 6, 7))
+print("END")

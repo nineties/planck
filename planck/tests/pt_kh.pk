@@ -1,0 +1,96 @@
+import pe
+import string
+import list
+import table
+print("LOADED")
+dfs(f, vs) := handle { r := f(); [r] } with (Amb{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+dfs_break(f, vs) := handle { r := f(); [r] } with (Break{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+dfs_continue(f, vs) := handle { r := f(); [r] } with (Continue{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+out_call(f, v) := f(v)
+out_call0(f) := f()
+out_list(fs, v) := fs.first()(v)
+out_term(b, v) := arg(b, 0)(v)
+kept_outside := table::new()
+out_keep(f) := { kept_outside.set("a", f); 0 }
+out_fire(v) := kept_outside.get("a", none)(v)
+out_fire0() := kept_outside.get("a", none)()
+out_pause() := perform Pause{}
+helper(v) := v + 1
+describe(v) := 5
+out_describe(v) := describe(v)
+out_loop(xs) := { s := 0; for (v in xs) { s = s + v }; s }
+run(r) := eval(r, env_global())
+whiles(e) := if (type(e) != MExpr) 0 else {
+    n := if (head(e) == 'While) 1 else 0
+    i := 0
+    while (i < arity(e)) { n = n + whiles(arg(e, i)); i = i + 1 }
+    n
+}
+nodes(e) := if (type(e) != MExpr) 1 else {
+    n := 1
+    i := 0
+    while (i < arity(e)) { n = n + nodes(arg(e, i)); i = i + 1 }
+    n
+}
+multi(d, p, f, y) := {
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(1, y), [10, 20])
+    b := pe::specialize(p, f, [('x, 1)])
+    g := run(b)
+    n := d(() -> g(y), [10, 20])
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+plain(p, f, n, y) := {
+    eval(p, env_global())
+    o := eval(f, env_global())(n, y)
+    b := pe::specialize(p, f, [('n, n)])
+    r := run(b)(y)
+    print((if (o == r) "same" else "DIFF", f, o, r, ("while", whiles(b)), ("nodes", nodes(b))))
+}
+print("START")
+p0 := pe{|
+q(xs, v) := { i := 0; while (true) { i = i + 1; i > v and { break } }; i }
+kh1_and(n, xs) := { s := 0; i := 0; while (i < n) { s = s + q(xs, i) * i; i = i + 1 }; s }
+|}
+plain(p0, 'kh1_and, 3, (4, 5, 6, 7))
+p1 := pe{|
+q(xs, v) := { i := 0; c := 0; while (true) { i = i + 1; t := if (i > v + 1) { break } else i; c = c + t }; c }
+kh2_value_of_if(n, xs) := { s := 0; i := 0; while (i < n) { s = s + q(xs, i) * i; i = i + 1 }; s }
+|}
+plain(p1, 'kh2_value_of_if, 3, (4, 5, 6, 7))
+p2 := pe{|
+q(xs, v) := { c := 0; for ((a, b) in [(1, 2), (3, 4)]) { if (a > v) break; c = c + b }; c }
+kh3_for_pairs(n, xs) := { s := 0; i := 0; while (i < n) { s = s + q(xs, i) * i; i = i + 1 }; s }
+|}
+plain(p2, 'kh3_for_pairs, 3, (4, 5, 6, 7))
+p3 := pe{|
+q(xs, v) := { c := 0; while (true) { c = c + 1; match [c, v] { [1, b] -> 0 | a :: rest -> { break } | _ -> 0 } }; c }
+kh4_list_arms(n, xs) := { s := 0; i := 0; while (i < n) { s = s + q(xs, i) * i; i = i + 1 }; s }
+|}
+plain(p3, 'kh4_list_arms, 3, (4, 5, 6, 7))
+p4 := pe{|
+q(xs, v) := { i := 0; while (true) { i = i + 1; if (i == 9) return 7; if (i > v) break }; i }
+kh5_with_return(n, xs) := { s := 0; i := 0; while (i < n) { s = s + q(xs, i) * i; i = i + 1 }; s }
+|}
+plain(p4, 'kh5_with_return, 3, (4, 5, 6, 7))
+p5 := pe{|
+q(xs, v) := { i := 0; while (true) { i = i + 1; stop := () -> { break }; if (i > v) stop() }; i }
+kh6_local_function(n, xs) := { s := 0; i := 0; while (i < n) { s = s + q(xs, i) * i; i = i + 1 }; s }
+|}
+plain(p5, 'kh6_local_function, 3, (4, 5, 6, 7))
+p6 := pe{|
+q(xs, v) := { i := 0; while (true) { i = i + 1; if (i > v) (() -> { break })() }; i }
+kh7_called_lambda(n, xs) := { s := 0; i := 0; while (i < n) { s = s + q(xs, i) * i; i = i + 1 }; s }
+|}
+plain(p6, 'kh7_called_lambda, 3, (4, 5, 6, 7))
+p7 := pe{|
+q(xs, v) := { i := 0; while (true) { i = i + 1; handle { if (i > v) break; 0 } with (Other{}, k) -> 0 }; i }
+kh8_handled_body(n, xs) := { s := 0; i := 0; while (i < n) { s = s + q(xs, i) * i; i = i + 1 }; s }
+|}
+plain(p7, 'kh8_handled_body, 3, (4, 5, 6, 7))
+p8 := pe{|
+q(xs, v) := { i := 0; j := 0; while (i < 3) { i = i + 1; while ({ if (j > v) break; true }) { j = j + 1 } }; i + j }
+kh9_inner_condition(n, xs) := { s := 0; i := 0; while (i < n) { s = s + q(xs, i) * i; i = i + 1 }; s }
+|}
+plain(p8, 'kh9_inner_condition, 3, (4, 5, 6, 7))
+print("END")

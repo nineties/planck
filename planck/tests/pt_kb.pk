@@ -1,0 +1,92 @@
+import pe
+import string
+import list
+import table
+print("LOADED")
+dfs(f, vs) := handle { r := f(); [r] } with (Amb{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+dfs_break(f, vs) := handle { r := f(); [r] } with (Break{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+dfs_continue(f, vs) := handle { r := f(); [r] } with (Continue{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+out_call(f, v) := f(v)
+out_call0(f) := f()
+out_list(fs, v) := fs.first()(v)
+out_term(b, v) := arg(b, 0)(v)
+kept_outside := table::new()
+out_keep(f) := { kept_outside.set("a", f); 0 }
+out_fire(v) := kept_outside.get("a", none)(v)
+out_fire0() := kept_outside.get("a", none)()
+out_pause() := perform Pause{}
+helper(v) := v + 1
+describe(v) := 5
+out_describe(v) := describe(v)
+out_loop(xs) := { s := 0; for (v in xs) { s = s + v }; s }
+run(r) := eval(r, env_global())
+whiles(e) := if (type(e) != MExpr) 0 else {
+    n := if (head(e) == 'While) 1 else 0
+    i := 0
+    while (i < arity(e)) { n = n + whiles(arg(e, i)); i = i + 1 }
+    n
+}
+nodes(e) := if (type(e) != MExpr) 1 else {
+    n := 1
+    i := 0
+    while (i < arity(e)) { n = n + nodes(arg(e, i)); i = i + 1 }
+    n
+}
+multi(d, p, f, y) := {
+    eval(p, env_global())
+    o := d(() -> eval(f, env_global())(1, y), [10, 20])
+    b := pe::specialize(p, f, [('x, 1)])
+    g := run(b)
+    n := d(() -> g(y), [10, 20])
+    print((if (o == n) "same" else "DIFF", f, o, n))
+}
+plain(p, f, n, y) := {
+    eval(p, env_global())
+    o := eval(f, env_global())(n, y)
+    b := pe::specialize(p, f, [('n, n)])
+    r := run(b)(y)
+    print((if (o == r) "same" else "DIFF", f, o, r, ("while", whiles(b)), ("nodes", nodes(b))))
+}
+print("START")
+p0 := pe{|
+q(y) := { g := 0; for (w in [1]) { g = v -> { break }; if (y > 100) break }; g }
+kb1_for_inner(x, y) := { 0; c := x; r := out_call(q(y), 0); c = c + r; c }
+|}
+multi(dfs_break, p0, 'kb1_for_inner, 3)
+p1 := pe{|
+q(y) := { planck_for := (ys, f) -> { out_keep(f) }; for (w in [1]) { break }; 0 }
+kb2_own_for_local(x, y) := { q(y); c := x; r := out_fire(0); c = c + r; c }
+|}
+multi(dfs_break, p1, 'kb2_own_for_local, 3)
+p2 := pe{|
+keeper(ys, f) := { out_keep(f) }
+q(planck_for) := { for (w in [1]) { break }; 0 }
+kb3_for_parameter(x, y) := { q(keeper); c := x; r := out_fire(0); c = c + r; c }
+|}
+multi(dfs_break, p2, 'kb3_for_parameter, 3)
+p3 := pe{|
+q(y) := { g := 0; i := 0; while (i < 1) { i = i + 1; (p -> { if (y > 50) { p := 3 } else 0; g = w -> p(w); 0 })(v -> { break }); if (y > 100) break }; g }
+kb4_shadowed(x, y) := { 0; c := x; r := out_call(q(y), 0); c = c + r; c }
+|}
+multi(dfs_break, p3, 'kb4_shadowed, 3)
+p4 := pe{|
+q(y) := { g := 0; i := 0; while (i < 1) { i = i + 1; match i { a if (a > 0) -> { g = v -> { break }; 0 } | _ -> 0 }; if (y > 100) break }; g }
+kb5_guarded_arm(x, y) := { 0; c := x; r := out_call(q(y), 0); c = c + r; c }
+|}
+multi(dfs_break, p4, 'kb5_guarded_arm, 3)
+p5 := pe{|
+stop(y) := { if (y > 0) break; 0 }
+kb6_no_loop(x, y) := { 0; c := x; r := stop(y); c = c + r; c }
+|}
+multi(dfs_break, p5, 'kb6_no_loop, 3)
+p6 := pe{|
+q(y) := { i := 0; while ({ i = i + 1; if (i == 2) continue; i < 3 }) { 0 }; i }
+kb7_continue_in_condition(x, y) := { 0; c := x; r := q(y); c = c + r; c }
+|}
+multi(dfs_continue, p6, 'kb7_continue_in_condition, 3)
+p7 := pe{|
+q(y) := { (planck_for, z) := ((ys, f) -> { out_keep(f) }, 1); for (w in [1]) { break }; 0 }
+kb8_for_destructured_own(x, y) := { q(y); c := x; r := out_fire(0); c = c + r; c }
+|}
+multi(dfs_break, p7, 'kb8_for_destructured_own, 3)
+print("END")
