@@ -1434,15 +1434,7 @@ module pe {
         noisy_given(f) := noisy_function(f) or
             own_clauses(f).any(c -> list::range(0, arity(arg(c, 1))).any(i -> calls_given(f, i)))
 
-        joined_at_top(x) := if (section.member(x) or bindings(prog, x) != 1) none else {
-            d := items.find(d -> is_head(d, 'Def) and arity(d) == 2 and arg(d, 0) == x and
-                is_head(arg(d, 1), 'Fusion) and here_parts(arg(d, 1)) != [])
-            if (d == none) none else arg(d, 1)
-        }
-
         noisy_name(x) := if (section.member(x)) noisy_function(x)
-            else if (joined_at_top(x) != none) noisy_key(x, () ->
-                sounds(calls_from(term('Apply, [joined_at_top(x), term('Tuple, [])]), []), [], none))
             else not(quiet_outside(x))
 
         noisy_call(c, env, hist) := {
@@ -2098,7 +2090,7 @@ module pe {
         call_outside(f, xs, vals, cur, hist) := {
             e := call(f, vals.map(expr))
             whole := arg(info_of(hist), 3)
-            if ((quiet_outside(f) or joined_at_top(f) != none and not(asked(() -> noisy_name(f)))) and
+            if (quiet_outside(f) and
                     (whole_index(f, xs, vals, cur) or
                     not(noisy(term('Tuple, passed(f, xs, whole).append(called_by(f, xs, whole))),
                         whole_under(f, xs, whole), cur, hist))))

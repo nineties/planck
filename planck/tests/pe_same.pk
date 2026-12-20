@@ -838,7 +838,8 @@ top_fused_add(a, b) := a + b
 top_fused := ((1, b) -> b + 50) | top_fused_add
 calls_top_fused(n, y) := { s := 0; i := 0; while (i < n) { s = s + top_fused(i, 1) * y; i = i + 1 }; s }
 |}
-unrolled(fused_at_top, 'calls_top_fused)
+eval(fused_at_top, env_global())
+check(('calls_top_fused, run(pe::specialize(fused_at_top, 'calls_top_fused, [('n, 3)]))(3)), ('calls_top_fused, calls_top_fused(3, 3)))
 
 section("an index or a fused function at the top that may perform, one form in each program")
 outside_pick(v) := perform Amb{}
@@ -939,5 +940,17 @@ between_fused := ((1, b) -> b + 50) | between_part
 calls_fused_between_performs(x, y) := { s := x; i := 0; while (i < 2) { a := perform Amb{}; s = s * 3 + between_fused(i, 1) + a; i = i + 1 }; s + y }
 |}
 same_once_and_twice(top_fused_between_performs, 'calls_fused_between_performs, 3)
+top_fused_under_parameter := pe{|
+hidden_part(a, b) := a + b
+hidden_fused := ((7, b) -> b) | hidden_part
+calls_under_parameter(x, hidden_fused) := { c := x; r := hidden_fused(c, 3); c = c + r; c + 3 }
+|}
+same_once_and_twice(top_fused_under_parameter, 'calls_under_parameter, outside_sum)
+top_fused_calls_given := pe{|
+applies_given(a, h) := h(a)
+given_fused := ((7, b) -> b) | applies_given
+calls_given_fused(x, y) := { c := x; r := given_fused(c, y); c = c + r; c }
+|}
+same_once_and_twice(top_fused_calls_given, 'calls_given_fused, outside_pick)
 
 finish()
