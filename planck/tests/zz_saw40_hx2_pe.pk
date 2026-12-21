@@ -1,0 +1,66 @@
+import pe
+import os
+
+hx_elems(e) := {
+    r := []
+    i := arity(e)
+    while (i > 0) {
+        i = i - 1
+        r = arg(e, i) :: r
+    }
+    r
+}
+hx_size(e) := if (type(e) == MExpr) hx_elems(e).foldl((a, x) -> a + hx_size(x), 1) else 1
+hx_heads(e, h) := if (type(e) == MExpr) hx_elems(e).foldl((a, x) -> a + hx_heads(x, h), if (head(e) == h) 1 else 0) else 0
+hx_has(e, s) := if (type(e) == Symbol) e == s else if (type(e) == MExpr) hx_elems(e).any(a -> hx_has(a, s)) else false
+run(r) := eval(r, env_global())
+usual_arity := arity
+handled_term := 'F{10, 20}
+set_arity(v) := eval(`Set{arity, Quote{!v}}, env_global())
+arity_to_sixty() := set_arity(z -> 60)
+arity_one(x) := set_arity(z -> 60)
+ext_two() := 2
+hx_try(label, program, f, call_original, call_residual) := {
+    eval(program, env_global())
+    original := eval(f, env_global())
+    o := handle { call_original(original) } with (Error{m, _}, k) -> ("error", m)
+    set_arity(usual_arity)
+    print((label, "orig", o))
+    r := pe::specialize(program, f, [('e, handled_term)])
+    g := run(r)
+    v := handle { call_residual(g) } with (Error{m, _}, k) -> ("error", m)
+    set_arity(usual_arity)
+    print((label, "resid", v, "arity_kept", hx_has(r, 'arity), "size", hx_size(r), "while", hx_heads(r, 'While)))
+}
+print("START")
+hx_try("r1_ask_handler_ext", pe{|
+qr1(x) := handle { perform Ask{} + x } with (Ask{}, k) -> k(ext_two())
+fr1(e, x) := { y := qr1(x); arity(e) + y }
+|}, 'fr1, g -> g(handled_term, 1), g -> g(1))
+hx_try("r2_ask_handler_rewrites", pe{|
+qr2(x) := handle { perform Ask{} + x } with (Ask{}, k) -> { arity_to_sixty(); k(1) }
+fr2(e, x) := { y := qr2(x); arity(e) + y }
+|}, 'fr2, g -> g(handled_term, 1), g -> g(1))
+hx_try("r3_calm_empty_static", pe{|
+qr3(x) := handle { 10 / x } with (Error{_, _}, k) -> k(ext_two())
+cnt_r3(n) := if (n == 0) 0 else 1 + cnt_r3(n - 1)
+len_r3([]) := 0
+len_r3(x :: xs) := 1 + len_r3(xs)
+fr3(e, x) := { y := qr3(x); i := 0; while (i < cnt_r3(arity(e) + 3)) { i = i + 1 }; arity(e) + y + cnt_r3(30) + len_r3([1, 2, 3]) + i }
+|}, 'fr3, g -> g(handled_term, 0), g -> g(0))
+hx_try("r4_same_without_handler", pe{|
+qr4(x) := 10 / (x + 1)
+cnt_r4(n) := if (n == 0) 0 else 1 + cnt_r4(n - 1)
+len_r4([]) := 0
+len_r4(x :: xs) := 1 + len_r4(xs)
+fr4(e, x) := { y := qr4(x); i := 0; while (i < cnt_r4(arity(e) + 3)) { i = i + 1 }; arity(e) + y + cnt_r4(30) + len_r4([1, 2, 3]) + i }
+|}, 'fr4, g -> g(handled_term, 0), g -> g(0))
+hx_try("r5_unrelated_handler", pe{|
+other_r5(x) := handle { 10 / x } with (Error{_, _}, k) -> k(ext_two())
+fr5(e, x) := arity(e) + x
+|}, 'fr5, g -> g(handled_term, 1), g -> g(1))
+unwrap(os::write_file("tmp-hawk80-m1.pk", "hx_try(\"m1_module_handler\", pe{|\nmodule hm_m1 {\n    export hh(err, k) := { arity_to_sixty(); k(1) }\n}\nqm1(x) := handle { 10 / x } with hm_m1::hh\nfm1(e, x) := { y := qm1(x); arity(e) + y }\n|}, 'fm1, g -> g(handled_term, 0), g -> g(0))\n"))
+print(("m1", "load", handle { load("tmp-hawk80-m1.pk", env_global()); "ok" } with (Error{m, _}, k) -> ("error", m)))
+unwrap(os::write_file("tmp-hawk80-d1.pk", "hx_try(\"d1_default_arg\", pe{|\nhd1(err, k, z = arity_to_sixty()) := k(1)\nqd1(x) := handle { 10 / x } with hd1\nfd1(e, x) := { y := qd1(x); arity(e) + y }\n|}, 'fd1, g -> g(handled_term, 0), g -> g(0))\n"))
+print(("d1", "load", handle { load("tmp-hawk80-d1.pk", env_global()); "ok" } with (Error{m, _}, k) -> ("error", m)))
+print("END")

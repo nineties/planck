@@ -1,0 +1,84 @@
+import pe
+import list
+import table
+import list (first, rest)
+print("LOADED")
+fun rv_restore
+rv_set(name, v) := eval(`Set{!name, Quote{!v}}, env_global())
+rv_count(e, hit) := if (type(e) != MExpr) (if (hit(e)) 1 else 0) else {
+    n := if (hit(e)) 1 else 0
+    i := 0
+    while (i < arity(e)) { n = n + rv_count(arg(e, i), hit); i = i + 1 }
+    n
+}
+rv_is(h) := e -> type(e) == MExpr and head(e) == h
+rv_named(e) := type(e) == Symbol and (e == 'first or e == 'rest)
+rv_try(p, f, statics, prep, call_original, call_residual) := {
+    prep()
+    eval(p, env_global())
+    b := pe::specialize(p, f, statics)
+    print(("specialized", f))
+    o := call_original(eval(f, env_global()))
+    rv_restore()
+    prep()
+    eval(p, env_global())
+    g := eval(b, env_global())
+    r := call_residual(g)
+    rv_restore()
+    print((if (o == r) "same" else "DIFF", f, o, r, ("while", rv_count(b, rv_is('While))),
+        ("apply", rv_count(b, rv_is('Apply))), ("left", rv_count(b, rv_named)),
+        ("nodes", rv_count(b, e -> true))))
+}
+rv_none() := 0
+rv_dfs(f, vs) := handle { r := f(); [r] } with (Amb{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+rv_arity := arity
+rv_arg := arg
+rv_add := int_add
+rv_index := _index_get
+rv_restore() := {
+    rv_set('arity, rv_arity)
+    rv_set('arg, rv_arg)
+    rv_set('int_add, rv_add)
+    rv_set('_index_get, rv_index)
+    0
+}
+rv_term := 'F{10, 20}
+print("START sg")
+p_g1 := pe{|
+g1(e, x) := { y := 10 / x; arity(e) + y }
+|}
+rv_try(p_g1, 'g1, [('e, rv_term)], rv_none,
+    g -> handle { g(rv_term, 0) } with (Error{_, _}, k) -> { rv_set('arity, z -> 60); k(1) },
+    g -> handle { g(0) } with (Error{_, _}, k) -> { rv_set('arity, z -> 60); k(1) })
+p_g2 := pe{|
+g2(e, x) := { y := 10 / x; arg(e, 0) + y }
+|}
+rv_try(p_g2, 'g2, [('e, rv_term)], rv_none,
+    g -> handle { g(rv_term, 0) } with (Error{_, _}, k) -> { rv_set('arg, (z, i) -> 60); k(1) },
+    g -> handle { g(0) } with (Error{_, _}, k) -> { rv_set('arg, (z, i) -> 60); k(1) })
+p_g3 := pe{|
+g3(a, x) := { y := 10 / x; a + 5 + y }
+|}
+rv_more := (p, q) -> rv_add(rv_add(p, q), 1000)
+rv_try(p_g3, 'g3, [('a, 10)], rv_none,
+    g -> handle { g(10, 0) } with (Error{_, _}, k) -> { rv_set('int_add, rv_more); k(1) },
+    g -> handle { g(0) } with (Error{_, _}, k) -> { rv_set('int_add, rv_more); k(1) })
+p_g4 := pe{|
+g4(xs, x) := { y := 10 / x; xs[0] + y }
+|}
+rv_try(p_g4, 'g4, [('xs, [10, 20])], rv_none,
+    g -> handle { g([10, 20], 0) } with (Error{_, _}, k) -> { rv_set('_index_get, (z, i) -> 60); k(1) },
+    g -> handle { g(0) } with (Error{_, _}, k) -> { rv_set('_index_get, (z, i) -> 60); k(1) })
+p_g5 := pe{|
+g5(e, x) := { y := 10 / x; arity(e) + y }
+|}
+rv_try(p_g5, 'g5, [('e, rv_term)], rv_none,
+    g -> handle { g(rv_term, 0) } with (Error{_, _}, k) -> k(1),
+    g -> handle { g(0) } with (Error{_, _}, k) -> k(1))
+p_g6 := pe{|
+g6(e, x) := { y := perform Ask{x}; arity(e) + y }
+|}
+rv_try(p_g6, 'g6, [('e, rv_term)], rv_none,
+    g -> handle { g(rv_term, 0) } with (Ask{_}, k) -> { rv_set('arity, z -> 60); k(1) },
+    g -> handle { g(0) } with (Ask{_}, k) -> { rv_set('arity, z -> 60); k(1) })
+print("END sg")

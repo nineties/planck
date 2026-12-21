@@ -1,0 +1,98 @@
+import pe
+import list
+print("LOADED")
+fun rv_restore
+rv_set(name, v) := eval(`Set{!name, Quote{!v}}, env_global())
+rv_count(e, hit) := if (type(e) != MExpr) (if (hit(e)) 1 else 0) else {
+    n := if (hit(e)) 1 else 0
+    i := 0
+    while (i < arity(e)) { n = n + rv_count(arg(e, i), hit); i = i + 1 }
+    n
+}
+rv_is(h) := e -> type(e) == MExpr and head(e) == h
+rv_named(e) := type(e) == Symbol and (e == 'arity or e == 'arg or e == 'int_add)
+rv_arity := arity
+rv_arg := arg
+rv_add := int_add
+rv_restore() := {
+    rv_set('arity, rv_arity)
+    rv_set('arg, rv_arg)
+    rv_set('int_add, rv_add)
+    0
+}
+rv_more := (p, q) -> rv_add(rv_add(p, q), 1000)
+rv_fa() := rv_set('arity, z -> 60)
+rv_fg() := rv_set('arg, (z, i) -> 60)
+rv_fi() := rv_set('int_add, rv_more)
+rv_two := (p, q) -> p
+rv_term := 'F{10, 20}
+rv_arr := { a := array_new(1); array_set(a, 0, 10); a }
+rv_h := (Error{_, _}, k) -> { rv_fa(); k(1) }
+rv_orig(name, p, f, call) := {
+    eval(p, env_global())
+    o := call(eval(f, env_global()))
+    rv_restore()
+    print(("orig", name, o))
+}
+rv_pe(name, p, f, statics, call) := {
+    eval(p, env_global())
+    b := pe::specialize(p, f, statics)
+    g := eval(b, env_global())
+    r := call(g)
+    rv_restore()
+    print(("pe", name, r, ("while", rv_count(b, rv_is('While))), ("left", rv_count(b, rv_named)),
+        ("nodes", rv_count(b, e -> true))))
+}
+
+print("START hcc pe")
+p_c1 := pe{|
+c1h(x) := handle { 10 / x } with (Error{_, _}, k) -> { rv_fa(); k(1) }
+c1(e, x) := { y := c1h(x); arity(e) + y }
+|}
+rv_pe('c1, p_c1, 'c1, [('e, rv_term)], g -> g(0))
+p_c2 := pe{|
+c2h(x) := handle { 10 / x } with (Error{_, _}, k) -> k(1)
+c2(e, x) := { y := c2h(x); arity(e) + y }
+|}
+rv_pe('c2, p_c2, 'c2, [('e, rv_term)], g -> g(0))
+p_c3 := pe{|
+c3fix() := rv_fa()
+c3h(x) := handle { 10 / x } with (Error{_, _}, k) -> { c3fix(); k(1) }
+c3(e, x) := { y := c3h(x); arity(e) + y }
+|}
+rv_pe('c3, p_c3, 'c3, [('e, rv_term)], g -> g(0))
+p_c4 := pe{|
+c4h(a, x) := handle { a[x] } with (Error{_, _}, k) -> { rv_fa(); k(1) }
+c4(e, a, x) := { y := c4h(a, x); arity(e) + y }
+|}
+rv_pe('c4, p_c4, 'c4, [('e, rv_term)], g -> g(rv_arr, 5))
+p_c5 := pe{|
+c5h(x) := handle { 10 / x } with (Error{_, _}, k) -> { rv_fi(); k(1) }
+c5(a, x) := { y := c5h(x); a + 5 + y }
+|}
+rv_pe('c5, p_c5, 'c5, [('a, 10)], g -> g(0))
+p_c6 := pe{|
+c6h(x) := handle { 10 / x } with (Error{_, _}, k) -> { rv_fa(); k(1) + k(2) }
+c6(e, x) := { y := c6h(x); arity(e) + y }
+|}
+rv_pe('c6, p_c6, 'c6, [('e, rv_term)], g -> g(0))
+p_c7 := pe{|
+c7h(x) := { h := (Error{_, _}, k) -> { rv_fa(); k(1) }; handle { 10 / x } with h }
+c7(e, x) := { y := c7h(x); arity(e) + y }
+|}
+rv_pe('c7, p_c7, 'c7, [('e, rv_term)], g -> g(0))
+p_c8 := pe{|
+c8h(x, h) := handle { 10 / x } with h
+c8(e, x, h) := { y := c8h(x, h); arity(e) + y }
+|}
+rv_pe('c8, p_c8, 'c8, [('e, rv_term)], g -> g(0, rv_h))
+p_c10 := pe{|
+c10(e, x) := handle { y := 10 / x; arity(e) + y } with (Error{_, _}, k) -> { eval(`Set{!(symbol::intern("arity")), Quote{!(z -> 60)}}, env_global()); k(1) }
+|}
+rv_pe('c10, p_c10, 'c10, [('e, rv_term)], g -> g(0))
+p_c9 := pe{|
+c9h(x) := eval(`Handle{Apply{int_div, Tuple{10, !x}}, Lambda{Tuple{Error{_, _}, k}, Do{Apply{rv_fa, Tuple{}}, Apply{k, Tuple{1}}}}}, env_global())
+c9(e, x) := { y := c9h(x); arity(e) + y }
+|}
+rv_pe('c9, p_c9, 'c9, [('e, rv_term)], g -> g(0))
+print("END hcc pe")

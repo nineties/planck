@@ -1,0 +1,42 @@
+import pe
+
+elements(e) := {
+    r := []
+    i := arity(e)
+    while (i > 0) {
+        i = i - 1
+        r = arg(e, i) :: r
+    }
+    r
+}
+size(e) := if (type(e) == MExpr) elements(e).foldl((a, x) -> a + size(x), 1) else 1
+heads(e, h) := if (type(e) == MExpr) elements(e).foldl((a, x) -> a + heads(x, h), if (head(e) == h) 1 else 0) else 0
+has_sym(e, s) := if (type(e) == Symbol) e == s else if (type(e) == MExpr) elements(e).any(a -> has_sym(a, s)) else false
+run(r) := eval(r, env_global())
+usual_arity := arity
+handled_term := 'F{10, 20}
+set_arity(v) := eval(`Set{arity, Quote{!v}}, env_global())
+arity_to_sixty() := set_arity(z -> 60)
+arity_one(x) := set_arity(z -> 60)
+ext_two() := 2
+try(label, program, f, call_original, call_residual) := {
+    eval(program, env_global())
+    original := eval(f, env_global())
+    o := handle { call_original(original) } with (Error{m, _}, k) -> ("error", m)
+    set_arity(usual_arity)
+    print((label, "orig", o))
+    r := pe::specialize(program, f, [('e, handled_term)])
+    g := run(r)
+    v := handle { call_residual(g) } with (Error{m, _}, k) -> ("error", m)
+    set_arity(usual_arity)
+    print((label, "resid", v, "arity_kept", has_sym(r, 'arity), "size", size(r), "while", heads(r, 'While)))
+}
+print("START")
+try("m1_module_handler", pe{|
+module hm_m1 {
+    export hh(err, k) := { arity_to_sixty(); k(1) }
+}
+qm1(x) := handle { 10 / x } with hm_m1::hh
+fm1(e, x) := { y := qm1(x); arity(e) + y }
+|}, 'fm1, g -> g(handled_term, 0), g -> g(0))
+print("END")
