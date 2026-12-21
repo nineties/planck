@@ -1,0 +1,111 @@
+# Copyright (C) 2026 nineties
+
+import list
+import string
+import table
+import pe
+import symbol
+
+d1 := pe{|
+amb1() := perform Amb{}
+keep1(p, q) := p
+e1(a) := { xs := [a, 1]; keep1(xs, amb1()) }
+|}
+d2 := pe{|
+amb2() := perform Amb{}
+e2(a) := { xs := [a, 1]; (xs, amb2()) }
+|}
+d3 := pe{|
+amb3() := perform Amb{}
+e3(a) := { xs := [a, 1]; f := amb3; f(); xs }
+|}
+d4 := pe{|
+amb4() := perform Amb{}
+e4(a) := { xs := [a, 1]; fs := [amb4]; fs.first()(); xs }
+|}
+d5 := pe{|
+amb5() := perform Amb{}
+e5(a) := { xs := [a, 1]; [0].map(v -> amb5()); xs }
+|}
+d6 := pe{|
+amb6() := perform Amb{}
+e6(a) := { xs := [a, 1]; r := 0; while (r == 0) { r = amb6() + 1 }; xs }
+|}
+d7 := pe{|
+amb7() := perform Amb{}
+e7(a) := { xs := [a, 1]; if (amb7() == 0) return xs; [] }
+|}
+d8 := pe{|
+amb8() := perform Amb{}
+e8(a) := { ys := [a, 1]; xs := ys; amb8(); xs }
+|}
+d9 := pe{|
+amb9() := perform Amb{}
+e9(a) := { xs := [a, 1]; t := (xs, 0); amb9(); arg(t, 0) }
+|}
+d10 := pe{|
+amb10() := perform Amb{}
+keep10(p, q) := p
+e10(a) := { xs := [a, 1]; keep10(xs, amb10()) }
+|}
+for (r in [d1, d2, d3, d4, d5, d6, d7, d8, d9, d10]) eval(r, env_global())
+
+twice(f, pick) := {
+    got := []
+    handle { v := f(); got = got.append([v]); 0 } with (Amb{}, k) -> { k(0); k(0); 0 }
+    p := got.first()
+    q := got.rest().first()
+    [p, identical(pick(p), pick(q))]
+}
+later(f, pick) := {
+    got := []
+    ks := []
+    handle { v := f(); got = got.append([v]); 0 } with (Amb{}, k) -> { ks = [k]; 0 }
+    ks.first()(0)
+    ks.first()(0)
+    p := got.first()
+    q := got.rest().first()
+    [p, identical(pick(p), pick(q))]
+}
+same(x) := x
+zeroth(x) := arg(x, 0)
+safe(tag, thunk) := handle print(f"ANS {tag}: {thunk()}") with (Error{_, msg}, k) -> print(f"ERR {tag}: {msg}")
+z_parts(e) := {
+    r := []
+    i := arity(e) - 1
+    while (i >= 0) {
+        r = arg(e, i) :: r
+        i = i - 1
+    }
+    r
+}
+z_names(e) := if (type(e) == List) e.concat_map(z_names)
+    else if (type(e) != MExpr) []
+    else if (head(e) == 'Quote) []
+    else if (head(e) == 'Apply and type(arg(e, 0)) == Symbol) arg(e, 0) :: z_names(arg(e, 1))
+    else z_parts(e).concat_map(z_names)
+z_nodes(x) := if (type(x) == List) 1 + x.map(z_nodes).sum()
+    else if (type(x) == MExpr) 1 + z_parts(x).map(z_nodes).sum()
+    else 1
+z_count(e, h) := if (type(e) == List) e.map(x -> z_count(x, h)).sum()
+    else if (type(e) != MExpr) 0
+    else if (head(e) == 'Quote) 0
+    else (if (head(e) == h) 1 else 0) + z_parts(e).map(x -> z_count(x, h)).sum()
+z_show(tag, r) := {
+    body := arg(arg(r, 0), 1)
+    sets := z_parts(body).filter(d -> type(d) == MExpr and head(d) == 'Set)
+    print(f"STAT {tag}: nodes {z_nodes(r)}, functions {sets.length()}, While {z_count(r, 'While)}, Quote {z_count(r, 'Quote)}")
+    if (z_nodes(r) < 300) print(r, pretty = false) else print(f"    {tag} residual not printed")
+}
+print("START spec")
+safe("d1", () -> { r := pe::specialize(d1, 'e1, [('a, 3)]); z_show("d1", r); g := eval(r, env_global()); twice(g, same) })
+safe("d2", () -> { r := pe::specialize(d2, 'e2, [('a, 3)]); z_show("d2", r); g := eval(r, env_global()); twice(g, zeroth) })
+safe("d3", () -> { r := pe::specialize(d3, 'e3, [('a, 3)]); z_show("d3", r); g := eval(r, env_global()); twice(g, same) })
+safe("d4", () -> { r := pe::specialize(d4, 'e4, [('a, 3)]); z_show("d4", r); g := eval(r, env_global()); twice(g, same) })
+safe("d5", () -> { r := pe::specialize(d5, 'e5, [('a, 3)]); z_show("d5", r); g := eval(r, env_global()); twice(g, same) })
+safe("d6", () -> { r := pe::specialize(d6, 'e6, [('a, 3)]); z_show("d6", r); g := eval(r, env_global()); twice(g, same) })
+safe("d7", () -> { r := pe::specialize(d7, 'e7, [('a, 3)]); z_show("d7", r); g := eval(r, env_global()); twice(g, same) })
+safe("d8", () -> { r := pe::specialize(d8, 'e8, [('a, 3)]); z_show("d8", r); g := eval(r, env_global()); twice(g, same) })
+safe("d9", () -> { r := pe::specialize(d9, 'e9, [('a, 3)]); z_show("d9", r); g := eval(r, env_global()); twice(g, same) })
+safe("d10", () -> { r := pe::specialize(d10, 'e10, [('a, 3)]); z_show("d10", r); g := eval(r, env_global()); later(g, same) })
+print("END spec")
