@@ -1064,4 +1064,63 @@ for (f in ['and_right_body, 'block_condition_body, 'or_right_body, 'and_right_se
         'if_and_right_after, 'static_condition_after, 'read_before_in_condition, 'captured_in_condition])
     same_once_and_twice(defined_in_conditions, f, 3)
 
+section("a handler in the program that rewrites a builtin after a recoverable error, one form in each program")
+usual_arity := arity
+handled_term := 'F{10, 20}
+handled_array := { a := array_new(1); array_set(a, 0, 10); a }
+set_arity(v) := eval(`Set{arity, Quote{!v}}, env_global())
+arity_to_sixty() := set_arity(z -> 60)
+same_after_handler(program, f, call_original, call_residual) := {
+    eval(program, env_global())
+    original := eval(f, env_global())
+    o := call_original(original)
+    set_arity(usual_arity)
+    g := run(pe::specialize(program, f, [('e, handled_term)]))
+    r := call_residual(g)
+    set_arity(usual_arity)
+    check((f, r), (f, o))
+}
+rewrites_after_zero := pe{|
+quotient_or_one(x) := handle { 10 / x } with (Error{_, _}, k) -> { arity_to_sixty(); k(1) }
+arity_after_zero(e, x) := { y := quotient_or_one(x); arity(e) + y }
+|}
+same_after_handler(rewrites_after_zero, 'arity_after_zero, g -> g(handled_term, 0), g -> g(0))
+rewrites_after_index := pe{|
+element_or_one(a, x) := handle { a[x] } with (Error{_, _}, k) -> { arity_to_sixty(); k(1) }
+arity_after_index(e, a, x) := { y := element_or_one(a, x); arity(e) + y }
+|}
+same_after_handler(rewrites_after_index, 'arity_after_index, g -> g(handled_term, handled_array, 5),
+    g -> g(handled_array, 5))
+rewrites_and_resumes_twice := pe{|
+quotient_twice(x) := handle { 10 / x } with (Error{_, _}, k) -> { arity_to_sixty(); k(1) + k(2) }
+arity_after_twice(e, x) := { y := quotient_twice(x); arity(e) + y }
+|}
+same_after_handler(rewrites_and_resumes_twice, 'arity_after_twice, g -> g(handled_term, 0), g -> g(0))
+resumes_without_rewriting := pe{|
+quotient_or_two(x) := handle { 10 / x } with (Error{_, _}, k) -> k(2)
+arity_after_resume(e, x) := { y := quotient_or_two(x); arity(e) + y }
+|}
+same_after_handler(resumes_without_rewriting, 'arity_after_resume, g -> g(handled_term, 0), g -> g(0))
+rewrites_through_k := pe{|
+quotient_through_k(x) := handle { 10 / x } with (Error{_, _}, k) -> { k = arity_to_sixty; k(); 1 }
+arity_after_k(e, x) := { y := quotient_through_k(x); arity(e) + y }
+|}
+same_after_handler(rewrites_through_k, 'arity_after_k, g -> g(handled_term, 0), g -> g(0))
+rewrites_in_a_loop_body := pe{|
+quotient_in_loop(x) := handle { 10 / x } with (Error{_, _}, k) -> { planck_for([1], z -> arity_to_sixty()); k(1) }
+arity_after_loop(e, x) := { y := quotient_in_loop(x); arity(e) + y }
+|}
+same_after_handler(rewrites_in_a_loop_body, 'arity_after_loop, g -> g(handled_term, 0), g -> g(0))
+rewrites_in_a_default := pe{|
+one_with_default(err, k, z = arity_to_sixty()) := k(1)
+quotient_with_default(x) := handle { 10 / x } with one_with_default
+arity_after_default(e, x) := { y := quotient_with_default(x); arity(e) + y }
+|}
+same_after_handler(rewrites_in_a_default, 'arity_after_default, g -> g(handled_term, 0), g -> g(0))
+resumes_with_a_rewriting_function := pe{|
+call_resumed(x) := handle { f := 10 / x; f() } with (Error{_, _}, k) -> k(arity_to_sixty)
+arity_after_resumed(e, x) := { y := call_resumed(x); arity(e) + 1 }
+|}
+same_after_handler(resumes_with_a_rewriting_function, 'arity_after_resumed, g -> g(handled_term, 0), g -> g(0))
+
 finish()
