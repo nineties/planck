@@ -96,6 +96,25 @@ module pe {
         trusted.filter(f -> type(f) == Symbol)).append(
         ['_nomatch, '_module, 'type_new, 'Int, 'String, 'List, 'MExpr, 'Symbol])
 
+    effects := steady.map(f -> (f, if (['equal, 'not_equal, 'type, nil_name].member(f)) [] else ['fails])).append(
+        trusted.map(f -> (f, ['fails, 'ends, 'calls]))).append(
+        relied.append(import_readers).append(module_makers).append(
+            ['os_put, 'int_to_str, 'int_div, 'identical, 'mexpr_head, 'mexpr_arity, 'mexpr_arg, 'mexpr_args,
+            'type_name, 'type_new, 'parse, 'str_to_int, 'str_len, 'str_ord, 'str_chr, 'str_sub, 'str_cat, 'str_join,
+            'str_find, 'str_cmp, 'sym_intern, 'sym_name, 'list_new, 'list_cons, 'list_is_empty, 'list_head, 'list_tail,
+            'hash, 'os_read_file, 'os_write_file, 'os_write_bytes, 'os_read_bytes, 'os_chmod, 'packedarray_new_u8,
+            'packedarray_new_u16, 'packedarray_new_i32, 'packedarray_new_i8, 'packedarray_new_i16, 'packedarray_new_u32,
+            'packedarray_new_i64, 'packedarray_new_u64, 'packedarray_len, 'packedarray_kind, 'packedarray_get,
+            'packedarray_set, 'packedarray_copy, 'bit_and, 'bit_or, 'bit_xor, 'bit_not, 'bit_shl, 'bit_sar, 'os_argv,
+            'os_exit, 'os_time_ns, 'gc_allocated_bytes, 'gc_count, 'os_run, 'os_list_dir, 'env_new, 'fsqrt, 'ffloor,
+            'ftoi, 'ftobits, 'bitstof, 'stof, 'fexp, 'flog, 'fsin, 'fcos, 'fpow, 'fatan2]).append(
+            ['true, 'false, 'none, 'ord, 'mexpr_is_head, 'mexpr_map_args, 'table_new, 'table_len,
+            'table_has, 'table_iter, 'table_get, 'table_set, 'vector_new, 'vector_len, 'vector_get, 'vector_truncate,
+            'vector_push, 'unwrap, '_testing, '_destructure, '_planck_rewrite, 'union, 'minus, 'os, 'math, 'bit,
+            'bitset, 'bytes, 'error, 'gc, 'getopt, 'packedarray, 'pretty, 'struct, 'test, 'pe, 'Float, 'Array,
+            'PackedArray, 'Table, 'Function, 'Range]).append(
+            ['_nomatch, 'Int, 'String, 'List, 'MExpr, 'Symbol]).map(f -> (f, ['opaque])))
+
     known_types := [('Int, Int), ('String, String), ('List, List),
         ('MExpr, MExpr), ('Symbol, Symbol)]
 
@@ -485,6 +504,26 @@ module pe {
     }
 
     function_statement(s) := type(s) == MExpr and (opening(s) or clause_in(s) != none)
+
+    reaches_outside(items, entry) := {
+        tops := items.concat_map(d -> if ((is_head(d, 'Def) or is_head(d, 'Set) or is_head(d, 'Defun)) and
+            arity(d) == 2 and type(arg(d, 0)) == Symbol) [arg(d, 0)] else [])
+        opened(e) := if (type(e) != MExpr or head(e) == 'Quote) e
+            else if (head(e) == 'Do) term('Do, parts(e).concat_map(s -> {
+                t := opened(s)
+                if (is_head(t, 'Do)) parts(t)
+                else if (is_head(t, 'Defun) and arity(t) == 2) [term('Def, parts(t))]
+                else [t]
+            }))
+            else term(head(e), parts(e).map(opened))
+        outside := minus(free(opened(term('Do, items))),
+            effects.map(e -> arg(e, 0)).filter(f -> type(f) == Symbol).append(tops))
+        writing := if (outside == []) []
+            else performing(items.concat_map(function_values).map(f ->
+                Named{arg(f, 0), arg(f, 2).any(x -> outside.member(x)), arg(f, 2)}))
+        outside != [] and (writing.member(entry) or
+            items.any(d -> not(function_statement(d)) and free(d).any(x -> outside.member(x) or writing.member(x))))
+    }
 
     leading([], p) := []
     leading(x :: xs, p) := if (p(x)) x :: leading(xs, p) else []
@@ -1282,13 +1321,17 @@ module pe {
         opaque := union(items.concat_map(redefined).append(rewritten), [])
         claimed := section.append(replaced).append(opaque)
         shadowed := union(listed, []).filter(x -> binds(prog, [x]))
-        safe := if (watched() != usual or mentions('_import_defs, prog) or items.any(extends_types) or
+        writes_outside := reaches_outside(items, entry)
+        safe := if (writes_outside or watched() != usual or mentions('_import_defs, prog) or items.any(extends_types) or
                 relied.append(steady).append(listed).any(x -> claimed.member(x))) []
-            else trusted.filter(f -> if (type(f) == Symbol) not(shadowed.member(f))
+            else effects.filter(e -> not(arg(e, 1).member('opaque) or steady.member(arg(e, 0)))).map(e ->
+                arg(e, 0)).filter(f ->
+                if (type(f) == Symbol) not(shadowed.member(f))
                 else not(shadowed.member('_member) or shadowed.member(arg(arg(f, 1), 0))))
         steady_now := steady_values()
-        calm := list::range(0, steady.length()).filter(i -> steady_now.nth(i) == steady_usual.nth(i)).map(i ->
-            steady.nth(i)).filter(f -> not(opaque.member(f) or binds(prog, [f])))
+        calm := if (writes_outside) []
+            else list::range(0, steady.length()).filter(i -> steady_now.nth(i) == steady_usual.nth(i)).map(i ->
+                steady.nth(i)).filter(f -> not(opaque.member(f) or binds(prog, [f])))
         open_selectors := if (safe.member('_member) and safe.member('_method) and not(selector_values(prog))) []
             else selector_names(prog)
         known_for := safe.member('planck_for)
@@ -1306,11 +1349,13 @@ module pe {
         outer_names := items.concat_map(d -> if ((is_head(d, 'Def) or is_head(d, 'Set)) and arity(d) == 2 and
             not(opening(d))) pattern_names(arg(d, 0)) else [])
         unsettled := union(outer_names.append(rebound), []).filter(x -> not(section.member(x)) and
-            not(bindings(prog, x) == 1 and not(open_selectors.member(x)) and
-                items.any(d -> is_head(d, 'Def) and arg(d, 0) == x and written_value(arg(d, 1)))))
-        set_names := items.concat_map(d -> if (is_head(d, 'Defun)) assigned(d)
-            else if (is_head(d, 'Def) or is_head(d, 'Set)) redefined(arg(d, 1))
-            else redefined(d)).append(if (names == []) [] else kept_whole(items, names))
+            (writes_outside or not(bindings(prog, x) == 1 and not(open_selectors.member(x)) and
+                items.any(d -> is_head(d, 'Def) and arg(d, 0) == x and written_value(arg(d, 1))))))
+        set_names := (if (writes_outside) section.filter(f -> f != entry and
+            items.any(d -> is_head(d, 'Defun) and arg(d, 0) == f)) else []).append(
+            items.concat_map(d -> if (is_head(d, 'Defun)) assigned(d)
+                else if (is_head(d, 'Def) or is_head(d, 'Set)) redefined(arg(d, 1))
+                else redefined(d)).append(if (names == []) [] else kept_whole(items, names)))
         fns := []
         count := 0
         size := 0
@@ -1893,12 +1938,16 @@ module pe {
 
         taken(e, k) := if (k == 'head) call(head_name, [e]) else if (k == 'tail) call(tail_name, [e]) else call('arg, [e, constant(k)])
 
-        steady_operand(a, names) := if (type(a) == Symbol) names.member(a)
-            else if (type(a) == MExpr) head(a) == 'Quote
-            else true
-
-        pure_build(e, names) := is_head(e, 'Apply) and [cons_name, nil_name, head_name, tail_name, 'arg].member(arg(e, 0)) and
-            is_head(arg(e, 1), 'Tuple) and parts(arg(e, 1)).all(a -> steady_operand(a, names))
+        pure_build(e, names) := is_head(e, 'Apply) and type(arg(e, 0)) == Symbol and calm.member(arg(e, 0)) and
+            is_head(arg(e, 1), 'Tuple) and {
+                vs := parts(arg(e, 1)).map(a -> if (type(a) == Symbol) {
+                        m := if (names.member(a)) built.find(m -> arg(m, 1) == a) else none
+                        if (m == none) none else Folded{arg(m, 0)}
+                    } else if (type(a) == MExpr) { if (head(a) == 'Quote and arity(a) == 1) Folded{arg(a, 0)} else none }
+                    else Folded{a})
+                tags := arg(effects.find(t -> arg(t, 0) == arg(e, 0)), 1)
+                vs.all(v -> v != none) and (tags == [] or fold_values(arg(e, 0), vs.map(v -> arg(v, 0))) != none)
+            }
 
         fun uses
 
@@ -1911,10 +1960,9 @@ module pe {
 
         harmless = (e, names) -> if (type(e) != MExpr) true
             else if (head(e) == 'Quote) true
-            else if (head(e) == 'Def) type(arg(e, 0)) == Symbol and (if (names.member(arg(e, 0))) pure_build(arg(e, 1), names)
-                else harmless(arg(e, 1), names))
+            else if (head(e) == 'Def) type(arg(e, 0)) == Symbol and harmless(arg(e, 1), names)
             else if (['If, 'Do, 'Tuple].member(head(e))) parts(e).all(a -> harmless(a, names))
-            else false
+            else pure_build(e, names)
 
         fun reached_first
 
