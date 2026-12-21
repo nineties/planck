@@ -1,0 +1,80 @@
+import pe
+import os
+
+hx_elems(e) := {
+    r := []
+    i := arity(e)
+    while (i > 0) {
+        i = i - 1
+        r = arg(e, i) :: r
+    }
+    r
+}
+hx_size(e) := if (type(e) == MExpr) hx_elems(e).foldl((a, x) -> a + hx_size(x), 1) else 1
+hx_heads(e, h) := if (type(e) == MExpr) hx_elems(e).foldl((a, x) -> a + hx_heads(x, h), if (head(e) == h) 1 else 0) else 0
+hx_has(e, s) := if (type(e) == Symbol) e == s else if (type(e) == MExpr) hx_elems(e).any(a -> hx_has(a, s)) else false
+run(r) := eval(r, env_global())
+usual_arity := arity
+handled_term := 'F{10, 20}
+set_arity(v) := eval(`Set{arity, Quote{!v}}, env_global())
+arity_to_sixty() := set_arity(z -> 60)
+arity_one(x) := set_arity(z -> 60)
+ext_two() := 2
+hx_try(label, program, f, call_original, call_residual) := {
+    eval(program, env_global())
+    original := eval(f, env_global())
+    o := handle { call_original(original) } with (Error{m, _}, k) -> ("error", m)
+    set_arity(usual_arity)
+    print((label, "orig", o))
+    r := pe::specialize(program, f, [('e, handled_term)])
+    g := run(r)
+    v := handle { call_residual(g) } with (Error{m, _}, k) -> ("error", m)
+    set_arity(usual_arity)
+    print((label, "resid", v, "arity_kept", hx_has(r, 'arity), "size", hx_size(r), "while", hx_heads(r, 'While)))
+}
+print("START")
+hx_try("h1_k_rebound", pe{|
+qa1(x) := handle { 10 / x } with (Error{_, _}, k) -> { k = arity_to_sixty; k(); 1 }
+fa1(e, x) := { y := qa1(x); arity(e) + y }
+|}, 'fa1, g -> g(handled_term, 0), g -> g(0))
+hx_try("h2_local_shadow", pe{|
+calm_b2() := 0
+qa2(x) := handle { 10 / x } with (Error{_, _}, k) -> { calm_b2 := arity_to_sixty; calm_b2(); k(1) }
+fa2(e, x) := { y := qa2(x); arity(e) + y + calm_b2() }
+|}, 'fa2, g -> g(handled_term, 0), g -> g(0))
+hx_try("h3_param_shadow", pe{|
+calm_b3() := 0
+call_b3(calm_b3) := calm_b3()
+qa3(x) := handle { 10 / x } with (Error{_, _}, k) -> { call_b3(arity_to_sixty); k(1) }
+fa3(e, x) := { y := qa3(x); arity(e) + y + calm_b3() }
+|}, 'fa3, g -> g(handled_term, 0), g -> g(0))
+hx_try("h4_set_elsewhere", pe{|
+calm_b4() := 0
+swap_b4() := { calm_b4 = arity_to_sixty; 0 }
+qa4(x) := handle { 10 / x } with (Error{_, _}, k) -> { calm_b4(); k(1) }
+fa4(e, x) := { z := swap_b4(); y := qa4(x); arity(e) + y + z }
+|}, 'fa4, g -> g(handled_term, 0), g -> g(0))
+hx_try("h5_for_symbol", pe{|
+qa5(x) := handle { 10 / x } with (Error{_, _}, k) -> { planck_for([1], arity_one); k(1) }
+fa5(e, x) := { y := qa5(x); arity(e) + y }
+|}, 'fa5, g -> g(handled_term, 0), g -> g(0))
+hx_try("h6_handler_from_list", pe{|
+qa6(x) := { hs := [(Error{_, _}, k) -> { arity_to_sixty(); k(1) }]; handle { 10 / x } with hs.first() }
+fa6(e, x) := { y := qa6(x); arity(e) + y }
+|}, 'fa6, g -> g(handled_term, 0), g -> g(0))
+hx_try("h7_list_via_name", pe{|
+qa7(x) := { hs := [(Error{_, _}, k) -> { arity_to_sixty(); k(1) }]; h := hs.first(); handle { 10 / x } with h }
+fa7(e, x) := { y := qa7(x); arity(e) + y }
+|}, 'fa7, g -> g(handled_term, 0), g -> g(0))
+hx_try("h8_body_calls_value", pe{|
+qa8(x) := handle { f := 10 / x; f() } with (Error{_, _}, k) -> k(arity_to_sixty)
+fa8(e, x) := { y := qa8(x); arity(e) + 1 }
+|}, 'fa8, g -> g(handled_term, 0), g -> g(0))
+hx_try("h9_control_no_handler", pe{|
+fa9(e, x) := { arity_to_sixty(); arity(e) + x }
+|}, 'fa9, g -> g(handled_term, 1), g -> g(1))
+hx_try("h10_control_quiet", pe{|
+qa10(x) := handle { 10 / x } with (Error{_, _}, k) -> k(1)
+fa10(e, x) := { y := qa10(x); arity(e) + y }
+|}, 'fa10, g -> g(handled_term, 0), g -> g(0))
+print("END")
