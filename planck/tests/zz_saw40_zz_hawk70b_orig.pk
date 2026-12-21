@@ -1,0 +1,83 @@
+# Copyright (C) 2026 nineties
+
+import list
+import string
+import table
+import pe
+import symbol
+
+usual_kind := type
+usual_eq := equal
+usual_ne := not_equal
+kind_boom := v -> if (identical(v, 'boom)) perform Amb{} else usual_kind(v)
+eq_boom := (a, b) -> if (identical(a, 'boom)) usual_eq(perform Amb{}, b) else usual_eq(a, b)
+ne_boom := (a, b) -> if (identical(a, 'boom)) usual_ne(perform Amb{}, b) else usual_ne(a, b)
+kind_text := v -> if (usual_eq(usual_kind(v), String)) perform Amb{} else usual_kind(v)
+
+r1 := pe{|
+e1(a, y) := { xs := [a, 1]; t := type(y); [t, xs] }
+|}
+r2 := pe{|
+e2(a, y) := { xs := [a, 1]; c := y != 0; [c, xs] }
+|}
+r3 := pe{|
+e3(a, y) := { xs := [a, 1]; c := y == 0; [c, xs] }
+|}
+r4 := pe{|
+e4(a, y) := { xs := [a, 1]; d := if (y == 0) 1 else 2; [d, xs] }
+|}
+r5 := pe{|
+e5(a, y) := { xs := [a, 1]; t := type('boom); [t, xs] }
+|}
+r6 := pe{|
+e6(a, y) := { xs := [a, 1]; if (type(y) == 0) xs else [] }
+|}
+r7 := pe{|
+e7(a, y) := { xs := [a, 1]; type := y; t := type(0); [t, xs] }
+|}
+r8 := pe{|
+amb8() := perform Amb{}
+e8(a, y) := { xs := [a, 1]; amb8(); xs }
+|}
+for (r in [r1, r2, r3, r4, r5, r6, r7, r8]) eval(r, env_global())
+
+twice(f, pick) := {
+    got := []
+    handle { v := f(); got = got.append([v]); 0 } with (Amb{}, k) -> { k(0); k(0); 0 }
+    p := got.first()
+    q := got.rest().first()
+    [p, identical(pick(p), pick(q))]
+}
+amb_fn := v -> perform Amb{}
+twice_err(f, pick) := {
+    got := []
+    handle { v := f(); got = got.append([v]); 0 } with (Error{_, msg}, k) -> { k(0); k(0); 0 }
+    p := got.first()
+    q := got.rest().first()
+    [p, identical(pick(p), pick(q))]
+}
+same(x) := x
+second(x) := x.rest().first()
+safe(tag, thunk) := handle print(f"ANS {tag}: {thunk()}") with (Error{_, msg}, k) -> print(f"ERR {tag}: {msg}")
+print("START orig")
+type = kind_boom
+safe("r1", () -> { g0 := () -> e1(3, 'boom); twice(g0, second) })
+type = usual_kind
+not_equal = ne_boom
+safe("r2", () -> { g0 := () -> e2(3, 'boom); twice(g0, second) })
+not_equal = usual_ne
+equal = eq_boom
+safe("r3", () -> { g0 := () -> e3(3, 'boom); twice(g0, second) })
+equal = usual_eq
+equal = eq_boom
+safe("r4", () -> { g0 := () -> e4(3, 'boom); twice(g0, second) })
+equal = usual_eq
+type = kind_boom
+safe("r6", () -> { g0 := () -> e6(3, 'boom); twice(g0, same) })
+type = usual_kind
+safe("r7", () -> { g0 := () -> e7(3, amb_fn); twice(g0, second) })
+safe("r8", () -> { g0 := () -> e8(3, 'boom); twice(g0, same) })
+type = kind_boom
+safe("r5", () -> { g0 := () -> e5(3, 'boom); twice(g0, second) })
+type = usual_kind
+print("END orig")
