@@ -1030,7 +1030,11 @@ method_weights := Pk{1, 2, 3, 4}
 method_place := 1
 read_beside_method(n, y) := { s := 0; i := 0; while (i < n) { s = s + method_weights[method_place] * y; i = i + 1 }; s + shared_cell.method_place() }
 |}
-unrolled(name_of_method, 'read_beside_method)
+eval(name_of_method, env_global())
+(r -> {
+    check(('read_beside_method, has_while(r)), ('read_beside_method, true))
+    check(('read_beside_method, run(r)(3)), ('read_beside_method, eval('read_beside_method, env_global())(3, 3)))
+})(pe::specialize(name_of_method, 'read_beside_method, [('n, 3)]))
 
 section("a definition that a quasi-quote builds with a hole as its target")
 built_by_quasi_quote := pe{|

@@ -508,11 +508,18 @@ module pe {
     reaches_outside(items, entry) := {
         tops := items.concat_map(d -> if ((is_head(d, 'Def) or is_head(d, 'Set) or is_head(d, 'Defun)) and
             arity(d) == 2 and type(arg(d, 0)) == Symbol) [arg(d, 0)] else [])
+        read_only(e) := is_head(e, 'Apply) and arity(e) == 2 and arg(e, 0) == '_member and
+            is_head(arg(e, 1), 'Tuple) and arity(arg(e, 1)) == 2 and is_head(arg(arg(e, 1), 1), 'Quote) and
+            (type(arg(arg(e, 1), 0)) == Symbol or read_only(arg(arg(e, 1), 0)))
         opened(e) := if (type(e) != MExpr or head(e) == 'Quote) e
+            else if (read_only(e)) term('Quote, [e])
+            else if (head(e) == 'Apply and arity(e) == 2 and read_only(arg(e, 0)))
+                term('Apply, [arg(e, 0), opened(arg(e, 1))])
             else if (head(e) == 'Do) term('Do, parts(e).concat_map(s -> {
                 t := opened(s)
                 if (is_head(t, 'Do)) parts(t)
-                else if (is_head(t, 'Defun) and arity(t) == 2) [term('Def, parts(t))]
+                else if (is_head(t, 'Defun) and arity(t) == 2 and type(arg(t, 0)) == Symbol)
+                    [term('Def, [arg(t, 0), none]), term('Def, parts(t))]
                 else [t]
             }))
             else term(head(e), parts(e).map(opened))
