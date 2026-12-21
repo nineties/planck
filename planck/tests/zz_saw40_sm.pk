@@ -1,0 +1,82 @@
+import pe
+import list
+import table
+import list (first, rest)
+print("LOADED")
+fun rv_restore
+rv_set(name, v) := eval(`Set{!name, Quote{!v}}, env_global())
+rv_count(e, hit) := if (type(e) != MExpr) (if (hit(e)) 1 else 0) else {
+    n := if (hit(e)) 1 else 0
+    i := 0
+    while (i < arity(e)) { n = n + rv_count(arg(e, i), hit); i = i + 1 }
+    n
+}
+rv_is(h) := e -> type(e) == MExpr and head(e) == h
+rv_named(e) := type(e) == Symbol and (e == 'first or e == 'rest)
+rv_try(p, f, statics, prep, call_original, call_residual) := {
+    prep()
+    eval(p, env_global())
+    b := pe::specialize(p, f, statics)
+    print(("specialized", f))
+    o := call_original(eval(f, env_global()))
+    rv_restore()
+    prep()
+    eval(p, env_global())
+    g := eval(b, env_global())
+    r := call_residual(g)
+    rv_restore()
+    print((if (o == r) "same" else "DIFF", f, o, r, ("while", rv_count(b, rv_is('While))),
+        ("apply", rv_count(b, rv_is('Apply))), ("left", rv_count(b, rv_named)),
+        ("nodes", rv_count(b, e -> true))))
+}
+rv_none() := 0
+rv_dfs(f, vs) := handle { r := f(); [r] } with (Amb{}, k) -> vs.foldl((acc, v) -> acc.append(k(v)), [])
+rv_first := list::first
+rv_rest := list::rest
+rv_restore() := {
+    rv_set('first, rv_first)
+    rv_set('rest, rv_rest)
+    table::set(_module_members(list), 'first, rv_first)
+    0
+}
+out_swap() := { rv_set('first, ys -> 60); 0 }
+out_member() := { table::set(_module_members(list), 'first, ys -> 70); 0 }
+rv_early() := { rv_set('first, ys -> 80); 0 }
+print("START sm")
+p_m01 := pe{|
+import list (first)
+import list (first)
+m01(xs, x) := first(xs) + x
+|}
+rv_try(p_m01, 'm01, [('xs, [10, 20])], rv_none, g -> g([10, 20], 1), g -> g(1))
+p_m02 := pe{|
+import list (first, rest)
+m02(xs, x) := first(rest(xs)) + x
+|}
+rv_try(p_m02, 'm02, [('xs, [10, 20])], rv_early, g -> g([10, 20], 1), g -> g(1))
+p_m03 := pe{|
+import list
+m03(xs, x) := { s := x; ys := xs; while (ys != []) { s = s + list::first(ys); ys = list::rest(ys) }; s }
+|}
+rv_try(p_m03, 'm03, [('xs, [1, 2, 3])], rv_none, g -> g([1, 2, 3], 10), g -> g(10))
+p_m04 := pe{|
+m04(xs, x) := { print(x); first(xs) + list::length(rest(xs)) + x }
+|}
+rv_try(p_m04, 'm04, [('xs, [10, 20])], rv_none, g -> g([10, 20], 1), g -> g(1))
+p_m05 := pe{|
+m05(xs, x) := first(xs) + x
+|}
+rv_try(p_m05, 'm05, [], rv_none, g -> g([10, 20], 1), g -> g([10, 20], 1))
+p_m06 := pe{|
+m06(xs, x) := { t := rest(xs); u := [first(t), x]; first(u) + first(rest(u)) }
+|}
+rv_try(p_m06, 'm06, [('xs, [10, 20])], rv_none, g -> g([10, 20], 1), g -> g(1))
+print("END sm")
+print("START gap")
+p_m07 := pe{|
+m07(xs, x) := { y := 10 / x; first(xs) + y }
+|}
+rv_try(p_m07, 'm07, [('xs, [10, 20])], rv_none,
+    g -> handle { g([10, 20], 0) } with (Error{_, _}, k) -> { out_swap(); k(1) },
+    g -> handle { g(0) } with (Error{_, _}, k) -> { out_swap(); k(1) })
+print("END gap")
