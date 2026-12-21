@@ -565,6 +565,38 @@ module pe {
             (head(e) == 'Def or head(e) == 'Defun or head(e) == 'Set) and xs.member(arg(e, 0)) or
             parts(e).any(a -> binds(a, xs)))
 
+    handler_may_rewrite(prog, callable) := {
+        defuns := parts(prog).filter(d -> is_head(d, 'Defun) and arity(d) == 2)
+        section := section_names(parts(prog))
+        known(f) := callable.member(f) and not(binds(prog, [f]))
+        fun quiet_in
+        quiet_fn(f, seen) := seen.member(f) or {
+            ds := defuns.filter(d -> arg(d, 0) == f)
+            ds != [] and ds.all(d -> quiet_in(arg(d, 1), [], f :: seen))
+        }
+        quiet_in = (e, ks, seen) -> if (type(e) != MExpr or head(e) == 'Quote) true
+            else if (head(e) == 'Apply and arity(e) == 2) {
+                f := arg(e, 0)
+                (ks.member(f) or known(f) or type(f) == Symbol and quiet_fn(f, seen)) and quiet_in(arg(e, 1), ks, seen)
+            } else parts(e).all(a -> quiet_in(a, ks, seen))
+        quiet_value(v) := {
+            cs := here_parts(v)
+            cs != [] and cs.all(c -> type(c) != Symbol and
+                quiet_in(arg(c, 1), parts(arg(c, 0)).drop(1).filter(k -> type(k) == Symbol), []))
+        }
+        assigned_to(e, h) := if (type(e) != MExpr or head(e) == 'Quote or head(e) == 'QuasiQuote) []
+            else if ((head(e) == 'Def or head(e) == 'Defun or head(e) == 'Set) and arity(e) == 2 and arg(e, 0) == h)
+                arg(e, 1) :: assigned_to(arg(e, 1), h)
+            else parts(e).concat_map(a -> assigned_to(a, h))
+        has_lambda(e) := type(e) == MExpr and head(e) != 'Quote and (head(e) == 'Lambda or parts(e).any(has_lambda))
+        quiet_handler(h) := if (type(h) == Symbol) assigned_to(prog, h).filter(v -> v != none).all(quiet_value)
+            else if (here_parts(h) != []) quiet_value(h)
+            else not(has_lambda(h) or section.any(f -> mentions(f, h)))
+        handlers_in(e) := if (type(e) != MExpr or head(e) == 'Quote or head(e) == 'QuasiQuote) []
+            else (if (head(e) == 'Handle and arity(e) == 2) [arg(e, 1)] else []).append(parts(e).concat_map(handlers_in))
+        not(handlers_in(prog).all(quiet_handler))
+    }
+
     only_callee(x, e) := if (type(e) == Symbol) e != x
         else if (type(e) != MExpr) true
         else if (head(e) == 'Quote) not(mentions(x, e))
@@ -1116,8 +1148,9 @@ module pe {
             else trusted.filter(f -> if (type(f) == Symbol) not(shadowed.member(f))
                 else not(shadowed.member('_member) or shadowed.member(arg(arg(f, 1), 0))))
         steady_now := steady_values()
-        calm := list::range(0, steady.length()).filter(i -> steady_now.nth(i) == steady_usual.nth(i)).map(i ->
-            steady.nth(i)).filter(f -> not(opaque.member(f) or binds(prog, [f])))
+        calm := if (handler_may_rewrite(prog, steady.append(safe.filter(f -> f != '_member and f != '_method)))) []
+            else list::range(0, steady.length()).filter(i -> steady_now.nth(i) == steady_usual.nth(i)).map(i ->
+                steady.nth(i)).filter(f -> not(opaque.member(f) or binds(prog, [f])))
         open_selectors := if (safe.member('_member) and safe.member('_method) and not(selector_values(prog))) []
             else selector_names(prog)
         known_for := safe.member('planck_for)
