@@ -1,0 +1,110 @@
+# Copyright (C) 2026 nineties
+
+import test (*)
+import pe
+import symbol
+
+log := []
+emit(v) := {
+    log = v :: log
+    v
+}
+
+names_of_rest := 'Tuple{k}
+
+prog := pe{|
+power(x, n) := if (n == 0) 1 else x * power(x, n - 1)
+down(n) := if (n == 0) 0 else down(n - 1)
+deep(x, n) := if (n == 0) x else deep(x + 1, n - 1)
+spin(n) := spin(n + 1)
+ping(n) := pong(n + 1)
+pong(n) := ping(n * 2)
+forever(x) := { while (true) { x = x + 1 }; x }
+divz(x) := x + 1 / 0
+show(a, n) := if (n == 0) emit(a) else { emit(n); show(a + emit(n * 10), n - 1) }
+count3(x) := { i := 0; while (i < 3) { emit(i); i = i + 1 }; if (x > 0) { i = i + x }; x + i }
+sub3(a, b, c) := a - b
+sub4(a, b, c, d) := a - b - c
+order2(x, y) := sub3(x, y, { emit(0); 0 })
+order3(x, y, z) := sub4(x, y, z, { emit(0); 0 })
+ident1(a) := a
+extra(x) := ident1(x, emit(7))
+fewer(x) := sub3(emit(x), x)
+countdown(x, n) := if (x > 0) x else countdown(x, n - 1)
+sum5(x) := { i := 0; s := 0; while (i < 5) { s = s + i; i = i + 1 }; x + s }
+long_loop(x) := { i := 0; while (i < 150000) { i = i + 1 }; x + i }
+many(x) := { i := 0; s := 0; while (i < 300) { y := x + i; s = y; i = i + 1 }; s }
+wcnt(x, n) := { while (x > 0) { x = wcnt(x - 1, n - 1) }; n }
+joined(x) := { a := 1; b := 2; if (x > 0) { a = a + 10 } else { b = 20 }; a * 100 + b }
+g2(p, q) := p
+argset4(x) := { a := x; g2(a, if (x > 0) { a = 5 } else 0) }
+argset5(x) := { a := x; g2(a, while (a < 3) { a = a + 1 }) }
+pa(x, n) := { i := 0; while (i < 20) { y1 := x + i; y2 := x + i; y3 := x + i; y4 := x + i; y5 := x + i; y6 := x + i; y7 := x + i; y8 := x + i; i = i + 1 }; if (n == 0) 0 else if (x > 0) pb(x - 1, n - 1) else n }
+pb(x, n) := { i := 0; while (i < 20) { y1 := x + i; y2 := x + i; y3 := x + i; y4 := x + i; y5 := x + i; y6 := x + i; y7 := x + i; y8 := x + i; i = i + 1 }; if (n == 0) 0 else if (x > 0) pa(x - 1, n - 1) else n }
+scaled(x, k = 10, b = 1) := x * k + b
+two(a) := a * 100
+two(a, b) := a * 10 + b
+none_or_three() := 42
+none_or_three(a, b, c) := a * b + c
+one_or_more(a) := a
+one_or_more(a, bs...) := a + arity(bs)
+late_default(a) := a
+late_default(a, b @ Int, c = 1) := a + b + c
+early(x, k = 10) := { if (x < 0) return 0; x * k }
+asking(x, k = 10) := handle { x * k + perform Ask{k} } with (Ask{v}, q) -> q(v + 1)
+own_check(x, rest...) := handle { _kwcheck(rest, 'Tuple{k}); x + perform Ask{1} } with (Ask{v}, q) -> q(v + 1)
+names_elsewhere(x, rest...) := handle { _kwcheck(rest, names_of_rest); x + arity(rest) } with (Return{v}, k) -> v
+|}
+
+eval(prog, env_global())
+
+functions(r) := arg(arg(r, 0), 1)
+only_function(r) := arg(arg(functions(r), 1), 1)
+run(r) := eval(r, env_global())
+heads(e, h) := if (type(e) != MExpr) 0 else {
+    n := if (head(e) == h) 1 else 0
+    i := 0
+    while (i < arity(e)) {
+        n = n + heads(arg(e, i), h)
+        i = i + 1
+    }
+    n
+}
+mismatch_of(thunk) := handle { thunk(); "no error" } with (MatchingFailed{_, xs, _}, k) -> xs
+
+r := 0
+c := 0
+expected := []
+section("dynamic loop")
+w20 := pe::specialize(prog, 'wcnt, [('n, 20)])
+w60 := pe::specialize(prog, 'wcnt, [('n, 60)])
+check(heads(w20, 'While), heads(w60, 'While))
+check(run(w20)(-5), wcnt(-5, 20))
+check(run(w60)(0), wcnt(0, 60))
+
+section("static assignments joined by a dynamic if")
+r = pe::specialize(prog, 'joined, [])
+check(run(r)(1), joined(1))
+check(run(r)(0), joined(0))
+check(run(r)(-2), joined(-2))
+
+section("full residual functions calling one another")
+p20 := pe::specialize(prog, 'pa, [('n, 20)])
+p60 := pe::specialize(prog, 'pa, [('n, 60)])
+p1000 := pe::specialize(prog, 'pa, [('n, 1000)])
+check(arity(functions(p60)), arity(functions(p20)))
+check(arity(functions(p1000)), arity(functions(p20)))
+check(run(p20)(3), pa(3, 20))
+check(run(p60)(100), pa(100, 60))
+check(run(p1000)(3), pa(3, 1000))
+check(run(p1000)(100), pa(100, 1000))
+
+section("a later argument assigns to an earlier one")
+r = pe::specialize(prog, 'argset4, [])
+check(run(r)(1), argset4(1))
+check(run(r)(-1), argset4(-1))
+r = pe::specialize(prog, 'argset5, [])
+check(run(r)(0), argset5(0))
+check(run(r)(7), argset5(7))
+
+finish()
