@@ -1,0 +1,88 @@
+import pe
+import list
+print("LOADED")
+fun rv_restore
+rv_set(name, v) := eval(`Set{!name, Quote{!v}}, env_global())
+rv_count(e, hit) := if (type(e) != MExpr) (if (hit(e)) 1 else 0) else {
+    n := if (hit(e)) 1 else 0
+    i := 0
+    while (i < arity(e)) { n = n + rv_count(arg(e, i), hit); i = i + 1 }
+    n
+}
+rv_is(h) := e -> type(e) == MExpr and head(e) == h
+rv_named(e) := type(e) == Symbol and (e == 'arity or e == 'arg or e == 'int_add)
+rv_arity := arity
+rv_arg := arg
+rv_add := int_add
+rv_restore() := {
+    rv_set('arity, rv_arity)
+    rv_set('arg, rv_arg)
+    rv_set('int_add, rv_add)
+    0
+}
+rv_more := (p, q) -> rv_add(rv_add(p, q), 1000)
+rv_fa() := rv_set('arity, z -> 60)
+rv_fg() := rv_set('arg, (z, i) -> 60)
+rv_fi() := rv_set('int_add, rv_more)
+rv_two := (p, q) -> p
+rv_term := 'F{10, 20}
+rv_arr := { a := array_new(1); array_set(a, 0, 10); a }
+rv_h := (Error{_, _}, k) -> { rv_fa(); k(1) }
+rv_orig(name, p, f, call) := {
+    eval(p, env_global())
+    o := call(eval(f, env_global()))
+    rv_restore()
+    print(("orig", name, o))
+}
+rv_pe(name, p, f, statics, call) := {
+    eval(p, env_global())
+    b := pe::specialize(p, f, statics)
+    g := eval(b, env_global())
+    r := call(g)
+    rv_restore()
+    print(("pe", name, r, ("while", rv_count(b, rv_is('While))), ("left", rv_count(b, rv_named)),
+        ("nodes", rv_count(b, e -> true))))
+}
+
+print("START hca pe")
+p_a1 := pe{|
+a1(e, x) := handle { y := 10 / x; arity(e) + y } with (Error{_, _}, k) -> { rv_fa(); k(1) }
+|}
+rv_pe('a1, p_a1, 'a1, [('e, rv_term)], g -> g(0))
+p_a2 := pe{|
+a2(e, a, x) := handle { y := a[x]; arity(e) + y } with (Error{_, _}, k) -> { rv_fa(); k(1) }
+|}
+rv_pe('a2, p_a2, 'a2, [('e, rv_term)], g -> g(rv_arr, 5))
+p_a3 := pe{|
+a3(e, f, x) := handle { y := f(x); arity(e) + y } with (MatchingFailed{_, _, _}, k) -> { rv_fa(); k(1) }
+|}
+rv_pe('a3, p_a3, 'a3, [('e, rv_term)], g -> g(rv_two, 5))
+p_a4 := pe{|
+a4(e, f, x) := handle { y := f(x); arity(e) + y } with (Error{_, _}, k) -> { rv_fa(); k(1) }
+|}
+rv_pe('a4, p_a4, 'a4, [('e, rv_term)], g -> g(5, 5))
+p_a5 := pe{|
+a5(e, s) := handle { y := s - 1; arity(e) + y } with (Error{_, _}, k) -> { rv_fa(); k(1) }
+|}
+rv_pe('a5, p_a5, 'a5, [('e, rv_term)], g -> g("a"))
+p_a6 := pe{|
+a6(e, xs) := handle { y := list::first(xs); arity(e) + y } with (Error{_, _}, k) -> { rv_fa(); k(1) }
+|}
+rv_pe('a6, p_a6, 'a6, [('e, rv_term)], g -> g([]))
+p_a7 := pe{|
+a7(a, x) := handle { y := 10 / x; a + 5 + y } with (Error{_, _}, k) -> { rv_fi(); k(1) }
+|}
+rv_pe('a7, p_a7, 'a7, [('a, 10)], g -> g(0))
+p_a8 := pe{|
+a8(e, x) := handle { y := 10 / x; arg(e, 0) + y } with (Error{_, _}, k) -> { rv_fg(); k(1) }
+|}
+rv_pe('a8, p_a8, 'a8, [('e, rv_term)], g -> g(0))
+p_a9 := pe{|
+a9(e, x) := handle { y := 10 / x; arity(e) + y } with (Error{_, _}, k) -> { rv_fa(); k(1) + k(2) }
+|}
+rv_pe('a9, p_a9, 'a9, [('e, rv_term)], g -> g(0))
+p_a10 := pe{|
+a10(e, x) := handle { y := 10 / x; arity(e) + y } with (Error{_, _}, k) -> k(1)
+|}
+rv_pe('a10, p_a10, 'a10, [('e, rv_term)], g -> g(0))
+print("END hca pe")
