@@ -77,4 +77,18 @@ check(count(r, x -> head(x) == 'If), 0)
 check_same(x -> x * 3 + 1, run(r), [0, 5, -7, 1000])
 check_same(x -> match_run(program, x), run(r), [0, 5, -7, 1000])
 
+section("first projection, the interpreter takes a large program apart with its own functions")
+tree_interp := pe{|
+tree_left(a :: b) := a
+tree_rest(a :: b) := b
+tree_run(e, x) := if (tree_rest(e) == []) tree_left(e) * x
+    else tree_run(tree_left(e), x) + tree_run(tree_left(tree_rest(e)), x)
+|}
+eval(tree_interp, env_global())
+tree_of(d, b) := if (d == 0) [b] else [tree_of(d - 1, b * 2), tree_of(d - 1, b * 2 + 1)]
+r = pe::specialize(tree_interp, 'tree_run, [('e, tree_of(6, 1))])
+check(count(r, x -> head(x) == 'If), 0)
+check(count(r, x -> head(x) == 'Lambda and arity(arg(x, 0)) != 1), 1)
+check_same(x -> tree_run(tree_of(6, 1), x), run(r), [0, 5, -7, 1000])
+
 finish()
