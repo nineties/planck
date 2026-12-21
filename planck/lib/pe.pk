@@ -526,8 +526,11 @@ module pe {
         outside := minus(free(opened(term('Do, items))),
             effects.map(e -> arg(e, 0)).filter(f -> type(f) == Symbol).append(tops))
         writing := if (outside == []) []
-            else performing(items.concat_map(function_values).map(f ->
-                Named{arg(f, 0), arg(f, 2).any(x -> outside.member(x)), arg(f, 2)}))
+            else performing(items.filter(d -> (is_head(d, 'Def) or is_head(d, 'Set) or is_head(d, 'Defun)) and
+                arity(d) == 2 and type(arg(d, 0)) == Symbol and bodies_of(arg(d, 0), arg(d, 1)) != []).map(d -> {
+                    names := free(opened(arg(d, 1)))
+                    Named{arg(d, 0), names.any(x -> outside.member(x)), names}
+                }))
         outside != [] and (writing.member(entry) or
             items.any(d -> not(function_statement(d)) and free(d).any(x -> outside.member(x) or writing.member(x))))
     }
