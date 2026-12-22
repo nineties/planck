@@ -2072,6 +2072,15 @@ module pe {
                 ns := members_of.map(m -> arg(m, 2))
                 made(f) := functions(arg(f, 0), hist)
                 alone := names.length() == 1 and not(used.member(names.first()))
+                x := names.first()
+                fun weigh
+                weigh = (t, k) -> if (k <= 0) 0 else if (type(t) != MExpr) k - 1
+                    else parts(t).foldl((acc, p) -> weigh(p, acc), k - 1)
+                fun uses
+                uses = (t, k) -> if (k <= 0) 0 else if (t == x) k - 1 else if (type(t) != MExpr) k
+                    else parts(t).foldl((acc, p) -> uses(p, acc), k)
+                shared := alone and ahead != [] and not(arg(info_of(hist), 0).member(x)) and
+                    weigh(arg(e, 1), 1000) == 0 and uses(arg(ahead.first(), 0), 2) == 0
                 s := slot(ns.first(), ns,
                     sets.concat().any(c -> strict_types(parts(arg(c, 1)), env)), () -> {
                     fs := frame.map(b -> arg(b, 1))
@@ -2079,7 +2088,8 @@ module pe {
                     else ns.map(n -> term('Def, [n, none])).append(
                         fs.map(f -> term('Set, [arg(f, 1), made(f)])))
                 })
-                Res{[s], arg(frame.last(), 1), frame.foldl((acc, b) -> define(acc, arg(b, 0), arg(b, 1)), env)}
+                if (shared) Res{[s], Loc{ns.first()}, define(env, x, Loc{ns.first()})}
+                else Res{[s], arg(frame.last(), 1), frame.foldl((acc, b) -> define(acc, arg(b, 0), arg(b, 1)), env)}
             }
 
             alternatives(v, hist) := if (is_head(v, 'Top)) {
