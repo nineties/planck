@@ -1408,7 +1408,28 @@ module pe {
             opaque := union(items.concat_map(redefined).append(rewritten), [])
             claimed := section.append(replaced).append(opaque)
             shadowed := union(listed, []).filter(x -> binds(prog, [x]))
-            writes_outside := forced or reaches_outside(items, entry)
+            unseen_write := {
+                table_setter(f) := f == 'table_set or f == member_of('table, 'set) or is_call_of(f, '_method) and
+                    is_pair(arg(f, 1)) and arg(arg(f, 1), 1) == term('Quote, ['set])
+                fresh_call(v) := is_head(v, 'Apply) and arity(v) == 2 and
+                    (arg(v, 0) == member_of('table, 'new) or arg(v, 0) == 'table_new)
+                made_fresh(e, x) := if (type(e) != MExpr or head(e) == 'Quote) false
+                    else if (is_head(e, 'Def) and arity(e) == 2 and arg(e, 0) == x) fresh_call(arg(e, 1))
+                    else parts(e).any(a -> made_fresh(a, x))
+                fresh_table(t) := fresh_call(t) or type(t) == Symbol and bindings(prog, t) == 1 and
+                    not(bound(prog).member(t)) and made_fresh(prog, t)
+                call_args(e) := if (is_head(arg(e, 1), 'Tuple)) parts(arg(e, 1)) else []
+                seen(e) := if (type(e) == Symbol) e == 'eval or e == 'table_set
+                    else if (type(e) != MExpr or head(e) == 'Quote) false
+                    else if (table_setter(e)) true
+                    else if (is_call_of(e, 'eval) and call_args(e) != [] and is_head(call_args(e).first(), 'Quote))
+                        call_args(e).rest().any(seen)
+                    else if (is_head(e, 'Apply) and arity(e) == 2 and table_setter(arg(e, 0)) and call_args(e) != [] and
+                        fresh_table(call_args(e).first())) call_args(e).rest().any(seen)
+                    else parts(e).any(seen)
+                seen(prog)
+            }
+            writes_outside := forced or unseen_write or reaches_outside(items, entry)
             safe := if (writes_outside or watched() != usual or mentions('_import_defs, prog) or items.any(extends_types) or
                     relied.append(steady).append(listed).any(x -> claimed.member(x))) []
                 else effects.filter(e -> not(arg(e, 1).member('opaque) or steady.member(arg(e, 0)))).map(e ->
