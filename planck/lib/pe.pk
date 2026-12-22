@@ -547,7 +547,7 @@ module pe {
     grouped_clause(c) := term('Clause, [arg(c, 0), arg(c, 1),
         grouped(arg(c, 2), parts(arg(c, 1)).concat_map(pattern_names), arg(c, 2))])
 
-    grouped_block(es, seen, region) := {
+    grouped_block := (() -> {
         leading([], p) := []
 
         leading(x :: xs, p) := if (p(x)) x :: leading(xs, p) else []
@@ -576,29 +576,31 @@ module pe {
                 term('Tuple, clauses_for(run, f).map(grouped_clause))))])
         }
 
-        out := []
-        rest := es
-        now := seen
-        while (rest != []) {
-            run := without_last_openings(leading(rest, function_statement))
-            if (run != [] and own_functions(run, now, region)) {
-                names := run_names(run)
-                for (s in run) if (opening(s) and not(names.member(arg(s, 0)))) {
-                    out = s :: out
-                    now = arg(s, 0) :: now
-                } else 0
-                out = group(run) :: out
-                now = names.append(now)
-                rest = rest.drop(run.length())
-            } else {
-                s := rest.first()
-                out = grouped(s, now, region) :: out
-                now = visible(s).append(now)
-                rest = rest.rest()
+        (es, seen, region) -> {
+            out := []
+            rest := es
+            now := seen
+            while (rest != []) {
+                run := without_last_openings(leading(rest, function_statement))
+                if (run != [] and own_functions(run, now, region)) {
+                    names := run_names(run)
+                    for (s in run) if (opening(s) and not(names.member(arg(s, 0)))) {
+                        out = s :: out
+                        now = arg(s, 0) :: now
+                    } else 0
+                    out = group(run) :: out
+                    now = names.append(now)
+                    rest = rest.drop(run.length())
+                } else {
+                    s := rest.first()
+                    out = grouped(s, now, region) :: out
+                    now = visible(s).append(now)
+                    rest = rest.rest()
+                }
             }
+            reverse(out)
         }
-        reverse(out)
-    }
+    })()
 
     grouped = (e, seen, region) -> if (type(e) != MExpr or head(e) == 'Quote) e
         else if (lambda_form(e)) term('Lambda, [arg(e, 0),
@@ -662,13 +664,15 @@ module pe {
             pattern_names(arg(e, 0)).append(parts(e).drop(1).concat_map(bound_inside))
         else parts(e).concat_map(bound_inside)
 
-    whole_value(v, calm) := {
+    whole_value := (() -> {
         whole_operations := ['int_add, 'int_sub, 'int_mul, 'int_quo, 'int_div, 'int_mod]
 
-        type(v) == Int or is_head(v, 'Apply) and arity(v) == 2 and
-            whole_operations.member(arg(v, 0)) and calm.member(arg(v, 0)) and
-            is_head(arg(v, 1), 'Tuple) and parts(arg(v, 1)).all(plain_arg)
-    }
+        (v, calm) -> {
+            type(v) == Int or is_head(v, 'Apply) and arity(v) == 2 and
+                whole_operations.member(arg(v, 0)) and calm.member(arg(v, 0)) and
+                is_head(arg(v, 1), 'Tuple) and parts(arg(v, 1)).all(plain_arg)
+        }
+    })()
 
     only_whole(x, e, calm) := if (type(e) != MExpr or head(e) == 'Quote) true
         else if (head(e) == 'Lambda) lambda_form(e) and not(mentions(x, arg(e, 0))) and
@@ -702,7 +706,7 @@ module pe {
         if (names == []) [n] else list::range(n - 1, n + names.length())
     }
 
-    fn_of(f, items, set_names, opaque, plain_guards, calm) := {
+    fn_of := (() -> {
         reads_skipped_definition(body) := {
             found := false
             fun walk
@@ -770,32 +774,34 @@ module pe {
             }).map(i -> arg(es.nth(i), 0))
         }
 
-        mine := items.filter(d -> type(d) == MExpr and arity(d) == 2 and
-            (head(d) == 'Def or head(d) == 'Set or head(d) == 'Defun) and arg(d, 0) == f and
-            not(opening(d)))
-        known := mine.map(clause_in)
-        types := mine.concat_map(types_in)
-        if (known.any(c -> c == none)) none else {
-            run := clauses_for(mine, f).map(grouped_clause)
-            ps := run.map(c -> parts(arg(c, 1)))
-            n := run.foldl((acc, c) -> {
-                least := arg_counts(c).first()
-                if (least < acc) least else acc
-            }, ps.first().length())
-            sets := run.concat_map(c -> assigned(arg(c, 2)))
-            cells := run.foldl((acc, c) -> union(captured(arg(c, 2)), acc), []).filter(x -> sets.member(x))
-            ok := not(set_names.member(f)) and (plain_guards or not(run.any(has_guard))) and
-                (types == [] or not(mine.any(d -> binds(d, types)))) and
-                not(ps.concat().concat_map(pattern_types).any(t -> opaque.member(t))) and
-                ps.all(p -> p.length() == n and params(p)) and run.all(c -> supported(arg(c, 2))) and
-                not(run.any(c -> reads_skipped_definition(arg(c, 2))))
-            shared := run.foldl((acc, c) -> union(read_in_lambdas(arg(c, 2)), acc), union(sets, []))
-            wholes := run.map(c -> whole_numbers(parts(arg(c, 1)), arg(c, 2), calm))
-            whole := union(wholes.concat(), []).filter(x -> list::range(0, run.length()).all(i ->
-                wholes.nth(i).member(x) or not(mentions(x, run.nth(i)))))
-            Fn{f, run, n, ok, Info{cells, minus(union(sets, []), cells), shared, whole}}
+        (f, items, set_names, opaque, plain_guards, calm) -> {
+            mine := items.filter(d -> type(d) == MExpr and arity(d) == 2 and
+                (head(d) == 'Def or head(d) == 'Set or head(d) == 'Defun) and arg(d, 0) == f and
+                not(opening(d)))
+            known := mine.map(clause_in)
+            types := mine.concat_map(types_in)
+            if (known.any(c -> c == none)) none else {
+                run := clauses_for(mine, f).map(grouped_clause)
+                ps := run.map(c -> parts(arg(c, 1)))
+                n := run.foldl((acc, c) -> {
+                    least := arg_counts(c).first()
+                    if (least < acc) least else acc
+                }, ps.first().length())
+                sets := run.concat_map(c -> assigned(arg(c, 2)))
+                cells := run.foldl((acc, c) -> union(captured(arg(c, 2)), acc), []).filter(x -> sets.member(x))
+                ok := not(set_names.member(f)) and (plain_guards or not(run.any(has_guard))) and
+                    (types == [] or not(mine.any(d -> binds(d, types)))) and
+                    not(ps.concat().concat_map(pattern_types).any(t -> opaque.member(t))) and
+                    ps.all(p -> p.length() == n and params(p)) and run.all(c -> supported(arg(c, 2))) and
+                    not(run.any(c -> reads_skipped_definition(arg(c, 2))))
+                shared := run.foldl((acc, c) -> union(read_in_lambdas(arg(c, 2)), acc), union(sets, []))
+                wholes := run.map(c -> whole_numbers(parts(arg(c, 1)), arg(c, 2), calm))
+                whole := union(wholes.concat(), []).filter(x -> list::range(0, run.length()).all(i ->
+                    wholes.nth(i).member(x) or not(mentions(x, run.nth(i)))))
+                Fn{f, run, n, ok, Info{cells, minus(union(sets, []), cells), shared, whole}}
+            }
         }
-    }
+    })()
 
     param_names(fn) := {
         param_name(fn, i, taken) := {
@@ -862,7 +868,7 @@ module pe {
         else if (type(x) == List) room(x.rest(), room(x.first(), n, given), given)
         else parts(x).foldl((left, c) -> if (left <= 0) left else room(c, left, given), n - 1)
 
-    fold_values(f, xs) := {
+    fold_values := (() -> {
         fold2(f, a, b) := {
             fold_int(f, a, b) := if (f == 'int_add) Folded{a + b}
                 else if (f == 'int_sub) Folded{a - b}
@@ -904,11 +910,13 @@ module pe {
                 else none
         }
 
-        if (xs.length() == 2) fold2(f, xs.first(), xs.rest().first())
-            else if (xs.length() == 1) fold1(f, xs.first())
-            else if (xs == [] and f == nil_name) Folded{[]}
-            else none
-    }
+        (f, xs) -> {
+            if (xs.length() == 2) fold2(f, xs.first(), xs.rest().first())
+                else if (xs.length() == 1) fold1(f, xs.first())
+                else if (xs == [] and f == nil_name) Folded{[]}
+                else none
+        }
+    })()
 
     is_data(v) := is_static(v) and type_name(type(arg(v, 0))) != none
 
@@ -961,15 +969,17 @@ module pe {
             ps.all(p -> plain(arg(p, 0)) or shape_embeds(arg(p, 0), arg(p, 1), within))
     }
 
-    function_embeds(a, b, within) := {
+    function_embeds := (() -> {
         codes(v) := if (is_head(v, 'Fn)) arg(v, 0).append(arg(v, 1).concat_map(codes)) else []
 
-        if (arg(a, 0) == arg(b, 0)) shapes_embed(arg(a, 1), arg(b, 1), within)
-            else weight(a) <= weight(b) and {
-                cs := codes(b)
-                codes(a).all(c -> cs.member(c))
-            }
-    }
+        (a, b, within) -> {
+            if (arg(a, 0) == arg(b, 0)) shapes_embed(arg(a, 1), arg(b, 1), within)
+                else weight(a) <= weight(b) and {
+                    cs := codes(b)
+                    codes(a).all(c -> cs.member(c))
+                }
+        }
+    })()
 
     shape_embeds = (a, b, within) -> if (is_static(a) and is_static(b)) within(arg(a, 0), arg(b, 0))
         else if (is_head(a, 'Fn) and is_head(b, 'Fn)) function_embeds(a, b, within)
@@ -1010,13 +1020,15 @@ module pe {
         r
     }
 
-    generalize(a, b) := {
+    generalize := (() -> {
         held_union(a, b) := if (a == none) b else if (b == none) a else a.append(b.filter(x -> not(a.member(x))))
 
-        shapes := arg(a, 1).zip(arg(b, 1)).map(p -> if (arg(p, 0) == arg(p, 1)) arg(p, 1) else Rt{})
-        Cfg{arg(b, 0), shapes, list::range(0, shapes.length()).map(i ->
-            if (is_head(shapes.nth(i), 'Rt)) none else held_union(arg(a, 2).nth(i), arg(b, 2).nth(i)))}
-    }
+        (a, b) -> {
+            shapes := arg(a, 1).zip(arg(b, 1)).map(p -> if (arg(p, 0) == arg(p, 1)) arg(p, 1) else Rt{})
+            Cfg{arg(b, 0), shapes, list::range(0, shapes.length()).map(i ->
+                if (is_head(shapes.nth(i), 'Rt)) none else held_union(arg(a, 2).nth(i), arg(b, 2).nth(i)))}
+        }
+    })()
 
     runtime_functions(c) := Cfg{arg(c, 0), arg(c, 1).map(s -> if (is_head(s, 'Fn)) Rt{} else s), arg(c, 2)}
 
@@ -1026,17 +1038,19 @@ module pe {
 
     call(f, xs) := term('Apply, [f, term('Tuple, xs)])
 
-    all_of(ms) := {
+    all_of := (() -> {
         both(a, b) := if (is_head(a, 'No) or is_head(b, 'No)) No{}
             else if (is_head(a, 'Maybe) or is_head(b, 'Maybe)) Maybe{}
             else Yes{arg(a, 0).append(arg(b, 0)), arg(a, 1).append(arg(b, 1))}
 
-        ms.foldl(both, Yes{[], []})
-    }
+        (ms) -> {
+            ms.foldl(both, Yes{[], []})
+        }
+    })()
 
     fun meet
 
-    meet_constant(c, p, v) := {
+    meet_constant := (() -> {
         literal(c) := type(c) == Int or type(c) == String or type(c) == Symbol
 
         same(a, b) := if (type(a) != type(b)) false
@@ -1045,11 +1059,13 @@ module pe {
                 children(a).length() == children(b).length() and
                 children(a).zip(children(b)).all(p -> same(arg(p, 0), arg(p, 1)))
 
-        if (is_static(v)) { if (same(arg(v, 0), c)) Yes{[], []} else No{} }
-            else if (is_function(v)) No{}
-            else if (literal(c)) Yes{[], [(p, v)]}
-            else Maybe{}
-    }
+        (c, p, v) -> {
+            if (is_static(v)) { if (same(arg(v, 0), c)) Yes{[], []} else No{} }
+                else if (is_function(v)) No{}
+                else if (literal(c)) Yes{[], [(p, v)]}
+                else Maybe{}
+        }
+    })()
 
     meet_type(p, v, typed) := {
         t := typed(arg(p, 1))
