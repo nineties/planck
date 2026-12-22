@@ -4,6 +4,7 @@ import list
 import string
 import symbol
 import table
+import os
 
 " Online partial evaluation of the functions written in a pe{| |} section. "
 " pe{| ... |} gives the section as the term Do{Def{f, none}, ..., "
@@ -1400,7 +1401,7 @@ module pe {
 
     export specialize(prog, entry, statics) := {
         attempt(forced) := {
-            prof_t0 := os_time_ns()
+            prof_t0 := os::time_ns()
             prof_children := 0
             items := parts(prog)
             section := section_names(items)
@@ -2797,7 +2798,7 @@ module pe {
             residual = (fn, cfg, hist) -> {
                 hit := memo_of(cfg)
                 if (hit != none) arg(hit, 1) else {
-                    prof_in := os_time_ns()
+                    prof_in := os::time_ns()
                     prof_outer := prof_children
                     prof_children = 0
                     outer := size
@@ -2856,7 +2857,7 @@ module pe {
                     size = outer
                     slots = outer_slots
                     built = outer_built
-                    prof_span := os_time_ns() - prof_in
+                    prof_span := os::time_ns() - prof_in
                     prof_self := prof_span - prof_children
                     print(f"PROF fn forced={forced} name={arg(fn, 0)} incl_ns={prof_span} excl_ns={prof_self}")
                     prof_children = prof_outer + prof_span
@@ -2873,10 +2874,10 @@ module pe {
                 kv := statics.find(kv -> arg(kv, 0) == p)
                 if (kv == none) Rt{} else Static{arg(kv, 1)}
             })
-            prof_r0 := os_time_ns()
+            prof_r0 := os::time_ns()
             prof_setup := prof_r0 - prof_t0
             root := residual(fn, Cfg{entry, shapes, shapes.map(_ -> none)}, Hist{[], [], false, false, arg(fn, 4)})
-            prof_root := os_time_ns() - prof_r0
+            prof_root := os::time_ns() - prof_r0
             root_value := find_bind(constants, root)
             made := reverse(if (root_value == none) funs
                 else Fun{root, term('Lambda, [term('Tuple, []), expr(arg(root_value, 1))])} :: funs)
@@ -2948,7 +2949,7 @@ module pe {
                 calls(e)
             }
             result := if (writes_outside or not(blind_call(answer))) answer else none
-            prof_total := os_time_ns() - prof_t0
+            prof_total := os::time_ns() - prof_t0
             print(f"PROF attempt forced={forced} setup_ns={prof_setup} root_ns={prof_root} total_ns={prof_total} funs={funs.length()} steps={steps}")
             result
         }
