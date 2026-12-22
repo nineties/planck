@@ -123,6 +123,9 @@ module pe {
 
     steady_usual := steady_values()
 
+    list_usual := [('first, head_name), ('rest, tail_name)].map(p ->
+        (arg(p, 0), arg(p, 1), eval(member_of('list, arg(p, 0)), env_global())))
+
     import_readers := ['_import_module, '_member, 'eval, '_import_defs, 'env_global]
 
     module_makers := ['_module, 'type_new]
@@ -1419,6 +1422,19 @@ module pe {
             calm := if (writes_outside) []
                 else list::range(0, steady.length()).filter(i -> steady_now.nth(i) == steady_usual.nth(i)).map(i ->
                     steady.nth(i)).filter(f -> not(opaque.member(f) or binds(prog, [f])))
+            list_folds := if (writes_outside or readers_now() != readers_usual) [] else {
+                tops := items.concat_map(d -> if (is_head(d, 'Do)) parts(d) else [d])
+                from_list(e, x) := is_call_of(e, '_member) and is_pair(arg(e, 1)) and is_load(arg(arg(e, 1), 0)) and
+                    arg(arg(arg(e, 1), 0), 1) == term('Tuple, ["list", term('Quote, ['list])]) and
+                    arg(arg(e, 1), 1) == term('Quote, [x])
+                imported(x) := not(section.member(x) or replaced.member(x)) and
+                    not(bound(prog).member(x)) and tops.any(d -> is_head(d, 'Def) and arity(d) == 2 and
+                        arg(d, 0) == x and from_list(arg(d, 1), x) and bindings(prog, x) == bindings(d, x))
+                kept := list_usual.filter(p -> safe.member(member_of('list, arg(p, 0))) and
+                    eval(member_of('list, arg(p, 0)), env_global()) == arg(p, 2))
+                kept.map(p -> (member_of('list, arg(p, 0)), arg(p, 1))).append(
+                    kept.filter(p -> imported(arg(p, 0))).map(p -> (arg(p, 0), arg(p, 1))))
+            }
             open_selectors := if (safe.member('_member) and safe.member('_method) and not(selector_values(prog))) []
                 else selector_names(prog)
             known_for := safe.member('planck_for)
@@ -2668,14 +2684,25 @@ module pe {
                 else grab(e, cur)
             }
 
+            list_part(f, xs, vals, stmts, cur, callee) := {
+                p := list_folds.find(p -> arg(p, 0) == f)
+                k := if (p == none or xs.length() != 1 or not(xs.all(plain_arg))) none else fold(arg(p, 1), vals)
+                if (k == none) none
+                else if (compound(arg(k, 0)) and not(from_input(arg(k, 0))))
+                    Res{made_here(arg(k, 0), call(callee, vals.map(expr)), stmts), Static{arg(k, 0)}, cur}
+                else Res{stmts, Static{arg(k, 0)}, cur}
+            }
+
             ev_named(f, xs, env, hist) := {
                 a := ev_args(xs, env, hist)
                 vals := arg(a, 1)
                 cur := arg(a, 2)
                 fn := fn_named(f)
+                part := if (fn == none) list_part(f, xs, vals, arg(a, 0), cur, f) else none
                 folded := if (calm.member(f)) fold(f, vals) else none
                 k := if (f == cons_name and folded != none and not(holdable(arg(folded, 0)))) none else folded
-                if (k == none and (fn == none or not(arg(fn, 3))) and
+                if (part != none) part
+                else if (k == none and (fn == none or not(arg(fn, 3))) and
                         not(calm.member(f)) and arg(a, 0).any(s -> changes(s, f))) {
                     n := fresh(f)
                     after(term('Def, [n, f]) :: arg(a, 0), grab(call(n, vals.map(expr)), cur))
@@ -2701,7 +2728,9 @@ module pe {
                     v := arg(a, 1).first()
                     vals := arg(a, 1).rest()
                     cur := arg(a, 2)
+                    part := if (is_function(v)) none else list_part(f, xs, vals, arg(a, 0), cur, expr(v))
                     if (is_function(v)) after(arg(a, 0), call_function(v, vals, cur, hist))
+                    else if (part != none) part
                     else after(arg(a, 0), call_outside(expr(v), xs, vals, cur, hist))
                 }
             }

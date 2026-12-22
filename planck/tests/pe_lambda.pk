@@ -739,4 +739,28 @@ in_own_env(equal_variable, 'h, [('x, 5)], g -> mismatch_of(() -> g(5)), g -> mis
 in_own_env(named, 'inner_guard, [('x, 2)],
     g -> mismatch_of(() -> g((y, z) -> true, 2)), g -> mismatch_of(() -> g((y, z) -> true)))
 
+section("the first and the rest of a static list")
+heads := pe{|
+import list (first, rest)
+second(xs, x) := first(rest(xs)) + x
+leading(xs, x) := list::first(xs) + x
+tail_of(a, x) := list::rest([a, 2, 3])
+|}
+r = pe::specialize(heads, 'second, [('xs, [10, 20])])
+gone(r, ['first, 'rest])
+r = pe::specialize(heads, 'leading, [('xs, [10, 20])])
+gone(r, ['first])
+in_own_env(heads, 'second, [('xs, [10, 20])], g -> g([10, 20], 1), g -> g(1))
+in_own_env(heads, 'leading, [('xs, [10, 20])], g -> g([10, 20], 1), g -> g(1))
+in_own_env(heads, 'leading, [('xs, [])], g -> handle { g([], 1) } with (Error{m, _}, k) -> ("error", m),
+    g -> handle { g(1) } with (Error{m, _}, k) -> ("error", m))
+in_own_env(heads, 'tail_of, [('a, 1)], g -> { p := g(1, 0); (p, identical(p, g(1, 0))) },
+    g -> { p := g(0); (p, identical(p, g(0))) })
+renamed := pe{|
+import list (first, rest)
+first(xs) := 99
+third(xs, x) := first(xs) + x
+|}
+in_own_env(renamed, 'third, [('xs, [10, 20])], g -> g([10, 20], 1), g -> g(1))
+
 finish()
