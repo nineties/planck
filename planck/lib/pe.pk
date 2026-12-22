@@ -18,6 +18,47 @@ import table
 "   evaluated before the residual is called. "
 
 module pe {
+    Function := eval('Function, env_global())
+    Symbol := eval('Symbol, env_global())
+    MExpr := eval('MExpr, env_global())
+    List := eval('List, env_global())
+    String := eval('String, env_global())
+    Int := eval('Int, env_global())
+    _to_text := eval('_to_text, env_global())
+    _kwcheck := eval('_kwcheck, env_global())
+    _kwarg := eval('_kwarg, env_global())
+    _iter := eval('_iter, env_global())
+    _index_set := eval('_index_set, env_global())
+    _index_get := eval('_index_get, env_global())
+    planck_for := eval('planck_for, env_global())
+    int_mod := eval('int_mod, env_global())
+    int_div := eval('int_div, env_global())
+    int_quo := eval('int_quo, env_global())
+    int_ge := eval('int_ge, env_global())
+    int_gt := eval('int_gt, env_global())
+    int_le := eval('int_le, env_global())
+    int_lt := eval('int_lt, env_global())
+    int_mul := eval('int_mul, env_global())
+    int_sub := eval('int_sub, env_global())
+    int_add := eval('int_add, env_global())
+    not_equal := eval('not_equal, env_global())
+    equal := eval('equal, env_global())
+    not := eval('not, env_global())
+    type_new := eval('type_new, env_global())
+    type := eval('type, env_global())
+    head := eval('head, env_global())
+    arity := eval('arity, env_global())
+    arg := eval('arg, env_global())
+    identical := eval('identical, env_global())
+    mexpr_new := eval('mexpr_new, env_global())
+    reverse := eval('reverse, env_global())
+    _module_members := eval('_module_members, env_global())
+    _module := eval('_module, env_global())
+    _method := eval('_method, env_global())
+    _member := eval('_member, env_global())
+    eval := eval('eval, env_global())
+    env_global := env_global
+
     parts(e) := {
         r := []
         i := arity(e) - 1
@@ -204,10 +245,12 @@ module pe {
     lambda_free(ps, body) := union(ps.concat_map(pattern_types),
         minus(free(body), ps.concat_map(pattern_names)))
 
-    clauses_free(cs) := cs.foldl((acc, c) ->
-        union(minus(lambda_free(parts(arg(c, 1)), arg(c, 2)), [arg(c, 0)]), acc), [])
+    funs_free(e) := {
+        clauses_free(cs) := cs.foldl((acc, c) ->
+            union(minus(lambda_free(parts(arg(c, 1)), arg(c, 2)), [arg(c, 0)]), acc), [])
 
-    funs_free(e) := parts(arg(e, 1)).foldl((acc, cs) -> union(clauses_free(parts(cs)), acc), [])
+        parts(arg(e, 1)).foldl((acc, cs) -> union(clauses_free(parts(cs)), acc), [])
+    }
 
     free = e -> if (type(e) == Symbol) [e]
         else if (type(e) != MExpr or head(e) == 'Quote) []
@@ -253,9 +296,6 @@ module pe {
     captures(e) := type(e) == MExpr and head(e) != 'Quote and
         (head(e) == 'Perform or parts(e).any(captures))
 
-    loop_exits := [('Break{}, 'Lambda{Tuple{Break{}, k}, none}), ('Continue{}, 'Lambda{Tuple{Continue{}, k}, none}),
-        ('Return, 'Lambda{Tuple{Return{v}, k}, v})]
-
     evaluated := ['Do, 'If, 'While, 'Def, 'Set]
 
     mentions(x, e) := if (type(e) == Symbol) e == x else type(e) == MExpr and parts(e).any(a -> mentions(x, a))
@@ -270,10 +310,6 @@ module pe {
         else if (head(e) == 'Tuple or evaluated.member(head(e))) parts(e).all(a -> only_called(x, a, 0))
         else not(mentions(x, e))
 
-    only_calls(f, n, i, depth, known_for) := if (type(f) == Symbol) known_for and f == 'planck_for and n == 2 and i == 1
-        else lambda_form(f) and arity(arg(f, 0)) == n and parts(arg(f, 0)).all(p -> type(p) == Symbol) and
-            only_called(arg(arg(f, 0), i), arg(f, 1), depth)
-
     resumes_here(h) := {
         cs := here_parts(h)
         cs != [] and cs.all(c -> type(c) != Symbol and arity(arg(c, 0)) == 2 and {
@@ -286,6 +322,13 @@ module pe {
         (head(e) == 'Handle and not(arity(e) == 2 and resumes_here(arg(e, 1))) or parts(e).any(keeps_continuation))
 
     without_loop_exits(e, known_for) := {
+        loop_exits := [('Break{}, 'Lambda{Tuple{Break{}, k}, none}), ('Continue{}, 'Lambda{Tuple{Continue{}, k}, none}),
+            ('Return, 'Lambda{Tuple{Return{v}, k}, v})]
+
+        only_calls(f, n, i, depth, known_for) := if (type(f) == Symbol) known_for and f == 'planck_for and n == 2 and i == 1
+            else lambda_form(f) and arity(arg(f, 0)) == n and parts(arg(f, 0)).all(p -> type(p) == Symbol) and
+                only_called(arg(arg(f, 0), i), arg(f, 1), depth)
+
         left(e, closed, depth) := if (type(e) != MExpr or head(e) == 'Quote) e
             else if (head(e) == 'Perform and type(arg(e, 0)) != Symbol and closed.member(arg(e, 0))) 0
             else if (head(e) == 'Perform and is_head(arg(e, 0), 'Return) and arity(arg(e, 0)) == 1 and
@@ -342,53 +385,6 @@ module pe {
         else if (head(e) == 'If or head(e) == 'While) placed_by_test(arg(e, 0))
         else parts(e).concat_map(placed)
 
-    reads_skipped_definition(body) := {
-        found := false
-        fun walk
-        tested(c, unset) := if (and_form(c)) {
-                a := tested(arg(c, 0), unset)
-                b := tested(arg(c, 1), arg(a, 0))
-                (arg(b, 0), union(union(placed_by_test(arg(c, 1)), arg(a, 1)), arg(b, 1)))
-            } else if (or_form(c)) {
-                a := tested(arg(c, 0), unset)
-                b := tested(arg(c, 2), arg(a, 1))
-                (union(union(placed_by_test(arg(c, 2)), arg(a, 0)), arg(b, 0)), arg(b, 1))
-            } else {
-                after := walk(c, unset)
-                (after, after)
-            }
-        walk = (e, unset) -> if (type(e) == Symbol) {
-                if (unset.member(e)) found = true else 0
-                unset
-            } else if (type(e) != MExpr or head(e) == 'Quote) unset
-            else if (head(e) == 'Def) minus(walk(arg(e, 1), unset), [arg(e, 0)])
-            else if (head(e) == 'Set) {
-                after := walk(arg(e, 1), unset)
-                if (after.member(arg(e, 0))) found = true else 0
-                after
-            } else if (head(e) == 'If and arity(e) == 3) {
-                c := tested(arg(e, 0), unset)
-                walk(arg(e, 1), arg(c, 0))
-                walk(arg(e, 2), arg(c, 1))
-                union(arg(c, 0), arg(c, 1))
-            } else if (head(e) == 'While and arity(e) == 2) {
-                c := tested(arg(e, 0), union(placed_by_test(arg(e, 0)), unset))
-                walk(arg(e, 1), arg(c, 0))
-                arg(c, 1)
-            } else if (lambda_form(e)) {
-                walk(arg(e, 1), minus(unset, parts(arg(e, 0)).concat_map(pattern_names)))
-                unset
-            } else if (head(e) == funs_tag) {
-                parts(arg(e, 1)).concat_map(parts).map(c -> walk(arg(c, 2), unset))
-                minus(unset, parts(arg(e, 0)))
-            } else if (head(e) == 'Handle) {
-                parts(e).map(a -> walk(a, unset))
-                unset
-            } else parts(e).foldl((acc, a) -> walk(a, acc), unset)
-        walk(body, [])
-        found
-    }
-
     selector(a) := is_head(a, 'Quote) and arity(a) == 1 and type(arg(a, 0)) == Symbol
 
     selects(e) := is_member_call(e) and arity(e) == 2 and is_head(arg(e, 1), 'Tuple)
@@ -405,20 +401,24 @@ module pe {
         else if (selects(e)) selector_values(arg(e, 1))
         else parts(e).any(selector_values)
 
-    target_names(p) := if (type(p) != MExpr) pattern_names(p)
-        else if (head(p) == 'UnQuote or head(p) == 'Quote) []
-        else parts(p).concat_map(target_names)
+    quoted_targets(e) := {
+        targets_at(e, quoted) := {
+            target_names(p) := if (type(p) != MExpr) pattern_names(p)
+                else if (head(p) == 'UnQuote or head(p) == 'Quote) []
+                else parts(p).concat_map(target_names)
 
-    targets_at(e, quoted) := if (type(e) != MExpr) []
-        else if (head(e) == 'UnQuote) parts(e).concat_map(a -> targets_at(a, false))
-        else {
-            inside := quoted or head(e) == 'Quote or head(e) == 'QuasiQuote
-            own := if (quoted and (head(e) == 'Def or head(e) == 'Set or head(e) == 'Defun) and arity(e) > 0)
-                target_names(arg(e, 0)) else []
-            own.append(parts(e).concat_map(a -> targets_at(a, inside)))
+            if (type(e) != MExpr) []
+                else if (head(e) == 'UnQuote) parts(e).concat_map(a -> targets_at(a, false))
+                else {
+                    inside := quoted or head(e) == 'Quote or head(e) == 'QuasiQuote
+                    own := if (quoted and (head(e) == 'Def or head(e) == 'Set or head(e) == 'Defun) and arity(e) > 0)
+                        target_names(arg(e, 0)) else []
+                    own.append(parts(e).concat_map(a -> targets_at(a, inside)))
+                }
         }
 
-    quoted_targets(e) := targets_at(e, false)
+        targets_at(e, false)
+    }
 
     bindings(e, x) := if (type(e) != MExpr) 0
         else if (head(e) == 'Quote or head(e) == 'QuasiQuote) { if (mentions(x, e)) 1 else 0 }
@@ -535,12 +535,6 @@ module pe {
             items.any(d -> not(function_statement(d)) and free(d).any(x -> outside.member(x) or writing.member(x))))
     }
 
-    leading([], p) := []
-    leading(x :: xs, p) := if (p(x)) x :: leading(xs, p) else []
-
-    without_last_openings(run) := if (run == [] or not(opening(run.last()))) run
-        else without_last_openings(run.take(run.length() - 1))
-
     clauses_for(run, f) := run.foldl((acc, s) -> if (arg(s, 0) != f or opening(s)) acc
         else if (head(s) == 'Set) [clause_in(s)]
         else clause_in(s) :: acc, [])
@@ -548,33 +542,40 @@ module pe {
     run_names(run) := reverse(run.foldl((acc, s) ->
         if (opening(s) or acc.member(arg(s, 0))) acc else arg(s, 0) :: acc, []))
 
-    own_function(f, run, seen, region) := {
-        mine := run.filter(s -> arg(s, 0) == f)
-        openings := mine.filter(opening).length()
-        bindings(region, f) == mine.length() and
-            (if (openings == 0) not(seen.member(f)) and mine.all(s -> head(s) == 'Defun)
-            else openings == 1 and opening(mine.first()))
-    }
-
-    own_functions(run, seen, region) := {
-        names := run_names(run)
-        names != [] and names.all(f -> own_function(f, run, seen, region)) and
-            run.all(s -> opening(s) or clause_in(s) != none and
-                not(parts(arg(clause_in(s), 1)).concat_map(pattern_types).any(t -> names.member(t))))
-    }
-
     fun grouped
 
     grouped_clause(c) := term('Clause, [arg(c, 0), arg(c, 1),
         grouped(arg(c, 2), parts(arg(c, 1)).concat_map(pattern_names), arg(c, 2))])
 
-    group(run) := {
-        names := run_names(run)
-        term(funs_tag, [term('Tuple, names), term('Tuple, names.map(f ->
-            term('Tuple, clauses_for(run, f).map(grouped_clause))))])
-    }
-
     grouped_block(es, seen, region) := {
+        leading([], p) := []
+
+        leading(x :: xs, p) := if (p(x)) x :: leading(xs, p) else []
+
+        without_last_openings(run) := if (run == [] or not(opening(run.last()))) run
+            else without_last_openings(run.take(run.length() - 1))
+
+        own_functions(run, seen, region) := {
+            own_function(f, run, seen, region) := {
+                mine := run.filter(s -> arg(s, 0) == f)
+                openings := mine.filter(opening).length()
+                bindings(region, f) == mine.length() and
+                    (if (openings == 0) not(seen.member(f)) and mine.all(s -> head(s) == 'Defun)
+                    else openings == 1 and opening(mine.first()))
+            }
+
+            names := run_names(run)
+            names != [] and names.all(f -> own_function(f, run, seen, region)) and
+                run.all(s -> opening(s) or clause_in(s) != none and
+                    not(parts(arg(clause_in(s), 1)).concat_map(pattern_types).any(t -> names.member(t))))
+        }
+
+        group(run) := {
+            names := run_names(run)
+            term(funs_tag, [term('Tuple, names), term('Tuple, names.map(f ->
+                term('Tuple, clauses_for(run, f).map(grouped_clause))))])
+        }
+
         out := []
         rest := es
         now := seen
@@ -628,25 +629,20 @@ module pe {
             (head(e) == 'Def or head(e) == 'Defun or head(e) == 'Set) and xs.member(arg(e, 0)) or
             parts(e).any(a -> binds(a, xs)))
 
-    only_callee(x, e) := if (type(e) == Symbol) e != x
-        else if (type(e) != MExpr) true
-        else if (head(e) == 'Quote) not(mentions(x, e))
-        else if (head(e) == 'Apply and arity(e) == 2 and arg(e, 0) == x) only_callee(x, arg(e, 1))
-        else if (head(e) == 'Fusion and arity(e) == 2 and arg(e, 1) == x) only_callee(x, arg(e, 0))
-        else parts(e).all(a -> only_callee(x, a))
+    staged(f) := {
+        only_callee(x, e) := if (type(e) == Symbol) e != x
+            else if (type(e) != MExpr) true
+            else if (head(e) == 'Quote) not(mentions(x, e))
+            else if (head(e) == 'Apply and arity(e) == 2 and arg(e, 0) == x) only_callee(x, arg(e, 1))
+            else if (head(e) == 'Fusion and arity(e) == 2 and arg(e, 1) == x) only_callee(x, arg(e, 0))
+            else parts(e).all(a -> only_callee(x, a))
 
-    staged(f) := is_head(f, 'Apply) and arity(f) == 2 and lambda_form(arg(f, 0)) and
-        arity(arg(arg(f, 0), 0)) == 1 and type(arg(arg(arg(f, 0), 0), 0)) == Symbol and arity(arg(f, 1)) == 1 and
-        here_parts(arg(arg(f, 0), 1)) != [] and here_parts(arg(arg(f, 1), 0)) != [] and
-        not(binds(arg(arg(f, 0), 1), [arg(arg(arg(f, 0), 0), 0)])) and
-        only_callee(arg(arg(arg(f, 0), 0), 0), arg(arg(f, 0), 1))
-
-    types_in(e) := if (type(e) != MExpr or head(e) == 'Quote) []
-        else if (head(e) == 'Lambda) parts(arg(e, 0)).concat_map(pattern_types).append(types_in(arg(e, 1)))
-        else parts(e).concat_map(types_in)
-
-    has_guard(e) := type(e) == MExpr and head(e) != 'Quote and
-        (head(e) == 'Clause and arity(e) == 3 and arg(e, 0) != none or parts(e).any(has_guard))
+        is_head(f, 'Apply) and arity(f) == 2 and lambda_form(arg(f, 0)) and
+            arity(arg(arg(f, 0), 0)) == 1 and type(arg(arg(arg(f, 0), 0), 0)) == Symbol and arity(arg(f, 1)) == 1 and
+            here_parts(arg(arg(f, 0), 1)) != [] and here_parts(arg(arg(f, 1), 0)) != [] and
+            not(binds(arg(arg(f, 0), 1), [arg(arg(arg(f, 0), 0), 0)])) and
+            only_callee(arg(arg(arg(f, 0), 0), 0), arg(arg(f, 0), 1))
+    }
 
     without_return_handler(b) := if (is_head(b, 'Handle) and arity(b) == 2 and
         arg(b, 1) == 'Lambda{Tuple{Return{v}, k}, v}) arg(b, 0) else b
@@ -666,11 +662,13 @@ module pe {
             pattern_names(arg(e, 0)).append(parts(e).drop(1).concat_map(bound_inside))
         else parts(e).concat_map(bound_inside)
 
-    whole_operations := ['int_add, 'int_sub, 'int_mul, 'int_quo, 'int_div, 'int_mod]
+    whole_value(v, calm) := {
+        whole_operations := ['int_add, 'int_sub, 'int_mul, 'int_quo, 'int_div, 'int_mod]
 
-    whole_value(v, calm) := type(v) == Int or is_head(v, 'Apply) and arity(v) == 2 and
-        whole_operations.member(arg(v, 0)) and calm.member(arg(v, 0)) and
-        is_head(arg(v, 1), 'Tuple) and parts(arg(v, 1)).all(plain_arg)
+        type(v) == Int or is_head(v, 'Apply) and arity(v) == 2 and
+            whole_operations.member(arg(v, 0)) and calm.member(arg(v, 0)) and
+            is_head(arg(v, 1), 'Tuple) and parts(arg(v, 1)).all(plain_arg)
+    }
 
     only_whole(x, e, calm) := if (type(e) != MExpr or head(e) == 'Quote) true
         else if (head(e) == 'Lambda) lambda_form(e) and not(mentions(x, arg(e, 0))) and
@@ -691,19 +689,6 @@ module pe {
             arg(e, 0) == cons_name and arity(arg(e, 1)) == 2 and type(arg(arg(e, 1), 0)) == Int and
                 whole_list(arg(arg(e, 1), 1)))
 
-    whole_numbers(ps, body, calm) := {
-        block := without_return_handler(body)
-        es := if (is_head(block, 'Do)) parts(block) else []
-        list::range(0, es.length()).filter(i -> {
-            s := es.nth(i)
-            is_head(s, 'Def) and arity(s) == 2 and type(arg(s, 0)) == Symbol and whole_value(arg(s, 1), calm) and {
-                x := arg(s, 0)
-                not(mentions(x, arg(s, 1)) or ps.any(p -> mentions(x, p)) or es.take(i).any(t -> mentions(x, t))) and
-                    es.drop(i + 1).all(t -> only_whole(x, t, calm))
-            }
-        }).map(i -> arg(es.nth(i), 0))
-    }
-
     names_with_defaults(c) := {
         b := without_return_handler(arg(c, 2))
         check := if (is_head(b, 'Do) and arity(b) > 0) arg(b, 0) else none
@@ -718,6 +703,73 @@ module pe {
     }
 
     fn_of(f, items, set_names, opaque, plain_guards, calm) := {
+        reads_skipped_definition(body) := {
+            found := false
+            fun walk
+            tested(c, unset) := if (and_form(c)) {
+                    a := tested(arg(c, 0), unset)
+                    b := tested(arg(c, 1), arg(a, 0))
+                    (arg(b, 0), union(union(placed_by_test(arg(c, 1)), arg(a, 1)), arg(b, 1)))
+                } else if (or_form(c)) {
+                    a := tested(arg(c, 0), unset)
+                    b := tested(arg(c, 2), arg(a, 1))
+                    (union(union(placed_by_test(arg(c, 2)), arg(a, 0)), arg(b, 0)), arg(b, 1))
+                } else {
+                    after := walk(c, unset)
+                    (after, after)
+                }
+            walk = (e, unset) -> if (type(e) == Symbol) {
+                    if (unset.member(e)) found = true else 0
+                    unset
+                } else if (type(e) != MExpr or head(e) == 'Quote) unset
+                else if (head(e) == 'Def) minus(walk(arg(e, 1), unset), [arg(e, 0)])
+                else if (head(e) == 'Set) {
+                    after := walk(arg(e, 1), unset)
+                    if (after.member(arg(e, 0))) found = true else 0
+                    after
+                } else if (head(e) == 'If and arity(e) == 3) {
+                    c := tested(arg(e, 0), unset)
+                    walk(arg(e, 1), arg(c, 0))
+                    walk(arg(e, 2), arg(c, 1))
+                    union(arg(c, 0), arg(c, 1))
+                } else if (head(e) == 'While and arity(e) == 2) {
+                    c := tested(arg(e, 0), union(placed_by_test(arg(e, 0)), unset))
+                    walk(arg(e, 1), arg(c, 0))
+                    arg(c, 1)
+                } else if (lambda_form(e)) {
+                    walk(arg(e, 1), minus(unset, parts(arg(e, 0)).concat_map(pattern_names)))
+                    unset
+                } else if (head(e) == funs_tag) {
+                    parts(arg(e, 1)).concat_map(parts).map(c -> walk(arg(c, 2), unset))
+                    minus(unset, parts(arg(e, 0)))
+                } else if (head(e) == 'Handle) {
+                    parts(e).map(a -> walk(a, unset))
+                    unset
+                } else parts(e).foldl((acc, a) -> walk(a, acc), unset)
+            walk(body, [])
+            found
+        }
+
+        types_in(e) := if (type(e) != MExpr or head(e) == 'Quote) []
+            else if (head(e) == 'Lambda) parts(arg(e, 0)).concat_map(pattern_types).append(types_in(arg(e, 1)))
+            else parts(e).concat_map(types_in)
+
+        has_guard(e) := type(e) == MExpr and head(e) != 'Quote and
+            (head(e) == 'Clause and arity(e) == 3 and arg(e, 0) != none or parts(e).any(has_guard))
+
+        whole_numbers(ps, body, calm) := {
+            block := without_return_handler(body)
+            es := if (is_head(block, 'Do)) parts(block) else []
+            list::range(0, es.length()).filter(i -> {
+                s := es.nth(i)
+                is_head(s, 'Def) and arity(s) == 2 and type(arg(s, 0)) == Symbol and whole_value(arg(s, 1), calm) and {
+                    x := arg(s, 0)
+                    not(mentions(x, arg(s, 1)) or ps.any(p -> mentions(x, p)) or es.take(i).any(t -> mentions(x, t))) and
+                        es.drop(i + 1).all(t -> only_whole(x, t, calm))
+                }
+            }).map(i -> arg(es.nth(i), 0))
+        }
+
         mine := items.filter(d -> type(d) == MExpr and arity(d) == 2 and
             (head(d) == 'Def or head(d) == 'Set or head(d) == 'Defun) and arg(d, 0) == f and
             not(opening(d)))
@@ -745,15 +797,17 @@ module pe {
         }
     }
 
-    param_name(fn, i, taken) := {
-        names := reverse(arg(fn, 1)).map(c -> {
-            p := arg(arg(c, 1), i)
-            if (is_head(p, 'TypeOf)) arg(p, 0) else p
-        }).filter(p -> type(p) == Symbol and p != '_ and not(names_constant(p)) and not(taken.member(p)))
-        if (names == []) symbol::intern(f"%arg{i}") else names.first()
-    }
+    param_names(fn) := {
+        param_name(fn, i, taken) := {
+            names := reverse(arg(fn, 1)).map(c -> {
+                p := arg(arg(c, 1), i)
+                if (is_head(p, 'TypeOf)) arg(p, 0) else p
+            }).filter(p -> type(p) == Symbol and p != '_ and not(names_constant(p)) and not(taken.member(p)))
+            if (names == []) symbol::intern(f"%arg{i}") else names.first()
+        }
 
-    param_names(fn) := list::range(0, arg(fn, 2)).foldl((names, i) -> names.append([param_name(fn, i, names)]), [])
+        list::range(0, arg(fn, 2)).foldl((names, i) -> names.append([param_name(fn, i, names)]), [])
+    }
 
     may_be_omitted(fn, name) := arg(fn, 1).any(c -> names_with_defaults(c).member(name) or
         list::range(arg(fn, 2), arity(arg(c, 1))).any(i -> {
@@ -800,21 +854,6 @@ module pe {
 
     magnitude(n) := if (n < 0) 0 - n else n
 
-    fold_int(f, a, b) := if (f == 'int_add) Folded{a + b}
-        else if (f == 'int_sub) Folded{a - b}
-        else if (f == 'int_mul) Folded{a * b}
-        else if (f == 'int_lt) Folded{a < b}
-        else if (f == 'int_le) Folded{a <= b}
-        else if (f == 'int_gt) Folded{a > b}
-        else if (f == 'int_ge) Folded{a >= b}
-        else if (b == 0) none
-        else if (f == 'int_quo) Folded{a // b}
-        else if (f == 'int_div) Folded{a / b}
-        else if (f == 'int_mod) Folded{a % b}
-        else none
-
-    fold_item(f, a, b) := if (b >= 0 and b < arity(a)) Folded{arg(a, b)} else none
-
     children(x) := if (type(x) == List) x else parts(x)
 
     compound(x) := type(x) == MExpr or type(x) == List
@@ -823,32 +862,53 @@ module pe {
         else if (type(x) == List) room(x.rest(), room(x.first(), n, given), given)
         else parts(x).foldl((left, c) -> if (left <= 0) left else room(c, left, given), n - 1)
 
-    fold2(f, a, b) := if (f == 'equal) Folded{a == b}
-        else if (f == 'not_equal) Folded{a != b}
-        else if (type(a) == Int and type(b) == Int) fold_int(f, a, b)
-        else if (f == cons_name and type(b) == List) Folded{a :: b}
-        else if (f == 'arg and type(a) == MExpr and type(b) == Int) fold_item(f, a, b)
-        else none
+    fold_values(f, xs) := {
+        fold2(f, a, b) := {
+            fold_int(f, a, b) := if (f == 'int_add) Folded{a + b}
+                else if (f == 'int_sub) Folded{a - b}
+                else if (f == 'int_mul) Folded{a * b}
+                else if (f == 'int_lt) Folded{a < b}
+                else if (f == 'int_le) Folded{a <= b}
+                else if (f == 'int_gt) Folded{a > b}
+                else if (f == 'int_ge) Folded{a >= b}
+                else if (b == 0) none
+                else if (f == 'int_quo) Folded{a // b}
+                else if (f == 'int_div) Folded{a / b}
+                else if (f == 'int_mod) Folded{a % b}
+                else none
 
-    fold_list(f, a) := if (f == empty_name) Folded{a == []}
-        else if (a == []) none
-        else if (f == head_name) Folded{a.first()}
-        else if (f == tail_name) Folded{a.rest()}
-        else none
+            fold_item(f, a, b) := if (b >= 0 and b < arity(a)) Folded{arg(a, b)} else none
 
-    fold1(f, a) := if (f == 'not and a == true) Folded{false}
-        else if (f == 'not and a == false) Folded{true}
-        else if (f == 'type and type_name(type(a)) != none) Folded{type(a)}
-        else if (type(a) == List) fold_list(f, a)
-        else if (type(a) != MExpr) none
-        else if (f == 'head) Folded{head(a)}
-        else if (f == 'arity) Folded{arity(a)}
-        else none
+            if (f == 'equal) Folded{a == b}
+                else if (f == 'not_equal) Folded{a != b}
+                else if (type(a) == Int and type(b) == Int) fold_int(f, a, b)
+                else if (f == cons_name and type(b) == List) Folded{a :: b}
+                else if (f == 'arg and type(a) == MExpr and type(b) == Int) fold_item(f, a, b)
+                else none
+        }
 
-    fold_values(f, xs) := if (xs.length() == 2) fold2(f, xs.first(), xs.rest().first())
-        else if (xs.length() == 1) fold1(f, xs.first())
-        else if (xs == [] and f == nil_name) Folded{[]}
-        else none
+        fold1(f, a) := {
+            fold_list(f, a) := if (f == empty_name) Folded{a == []}
+                else if (a == []) none
+                else if (f == head_name) Folded{a.first()}
+                else if (f == tail_name) Folded{a.rest()}
+                else none
+
+            if (f == 'not and a == true) Folded{false}
+                else if (f == 'not and a == false) Folded{true}
+                else if (f == 'type and type_name(type(a)) != none) Folded{type(a)}
+                else if (type(a) == List) fold_list(f, a)
+                else if (type(a) != MExpr) none
+                else if (f == 'head) Folded{head(a)}
+                else if (f == 'arity) Folded{arity(a)}
+                else none
+        }
+
+        if (xs.length() == 2) fold2(f, xs.first(), xs.rest().first())
+            else if (xs.length() == 1) fold1(f, xs.first())
+            else if (xs == [] and f == nil_name) Folded{[]}
+            else none
+    }
 
     is_data(v) := is_static(v) and type_name(type(arg(v, 0))) != none
 
@@ -870,19 +930,19 @@ module pe {
 
     weight(v) := if (is_head(v, 'Fn)) arg(v, 2) else 0
 
-    codes(v) := if (is_head(v, 'Fn)) arg(v, 0).append(arg(v, 1).concat_map(codes)) else []
-
     fun shape
 
     binding_shapes(bs) := bs.map(b -> shape(arg(b, 1)))
 
-    rec_shapes(rec) := if (rec == none) [] else binding_shapes(arg(rec, 1))
-
-    alt_shapes(a) := binding_shapes(arg(a, 2)).append(rec_shapes(arg(a, 3))).append(binding_shapes(arg(a, 4)))
-
-    alt_code(a) := Code{arg(a, 0), arg(a, 1), if (arg(a, 3) == none) none else arg(arg(a, 3), 0).map(m -> arg(m, 1))}
-
     functions_shape(alts) := {
+        alt_shapes(a) := {
+            rec_shapes(rec) := if (rec == none) [] else binding_shapes(arg(rec, 1))
+
+            binding_shapes(arg(a, 2)).append(rec_shapes(arg(a, 3))).append(binding_shapes(arg(a, 4)))
+        }
+
+        alt_code(a) := Code{arg(a, 0), arg(a, 1), if (arg(a, 3) == none) none else arg(arg(a, 3), 0).map(m -> arg(m, 1))}
+
         inner := alts.concat_map(alt_shapes)
         Fn{alts.map(alt_code), inner, inner.foldl((acc, s) -> acc + weight(s), 1)}
     }
@@ -901,11 +961,15 @@ module pe {
             ps.all(p -> plain(arg(p, 0)) or shape_embeds(arg(p, 0), arg(p, 1), within))
     }
 
-    function_embeds(a, b, within) := if (arg(a, 0) == arg(b, 0)) shapes_embed(arg(a, 1), arg(b, 1), within)
-        else weight(a) <= weight(b) and {
-            cs := codes(b)
-            codes(a).all(c -> cs.member(c))
-        }
+    function_embeds(a, b, within) := {
+        codes(v) := if (is_head(v, 'Fn)) arg(v, 0).append(arg(v, 1).concat_map(codes)) else []
+
+        if (arg(a, 0) == arg(b, 0)) shapes_embed(arg(a, 1), arg(b, 1), within)
+            else weight(a) <= weight(b) and {
+                cs := codes(b)
+                codes(a).all(c -> cs.member(c))
+            }
+    }
 
     shape_embeds = (a, b, within) -> if (is_static(a) and is_static(b)) within(arg(a, 0), arg(b, 0))
         else if (is_head(a, 'Fn) and is_head(b, 'Fn)) function_embeds(a, b, within)
@@ -946,9 +1010,9 @@ module pe {
         r
     }
 
-    held_union(a, b) := if (a == none) b else if (b == none) a else a.append(b.filter(x -> not(a.member(x))))
-
     generalize(a, b) := {
+        held_union(a, b) := if (a == none) b else if (b == none) a else a.append(b.filter(x -> not(a.member(x))))
+
         shapes := arg(a, 1).zip(arg(b, 1)).map(p -> if (arg(p, 0) == arg(p, 1)) arg(p, 1) else Rt{})
         Cfg{arg(b, 0), shapes, list::range(0, shapes.length()).map(i ->
             if (is_head(shapes.nth(i), 'Rt)) none else held_union(arg(a, 2).nth(i), arg(b, 2).nth(i)))}
@@ -962,26 +1026,30 @@ module pe {
 
     call(f, xs) := term('Apply, [f, term('Tuple, xs)])
 
-    literal(c) := type(c) == Int or type(c) == String or type(c) == Symbol
+    all_of(ms) := {
+        both(a, b) := if (is_head(a, 'No) or is_head(b, 'No)) No{}
+            else if (is_head(a, 'Maybe) or is_head(b, 'Maybe)) Maybe{}
+            else Yes{arg(a, 0).append(arg(b, 0)), arg(a, 1).append(arg(b, 1))}
 
-    both(a, b) := if (is_head(a, 'No) or is_head(b, 'No)) No{}
-        else if (is_head(a, 'Maybe) or is_head(b, 'Maybe)) Maybe{}
-        else Yes{arg(a, 0).append(arg(b, 0)), arg(a, 1).append(arg(b, 1))}
-
-    all_of(ms) := ms.foldl(both, Yes{[], []})
-
-    same(a, b) := if (type(a) != type(b)) false
-        else if (not(compound(a))) a == b
-        else (type(a) == List or same(head(a), head(b)) and arity(a) == arity(b)) and
-            children(a).length() == children(b).length() and
-            children(a).zip(children(b)).all(p -> same(arg(p, 0), arg(p, 1)))
+        ms.foldl(both, Yes{[], []})
+    }
 
     fun meet
 
-    meet_constant(c, p, v) := if (is_static(v)) { if (same(arg(v, 0), c)) Yes{[], []} else No{} }
-        else if (is_function(v)) No{}
-        else if (literal(c)) Yes{[], [(p, v)]}
-        else Maybe{}
+    meet_constant(c, p, v) := {
+        literal(c) := type(c) == Int or type(c) == String or type(c) == Symbol
+
+        same(a, b) := if (type(a) != type(b)) false
+            else if (not(compound(a))) a == b
+            else (type(a) == List or same(head(a), head(b)) and arity(a) == arity(b)) and
+                children(a).length() == children(b).length() and
+                children(a).zip(children(b)).all(p -> same(arg(p, 0), arg(p, 1)))
+
+        if (is_static(v)) { if (same(arg(v, 0), c)) Yes{[], []} else No{} }
+            else if (is_function(v)) No{}
+            else if (literal(c)) Yes{[], [(p, v)]}
+            else Maybe{}
+    }
 
     meet_type(p, v, typed) := {
         t := typed(arg(p, 1))
@@ -1041,31 +1109,6 @@ module pe {
         else extends_type(e) or parts(e).any(extends_types) or
             head(e) == 'Apply and lambda_form(arg(e, 0)) and extends_types(arg(arg(e, 0), 1))
 
-    own_tables := '((() -> {
-        place := t -> none
-        register := (t, names, values, new) -> if (_module_members(t) == none) _module(t, names, values, new) else {
-            own := arg(type_new('Module), 0)
-            before := place
-            _module(own, names, values, new)
-            place = u -> if (u == t) own else before(u)
-            t
-        }
-        member := (t, name) -> {
-            own := place(t)
-            _member(if (own == none) t else own, name)
-        }
-        method := (v, name) -> {
-            own := place(type(v))
-            if (own == none) _method(v, name) else _member(own, name)
-        }
-        (register, member, method)
-    })())
-
-    with_own_tables(ds) := if (not(ds.any(extends_types))) ds else {
-        part(x, i) := `Def{!x, Apply{arg, Tuple{!tables_tag, !i}}}
-        [`Def{!tables_tag, !own_tables}, part('_module, 0), part('_member, 1), part('_method, 2)].append(ds)
-    }
-
     selects(e, names) := type(e) == MExpr and head(e) != 'Quote and
         ((is_call_of(e, '_member) or is_call_of(e, '_method)) and names.member(arg(arg(arg(e, 1), 1), 0)) or
             parts(e).any(a -> selects(a, names)))
@@ -1074,15 +1117,6 @@ module pe {
         arity(arg(e, 1)) == 2 and arg(arg(e, 1), 0) == module_tag
 
     exports_macro(d) := is_head(d, 'Export) and arity(d) == 1 and is_head(arg(d, 0), 'Macro)
-
-    macro_heads(m) := {
-        f := arg(m, 0)
-        p := if (lambda_form(f) and arity(arg(f, 0)) == 1) arg(arg(f, 0), 0) else none
-        if (type(p) == MExpr and constructor(head(p))) [head(p)] else ['Apply]
-    }
-
-    has_head(e, hs) := type(e) == MExpr and head(e) != 'Quote and
-        (hs.member(head(e)) or parts(e).any(a -> has_head(a, hs)))
 
     quiet(d) := if (defines(d)) {
         e := arg(d, 1)
@@ -1101,35 +1135,44 @@ module pe {
         t
     }
 
-    defined_again(items) := {
-        seen := []
-        again := []
-        for (d in items) {
-            found := visible(d)
-            if (not(is_head(d, 'Defun))) again = found.filter(x -> seen.member(x)).append(again) else 0
-            seen = union(found, seen)
-        }
-        again
-    }
-
-    read_early(items, names) := {
-        moved := defined_again(items)
-        early := moved
-        all := table_of(names)
-        seen := []
-        for (d in items) {
-            own := owned(d)
-            found := table::new()
-            mark(d, all, found)
-            others := names.filter(x -> found.get(x, false) and not(own.member(x)) and
-                (moved.member(x) or not(seen.member(x))))
-            if (others != [] and free(d).any(x -> others.member(x))) early = union(own, early) else 0
-            seen = union(own, seen)
-        }
-        early
-    }
-
     kept_whole(items, names) := {
+        macro_heads(m) := {
+            f := arg(m, 0)
+            p := if (lambda_form(f) and arity(arg(f, 0)) == 1) arg(arg(f, 0), 0) else none
+            if (type(p) == MExpr and constructor(head(p))) [head(p)] else ['Apply]
+        }
+
+        has_head(e, hs) := type(e) == MExpr and head(e) != 'Quote and
+            (hs.member(head(e)) or parts(e).any(a -> has_head(a, hs)))
+
+        read_early(items, names) := {
+            defined_again(items) := {
+                seen := []
+                again := []
+                for (d in items) {
+                    found := visible(d)
+                    if (not(is_head(d, 'Defun))) again = found.filter(x -> seen.member(x)).append(again) else 0
+                    seen = union(found, seen)
+                }
+                again
+            }
+
+            moved := defined_again(items)
+            early := moved
+            all := table_of(names)
+            seen := []
+            for (d in items) {
+                own := owned(d)
+                found := table::new()
+                mark(d, all, found)
+                others := names.filter(x -> found.get(x, false) and not(own.member(x)) and
+                    (moved.member(x) or not(seen.member(x))))
+                if (others != [] and free(d).any(x -> others.member(x))) early = union(own, early) else 0
+                seen = union(own, seen)
+            }
+            early
+        }
+
         macros := items.filter(d -> is_head(d, 'Macro) or exports_macro(d)).concat_map(d ->
             macro_heads(if (exports_macro(d)) arg(d, 0) else d))
         expanding := if (macros == []) [] else items.filter(d -> has_head(d, macros)).concat_map(owned)
@@ -1158,16 +1201,6 @@ module pe {
     is_import(d) := is_head(d, 'Def) and arity(d) == 2 and target(arg(d, 0)) and arg(d, 0) != module_tag and
         is_load(arg(d, 1))
 
-    loads(d) := if (is_load(d)) [d]
-        else if (not(is_head(d, 'Def)) or arity(d) != 2) []
-        else if (is_load(arg(d, 1))) [arg(d, 1)]
-        else if (is_inner_module(arg(d, 1))) parts(arg(arg(arg(d, 1), 0), 1)).concat_map(loads)
-        else []
-
-    names_own_type(d) := is_head(d, 'Def) and arity(d) == 2 and arg(d, 0) == module_tag and
-        is_call_of(arg(d, 1), 'type_new) and is_head(arg(arg(d, 1), 1), 'Tuple) and
-        arity(arg(arg(d, 1), 1)) == 1 and names_one(arg(arg(arg(d, 1), 1), 0))
-
     listed(e) := if (is_call_of(e, nil_name) and is_head(arg(e, 1), 'Tuple) and arity(arg(e, 1)) == 0) []
         else if (is_call_of(e, cons_name) and is_pair(arg(e, 1)) and type(arg(arg(e, 1), 0)) == Symbol) {
             others := listed(arg(arg(e, 1), 1))
@@ -1176,11 +1209,6 @@ module pe {
 
     part_at(e, places) := part_of_module(e) and places.member(arg(arg(e, 1), 1))
 
-    registers_own_type(d) := registers(d) and is_head(arg(d, 1), 'Tuple) and arity(arg(d, 1)) == 4 and
-        part_at(arg(arg(d, 1), 0), [0]) and is_head(arg(arg(d, 1), 1), 'Quote) and arity(arg(arg(d, 1), 1)) == 1 and
-        listed(arg(arg(d, 1), 2)) != none and arg(arg(arg(d, 1), 1), 0) == listed(arg(arg(d, 1), 2)) and
-        (arg(arg(d, 1), 3) == none or lambda_form(arg(arg(d, 1), 3)))
-
     guards(d) := is_head(d, 'Defun) and arity(d) == 2 and is_head(arg(d, 1), 'Apply) and arity(arg(d, 1)) == 2 and
         lambda_form(arg(arg(d, 1), 0)) and one_symbol(arg(arg(arg(d, 1), 0), 0)) and
         is_head(arg(arg(arg(d, 1), 0), 1), 'Fusion) and arity(arg(arg(arg(d, 1), 0), 1)) == 2 and
@@ -1188,13 +1216,7 @@ module pe {
         arg(arg(arg(arg(d, 1), 0), 1), 1) == arg(arg(arg(arg(d, 1), 0), 0), 0) and
         arg(arg(d, 1), 1) == previous(arg(d, 0))
 
-    guarded(e) := type(e) == MExpr and head(e) != 'Quote and (guards(e) or parts(e).any(guarded))
-
     rewriting := ['Macro, 'Export, 'At]
-
-    defined_within(e) := if (type(e) != MExpr or head(e) == 'Quote) []
-        else if (defines(e)) arg(e, 0) :: defined_within(arg(e, 1))
-        else parts(e).concat_map(defined_within)
 
     resolved(x, seen, later) := seen.member(x) or not(later.member(x)) and ambient.member(x)
 
@@ -1248,47 +1270,101 @@ module pe {
             else none
         }
 
-    fuses_value(items) := {
-        values := []
-        found := false
-        for (d in items) {
-            if (defines(d) and head(d) == 'Defun) {
-                if (values.member(arg(d, 0))) found = true else 0
-            } else if (defines(d)) {
-                e := arg(d, 1)
-                values = if (e == none or e == 'none or lambda_form(e)) minus(values, [arg(d, 0)])
-                    else arg(d, 0) :: values
-            } else 0
-        }
-        found
-    }
-
-    shaped(items) := {
-        n := items.length()
-        value(e) := type(e) != MExpr or head(e) == 'Quote or lambda_form(e) or part_at(e, [0, 1, 2]) or
-            is_inner_module(e) and shaped(parts(arg(arg(e, 0), 1)))
-        plain(d) := type(d) != MExpr or is_load(d) or is_import(d) or
-            is_head(d, 'Def) and arity(d) == 2 and target(arg(d, 0)) and arg(d, 0) != module_tag and value(arg(d, 1)) or
-            is_head(d, 'Defun) and arity(d) == 2 and target(arg(d, 0)) and arg(d, 0) != module_tag and
-                (lambda_form(arg(d, 1)) or guards(d))
-        n >= 2 and names_own_type(items.first()) and registers_own_type(items.last()) and
-            not(fuses_value(items)) and items.take(n - 1).drop(1).all(plain) and
-            not(binds(term('Do, items), import_readers.append(table_writers))) and
-            (not(guarded(term('Do, items))) or not(binds(term('Do, items), ['equal, '_nomatch])))
-    }
-
-    settled(items) := shaped(items) and reads_steps(items, [], defined_within(term('Do, items))) != none
-
-    extended := ['_method, '_index_get, '_index_set, '_iter, 'planck_for]
-
-    leans(e) := if (type(e) == Symbol) extended.member(e)
-        else type(e) == MExpr and head(e) != 'Quote and parts(e).any(leans)
-
-    loads_of(bodies, items) := if (not(bodies.any(leans)) or not(settled(items)) or
-        readers_now() != readers_usual) []
-        else items.concat_map(loads).foldl((acc, e) -> if (acc.member(e)) acc else acc.append([e]), [])
-
     definitions_for(bodies, root, items, names) := {
+        with_own_tables(ds) := {
+            own_tables := '((() -> {
+                place := t -> none
+                register := (t, names, values, new) -> if (_module_members(t) == none) _module(t, names, values, new) else {
+                    own := arg(type_new('Module), 0)
+                    before := place
+                    _module(own, names, values, new)
+                    place = u -> if (u == t) own else before(u)
+                    t
+                }
+                member := (t, name) -> {
+                    own := place(t)
+                    _member(if (own == none) t else own, name)
+                }
+                method := (v, name) -> {
+                    own := place(type(v))
+                    if (own == none) _method(v, name) else _member(own, name)
+                }
+                (register, member, method)
+            })())
+
+            if (not(ds.any(extends_types))) ds else {
+                part(x, i) := `Def{!x, Apply{arg, Tuple{!tables_tag, !i}}}
+                [`Def{!tables_tag, !own_tables}, part('_module, 0), part('_member, 1), part('_method, 2)].append(ds)
+            }
+        }
+
+        loads_of(bodies, items) := {
+            loads(d) := if (is_load(d)) [d]
+                else if (not(is_head(d, 'Def)) or arity(d) != 2) []
+                else if (is_load(arg(d, 1))) [arg(d, 1)]
+                else if (is_inner_module(arg(d, 1))) parts(arg(arg(arg(d, 1), 0), 1)).concat_map(loads)
+                else []
+
+            settled(items) := {
+                defined_within(e) := if (type(e) != MExpr or head(e) == 'Quote) []
+                    else if (defines(e)) arg(e, 0) :: defined_within(arg(e, 1))
+                    else parts(e).concat_map(defined_within)
+
+                shaped(items) := {
+                    names_own_type(d) := is_head(d, 'Def) and arity(d) == 2 and arg(d, 0) == module_tag and
+                        is_call_of(arg(d, 1), 'type_new) and is_head(arg(arg(d, 1), 1), 'Tuple) and
+                        arity(arg(arg(d, 1), 1)) == 1 and names_one(arg(arg(arg(d, 1), 1), 0))
+
+                    registers_own_type(d) := registers(d) and is_head(arg(d, 1), 'Tuple) and arity(arg(d, 1)) == 4 and
+                        part_at(arg(arg(d, 1), 0), [0]) and is_head(arg(arg(d, 1), 1), 'Quote) and arity(arg(arg(d, 1), 1)) == 1 and
+                        listed(arg(arg(d, 1), 2)) != none and arg(arg(arg(d, 1), 1), 0) == listed(arg(arg(d, 1), 2)) and
+                        (arg(arg(d, 1), 3) == none or lambda_form(arg(arg(d, 1), 3)))
+
+                    guarded(e) := type(e) == MExpr and head(e) != 'Quote and (guards(e) or parts(e).any(guarded))
+
+                    fuses_value(items) := {
+                        values := []
+                        found := false
+                        for (d in items) {
+                            if (defines(d) and head(d) == 'Defun) {
+                                if (values.member(arg(d, 0))) found = true else 0
+                            } else if (defines(d)) {
+                                e := arg(d, 1)
+                                values = if (e == none or e == 'none or lambda_form(e)) minus(values, [arg(d, 0)])
+                                    else arg(d, 0) :: values
+                            } else 0
+                        }
+                        found
+                    }
+
+                    n := items.length()
+                    value(e) := type(e) != MExpr or head(e) == 'Quote or lambda_form(e) or part_at(e, [0, 1, 2]) or
+                        is_inner_module(e) and shaped(parts(arg(arg(e, 0), 1)))
+                    plain(d) := type(d) != MExpr or is_load(d) or is_import(d) or
+                        is_head(d, 'Def) and arity(d) == 2 and target(arg(d, 0)) and arg(d, 0) != module_tag and value(arg(d, 1)) or
+                        is_head(d, 'Defun) and arity(d) == 2 and target(arg(d, 0)) and arg(d, 0) != module_tag and
+                            (lambda_form(arg(d, 1)) or guards(d))
+                    n >= 2 and names_own_type(items.first()) and registers_own_type(items.last()) and
+                        not(fuses_value(items)) and items.take(n - 1).drop(1).all(plain) and
+                        not(binds(term('Do, items), import_readers.append(table_writers))) and
+                        (not(guarded(term('Do, items))) or not(binds(term('Do, items), ['equal, '_nomatch])))
+                }
+
+                shaped(items) and reads_steps(items, [], defined_within(term('Do, items))) != none
+            }
+
+            leans(e) := {
+                extended := ['_method, '_index_get, '_index_set, '_iter, 'planck_for]
+
+                if (type(e) == Symbol) extended.member(e)
+                    else type(e) == MExpr and head(e) != 'Quote and parts(e).any(leans)
+            }
+
+            if (not(bodies.any(leans)) or not(settled(items)) or
+                readers_now() != readers_usual) []
+                else items.concat_map(loads).foldl((acc, e) -> if (acc.member(e)) acc else acc.append([e]), [])
+        }
+
         own := table_of(names)
         found := table::new()
         exported := if (items.any(extends_type)) items.filter(registers).concat_map(d -> arg(arg(arg(d, 1), 1), 0)) else []
