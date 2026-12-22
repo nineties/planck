@@ -1,0 +1,79 @@
+import pe
+
+hx_elems(e) := {
+    r := []
+    i := arity(e)
+    while (i > 0) {
+        i = i - 1
+        r = arg(e, i) :: r
+    }
+    r
+}
+hx_size(e) := if (type(e) == MExpr) hx_elems(e).foldl((a, x) -> a + hx_size(x), 1) else 1
+set_global(n, v) := eval(`Set{!n, Quote{!v}}, env_global())
+u_arity := arity
+u_type := type
+u_add := int_add
+nothing() := 0
+first := xs -> 7
+restore() := { set_global('arity, u_arity); set_global('type, u_type); set_global('int_add, u_add) }
+boom_arity := x -> if (u_type(x) == MExpr and head(x) == 'Boom) 60 else u_arity(x)
+boom_type := v -> if (identical(v, 'boom)) Int else u_type(v)
+odd_type := v -> if (identical(v, 3)) String else u_type(v)
+odd_add := (a, b) -> if (identical(a, 7777)) u_add(u_add(a, b), 1000) else u_add(a, b)
+rb(label, prog, entry, statics, pre, post, call_original, call_residual) := {
+    eval(prog, env_global())
+    f := eval(entry, env_global())
+    pre()
+    post()
+    o := handle { handle { call_original(f) } with (Amb{}, k) -> "amb" } with (Error{m, _}, k) -> ("error", m)
+    restore()
+    print((label, "orig", o))
+    eval(prog, env_global())
+    pre()
+    r := handle { handle { pe::specialize(prog, entry, statics) } with (Amb{}, k) -> "pe-amb" } with (Error{m, _}, k) -> ("pe-error", m)
+    if (type(r) != MExpr) { restore(); print((label, "resid", r)) } else {
+        post()
+        g := eval(r, env_global())
+        v := handle { handle { call_residual(g) } with (Amb{}, k) -> "amb" } with (Error{m, _}, k) -> ("error", m)
+        restore()
+        print((label, "resid", v, "size", hx_size(r)))
+    }
+}
+print("START")
+rb("m1_arity_redefined_before", pe{|
+em1(a, y) := u_arity('Boom{1, 2}) + a + arity('Boom{1, 2}) * 0 + y
+|}, 'em1, [('a, 3)], () -> set_global('arity, boom_arity), nothing, f -> f(3, 0), g -> g(0))
+rb("m2_arity_used_by_program_before", pe{|
+em2(a, y) := arity('Boom{1, 2}) + a + y
+|}, 'em2, [('a, 3)], () -> set_global('arity, boom_arity), nothing, f -> f(3, 0), g -> g(0))
+rb("m3_type_redefined_before", pe{|
+em3(a, y) := if (type('boom) == Int) a + y else 0
+|}, 'em3, [('a, 3)], () -> set_global('type, boom_type), nothing, f -> f(3, 0), g -> g(0))
+rb("m4_type_of_static_redefined_before", pe{|
+em4(a, y) := [type(a), y]
+|}, 'em4, [('a, 3)], () -> set_global('type, odd_type), nothing, f -> f(3, 0), g -> g(0))
+rb("m5_add_redefined_before", pe{|
+em5(a, y) := 7777 + a + y
+|}, 'em5, [('a, 3)], () -> set_global('int_add, odd_add), nothing, f -> f(3, 0), g -> g(0))
+rb("m6_arity_redefined_inside_program", pe{|
+em6(a, y) := { arity = boom_arity; arity('Boom{1, 2}) + a + y }
+|}, 'em6, [('a, 3)], nothing, nothing, f -> f(3, 0), g -> g(0))
+rb("m7_arity_redefined_after", pe{|
+em7(a, y) := arity('Boom{1, 2}) + a + y
+|}, 'em7, [('a, 3)], nothing, () -> set_global('arity, boom_arity), f -> f(3, 0), g -> g(0))
+rb("m8_module_own_arity", pe{|
+module mm8 {
+    arity(x) := 60
+    export run(t) := arity(t)
+}
+em8(a, y) := mm8::run('F{1, 2}) + a + y
+|}, 'em8, [('a, 3)], nothing, nothing, f -> f(3, 0), g -> g(0))
+rb("m9_record_field_arity", pe{|
+record R9m{arity}
+em9(a, y) := { r := R9m{z -> 60}; R9m::arity(r)('F{1, 2}) + a + y }
+|}, 'em9, [('a, 3)], nothing, nothing, f -> f(3, 0), g -> g(0))
+rb("m10_global_first_and_method_first", pe{|
+em10(a, y) := [a, 2].first() + first([7]) + y
+|}, 'em10, [('a, 3)], () -> set_global('first, xs -> 99), nothing, f -> f(3, 0), g -> g(0))
+print("END")

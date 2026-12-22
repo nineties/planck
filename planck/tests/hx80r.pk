@@ -1,0 +1,18 @@
+import pe
+
+prog := pe{|
+e5(a, y) := { xs := [a, 1]; t := type('boom); [t, xs] }
+|}
+eval(prog, env_global())
+usual_kind := type
+type = v -> if (identical(v, 'boom)) perform Amb{} else usual_kind(v)
+original := handle { e5(3, 0) } with (Amb{}, k) -> "amb"
+print(("original", original))
+r := pe::specialize(prog, 'e5, [('a, 3)])
+print(("specialized", "done"))
+f := eval(r, env_global())
+again := handle { f(0) } with (Amb{}, k) -> "amb"
+print(("residual", again))
+type = usual_kind
+print(("same", original == again))
+print("END")
