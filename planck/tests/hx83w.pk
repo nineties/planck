@@ -1,0 +1,582 @@
+import pe
+
+hx_elems(e) := {
+    r := []
+    i := arity(e)
+    while (i > 0) {
+        i = i - 1
+        r = arg(e, i) :: r
+    }
+    r
+}
+hx_size(e) := if (type(e) == MExpr) hx_elems(e).foldl((a, x) -> a + hx_size(x), 1) else 1
+set_global(n, v) := eval(`Set{!n, Quote{!v}}, env_global())
+u_arity := arity
+u_type := type
+u_add := int_add
+nothing() := 0
+first := xs -> 7
+restore() := { set_global('arity, u_arity); set_global('type, u_type); set_global('int_add, u_add) }
+boom_arity := x -> if (u_type(x) == MExpr and head(x) == 'Boom) 60 else u_arity(x)
+boom_type := v -> if (identical(v, 'boom)) Int else u_type(v)
+odd_type := v -> if (identical(v, 3)) String else u_type(v)
+odd_add := (a, b) -> if (identical(a, 7777)) u_add(u_add(a, b), 1000) else u_add(a, b)
+rb(label, prog, entry, statics, pre, post, call_original, call_residual) := {
+    eval(prog, env_global())
+    f := eval(entry, env_global())
+    pre()
+    post()
+    o := handle { handle { call_original(f) } with (Amb{}, k) -> "amb" } with (Error{m, _}, k) -> ("error", m)
+    restore()
+    print((label, "orig", o))
+    eval(prog, env_global())
+    pre()
+    r := handle { handle { pe::specialize(prog, entry, statics) } with (Amb{}, k) -> "pe-amb" } with (Error{m, _}, k) -> ("pe-error", m)
+    if (type(r) != MExpr) { restore(); print((label, "resid", r)) } else {
+        post()
+        g := eval(r, env_global())
+        v := handle { handle { call_residual(g) } with (Amb{}, k) -> "amb" } with (Error{m, _}, k) -> ("error", m)
+        restore()
+        print((label, "resid", v, "size", hx_size(r)))
+    }
+}
+print("START")
+rb("w30_two_calls_30_lines", pe{|
+w30(p) := {
+    a(m, p) := {
+        s := m
+        s = s + p * 1
+        s = s + p * 2
+        s = s + p * 3
+        s = s + p * 4
+        s = s + p * 5
+        s = s + p * 6
+        s = s + p * 7
+        s = s + p * 8
+        s = s + p * 9
+        s = s + p * 10
+        s = s + p * 11
+        s = s + p * 12
+        s = s + p * 13
+        s = s + p * 14
+        s = s + p * 15
+        s = s + p * 16
+        s = s + p * 17
+        s = s + p * 18
+        s = s + p * 19
+        s = s + p * 20
+        s = s + p * 21
+        s = s + p * 22
+        s = s + p * 23
+        s = s + p * 24
+        s = s + p * 25
+        s = s + p * 26
+        s = s + p * 27
+        s = s + p * 28
+        s = s + p * 29
+        s = s + p * 30
+        s
+    }
+    a(1, p) + a(2, p)
+}
+|}, 'w30, [], nothing, nothing, f -> f(3), g -> g(3))
+rb("w50_two_calls_50_lines", pe{|
+w50(p) := {
+    a(m, p) := {
+        s := m
+        s = s + p * 1
+        s = s + p * 2
+        s = s + p * 3
+        s = s + p * 4
+        s = s + p * 5
+        s = s + p * 6
+        s = s + p * 7
+        s = s + p * 8
+        s = s + p * 9
+        s = s + p * 10
+        s = s + p * 11
+        s = s + p * 12
+        s = s + p * 13
+        s = s + p * 14
+        s = s + p * 15
+        s = s + p * 16
+        s = s + p * 17
+        s = s + p * 18
+        s = s + p * 19
+        s = s + p * 20
+        s = s + p * 21
+        s = s + p * 22
+        s = s + p * 23
+        s = s + p * 24
+        s = s + p * 25
+        s = s + p * 26
+        s = s + p * 27
+        s = s + p * 28
+        s = s + p * 29
+        s = s + p * 30
+        s = s + p * 31
+        s = s + p * 32
+        s = s + p * 33
+        s = s + p * 34
+        s = s + p * 35
+        s = s + p * 36
+        s = s + p * 37
+        s = s + p * 38
+        s = s + p * 39
+        s = s + p * 40
+        s = s + p * 41
+        s = s + p * 42
+        s = s + p * 43
+        s = s + p * 44
+        s = s + p * 45
+        s = s + p * 46
+        s = s + p * 47
+        s = s + p * 48
+        s = s + p * 49
+        s = s + p * 50
+        s
+    }
+    a(1, p) + a(2, p)
+}
+|}, 'w50, [], nothing, nothing, f -> f(3), g -> g(3))
+rb("w60_two_calls_60_lines", pe{|
+w60(p) := {
+    a(m, p) := {
+        s := m
+        s = s + p * 1
+        s = s + p * 2
+        s = s + p * 3
+        s = s + p * 4
+        s = s + p * 5
+        s = s + p * 6
+        s = s + p * 7
+        s = s + p * 8
+        s = s + p * 9
+        s = s + p * 10
+        s = s + p * 11
+        s = s + p * 12
+        s = s + p * 13
+        s = s + p * 14
+        s = s + p * 15
+        s = s + p * 16
+        s = s + p * 17
+        s = s + p * 18
+        s = s + p * 19
+        s = s + p * 20
+        s = s + p * 21
+        s = s + p * 22
+        s = s + p * 23
+        s = s + p * 24
+        s = s + p * 25
+        s = s + p * 26
+        s = s + p * 27
+        s = s + p * 28
+        s = s + p * 29
+        s = s + p * 30
+        s = s + p * 31
+        s = s + p * 32
+        s = s + p * 33
+        s = s + p * 34
+        s = s + p * 35
+        s = s + p * 36
+        s = s + p * 37
+        s = s + p * 38
+        s = s + p * 39
+        s = s + p * 40
+        s = s + p * 41
+        s = s + p * 42
+        s = s + p * 43
+        s = s + p * 44
+        s = s + p * 45
+        s = s + p * 46
+        s = s + p * 47
+        s = s + p * 48
+        s = s + p * 49
+        s = s + p * 50
+        s = s + p * 51
+        s = s + p * 52
+        s = s + p * 53
+        s = s + p * 54
+        s = s + p * 55
+        s = s + p * 56
+        s = s + p * 57
+        s = s + p * 58
+        s = s + p * 59
+        s = s + p * 60
+        s
+    }
+    a(1, p) + a(2, p)
+}
+|}, 'w60, [], nothing, nothing, f -> f(3), g -> g(3))
+rb("w70_two_calls_70_lines", pe{|
+w70(p) := {
+    a(m, p) := {
+        s := m
+        s = s + p * 1
+        s = s + p * 2
+        s = s + p * 3
+        s = s + p * 4
+        s = s + p * 5
+        s = s + p * 6
+        s = s + p * 7
+        s = s + p * 8
+        s = s + p * 9
+        s = s + p * 10
+        s = s + p * 11
+        s = s + p * 12
+        s = s + p * 13
+        s = s + p * 14
+        s = s + p * 15
+        s = s + p * 16
+        s = s + p * 17
+        s = s + p * 18
+        s = s + p * 19
+        s = s + p * 20
+        s = s + p * 21
+        s = s + p * 22
+        s = s + p * 23
+        s = s + p * 24
+        s = s + p * 25
+        s = s + p * 26
+        s = s + p * 27
+        s = s + p * 28
+        s = s + p * 29
+        s = s + p * 30
+        s = s + p * 31
+        s = s + p * 32
+        s = s + p * 33
+        s = s + p * 34
+        s = s + p * 35
+        s = s + p * 36
+        s = s + p * 37
+        s = s + p * 38
+        s = s + p * 39
+        s = s + p * 40
+        s = s + p * 41
+        s = s + p * 42
+        s = s + p * 43
+        s = s + p * 44
+        s = s + p * 45
+        s = s + p * 46
+        s = s + p * 47
+        s = s + p * 48
+        s = s + p * 49
+        s = s + p * 50
+        s = s + p * 51
+        s = s + p * 52
+        s = s + p * 53
+        s = s + p * 54
+        s = s + p * 55
+        s = s + p * 56
+        s = s + p * 57
+        s = s + p * 58
+        s = s + p * 59
+        s = s + p * 60
+        s = s + p * 61
+        s = s + p * 62
+        s = s + p * 63
+        s = s + p * 64
+        s = s + p * 65
+        s = s + p * 66
+        s = s + p * 67
+        s = s + p * 68
+        s = s + p * 69
+        s = s + p * 70
+        s
+    }
+    a(1, p) + a(2, p)
+}
+|}, 'w70, [], nothing, nothing, f -> f(3), g -> g(3))
+rb("w80_two_calls_80_lines", pe{|
+w80(p) := {
+    a(m, p) := {
+        s := m
+        s = s + p * 1
+        s = s + p * 2
+        s = s + p * 3
+        s = s + p * 4
+        s = s + p * 5
+        s = s + p * 6
+        s = s + p * 7
+        s = s + p * 8
+        s = s + p * 9
+        s = s + p * 10
+        s = s + p * 11
+        s = s + p * 12
+        s = s + p * 13
+        s = s + p * 14
+        s = s + p * 15
+        s = s + p * 16
+        s = s + p * 17
+        s = s + p * 18
+        s = s + p * 19
+        s = s + p * 20
+        s = s + p * 21
+        s = s + p * 22
+        s = s + p * 23
+        s = s + p * 24
+        s = s + p * 25
+        s = s + p * 26
+        s = s + p * 27
+        s = s + p * 28
+        s = s + p * 29
+        s = s + p * 30
+        s = s + p * 31
+        s = s + p * 32
+        s = s + p * 33
+        s = s + p * 34
+        s = s + p * 35
+        s = s + p * 36
+        s = s + p * 37
+        s = s + p * 38
+        s = s + p * 39
+        s = s + p * 40
+        s = s + p * 41
+        s = s + p * 42
+        s = s + p * 43
+        s = s + p * 44
+        s = s + p * 45
+        s = s + p * 46
+        s = s + p * 47
+        s = s + p * 48
+        s = s + p * 49
+        s = s + p * 50
+        s = s + p * 51
+        s = s + p * 52
+        s = s + p * 53
+        s = s + p * 54
+        s = s + p * 55
+        s = s + p * 56
+        s = s + p * 57
+        s = s + p * 58
+        s = s + p * 59
+        s = s + p * 60
+        s = s + p * 61
+        s = s + p * 62
+        s = s + p * 63
+        s = s + p * 64
+        s = s + p * 65
+        s = s + p * 66
+        s = s + p * 67
+        s = s + p * 68
+        s = s + p * 69
+        s = s + p * 70
+        s = s + p * 71
+        s = s + p * 72
+        s = s + p * 73
+        s = s + p * 74
+        s = s + p * 75
+        s = s + p * 76
+        s = s + p * 77
+        s = s + p * 78
+        s = s + p * 79
+        s = s + p * 80
+        s
+    }
+    a(1, p) + a(2, p)
+}
+|}, 'w80, [], nothing, nothing, f -> f(3), g -> g(3))
+rb("w90_two_calls_90_lines", pe{|
+w90(p) := {
+    a(m, p) := {
+        s := m
+        s = s + p * 1
+        s = s + p * 2
+        s = s + p * 3
+        s = s + p * 4
+        s = s + p * 5
+        s = s + p * 6
+        s = s + p * 7
+        s = s + p * 8
+        s = s + p * 9
+        s = s + p * 10
+        s = s + p * 11
+        s = s + p * 12
+        s = s + p * 13
+        s = s + p * 14
+        s = s + p * 15
+        s = s + p * 16
+        s = s + p * 17
+        s = s + p * 18
+        s = s + p * 19
+        s = s + p * 20
+        s = s + p * 21
+        s = s + p * 22
+        s = s + p * 23
+        s = s + p * 24
+        s = s + p * 25
+        s = s + p * 26
+        s = s + p * 27
+        s = s + p * 28
+        s = s + p * 29
+        s = s + p * 30
+        s = s + p * 31
+        s = s + p * 32
+        s = s + p * 33
+        s = s + p * 34
+        s = s + p * 35
+        s = s + p * 36
+        s = s + p * 37
+        s = s + p * 38
+        s = s + p * 39
+        s = s + p * 40
+        s = s + p * 41
+        s = s + p * 42
+        s = s + p * 43
+        s = s + p * 44
+        s = s + p * 45
+        s = s + p * 46
+        s = s + p * 47
+        s = s + p * 48
+        s = s + p * 49
+        s = s + p * 50
+        s = s + p * 51
+        s = s + p * 52
+        s = s + p * 53
+        s = s + p * 54
+        s = s + p * 55
+        s = s + p * 56
+        s = s + p * 57
+        s = s + p * 58
+        s = s + p * 59
+        s = s + p * 60
+        s = s + p * 61
+        s = s + p * 62
+        s = s + p * 63
+        s = s + p * 64
+        s = s + p * 65
+        s = s + p * 66
+        s = s + p * 67
+        s = s + p * 68
+        s = s + p * 69
+        s = s + p * 70
+        s = s + p * 71
+        s = s + p * 72
+        s = s + p * 73
+        s = s + p * 74
+        s = s + p * 75
+        s = s + p * 76
+        s = s + p * 77
+        s = s + p * 78
+        s = s + p * 79
+        s = s + p * 80
+        s = s + p * 81
+        s = s + p * 82
+        s = s + p * 83
+        s = s + p * 84
+        s = s + p * 85
+        s = s + p * 86
+        s = s + p * 87
+        s = s + p * 88
+        s = s + p * 89
+        s = s + p * 90
+        s
+    }
+    a(1, p) + a(2, p)
+}
+|}, 'w90, [], nothing, nothing, f -> f(3), g -> g(3))
+rb("w95_two_calls_95_lines", pe{|
+w95(p) := {
+    a(m, p) := {
+        s := m
+        s = s + p * 1
+        s = s + p * 2
+        s = s + p * 3
+        s = s + p * 4
+        s = s + p * 5
+        s = s + p * 6
+        s = s + p * 7
+        s = s + p * 8
+        s = s + p * 9
+        s = s + p * 10
+        s = s + p * 11
+        s = s + p * 12
+        s = s + p * 13
+        s = s + p * 14
+        s = s + p * 15
+        s = s + p * 16
+        s = s + p * 17
+        s = s + p * 18
+        s = s + p * 19
+        s = s + p * 20
+        s = s + p * 21
+        s = s + p * 22
+        s = s + p * 23
+        s = s + p * 24
+        s = s + p * 25
+        s = s + p * 26
+        s = s + p * 27
+        s = s + p * 28
+        s = s + p * 29
+        s = s + p * 30
+        s = s + p * 31
+        s = s + p * 32
+        s = s + p * 33
+        s = s + p * 34
+        s = s + p * 35
+        s = s + p * 36
+        s = s + p * 37
+        s = s + p * 38
+        s = s + p * 39
+        s = s + p * 40
+        s = s + p * 41
+        s = s + p * 42
+        s = s + p * 43
+        s = s + p * 44
+        s = s + p * 45
+        s = s + p * 46
+        s = s + p * 47
+        s = s + p * 48
+        s = s + p * 49
+        s = s + p * 50
+        s = s + p * 51
+        s = s + p * 52
+        s = s + p * 53
+        s = s + p * 54
+        s = s + p * 55
+        s = s + p * 56
+        s = s + p * 57
+        s = s + p * 58
+        s = s + p * 59
+        s = s + p * 60
+        s = s + p * 61
+        s = s + p * 62
+        s = s + p * 63
+        s = s + p * 64
+        s = s + p * 65
+        s = s + p * 66
+        s = s + p * 67
+        s = s + p * 68
+        s = s + p * 69
+        s = s + p * 70
+        s = s + p * 71
+        s = s + p * 72
+        s = s + p * 73
+        s = s + p * 74
+        s = s + p * 75
+        s = s + p * 76
+        s = s + p * 77
+        s = s + p * 78
+        s = s + p * 79
+        s = s + p * 80
+        s = s + p * 81
+        s = s + p * 82
+        s = s + p * 83
+        s = s + p * 84
+        s = s + p * 85
+        s = s + p * 86
+        s = s + p * 87
+        s = s + p * 88
+        s = s + p * 89
+        s = s + p * 90
+        s = s + p * 91
+        s = s + p * 92
+        s = s + p * 93
+        s = s + p * 94
+        s = s + p * 95
+        s
+    }
+    a(1, p) + a(2, p)
+}
+|}, 'w95, [], nothing, nothing, f -> f(3), g -> g(3))
+print("END")
