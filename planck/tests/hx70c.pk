@@ -1,0 +1,76 @@
+import pe
+import os
+
+hx_elems(e) := {
+    r := []
+    i := arity(e)
+    while (i > 0) {
+        i = i - 1
+        r = arg(e, i) :: r
+    }
+    r
+}
+hx_size(e) := if (type(e) == MExpr) hx_elems(e).foldl((a, x) -> a + hx_size(x), 1) else 1
+hx_heads(e, h) := if (type(e) == MExpr) hx_elems(e).foldl((a, x) -> a + hx_heads(x, h), if (head(e) == h) 1 else 0) else 0
+hx_has(e, s) := if (type(e) == Symbol) e == s else if (type(e) == MExpr) hx_elems(e).any(a -> hx_has(a, s)) else false
+hx_run(r) := eval(r, env_global())
+usual_arity := arity
+handled_term := 'F{10, 20}
+set_arity(v) := eval(`Set{arity, Quote{!v}}, env_global())
+arity_to_sixty() := set_arity(z -> 60)
+arity_one(x) := set_arity(z -> 60)
+ext_two() := 2
+hx_try(label, program, f, call_original, call_residual) := {
+    eval(program, env_global())
+    original := eval(f, env_global())
+    o := handle { call_original(original) } with (Error{m, _}, k) -> ("error", m)
+    set_arity(usual_arity)
+    print((label, "orig", o))
+    eval(program, env_global())
+    r := handle { pe::specialize(program, f, [('e, handled_term)]) } with (Error{m, _}, k) -> none
+    if (r == none) print((label, "resid", "specialize failed")) else {
+        g := hx_run(r)
+        v := handle { call_residual(g) } with (Error{m, _}, k) -> ("error", m)
+        set_arity(usual_arity)
+        print((label, "resid", v, "arity_kept", hx_has(r, 'arity), "size", hx_size(r), "while", hx_heads(r, 'While)))
+    }
+}
+print("START")
+hx_try("c1_fstring", pe{|
+fa_c1(e, x) := { s := f"a{x}b"; (s, arity(e) + x) }
+|}, 'fa_c1, g -> g(handled_term, 1), g -> g(1))
+hx_try("c2_float", pe{|
+fa_c2(e, x) := { y := 1.5; (y, arity(e) + x) }
+|}, 'fa_c2, g -> g(handled_term, 1), g -> g(1))
+hx_try("c3_not_neg", pe{|
+fa_c3(e, x) := { b := not(x == 1) and x != 2; (b, 0 - x, x % 3, x / 1, x <= 4, arity(e)) }
+|}, 'fa_c3, g -> g(handled_term, 1), g -> g(1))
+hx_try("c4_record", pe{|
+record Pt4{a, b}
+fa_c4(e, x) := { p := Pt4{1, x}; (Pt4::a(p), arity(e) + x) }
+|}, 'fa_c4, g -> g(handled_term, 1), g -> g(1))
+hx_try("c5_array_index_update", pe{|
+fa_c5(e, x) := { a := array_new(2); a[0] = 1; a[0] += x; (a[0], arity(e)) }
+|}, 'fa_c5, g -> g(handled_term, 1), g -> g(1))
+hx_try("c6_methods", pe{|
+fa_c6(e, x) := ("ab".length(), [1, 2].reverse(), arity(e) + x)
+|}, 'fa_c6, g -> g(handled_term, 1), g -> g(1))
+hx_try("c7_program_module", pe{|
+module mc7 {
+    export f(x) := x + 1
+}
+fa_c7(e, x) := mc7::f(x) + arity(e)
+|}, 'fa_c7, g -> g(handled_term, 1), g -> g(1))
+hx_try("c8_tuple_destructure", pe{|
+fa_c8(e, x) := { (p, q) := (x, 2); p + q + arity(e) }
+|}, 'fa_c8, g -> g(handled_term, 1), g -> g(1))
+hx_try("c9_default_arg", pe{|
+kd9(a, b = 3) := a + b
+fa_c9(e, x) := kd9(x) + arity(e)
+|}, 'fa_c9, g -> g(handled_term, 1), g -> g(1))
+hx_try("c10_param_named_head", pe{|
+c10h(head) := head
+qc10(x) := handle { h := head(x); h } with (Error{_, _}, k) -> { k(1) + k(2) }
+fa_c10(e, x) := qc10(x) + arity(e) + c10h(0)
+|}, 'fa_c10, g -> g(handled_term, 5), g -> g(5))
+print("END")

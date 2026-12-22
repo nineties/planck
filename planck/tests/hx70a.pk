@@ -1,0 +1,75 @@
+import pe
+import os
+
+hx_elems(e) := {
+    r := []
+    i := arity(e)
+    while (i > 0) {
+        i = i - 1
+        r = arg(e, i) :: r
+    }
+    r
+}
+hx_size(e) := if (type(e) == MExpr) hx_elems(e).foldl((a, x) -> a + hx_size(x), 1) else 1
+hx_heads(e, h) := if (type(e) == MExpr) hx_elems(e).foldl((a, x) -> a + hx_heads(x, h), if (head(e) == h) 1 else 0) else 0
+hx_has(e, s) := if (type(e) == Symbol) e == s else if (type(e) == MExpr) hx_elems(e).any(a -> hx_has(a, s)) else false
+hx_run(r) := eval(r, env_global())
+usual_arity := arity
+handled_term := 'F{10, 20}
+set_arity(v) := eval(`Set{arity, Quote{!v}}, env_global())
+arity_to_sixty() := set_arity(z -> 60)
+arity_one(x) := set_arity(z -> 60)
+ext_two() := 2
+hx_try(label, program, f, call_original, call_residual) := {
+    eval(program, env_global())
+    original := eval(f, env_global())
+    o := handle { call_original(original) } with (Error{m, _}, k) -> ("error", m)
+    set_arity(usual_arity)
+    print((label, "orig", o))
+    eval(program, env_global())
+    r := handle { pe::specialize(program, f, [('e, handled_term)]) } with (Error{m, _}, k) -> none
+    if (r == none) print((label, "resid", "specialize failed")) else {
+        g := hx_run(r)
+        v := handle { call_residual(g) } with (Error{m, _}, k) -> ("error", m)
+        set_arity(usual_arity)
+        print((label, "resid", v, "arity_kept", hx_has(r, 'arity), "size", hx_size(r), "while", hx_heads(r, 'While)))
+    }
+}
+print("START")
+hx_try("a1_for_break", pe{|
+fa1(e, x) := { s := 0; for (i in list::range(0, 5)) { if (i == x) break else 0; s = s + arity(e) }; s + ext_two() }
+|}, 'fa1, g -> g(handled_term, 3), g -> g(3))
+hx_try("a2_while_continue_return", pe{|
+fa2(e, x) := { i := 0; s := 0; while (i < 6) { i = i + 1; if (i == x) continue else 0; if (i == 5) return s + ext_two() else 0; s = s + arity(e) }; s }
+|}, 'fa2, g -> g(handled_term, 2), g -> g(2))
+hx_try("a3_k_twice_top_const", pe{|
+base3 := 10
+qa3(x) := handle { y := 10 / x; y + base3 } with (Error{_, _}, k) -> { k(1) + k(2) }
+fa3(e, x) := { ext_two() + qa3(x) + arity(e) }
+|}, 'fa3, g -> g(handled_term, 0), g -> g(0))
+hx_try("a4_k_twice_identical_list", pe{|
+qa4(x) := handle { xs := [x, 1]; q := 10 / x; xs } with (Error{_, _}, k) -> { a := k(0); b := k(0); identical(a, b) }
+fa4(e, x) := { t := ext_two(); (qa4(x), arity(e) + t) }
+|}, 'fa4, g -> g(handled_term, 0), g -> g(0))
+hx_try("a5_index_top_constructor", pe{|
+conf5 := Pk{1, 2, 3}
+fa5(e, x) := { i := 0; s := 0; while (i < 3) { s = s + conf5[i]; i = i + 1 }; s + arity(e) + ext_two() + x }
+|}, 'fa5, g -> g(handled_term, 0), g -> g(0))
+hx_try("a6_map_lambda_outside", pe{|
+fa6(e, x) := [1, 2].map(z -> z + ext_two()).foldl((a, b) -> a + b, arity(e) + x)
+|}, 'fa6, g -> g(handled_term, 0), g -> g(0))
+hx_try("a7_recursion_outside", pe{|
+sum7(n) := if (n == 0) ext_two() else n + sum7(n - 1)
+fa7(e, x) := sum7(3) + arity(e) + x
+|}, 'fa7, g -> g(handled_term, 0), g -> g(0))
+hx_try("a8_k_kept_called_twice_after", pe{|
+fa8(e, x) := { ks := []; n := 0; t := handle { v := 10 / x; n = n + 1; v + arity(e) } with (Error{_, _}, k) -> { ks = [k]; 0 }; k1 := ks.first(); a := k1(1); b := k1(2); [a, b, t, n, ext_two()] }
+|}, 'fa8, g -> g(handled_term, 0), g -> g(0))
+hx_try("a9_top_limit_while", pe{|
+lim9 := 4
+fa9(e, x) := { s := 0; i := 0; while (i < lim9) { s = s + i; i = i + 1 }; s + ext_two() + arity(e) + x }
+|}, 'fa9, g -> g(handled_term, 0), g -> g(0))
+hx_try("a10_for_return", pe{|
+fa10(e, x) := { for (i in list::range(0, 4)) { if (i == 2) return i * 10 + arity(e) + ext_two() + x else 0 }; 0 }
+|}, 'fa10, g -> g(handled_term, 0), g -> g(0))
+print("END")

@@ -1,0 +1,61 @@
+import pe
+
+hx_elems(e) := {
+    r := []
+    i := arity(e)
+    while (i > 0) {
+        i = i - 1
+        r = arg(e, i) :: r
+    }
+    r
+}
+hx_size(e) := if (type(e) == MExpr) hx_elems(e).foldl((a, x) -> a + hx_size(x), 1) else 1
+set_global(n, v) := eval(`Set{!n, Quote{!v}}, env_global())
+u_arity := arity
+u_type := type
+u_add := int_add
+nothing() := 0
+first := xs -> 7
+restore() := { set_global('arity, u_arity); set_global('type, u_type); set_global('int_add, u_add) }
+boom_arity := x -> if (u_type(x) == MExpr and head(x) == 'Boom) 60 else u_arity(x)
+boom_type := v -> if (identical(v, 'boom)) Int else u_type(v)
+odd_type := v -> if (identical(v, 3)) String else u_type(v)
+odd_add := (a, b) -> if (identical(a, 7777)) u_add(u_add(a, b), 1000) else u_add(a, b)
+rb(label, prog, entry, statics, pre, post, call_original, call_residual) := {
+    eval(prog, env_global())
+    f := eval(entry, env_global())
+    pre()
+    post()
+    o := handle { handle { call_original(f) } with (Amb{}, k) -> "amb" } with (Error{m, _}, k) -> ("error", m)
+    restore()
+    print((label, "orig", o))
+    eval(prog, env_global())
+    pre()
+    r := handle { handle { pe::specialize(prog, entry, statics) } with (Amb{}, k) -> "pe-amb" } with (Error{m, _}, k) -> ("pe-error", m)
+    if (type(r) != MExpr) { restore(); print((label, "resid", r)) } else {
+        post()
+        g := eval(r, env_global())
+        v := handle { handle { call_residual(g) } with (Amb{}, k) -> "amb" } with (Error{m, _}, k) -> ("error", m)
+        restore()
+        print((label, "resid", v, "size", hx_size(r)))
+    }
+}
+print("START")
+rb("m7_arity_redefined_after", pe{|
+em7(a, y) := arity('Boom{1, 2}) + a + y
+|}, 'em7, [('a, 3)], nothing, () -> set_global('arity, boom_arity), f -> f(3, 0), g -> g(0))
+rb("m8_module_own_arity", pe{|
+module mm8 {
+    arity(x) := 60
+    export run(t) := arity(t)
+}
+em8(a, y) := mm8::run('F{1, 2}) + a + y
+|}, 'em8, [('a, 3)], nothing, nothing, f -> f(3, 0), g -> g(0))
+rb("m9_record_field_arity", pe{|
+record R9m{arity}
+em9(a, y) := { r := R9m{z -> 60}; R9m::arity(r)('F{1, 2}) + a + y }
+|}, 'em9, [('a, 3)], nothing, nothing, f -> f(3, 0), g -> g(0))
+rb("m10_global_first_and_method_first", pe{|
+em10(a, y) := [a, 2].first() + first([7]) + y
+|}, 'em10, [('a, 3)], () -> set_global('first, xs -> 99), nothing, f -> f(3, 0), g -> g(0))
+print("END")

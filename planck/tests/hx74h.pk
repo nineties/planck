@@ -1,0 +1,78 @@
+import pe
+import os
+
+hx_elems(e) := {
+    r := []
+    i := arity(e)
+    while (i > 0) {
+        i = i - 1
+        r = arg(e, i) :: r
+    }
+    r
+}
+hx_size(e) := if (type(e) == MExpr) hx_elems(e).foldl((a, x) -> a + hx_size(x), 1) else 1
+hx_heads(e, h) := if (type(e) == MExpr) hx_elems(e).foldl((a, x) -> a + hx_heads(x, h), if (head(e) == h) 1 else 0) else 0
+hx_has(e, s) := if (type(e) == Symbol) e == s else if (type(e) == MExpr) hx_elems(e).any(a -> hx_has(a, s)) else false
+hx_run(r) := eval(r, env_global())
+usual_arity := arity
+handled_term := 'F{10, 20}
+set_arity(v) := eval(`Set{arity, Quote{!v}}, env_global())
+arity_to_sixty() := set_arity(z -> 60)
+arity_one(x) := set_arity(z -> 60)
+ext_two() := 2
+hx_try(label, program, f, call_original, call_residual) := {
+    eval(program, env_global())
+    original := eval(f, env_global())
+    o := handle { call_original(original) } with (Error{m, _}, k) -> ("error", m)
+    set_arity(usual_arity)
+    print((label, "orig", o))
+    eval(program, env_global())
+    r := handle { pe::specialize(program, f, [('e, handled_term)]) } with (Error{m, _}, k) -> none
+    if (r == none) print((label, "resid", "specialize failed")) else {
+        g := hx_run(r)
+        v := handle { call_residual(g) } with (Error{m, _}, k) -> ("error", m)
+        set_arity(usual_arity)
+        print((label, "resid", v, "arity_kept", hx_has(r, 'arity), "size", hx_size(r), "while", hx_heads(r, 'While)))
+    }
+}
+print("START")
+inc_h(x) := x + 1
+dbl_h(x) := x * 2
+hx_try("h1_own_map_with_chosen_function", pe{|
+mm_h1(g, xs) := { r := []; for (x in xs) r = g(x) :: r; r }
+fa_h1(e, d, xs) := { h := if (d) inc_h else dbl_h; (mm_h1(h, xs), arity(e)) }
+|}, 'fa_h1, g -> g(handled_term, true, [1, 2]), g -> g(true, [1, 2]))
+hx_try("h2_apply_to_chosen_function", pe{|
+ap_h2(f, x) := f(x)
+fa_h2(e, d, x) := { h := if (d) inc_h else dbl_h; ap_h2(h, x) + arity(e) }
+|}, 'fa_h2, g -> g(handled_term, false, 5), g -> g(false, 5))
+hx_try("h3_function_from_list", pe{|
+fa_h3(e, i, x) := { fs := [inc_h, dbl_h]; fs[i](x) + arity(e) }
+|}, 'fa_h3, g -> g(handled_term, 1, 5), g -> g(1, 5))
+hx_try("h4_compose_chosen", pe{|
+co_h4(f, g) := y -> f(g(y))
+fa_h4(e, d, x) := { c := co_h4(if (d) inc_h else dbl_h, dbl_h); c(x) + arity(e) }
+|}, 'fa_h4, g -> g(handled_term, true, 5), g -> g(true, 5))
+hx_try("h5_map_method_with_program_function", pe{|
+fa_h5(e, xs) := (xs.map(inc_h), arity(e))
+|}, 'fa_h5, g -> g(handled_term, [1, 2]), g -> g([1, 2]))
+hx_try("h6_static_count_with_passed_function", pe{|
+cnt_h6(n, g, x) := if (n == 0) g(x) else cnt_h6(n - 1, g, x) + 1
+fa_h6(e, x) := { h := if (x > 100) inc_h else dbl_h; cnt_h6(arity(e), h, x) }
+|}, 'fa_h6, g -> g(handled_term, 5), g -> g(5))
+hx_try("h7_entry_recursion_with_argument_function", pe{|
+fa_h7(e, g, k) := if (k == 0) g(arity(e)) else fa_h7(e, g, k - 1) + 1
+|}, 'fa_h7, g -> g(handled_term, inc_h, 3), g -> g(inc_h, 3))
+hx_try("h8_mutual_recursion_with_argument_function", pe{|
+fb_h8(e, g, k) := if (k == 0) g(arity(e)) else fa_h8(e, g, k - 1) * 2
+fa_h8(e, g, k) := if (k == 0) g(0) else fb_h8(e, g, k - 1) + 1
+|}, 'fa_h8, g -> g(handled_term, inc_h, 3), g -> g(inc_h, 3))
+hx_try("h9_called_result_called", pe{|
+mk_h9(d) := if (d) inc_h else dbl_h
+fa_h9(e, d, x) := mk_h9(d)(x) + arity(e)
+|}, 'fa_h9, g -> g(handled_term, true, 5), g -> g(true, 5))
+hx_try("h10_parameter_named_like_program_function", pe{|
+sum_h10(n) := if (n == 0) 0 else n + sum_h10(n - 1)
+fa_h10(e, n) := { tw := sum_h10 -> sum_h10 * 2; sum_h10(n) + tw(n) + arity(e) }
+|}, 'fa_h10, g -> g(handled_term, 3), g -> g(3))
+print("END")

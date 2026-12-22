@@ -1,0 +1,82 @@
+import pe
+import os
+
+hx_elems(e) := {
+    r := []
+    i := arity(e)
+    while (i > 0) {
+        i = i - 1
+        r = arg(e, i) :: r
+    }
+    r
+}
+hx_size(e) := if (type(e) == MExpr) hx_elems(e).foldl((a, x) -> a + hx_size(x), 1) else 1
+hx_heads(e, h) := if (type(e) == MExpr) hx_elems(e).foldl((a, x) -> a + hx_heads(x, h), if (head(e) == h) 1 else 0) else 0
+hx_has(e, s) := if (type(e) == Symbol) e == s else if (type(e) == MExpr) hx_elems(e).any(a -> hx_has(a, s)) else false
+hx_run(r) := eval(r, env_global())
+usual_arity := arity
+handled_term := 'F{10, 20}
+set_arity(v) := eval(`Set{arity, Quote{!v}}, env_global())
+arity_to_sixty() := set_arity(z -> 60)
+arity_one(x) := set_arity(z -> 60)
+ext_two() := 2
+hx_try(label, program, f, call_original, call_residual) := {
+    eval(program, env_global())
+    original := eval(f, env_global())
+    o := handle { call_original(original) } with (Error{m, _}, k) -> ("error", m)
+    set_arity(usual_arity)
+    print((label, "orig", o))
+    eval(program, env_global())
+    r := handle { pe::specialize(program, f, [('e, handled_term)]) } with (Error{m, _}, k) -> none
+    if (r == none) print((label, "resid", "specialize failed")) else {
+        g := hx_run(r)
+        v := handle { call_residual(g) } with (Error{m, _}, k) -> ("error", m)
+        set_arity(usual_arity)
+        print((label, "resid", v, "arity_kept", hx_has(r, 'arity), "size", hx_size(r), "while", hx_heads(r, 'While)))
+    }
+}
+print("START")
+hx_try("j1_list_then_cons_argument", pe{|
+inc_j1(x) := x + 1
+fa_j1(e, g, d) := { fs := [inc_j1]; fs = g :: fs; fs[0](1); arity(e) + 1 }
+|}, 'fa_j1, g -> g(handled_term, arity_one, false), g -> g(arity_one, false))
+hx_try("j2_list_with_argument", pe{|
+inc_j2(x) := x + 1
+fa_j2(e, g, d) := { fs := [inc_j2, g]; fs[1](1); arity(e) + 1 }
+|}, 'fa_j2, g -> g(handled_term, arity_one, false), g -> g(arity_one, false))
+hx_try("j3_if_one_side_argument", pe{|
+inc_j3(x) := x + 1
+fa_j3(e, g, d) := { h := if (d) inc_j3 else g; h(1); arity(e) + 1 }
+|}, 'fa_j3, g -> g(handled_term, arity_one, false), g -> g(arity_one, false))
+hx_try("j4_record_field_argument", pe{|
+record R4j{f}
+fa_j4(e, g, d) := { r := R4j{g}; R4j::f(r)(1); arity(e) + 1 }
+|}, 'fa_j4, g -> g(handled_term, arity_one, false), g -> g(arity_one, false))
+hx_try("j5_tuple_with_argument", pe{|
+inc_j5(x) := x + 1
+fa_j5(e, g, d) := { (a, b) := (inc_j5, g); b(1); arity(e) + 1 }
+|}, 'fa_j5, g -> g(handled_term, arity_one, false), g -> g(arity_one, false))
+hx_try("j6_variable_reassigned_argument", pe{|
+inc_j6(x) := x + 1
+fa_j6(e, g, d) := { h := inc_j6; h = g; h(1); arity(e) + 1 }
+|}, 'fa_j6, g -> g(handled_term, arity_one, false), g -> g(arity_one, false))
+hx_try("j7_reassigned_in_branch", pe{|
+inc_j7(x) := x + 1
+fa_j7(e, g, d) := { h := inc_j7; if (d) 0 else { h = g }; h(1); arity(e) + 1 }
+|}, 'fa_j7, g -> g(handled_term, arity_one, false), g -> g(arity_one, false))
+hx_try("j8_loop_reassigns", pe{|
+inc_j8(x) := x + 1
+fa_j8(e, g, d) := { h := inc_j8; i := 0; while (i < 2) { h(1); h = g; i = i + 1 }; arity(e) + 1 }
+|}, 'fa_j8, g -> g(handled_term, arity_one, false), g -> g(arity_one, false))
+hx_try("j9_helper_twice_then_argument", pe{|
+inc_j9(x) := x + 1
+ap_j9(f, x) := f(x)
+fa_j9(e, g, d) := { ap_j9(inc_j9, 1); ap_j9(g, 1); arity(e) + 1 }
+|}, 'fa_j9, g -> g(handled_term, arity_one, false), g -> g(arity_one, false))
+hx_try("j10_program_module_calls_argument", pe{|
+module mj10 {
+    export run(k) := k(1)
+}
+fa_j10(e, g, d) := { mj10::run(g); arity(e) + 1 }
+|}, 'fa_j10, g -> g(handled_term, arity_one, false), g -> g(arity_one, false))
+print("END")

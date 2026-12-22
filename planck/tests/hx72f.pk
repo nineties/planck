@@ -1,0 +1,89 @@
+import pe
+import os
+
+hx_elems(e) := {
+    r := []
+    i := arity(e)
+    while (i > 0) {
+        i = i - 1
+        r = arg(e, i) :: r
+    }
+    r
+}
+hx_size(e) := if (type(e) == MExpr) hx_elems(e).foldl((a, x) -> a + hx_size(x), 1) else 1
+hx_heads(e, h) := if (type(e) == MExpr) hx_elems(e).foldl((a, x) -> a + hx_heads(x, h), if (head(e) == h) 1 else 0) else 0
+hx_has(e, s) := if (type(e) == Symbol) e == s else if (type(e) == MExpr) hx_elems(e).any(a -> hx_has(a, s)) else false
+hx_run(r) := eval(r, env_global())
+usual_arity := arity
+handled_term := 'F{10, 20}
+set_arity(v) := eval(`Set{arity, Quote{!v}}, env_global())
+arity_to_sixty() := set_arity(z -> 60)
+arity_one(x) := set_arity(z -> 60)
+ext_two() := 2
+hx_try(label, program, f, call_original, call_residual) := {
+    eval(program, env_global())
+    original := eval(f, env_global())
+    o := handle { call_original(original) } with (Error{m, _}, k) -> ("error", m)
+    set_arity(usual_arity)
+    print((label, "orig", o))
+    eval(program, env_global())
+    r := handle { pe::specialize(program, f, [('e, handled_term)]) } with (Error{m, _}, k) -> none
+    if (r == none) print((label, "resid", "specialize failed")) else {
+        g := hx_run(r)
+        v := handle { call_residual(g) } with (Error{m, _}, k) -> ("error", m)
+        set_arity(usual_arity)
+        print((label, "resid", v, "arity_kept", hx_has(r, 'arity), "size", hx_size(r), "while", hx_heads(r, 'While)))
+    }
+}
+print("START")
+module hxm {
+    export poke() := arity_to_sixty()
+}
+module hxs {
+    export box := array_new(1)
+    export bump() := { box[0] = 5 }
+}
+hx_reset() := { b := hxs::box; b[0] = 1 }
+hx_reset()
+module hx_cell {
+    init(self) := { self.v = 0 }
+    poke(self) := arity_to_sixty()
+    bump2(self) := hxs::bump()
+}
+hx_obj := hx_cell::new()
+hx_bump() := { b := hxs::box; b[0] = 5 }
+hx_apply(f) := { arity_to_sixty(); f(0) }
+set_go6() := eval(`Set{go6, Quote{!(z -> 50)}}, env_global())
+hx_try("f1_module_value_after_outside_bump", pe{|
+fa_f1(e, x) := { hx_bump(); hxs::box[0] + arity(e) + x }
+|}, 'fa_f1, g -> { hx_reset(); g(handled_term, 1) }, g -> { hx_reset(); g(1) })
+hx_try("f2_module_value_after_module_call", pe{|
+fa_f2(e, x) := { hxs::bump(); hxs::box[0] + arity(e) + x }
+|}, 'fa_f2, g -> { hx_reset(); g(handled_term, 1) }, g -> { hx_reset(); g(1) })
+hx_try("f3_module_value_after_method_bump", pe{|
+fa_f3(e, x) := { hx_obj.bump2(); hxs::box[0] + arity(e) + x }
+|}, 'fa_f3, g -> { hx_reset(); g(handled_term, 1) }, g -> { hx_reset(); g(1) })
+hx_try("f4_module_function_in_variable", pe{|
+fa_f4(e, x) := { g := hxm::poke; g(); arity(e) + x }
+|}, 'fa_f4, g -> g(handled_term, 1), g -> g(1))
+hx_try("f5_method_through_local_alias", pe{|
+fa_f5(e, x) := { o := hx_obj; o.poke(); arity(e) + x }
+|}, 'fa_f5, g -> g(handled_term, 1), g -> g(1))
+hx_try("f6_inner_shadows_top_rewritten", pe{|
+go6(n) := 100
+fa_f6(e, x) := { go6(n) := if (n == 0) arity(e) else go6(n - 1); set_go6(); go6(1) + x }
+|}, 'fa_f6, g -> g(handled_term, 1), g -> g(1))
+hx_try("f7_inner_recursion_calls_outside", pe{|
+fa_f7(e, x) := { go(n) := if (n == 0) 0 else { arity_to_sixty(); go(n - 1) }; go(1); arity(e) + x }
+|}, 'fa_f7, g -> g(handled_term, 1), g -> g(1))
+hx_try("f8_other_fn_inner_defun_same_name", pe{|
+other_f8() := { arity_to_sixty() := 0; arity_to_sixty() }
+fa_f8(e, x) := { arity_to_sixty(); arity(e) + x }
+|}, 'fa_f8, g -> g(handled_term, 1), g -> g(1))
+hx_try("f9_call_before_inner_defun_same_name", pe{|
+fa_f9(e, x) := { arity_to_sixty(); arity_to_sixty() := 0; arity(e) + x }
+|}, 'fa_f9, g -> g(handled_term, 1), g -> g(1))
+hx_try("f10_inner_fn_passed_to_outside", pe{|
+fa_f10(e, x) := { go(n) := arity(e) + n; hx_apply(go) + x }
+|}, 'fa_f10, g -> g(handled_term, 1), g -> g(1))
+print("END")

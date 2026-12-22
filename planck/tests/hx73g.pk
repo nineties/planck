@@ -1,0 +1,86 @@
+import pe
+import os
+
+hx_elems(e) := {
+    r := []
+    i := arity(e)
+    while (i > 0) {
+        i = i - 1
+        r = arg(e, i) :: r
+    }
+    r
+}
+hx_size(e) := if (type(e) == MExpr) hx_elems(e).foldl((a, x) -> a + hx_size(x), 1) else 1
+hx_heads(e, h) := if (type(e) == MExpr) hx_elems(e).foldl((a, x) -> a + hx_heads(x, h), if (head(e) == h) 1 else 0) else 0
+hx_has(e, s) := if (type(e) == Symbol) e == s else if (type(e) == MExpr) hx_elems(e).any(a -> hx_has(a, s)) else false
+hx_run(r) := eval(r, env_global())
+usual_arity := arity
+handled_term := 'F{10, 20}
+set_arity(v) := eval(`Set{arity, Quote{!v}}, env_global())
+arity_to_sixty() := set_arity(z -> 60)
+arity_one(x) := set_arity(z -> 60)
+ext_two() := 2
+hx_try(label, program, f, call_original, call_residual) := {
+    eval(program, env_global())
+    original := eval(f, env_global())
+    o := handle { call_original(original) } with (Error{m, _}, k) -> ("error", m)
+    set_arity(usual_arity)
+    print((label, "orig", o))
+    eval(program, env_global())
+    r := handle { pe::specialize(program, f, [('e, handled_term)]) } with (Error{m, _}, k) -> none
+    if (r == none) print((label, "resid", "specialize failed")) else {
+        g := hx_run(r)
+        v := handle { call_residual(g) } with (Error{m, _}, k) -> ("error", m)
+        set_arity(usual_arity)
+        print((label, "resid", v, "arity_kept", hx_has(r, 'arity), "size", hx_size(r), "while", hx_heads(r, 'While)))
+    }
+}
+print("START")
+hx_apply(f) := { arity_to_sixty(); f(0) }
+set_go7() := eval(`Set{go7, Quote{!(z -> 50)}}, env_global())
+hx_try("g1_inner_calls_outside", pe{|
+fa_g1(e, x) := { go() := arity_to_sixty(); go(); arity(e) + x }
+|}, 'fa_g1, g -> g(handled_term, 1), g -> g(1))
+hx_try("g2_inner_calls_top_helper_calling_outside", pe{|
+helper_g2() := arity_to_sixty()
+fa_g2(e, x) := { go() := helper_g2(); go(); arity(e) + x }
+|}, 'fa_g2, g -> g(handled_term, 1), g -> g(1))
+hx_try("g3_pure_inner_passed_to_outside", pe{|
+fa_g3(e, x) := { go(n) := n; hx_apply(go) + arity(e) + x }
+|}, 'fa_g3, g -> g(handled_term, 1), g -> g(1))
+hx_try("g4_inner_shadows_top_calling_outside", pe{|
+go(n) := arity_to_sixty()
+fa_g4(e, x) := { go(n) := 0; go(1); arity(e) + x }
+|}, 'fa_g4, g -> g(handled_term, 1), g -> g(1))
+hx_try("g5_top_pure_same_name_as_inner_elsewhere", pe{|
+go(n) := n
+other_g5() := { go(n) := arity_to_sixty(); go(1) }
+fa_g5(e, x) := go(0) + arity(e) + x
+|}, 'fa_g5, g -> g(handled_term, 1), g -> g(1))
+hx_try("g6_second_clause_calls_outside", pe{|
+k6(0) := 0
+k6(n) := { arity_to_sixty(); n }
+fa_g6(e, x) := { k6(1); arity(e) + x }
+|}, 'fa_g6, g -> g(handled_term, 1), g -> g(1))
+hx_try("g7_outside_sets_top_shadowed_by_inner", pe{|
+go7(n) := 2
+use7() := go7(0)
+fa_g7(e, x) := { go7(n) := 100; set_go7(); use7() + x + arity(e) - 100 + go7(0) }
+|}, 'fa_g7, g -> g(handled_term, 1), g -> g(1))
+hx_try("g8_top_lambda_calls_outside", pe{|
+h8 := () -> arity_to_sixty()
+fa_g8(e, x) := { h8(); arity(e) + x }
+|}, 'fa_g8, g -> g(handled_term, 1), g -> g(1))
+hx_try("g9_top_closure_assigns_function", pe{|
+g9 := none
+(() -> { g9 = () -> arity_to_sixty() })()
+fa_g9(e, x) := { g9(); arity(e) + x }
+|}, 'fa_g9, g -> g(handled_term, 1), g -> g(1))
+hx_try("g10_program_module_calls_top_helper", pe{|
+helper_g10() := arity_to_sixty()
+module mg10 {
+    export f() := helper_g10()
+}
+fa_g10(e, x) := { mg10::f(); arity(e) + x }
+|}, 'fa_g10, g -> g(handled_term, 1), g -> g(1))
+print("END")

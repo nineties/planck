@@ -1,0 +1,108 @@
+import pe
+import os
+
+hx_elems(e) := {
+    r := []
+    i := arity(e)
+    while (i > 0) {
+        i = i - 1
+        r = arg(e, i) :: r
+    }
+    r
+}
+hx_size(e) := if (type(e) == MExpr) hx_elems(e).foldl((a, x) -> a + hx_size(x), 1) else 1
+hx_heads(e, h) := if (type(e) == MExpr) hx_elems(e).foldl((a, x) -> a + hx_heads(x, h), if (head(e) == h) 1 else 0) else 0
+hx_has(e, s) := if (type(e) == Symbol) e == s else if (type(e) == MExpr) hx_elems(e).any(a -> hx_has(a, s)) else false
+hx_run(r) := eval(r, env_global())
+usual_arity := arity
+handled_term := 'F{10, 20}
+set_arity(v) := eval(`Set{arity, Quote{!v}}, env_global())
+arity_to_sixty() := set_arity(z -> 60)
+arity_one(x) := set_arity(z -> 60)
+ext_two() := 2
+hx_try(label, program, f, call_original, call_residual) := {
+    eval(program, env_global())
+    original := eval(f, env_global())
+    o := handle { call_original(original) } with (Error{m, _}, k) -> ("error", m)
+    set_arity(usual_arity)
+    print((label, "orig", o))
+    eval(program, env_global())
+    r := handle { pe::specialize(program, f, [('e, handled_term)]) } with (Error{m, _}, k) -> none
+    if (r == none) print((label, "resid", "specialize failed")) else {
+        g := hx_run(r)
+        v := handle { call_residual(g) } with (Error{m, _}, k) -> ("error", m)
+        set_arity(usual_arity)
+        print((label, "resid", v, "arity_kept", hx_has(r, 'arity), "size", hx_size(r), "while", hx_heads(r, 'While)))
+    }
+}
+print("START")
+hx_try("k1_module_second_clause_calls_argument", pe{|
+module mk1 {
+    export run(0, k) := 0
+    export run(n, k) := k(n)
+}
+fa_k1(e, g, d) := { mk1::run(1, g); arity(e) + 1 }
+|}, 'fa_k1, g -> g(handled_term, arity_one, false), g -> g(arity_one, false))
+hx_try("k2_module_through_two_program_functions", pe{|
+module mk2 {
+    export run(k) := st2a(k)
+}
+st2a(k) := st2b(k)
+st2b(k) := k(1)
+fa_k2(e, g, d) := { mk2::run(g); arity(e) + 1 }
+|}, 'fa_k2, g -> g(handled_term, arity_one, false), g -> g(arity_one, false))
+hx_try("k3_module_through_mutual_recursion", pe{|
+module mk3 {
+    export run(k) := pa3(k, 2)
+}
+pa3(k, n) := pb3(k, n)
+pb3(k, n) := if (n == 0) k(1) else pa3(k, n - 1)
+fa_k3(e, g, d) := { mk3::run(g); arity(e) + 1 }
+|}, 'fa_k3, g -> g(handled_term, arity_one, false), g -> g(arity_one, false))
+hx_try("k4_module_inner_helper_calls_argument", pe{|
+module mk4 {
+    hp4(k) := k(1)
+    export run(k) := hp4(k)
+}
+fa_k4(e, g, d) := { mk4::run(g); arity(e) + 1 }
+|}, 'fa_k4, g -> g(handled_term, arity_one, false), g -> g(arity_one, false))
+hx_try("k5_record_field_function_calls_argument", pe{|
+record R5k{f}
+inner5(k) := k(1)
+fa_k5(e, g, d) := { r := R5k{inner5}; R5k::f(r)(g); arity(e) + 1 }
+|}, 'fa_k5, g -> g(handled_term, arity_one, false), g -> g(arity_one, false))
+hx_try("k6_module_function_in_variable", pe{|
+module mk6 {
+    export run(k) := k(1)
+}
+fa_k6(e, g, d) := { h := mk6::run; h(g); arity(e) + 1 }
+|}, 'fa_k6, g -> g(handled_term, arity_one, false), g -> g(arity_one, false))
+hx_try("k7_module_function_from_list", pe{|
+module mk7 {
+    export run(k) := k(1)
+}
+fa_k7(e, g, d) := { fs := [mk7::run]; fs[0](g); arity(e) + 1 }
+|}, 'fa_k7, g -> g(handled_term, arity_one, false), g -> g(arity_one, false))
+hx_try("k8_pure_module_inner_helper", pe{|
+module mk8 {
+    hp8(x) := x + 1
+    export f(x) := hp8(x)
+}
+fa_k8(e, g, d) := mk8::f(1) + arity(e)
+|}, 'fa_k8, g -> g(handled_term, arity_one, false), g -> g(arity_one, false))
+hx_try("k9_pure_module_calls_program_function", pe{|
+module mk9 {
+    export f(x) := tp9(x)
+}
+tp9(x) := x * 2
+fa_k9(e, g, d) := mk9::f(1) + arity(e)
+|}, 'fa_k9, g -> g(handled_term, arity_one, false), g -> g(arity_one, false))
+hx_try("k10_pure_module_mutual_recursion", pe{|
+module mk10 {
+    export f(n) := ev10(n)
+}
+ev10(n) := if (n == 0) true else od10(n - 1)
+od10(n) := if (n == 0) false else ev10(n - 1)
+fa_k10(e, g, d) := (mk10::f(3), arity(e))
+|}, 'fa_k10, g -> g(handled_term, arity_one, false), g -> g(arity_one, false))
+print("END")

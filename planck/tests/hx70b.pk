@@ -1,0 +1,81 @@
+import pe
+import os
+
+hx_elems(e) := {
+    r := []
+    i := arity(e)
+    while (i > 0) {
+        i = i - 1
+        r = arg(e, i) :: r
+    }
+    r
+}
+hx_size(e) := if (type(e) == MExpr) hx_elems(e).foldl((a, x) -> a + hx_size(x), 1) else 1
+hx_heads(e, h) := if (type(e) == MExpr) hx_elems(e).foldl((a, x) -> a + hx_heads(x, h), if (head(e) == h) 1 else 0) else 0
+hx_has(e, s) := if (type(e) == Symbol) e == s else if (type(e) == MExpr) hx_elems(e).any(a -> hx_has(a, s)) else false
+hx_run(r) := eval(r, env_global())
+usual_arity := arity
+handled_term := 'F{10, 20}
+set_arity(v) := eval(`Set{arity, Quote{!v}}, env_global())
+arity_to_sixty() := set_arity(z -> 60)
+arity_one(x) := set_arity(z -> 60)
+ext_two() := 2
+hx_try(label, program, f, call_original, call_residual) := {
+    eval(program, env_global())
+    original := eval(f, env_global())
+    o := handle { call_original(original) } with (Error{m, _}, k) -> ("error", m)
+    set_arity(usual_arity)
+    print((label, "orig", o))
+    eval(program, env_global())
+    r := handle { pe::specialize(program, f, [('e, handled_term)]) } with (Error{m, _}, k) -> none
+    if (r == none) print((label, "resid", "specialize failed")) else {
+        g := hx_run(r)
+        v := handle { call_residual(g) } with (Error{m, _}, k) -> ("error", m)
+        set_arity(usual_arity)
+        print((label, "resid", v, "arity_kept", hx_has(r, 'arity), "size", hx_size(r), "while", hx_heads(r, 'While)))
+    }
+}
+print("START")
+module hxm {
+    export poke() := arity_to_sixty()
+}
+unwrap(os::write_file("tmp-hawk70-set.pk", "set_arity(z -> 60)\n"))
+set_fb6v(v) := eval(`Set{fb6, Quote{!v}}, env_global())
+set_fb6() := set_fb6v(z -> 50)
+set_lim7v(v) := eval(`Set{lim7, Quote{!v}}, env_global())
+hx_try("b1_h9", pe{|
+fa_b1(e, x) := { arity_to_sixty(); arity(e) + x }
+|}, 'fa_b1, g -> g(handled_term, 1), g -> g(1))
+hx_try("b2_same_name_set_elsewhere", pe{|
+other_b2() := { arity_to_sixty := 0; arity_to_sixty = 1; arity_to_sixty }
+fa_b2(e, x) := { arity_to_sixty(); arity(e) + x }
+|}, 'fa_b2, g -> g(handled_term, 1), g -> g(1))
+hx_try("b3_function_argument", pe{|
+fa_b3(e, f) := { f(); arity(e) + 1 }
+|}, 'fa_b3, g -> g(handled_term, arity_to_sixty), g -> g(arity_to_sixty))
+hx_try("b4_outside_module_function", pe{|
+fa_b4(e, x) := { hxm::poke(); arity(e) + x }
+|}, 'fa_b4, g -> g(handled_term, 1), g -> g(1))
+hx_try("b5_load_file", pe{|
+fa_b5(e, x) := { load("tmp-hawk70-set.pk", env_global()); arity(e) + x }
+|}, 'fa_b5, g -> g(handled_term, 1), g -> g(1))
+hx_try("b6_outside_sets_program_function", pe{|
+fb6(z) := 2
+fa_b6(e, x) := { set_fb6(); fb6(x) + arity(e) }
+|}, 'fa_b6, g -> { set_fb6v(z -> 2); g(handled_term, 0) }, g -> { set_fb6v(z -> 2); g(0) })
+hx_try("b7_outside_sets_top_value", pe{|
+lim7 := 3
+fa_b7(e, x) := { set_lim7v(10); lim7 + x + arity(e) }
+|}, 'fa_b7, g -> { set_lim7v(3); g(handled_term, 0) }, g -> { set_lim7v(3); g(0) })
+hx_try("b8_unreached_outside", pe{|
+dead_b8() := arity_to_sixty()
+fa_b8(e, x) := arity(e) + x
+|}, 'fa_b8, g -> g(handled_term, 1), g -> g(1))
+hx_try("b9_visible_handler_outside", pe{|
+qa9(x) := handle { 10 / x } with (Error{_, _}, k) -> { arity_to_sixty(); k(1) }
+fa_b9(e, x) := { y := qa9(x); arity(e) + y }
+|}, 'fa_b9, g -> g(handled_term, 0), g -> g(0))
+hx_try("b10_map_outside_by_name", pe{|
+fa_b10(e, x) := { [1].map(arity_one); arity(e) + x }
+|}, 'fa_b10, g -> g(handled_term, 1), g -> g(1))
+print("END")
