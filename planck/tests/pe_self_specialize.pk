@@ -9,7 +9,8 @@ run(r) := eval(r, env_global())
 last_part(e) := arg(e, arity(e) - 1)
 inner(r) := arg(arg(r, 0), 1)
 
-text := unwrap(os::read_file("planck/lib/pe.pk"))
+text := unwrap(os::read_file("planck/tests/pe_self_orig.txt"))
+clock_parse := os::time_ns()
 self := none
 while (self == none) {
     t := parse(text)
@@ -18,15 +19,28 @@ while (self == none) {
     if (type(d) == MExpr and head(d) == 'Def and arg(d, 0) == 'pe) self = arg(arg(arg(d, 1), 0), 1)
 }
 
+parse_span := os::time_ns() - clock_parse
+print(f"PROF test parse_ns={parse_span}")
+clock_spec := os::time_ns()
 residual := pe::specialize(self, 'specialize, [])
+spec_span := os::time_ns() - clock_spec
+print(f"PROF test specialize_self_ns={spec_span}")
+clock_run := os::time_ns()
 again := run(residual)
+run_span := os::time_ns() - clock_run
+print(f"PROF test run_residual_ns={run_span}")
 
 agrees(prog, entry, statics, call, answer) := {
+    clock_a := os::time_ns()
     expected := pe::specialize(prog, entry, statics)
+    clock_b := os::time_ns()
     r := again(prog, entry, statics)
+    clock_c := os::time_ns()
     check(r == expected, true)
     check(call(run(expected)), answer)
     check(call(run(r)), answer)
+    clock_d := os::time_ns()
+    print(f"PROF test agrees entry={entry} expected_ns={clock_b - clock_a} again_ns={clock_c - clock_b} checks_ns={clock_d - clock_c}")
 }
 
 section("the residual of the partial evaluator has its own definitions")
