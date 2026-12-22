@@ -1,0 +1,15 @@
+import pe
+
+print("START")
+prog := pe{|
+q1(a, y) := a * 10 + y
+|}
+eval(prog, env_global())
+print(("q1", "orig", q1(3, 4)))
+module evil @ List {
+    export map(self, f) := []
+}
+print(("q1", "probe", [1, 2].map(x -> x)))
+r := pe::specialize(prog, 'q1, [('a, 3)])
+print(("q1", "resid", eval(r, env_global())(4)))
+print("END")
