@@ -2971,25 +2971,177 @@ module pe {
                         if (t == none) none else t.keys().filter(k -> not(hidden.member(k)))
                     }
                 }
-                fun redefinable
-                redefinable = x -> if (type(x) == Symbol) (if (x == 'eval) none else [])
-                    else if (type(x) != MExpr or head(x) == 'Quote) []
-                    else if (import_eval(x)) brought(x)
-                    else parts(x).foldl((acc, a) -> if (acc == none) none else {
-                        b := redefinable(a)
-                        if (b == none) none else acc.append(b)
-                    }, [])
-                builtins := effects.map(f -> arg(f, 0)).filter(f -> type(f) == Symbol and not(constant_names.member(f)))
-                listed_defs := redefinable(prog)
-                chosen := if (listed_defs == none) builtins else listed_defs.filter(x -> builtins.member(x))
-                bare := union(free(e), []).filter(x -> chosen.member(x) and not(binds(e, [x])))
-                if (bare == []) e else {
-                    getters := bare.map(x -> (x, term('Quote, [eval(term('Lambda, [term('Tuple, []), x]), env_global())])))
+                imported(x) := not(binds(prog, [arg(arg(arg(x, 1), 1), 0)])) and
+                    table::get(eval('used_libs, env_global()), arg(arg(x, 1), 0), false)
+                marked := effects.filter(t -> not(arg(t, 1).member('opaque))).map(t -> arg(t, 0))
+                receivers := ['planck_for, '_index_get, '_index_set]
+                printers := ['print, '_to_text]
+                typed_results := ['equal, 'not_equal, 'not, 'type, 'head, 'arity, 'int_add, 'int_sub, 'int_mul,
+                    'int_lt, 'int_le, 'int_gt, 'int_ge, 'int_quo, 'int_div, 'int_mod, nil_name, cons_name, empty_name,
+                    tail_name, cat_name, 'range, '_to_text].append(
+                    ['length, 'char_code, 'substring, 'concat, 'join_array, 'find_from, 'parse_int, 'char, 'string_cmp,
+                        'int_to_string].map(f -> member_of('string, f))).append(
+                    ['intern, 'name].map(f -> member_of('symbol, f))).append(
+                    ['new, 'len, 'has].map(f -> member_of('table, f))).append(
+                    ['new, 'cons, 'rest, 'is_nil, 'range].map(f -> member_of('list, f)))
+                ranged(a) := is_call_of(a, 'range) or is_call_of(a, member_of('list, 'range))
+                typed_value(a, typed, vals) := if (type(a) == Symbol)
+                        constant_names.member(a) or (typed.member(a) and not(vals.member(a)))
+                    else if (type(a) != MExpr) true
+                    else head(a) == 'Quote or head(a) == float_tag or
+                        (head(a) == 'Apply and arity(a) == 2 and typed_results.any(r -> r == arg(a, 0)))
+                fusable(v) := lambda_form(v) or (is_head(v, 'Fusion) and arity(v) == 2 and
+                    parts(v).all(w -> type(w) == Symbol or lambda_form(w)))
+                locals(t) := {
+                    fns := []
+                    vals := []
+                    resumes := []
+                    typed := []
+                    fun walk
+                    walk = x -> if (type(x) != MExpr or head(x) == 'Quote) none
+                        else if (head(x) == 'Defun and arity(x) == 2) {
+                            fns = arg(x, 0) :: fns
+                            walk(arg(x, 1))
+                        } else if ((head(x) == 'Def or head(x) == 'Set) and arity(x) == 2) {
+                            if (head(x) == 'Def and arg(x, 1) == none) none
+                            else if (type(arg(x, 0)) == Symbol and fusable(arg(x, 1))) fns = arg(x, 0) :: fns
+                            else vals = pattern_names(arg(x, 0)).append(vals)
+                            walk(arg(x, 1))
+                        } else if (head(x) == 'Handle and arity(x) == 2 and lambda_form(arg(x, 1)) and
+                                arity(arg(arg(x, 1), 0)) == 2) {
+                            vals = pattern_names(arg(arg(arg(x, 1), 0), 0)).append(vals)
+                            resumes = pattern_names(arg(arg(arg(x, 1), 0), 1)).append(resumes)
+                            walk(arg(x, 0))
+                            walk(arg(arg(x, 1), 1))
+                        } else if (is_call_of(x, 'planck_for) and is_pair(arg(x, 1)) and ranged(arg(arg(x, 1), 0)) and
+                                lambda_form(arg(arg(x, 1), 1)) and arity(arg(arg(arg(x, 1), 1), 0)) == 1 and
+                                type(arg(arg(arg(arg(x, 1), 1), 0), 0)) == Symbol) {
+                            typed = arg(arg(arg(arg(x, 1), 1), 0), 0) :: typed
+                            walk(arg(arg(x, 1), 0))
+                            walk(arg(arg(arg(x, 1), 1), 1))
+                        } else if (head(x) == 'Apply and arity(x) == 2 and lambda_form(arg(x, 0)) and
+                                is_head(arg(x, 1), 'Tuple) and arity(arg(arg(x, 0), 0)) == arity(arg(x, 1))) {
+                            ps := parts(arg(arg(x, 0), 0))
+                            xs := parts(arg(x, 1))
+                            list::range(0, ps.length()).each(i ->
+                                if (type(ps.nth(i)) == Symbol and typed_value(xs.nth(i), typed, vals))
+                                    typed = ps.nth(i) :: typed
+                                else vals = pattern_names(ps.nth(i)).append(vals))
+                            walk(arg(arg(x, 0), 1))
+                            xs.each(walk)
+                        } else if (head(x) == 'Lambda and arity(x) == 2) {
+                            vals = pattern_names(arg(x, 0)).append(vals)
+                            walk(arg(x, 1))
+                        } else parts(x).each(walk)
+                    walk(t)
+                    (fns, vals, resumes, typed)
+                }
+                everything := false
+                redefs := []
+                visited := []
+                halt() := {
+                    everything = true
+                    none
+                }
+                fun scan
+                fun callee
+                fun visit
+                scan_body(t) := scan(t, locals(t))
+                fixed_to_function(c, f) := arg(c, 0).member(f) and not(arg(c, 1).member(f))
+                passable(c, a) := if (type(a) != Symbol) true
+                    else if (constant_names.member(a) or fixed_to_function(c, a) or arg(c, 2).member(a)) true
+                    else if (typed_value(a, arg(c, 3), arg(c, 1))) true
+                    else if (arg(c, 1).member(a) or arg(c, 0).member(a)) false
+                    else if (section.member(a)) {
+                        visit(a)
+                        true
+                    } else marked.member(a)
+                callee = (f, xs, c) -> if (type(f) == Symbol) {
+                        if (arg(c, 2).member(f) or fixed_to_function(c, f)) none
+                        else if (arg(c, 1).member(f) or arg(c, 0).member(f) or arg(c, 3).member(f)) halt()
+                        else if (section.member(f)) visit(f)
+                        else if (not(marked.member(f))) halt()
+                        else if (receivers.member(f) and not(xs != [] and typed_value(xs.first(), arg(c, 3), arg(c, 1))))
+                            halt()
+                        else if (printers.member(f) and not(xs.all(a -> typed_value(a, arg(c, 3), arg(c, 1))))) halt()
+                        else {
+                            p := callers.find(p -> arg(p, 0) == f)
+                            if (p != none and xs.length() > arg(p, 1)) {
+                                g := xs.nth(arg(p, 1))
+                                if (type(g) == Symbol or is_head(g, 'Apply)) callee(g, [], c)
+                                else if (type(g) == MExpr and not(lambda_form(g) or fusable(g) or head(g) == 'Quote or
+                                        head(g) == float_tag)) halt()
+                                else none
+                            } else none
+                        }
+                    } else if (lambda_form(f)) none
+                    else if (is_head(f, 'Fusion) and arity(f) == 2) {
+                        callee(arg(f, 0), xs, c)
+                        callee(arg(f, 1), xs, c)
+                    } else if (is_head(f, 'If) and arity(f) == 3) {
+                        callee(arg(f, 1), xs, c)
+                        callee(arg(f, 2), xs, c)
+                    } else if (is_call_of(f, '_member) and is_pair(arg(f, 1)) and type(arg(arg(f, 1), 0)) == Symbol and
+                            marked.any(m -> m == f) and not(binds(prog, [arg(arg(f, 1), 0)])) and
+                            not(arg(c, 1).member(arg(arg(f, 1), 0)))) none
+                    else if (is_call_of(f, '_method) and is_pair(arg(f, 1)) and
+                            typed_value(arg(arg(f, 1), 0), arg(c, 3), arg(c, 1)) and xs.all(a -> passable(c, a))) none
+                    else halt()
+                scan = (x, c) -> if (everything or type(x) != MExpr) none
+                    else if (head(x) == 'Quote or head(x) == float_tag) none
+                    else if (head(x) == 'QuasiQuote) halt()
+                    else if (import_eval(x)) {
+                        b := brought(x)
+                        if (b == none) halt() else redefs = b.append(redefs)
+                    } else if (is_load(x)) (if (imported(x)) none else halt())
+                    else if (head(x) == 'Apply and arity(x) == 2) {
+                        if (not(is_head(arg(x, 1), 'Tuple))) halt()
+                        else {
+                            callee(arg(x, 0), parts(arg(x, 1)), c)
+                            scan(arg(x, 0), c)
+                            parts(arg(x, 1)).each(a -> scan(a, c))
+                        }
+                    } else parts(x).each(a -> scan(a, c))
+                visit = f -> if (not(visited.member(f))) {
+                        visited = f :: visited
+                        items.each(d -> if ((is_head(d, 'Defun) or is_head(d, 'Def) or is_head(d, 'Set)) and
+                            arity(d) == 2 and arg(d, 0) == f and arg(d, 1) != none) scan_body(arg(d, 1)))
+                    }
+                naming(d) := (is_head(d, 'Def) or is_head(d, 'Defun)) and arity(d) == 2 and type(arg(d, 0)) == Symbol
+                found := list::range(0, items.length()).find(i -> {
+                    d := items.nth(i)
+                    (is_head(d, 'Defun) or is_head(d, 'Def) or is_head(d, 'Set)) and arity(d) == 2 and
+                        arg(d, 0) == entry and arg(d, 1) != none
+                })
+                at := if (found == none) items.length() else found
+                visit(entry)
+                list::range(at + 1, items.length()).each(i -> {
+                    d := items.nth(i)
+                    if (naming(d)) {
+                        redefs = arg(d, 0) :: redefs
+                        if (arg(d, 1) != none and not(fusable(arg(d, 1)))) scan_body(arg(d, 1))
+                    } else if (not(is_head(d, 'Set) and arity(d) == 2 and fusable(arg(d, 1)))) scan_body(d)
+                })
+                before := list::range(0, at).concat_map(i -> {
+                    d := items.nth(i)
+                    if ((naming(d) or is_head(d, 'Set)) and arity(d) == 2 and type(arg(d, 0)) == Symbol) [arg(d, 0)] else []
+                })
+                loose := union(free(e), []).filter(x -> not(section.member(x) or before.member(x) or
+                    constant_names.member(x) or binds(e, [x])))
+                bare := if (everything) loose else loose.filter(x -> redefs.member(x))
+                getters := bare.concat_map(x -> {
+                    g := handle { eval(term('Lambda, [term('Tuple, ['_]), x]), env_global()) }
+                        with (Error{m, _}, k) -> none
+                    if (g == none) [] else [(x, term('Quote, [g]))]
+                })
+                if (getters == []) e else {
                     fun swap
                     swap = x -> if (type(x) == Symbol) {
                             g := getters.find(p -> arg(p, 0) == x)
-                            if (g == none) x else call(arg(g, 1), [])
-                        } else if (type(x) != MExpr or head(x) == 'Quote or head(x) == 'QuasiQuote) x
+                            if (g == none) x else call(arg(g, 1), [term('Quote, [x])])
+                        } else if (type(x) != MExpr or head(x) == 'Quote or head(x) == 'QuasiQuote or
+                            head(x) == float_tag) x
+                        else if (head(x) == 'Lambda and arity(x) == 2) term('Lambda, [arg(x, 0), swap(arg(x, 1))])
                         else term(head(x), parts(x).map(swap))
                     swap(e)
                 }

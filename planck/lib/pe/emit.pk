@@ -352,6 +352,13 @@ module emit {
         or (type(e) == List and e.any(p -> has_closure(p)))
         or (type(e) == MExpr and (has_closure(head(e)) or term_parts(e).any(p -> has_closure(p))))
 
+    fun pins
+    pins = e -> if (type(e) != MExpr) []
+        else if (is_form(e, 'Apply, 2) and is_form(arg(e, 0), 'Quote, 1) and type(arg(arg(e, 0), 0)) == Function and
+                is_form(arg(e, 1), 'Tuple, 1) and is_form(arg(arg(e, 1), 0), 'Quote, 1) and
+                type(arg(arg(arg(e, 1), 0), 0)) == Symbol) [arg(arg(arg(e, 1), 0), 0)]
+        else term_parts(e).concat_map(pins)
+
     written := ['Do, 'Def, 'Set, 'If, 'While]
 
     constant_pattern(p) := p == true or p == false or p == none or type(p) == Int or type(p) == String
@@ -792,6 +799,9 @@ module emit {
         held := upto(residuals.length()).filter(i -> definition_held(residuals.nth(i)) != none)
         if (held.length() > 0)
             return Err{f"pe::emit: the residual {held.first()} has the definition of {definition_held(residuals.nth(held.first()))}"}
+        fixed := upto(residuals.length()).filter(i -> pins(residuals.nth(i)) != [])
+        if (fixed.length() > 0)
+            return Err{f"pe::emit: the residual {fixed.first()} reads {pins(residuals.nth(fixed.first())).first()} fixed to its definition at specialization"}
         closed := upto(residuals.length()).filter(i -> has_closure(residuals.nth(i)))
         if (closed.length() > 0) return Err{f"pe::emit: the residual {closed.first()} has a closure in a constant"}
         unknown := residuals.map(r -> arg(residual_functions(r), 2))
