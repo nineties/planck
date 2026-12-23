@@ -3061,6 +3061,175 @@ module pe {
                     walk(t)
                     (fns, vals, resumes, typed, aliases, sets, loose, declared)
                 }
+                ctx(t, o) := {
+                    l := locals(t)
+                    (arg(l, 0), arg(l, 1), arg(l, 2), arg(l, 3), arg(l, 4), arg(l, 5), arg(l, 6), arg(l, 7), [], o)
+                }
+                with_bound(c, b) :=
+                    (arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4), arg(c, 5), arg(c, 6), arg(c, 7), b, arg(c, 9))
+                seeing := ['equal, 'not_equal]
+                flow := table::new()
+                flow_to := table::new()
+                flow_from := table::new()
+                gone := table::new()
+                lam_at := table::new()
+                lam_out := table::new()
+                lam_seq := 0
+                call_seq := 0
+                flow_ready := false
+                link(s, x) := if (x != 'drop) {
+                    flow_to.set(s, x :: flow_to.get(s, []))
+                    flow_from.set(x, s :: flow_from.get(x, []))
+                }
+                seed(s) := if (not(flow.has(s))) flow.set(s, [s])
+                fun binder_names
+                binder_names = x -> if (type(x) != MExpr or head(x) == 'Quote) []
+                    else if (head(x) == 'Lambda and arity(x) == 2)
+                        parts(arg(x, 0)).concat_map(pattern_names).append(binder_names(arg(x, 1)))
+                    else if ((head(x) == 'Def or head(x) == 'Defun) and arity(x) == 2)
+                        (if (type(arg(x, 0)) == Symbol) [arg(x, 0)] else pattern_names(arg(x, 0))).append(
+                            binder_names(arg(x, 1)))
+                    else parts(x).concat_map(binder_names)
+                statement(x) := (is_head(x, 'Def) or is_head(x, 'Defun) or is_head(x, 'Set)) and arity(x) == 2
+                fun ew
+                ew = (x, to, i, ln) -> if (type(x) == Symbol) {
+                        if (ln.has(x)) link(('v, i, x), to)
+                        if (section.member(x)) link(('d, x), to)
+                        else if (not(ln.has(x)) and not(constant_names.member(x))) {
+                            seed(('p, x))
+                            link(('p, x), to)
+                        }
+                    } else if (type(x) != MExpr or head(x) == 'Quote or head(x) == float_tag) none
+                    else if (lambda_form(x)) {
+                        n := lam_seq
+                        lam_seq = lam_seq + 1
+                        k := ('l, n)
+                        lam_at.set(n, (i, x))
+                        seed(k)
+                        link(k, to)
+                        parts(arg(x, 0)).each(p -> if (gone.has(k) or type(p) != Symbol)
+                            pattern_names(p).each(q -> link('other, ('v, i, q))))
+                        if (gone.has(k)) link(('r, n), 'out)
+                        ew(arg(x, 1), ('r, n), i, ln)
+                    } else if (head(x) == 'Apply and arity(x) == 2 and is_head(arg(x, 1), 'Tuple)) {
+                        n := call_seq
+                        call_seq = call_seq + 1
+                        ew(arg(x, 0), ('c, n), i, ln)
+                        got := flow.get(('c, n), [])
+                        lams := got.filter(v -> v != 'other and arg(v, 0) == 'l)
+                        loose_call := got.any(v -> v == 'other or (arg(v, 0) == 'p and not(seeing.member(arg(v, 1)))))
+                        xs := parts(arg(x, 1))
+                        aligned := not(xs.any(a -> is_head(a, 'Rest)))
+                        list::range(0, xs.length()).each(j -> {
+                            a := ('a, n, j)
+                            ew(xs.nth(j), a, i, ln)
+                            if (loose_call) link(a, 'out)
+                            lams.each(l -> {
+                                at := lam_at.get(arg(l, 1), none)
+                                ps := if (at == none) [] else parts(arg(arg(at, 1), 0))
+                                if (aligned and j < ps.length() and type(ps.nth(j)) == Symbol and plain_arg(xs.nth(j)))
+                                    link(a, ('v, arg(at, 0), ps.nth(j)))
+                                else link(a, 'out)
+                            })
+                        })
+                        lams.each(l -> link(('r, arg(l, 1)), to))
+                        if (loose_call) link('other, to)
+                    } else if (head(x) == 'Fusion and arity(x) == 2) {
+                        ew(arg(x, 0), to, i, ln)
+                        ew(arg(x, 1), to, i, ln)
+                    } else if (head(x) == 'If and arity(x) == 3) {
+                        ew(arg(x, 0), 'out, i, ln)
+                        ew(arg(x, 1), to, i, ln)
+                        ew(arg(x, 2), to, i, ln)
+                    } else if (head(x) == 'Do and arity(x) > 0) {
+                        es := parts(x)
+                        es.take(es.length() - 1).each(s -> ew(s, if (statement(s)) 'drop else 'out, i, ln))
+                        ew(es.last(), to, i, ln)
+                    } else if (statement(x)) {
+                        lhs := arg(x, 0)
+                        if (head(x) == 'Def and arg(x, 1) == none) none
+                        else if (type(lhs) == Symbol and ln.has(lhs)) {
+                            ew(arg(x, 1), ('v, i, lhs), i, ln)
+                            link(('v, i, lhs), to)
+                        } else {
+                            ew(arg(x, 1), 'out, i, ln)
+                            if (type(lhs) != Symbol) pattern_names(lhs).each(q -> link('other, ('v, i, q)))
+                            link('other, to)
+                        }
+                    } else if (head(x) == 'Handle and arity(x) == 2) {
+                        ew(arg(x, 0), to, i, ln)
+                        n := lam_seq
+                        ew(arg(x, 1), 'out, i, ln)
+                        if (lambda_form(arg(x, 1))) link(('r, n), to) else link('other, to)
+                    } else {
+                        parts(x).each(a -> ew(a, 'out, i, ln))
+                        link('other, to)
+                    }
+                spread() := {
+                    work := flow.keys()
+                    while (work != []) {
+                        s := work.first()
+                        work = work.rest()
+                        vs := flow.get(s, [])
+                        flow_to.get(s, []).each(x -> if (x != 'out) {
+                            old := flow.get(x, [])
+                            add := union(vs.filter(v -> not(old.member(v))), [])
+                            if (add != []) {
+                                flow.set(x, add.append(old))
+                                work = x :: work
+                            }
+                        })
+                    }
+                }
+                sink_out() := {
+                    work := flow_from.get('out, [])
+                    while (work != []) {
+                        s := work.first()
+                        work = work.rest()
+                        if (not(gone.has(s))) {
+                            gone.set(s, true)
+                            work = flow_from.get(s, []).append(work)
+                        }
+                    }
+                }
+                flow_size() := flow.keys().foldl((a, k) -> a + flow.get(k, []).length(), 0)
+                know_flow() := if (not(flow_ready)) {
+                    seed('other)
+                    scopes := table::new()
+                    items.foldl((i, d) -> {
+                        scopes.set(i, table_of(binder_names(if (statement(d) and type(arg(d, 0)) == Symbol) arg(d, 1) else d)))
+                        i + 1
+                    }, 0)
+                    more := true
+                    while (more) {
+                        before := (flow_size(), gone.len())
+                        flow_to = table::new()
+                        flow_from = table::new()
+                        lam_seq = 0
+                        call_seq = 0
+                        items.foldl((i, d) -> {
+                            ln := scopes.get(i, none)
+                            if (statement(d) and type(arg(d, 0)) == Symbol) {
+                                if (is_head(d, 'Def) and arg(d, 1) == none) none
+                                else ew(arg(d, 1), if (section.member(arg(d, 0))) ('d, arg(d, 0)) else 'out, i, ln)
+                            } else ew(d, 'out, i, ln)
+                            i + 1
+                        }, 0)
+                        link(('d, entry), 'out)
+                        spread()
+                        sink_out()
+                        more = (flow_size(), gone.len()) != before
+                    }
+                    list::range(0, lam_seq).each(n -> {
+                        at := lam_at.get(n, none)
+                        lam_out.set(at, lam_out.get(at, false) or gone.has(('l, n)))
+                    })
+                    flow_ready = true
+                }
+                lam_gone(o, x) := {
+                    know_flow()
+                    lam_out.get((o, x), true)
+                }
                 everything := false
                 redefs := []
                 visited := []
@@ -3071,7 +3240,7 @@ module pe {
                 fun scan
                 fun callee
                 fun visit
-                scan_body(t) := scan(t, locals(t))
+                scan_body(t, o) := scan(t, ctx(t, o))
                 fixed_to_function(c, f) := arg(c, 0).member(f) and not(arg(c, 1).member(f))
                 alias_of(c, f) := if (arg(c, 1).member(f)) [] else arg(c, 4).filter(q -> arg(q, 0) == f).map(q -> arg(q, 1))
                 fun leaves
@@ -3089,7 +3258,81 @@ module pe {
                 fun reach
                 fun returns
                 fun count_call
-                sets_of(c, f) := arg(c, 5).filter(q -> arg(q, 0) == f).map(q -> arg(q, 1))
+                marks := table::new()
+                own_names := table::new()
+                def_seen := []
+                fun mentions_of
+                mentions_of = (x, p) -> if (type(x) == Symbol) (if (x == p) 1 else 0)
+                    else if (type(x) != MExpr or head(x) == 'Quote) 0
+                    else parts(x).foldl((a, y) -> a + mentions_of(y, p), 0)
+                bindable(o, x) := {
+                    known := own_names.get((o, x), none)
+                    if (known != none) known else {
+                        body := arg(x, 1)
+                        whole := if (type(o) == Int and o >= 0 and o < items.length()) items.nth(o) else none
+                        names := parts(arg(x, 0)).map(p -> if (is_head(p, 'Rest) and arity(p) == 1) arg(p, 0) else p).filter(p ->
+                            type(p) == Symbol and p != '_ and whole != none and not(binds(body, [p])) and
+                                mentions_of(whole, p) == mentions_of(body, p) + 1)
+                        own_names.set((o, x), names)
+                        names
+                    }
+                }
+                bound_of(c, e) := {
+                    entry_of := arg(c, 8).find(q -> arg(q, 0) == e)
+                    if (entry_of == none) none else arg(entry_of, 1)
+                }
+                kw_of(c, e) := {
+                    entry_of := arg(c, 8).find(q -> arg(q, 0) == e)
+                    if (entry_of == none or arity(entry_of) != 3) none else arg(entry_of, 2)
+                }
+                fun sig_values
+                sig_value(v) := if (arg(v, 0) == 'lam)
+                        ('lam, arg(arg(v, 2), 9), arg(v, 1), arg(arg(v, 2), 8).map(q ->
+                            (arg(q, 0), sig_values(arg(q, 1)), if (arity(q) == 3) arg(q, 2).map(w ->
+                                (arg(w, 0), sig_values(arg(w, 1)))) else [])))
+                    else if (arg(v, 0) == 'unknown or arg(v, 0) == 'fail) arg(v, 0)
+                    else v
+                sig_values = vs -> vs.map(sig_value)
+                sig_bound(b) := b.map(q -> (arg(q, 0), sig_values(arg(q, 1)),
+                    if (arity(q) == 3) arg(q, 2).map(w -> (arg(w, 0), sig_values(arg(w, 1)))) else []))
+                outer_bound(x, cl) := {
+                    ps := parts(arg(x, 0)).concat_map(pattern_names)
+                    arg(cl, 8).filter(q -> not(ps.member(arg(q, 0))))
+                }
+                binding(x, cl, xs, c, ns, rs) := {
+                    base := outer_bound(x, cl)
+                    ps := parts(arg(x, 0))
+                    fixed := ps.filter(p -> not(is_head(p, 'Rest)))
+                    rest := ps.filter(p -> is_head(p, 'Rest))
+                    plain := xs.filter(plain_arg)
+                    fits := not(xs.any(a -> is_head(a, 'Rest))) and plain.length() == fixed.length() and
+                        rest.length() <= 1 and (rest == [] or is_head(ps.last(), 'Rest))
+                    if (lam_gone(arg(cl, 9), x) or not(fits)) base
+                    else {
+                        names := bindable(arg(cl, 9), x)
+                        pos := list::range(0, fixed.length()).filter(j -> names.member(fixed.nth(j))).map(j ->
+                            (fixed.nth(j), reach(plain.nth(j), c, ns, rs)))
+                        kw := if (rest == [] or not(names.member(arg(rest.first(), 0)))) []
+                            else [(arg(rest.first(), 0), [('unknown, arg(rest.first(), 0))],
+                                xs.filter(a -> is_head(a, '_Kw) and arity(a) == 2 and is_head(arg(a, 0), 'Quote)).map(a ->
+                                    (arg(arg(a, 0), 0), reach(arg(a, 1), c, ns, rs))))]
+                        pos.append(kw).append(base)
+                    }
+                }
+                count_body(x, cl, b) := {
+                    key := (arg(cl, 9), x)
+                    s := sig_bound(b)
+                    seen := marks.get(key, none)
+                    if (seen == none) {
+                        marks.set(key, ('once, s))
+                        scan(arg(x, 1), with_bound(cl, b))
+                    } else if (seen == ('once, s) or seen == 'twice) none
+                    else {
+                        marks.set(key, 'twice)
+                        scan(arg(x, 1), with_bound(cl, []))
+                    }
+                }
+                sets_of(c, f) :=arg(c, 5).filter(q -> arg(q, 0) == f).map(q -> arg(q, 1))
                 outside(f) := if (section.member(f)) [('def, f)]
                     else if (constant_names.member(f)) [('fail, f)]
                     else if (marked.member(f)) [('prim, f)]
@@ -3097,6 +3340,7 @@ module pe {
                 data_heads := ['Tuple, 'Cons, 'Rest, '_Kw, 'TypeOf, float_tag]
                 reach = (e, c, ns, rs) -> if (type(e) == Symbol) {
                         if (ns.member(e)) []
+                        else if (bound_of(c, e) != none) bound_of(c, e)
                         else if (arg(c, 2).member(e)) [('cont, e)]
                         else if (not(arg(c, 6).member(e)) and (arg(c, 7).member(e) or sets_of(c, e) != []))
                             sets_of(c, e).concat_map(x -> reach(x, c, e :: ns, rs)).append(
@@ -3119,21 +3363,43 @@ module pe {
                             not(arg(c, 1).member(arg(arg(e, 1), 0)))) [('ok, e)]
                     else if (is_call_of(e, '_method) and is_pair(arg(e, 1)) and
                             typed_value(arg(arg(e, 1), 0), arg(c, 3), arg(c, 1))) [('method, e)]
-                    else if (head(e) == 'Apply and arity(e) == 2 and is_head(arg(e, 1), 'Tuple))
-                        reach(arg(e, 0), c, ns, rs).concat_map(v -> returns(v, ns, rs))
+                    else if (is_call_of(e, '_kwarg) and is_head(arg(e, 1), 'Tuple) and arity(arg(e, 1)) == 4 and
+                            type(arg(arg(e, 1), 0)) == Symbol and kw_of(c, arg(arg(e, 1), 0)) != none and
+                            is_head(arg(arg(e, 1), 2), 'Quote) and arity(arg(arg(e, 1), 2)) == 1) {
+                        k := arg(arg(arg(e, 1), 2), 0)
+                        kw_of(c, arg(arg(e, 1), 0)).filter(w -> arg(w, 0) == k).concat_map(w -> arg(w, 1)).append(
+                            reach(arg(arg(e, 1), 3), c, ns, rs).concat_map(v -> returns(v, [], c, ns, rs)))
+                    } else if (head(e) == 'Apply and arity(e) == 2 and is_head(arg(e, 1), 'Tuple))
+                        reach(arg(e, 0), c, ns, rs).concat_map(v -> returns(v, parts(arg(e, 1)), c, ns, rs))
                     else [('unknown, e)]
-                returns = (v, ns, rs) -> if (arg(v, 0) == 'lam) {
+                defs_of(f) := arg(items.foldl((acc, d) -> {
+                    i := arg(acc, 0)
+                    found := if ((is_head(d, 'Defun) or is_head(d, 'Def) or is_head(d, 'Set)) and
+                        arity(d) == 2 and arg(d, 0) == f and arg(d, 1) != none) [(i, arg(d, 1))] else []
+                    (i + 1, arg(acc, 1).append(found))
+                }, (0, [])), 1)
+                returns = (v, xs, c, ns, rs) -> if (arg(v, 0) == 'lam) {
                         x := arg(v, 1)
-                        if (rs.member(x)) [('unknown, x)] else reach(arg(x, 1), arg(v, 2), ns, x :: rs)
+                        if (rs.member(x)) [('unknown, x)]
+                        else reach(arg(x, 1), with_bound(arg(v, 2), binding(x, arg(v, 2), xs, c, ns, rs)), ns, x :: rs)
                     } else if (arg(v, 0) == 'def) {
                         f := arg(v, 1)
                         if (rs.member(f)) [('unknown, f)]
-                        else items.filter(d -> (is_head(d, 'Defun) or is_head(d, 'Def) or is_head(d, 'Set)) and
-                                arity(d) == 2 and arg(d, 0) == f and arg(d, 1) != none).concat_map(d ->
-                            reach(arg(d, 1), locals(arg(d, 1)), [], f :: rs).concat_map(w -> returns(w, [], f :: rs)))
+                        else defs_of(f).concat_map(p ->
+                            reach(arg(p, 1), ctx(arg(p, 1), arg(p, 0)), [], f :: rs).concat_map(w ->
+                                returns(w, xs, c, [], f :: rs)))
                     } else if (arg(v, 0) == 'fail) []
                     else [('unknown, v)]
-                count_call = (v, xs, c) -> if (arg(v, 0) == 'def) visit(arg(v, 1))
+                count_call = (v, xs, c) -> if (arg(v, 0) == 'def) {
+                        f := arg(v, 1)
+                        visit(f)
+                        gate := (f, xs.map(a -> sig_values(reach(a, c, [], []))))
+                        if (not(def_seen.member(gate))) {
+                            def_seen = gate :: def_seen
+                            defs_of(f).each(p -> reach(arg(p, 1), ctx(arg(p, 1), arg(p, 0)), [], []).each(w ->
+                                count_call(w, xs, c)))
+                        }
+                    } else if (arg(v, 0) == 'lam) count_body(arg(v, 1), arg(v, 2), binding(arg(v, 1), arg(v, 2), xs, c, [], []))
                     else if (arg(v, 0) == 'prim) {
                         f := arg(v, 1)
                         if (receivers.member(f) and not(xs != [] and typed_value(xs.first(), arg(c, 3), arg(c, 1))))
@@ -3161,11 +3427,11 @@ module pe {
                             scan(arg(x, 0), c)
                             parts(arg(x, 1)).each(a -> scan(a, c))
                         }
-                    } else parts(x).each(a -> scan(a, c))
+                    } else if (lambda_form(x)) (if (lam_gone(arg(c, 9), x)) count_body(x, c, outer_bound(x, c)) else none)
+                    else parts(x).each(a -> scan(a, c))
                 visit = f -> if (not(visited.member(f))) {
                         visited = f :: visited
-                        items.each(d -> if ((is_head(d, 'Defun) or is_head(d, 'Def) or is_head(d, 'Set)) and
-                            arity(d) == 2 and arg(d, 0) == f and arg(d, 1) != none) scan_body(arg(d, 1)))
+                        defs_of(f).each(p -> scan_body(arg(p, 1), arg(p, 0)))
                     }
                 naming(d) := (is_head(d, 'Def) or is_head(d, 'Defun)) and arity(d) == 2 and type(arg(d, 0)) == Symbol
                 found := list::range(0, items.length()).find(i -> {
@@ -3179,8 +3445,8 @@ module pe {
                     d := items.nth(i)
                     if (naming(d)) {
                         redefs = arg(d, 0) :: redefs
-                        if (arg(d, 1) != none and not(fusable(arg(d, 1)))) scan_body(arg(d, 1))
-                    } else if (not(is_head(d, 'Set) and arity(d) == 2 and fusable(arg(d, 1)))) scan_body(d)
+                        if (arg(d, 1) != none and not(fusable(arg(d, 1)))) scan_body(arg(d, 1), i)
+                    } else if (not(is_head(d, 'Set) and arity(d) == 2 and fusable(arg(d, 1)))) scan_body(d, i)
                 })
                 before := list::range(0, at).concat_map(i -> {
                     d := items.nth(i)
