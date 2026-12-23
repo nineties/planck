@@ -796,12 +796,12 @@ module emit {
     export program(given) := {
         loads := given.map(loads_before)
         residuals := given.map(loaded)
-        held := upto(residuals.length()).filter(i -> definition_held(residuals.nth(i)) != none)
-        if (held.length() > 0)
-            return Err{f"pe::emit: the residual {held.first()} has the definition of {definition_held(residuals.nth(held.first()))}"}
         fixed := upto(residuals.length()).filter(i -> pins(residuals.nth(i)) != [])
         if (fixed.length() > 0)
             return Err{f"pe::emit: the residual {fixed.first()} reads {pins(residuals.nth(fixed.first())).first()} fixed to its definition at specialization"}
+        held := upto(residuals.length()).filter(i -> definition_held(residuals.nth(i)) != none)
+        if (held.length() > 0)
+            return Err{f"pe::emit: the residual {held.first()} has the definition of {definition_held(residuals.nth(held.first()))}"}
         closed := upto(residuals.length()).filter(i -> has_closure(residuals.nth(i)))
         if (closed.length() > 0) return Err{f"pe::emit: the residual {closed.first()} has a closure in a constant"}
         unknown := residuals.map(r -> arg(residual_functions(r), 2))

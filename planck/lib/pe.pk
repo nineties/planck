@@ -2992,11 +2992,15 @@ module pe {
                         (head(a) == 'Apply and arity(a) == 2 and typed_results.any(r -> r == arg(a, 0)))
                 fusable(v) := lambda_form(v) or (is_head(v, 'Fusion) and arity(v) == 2 and
                     parts(v).all(w -> type(w) == Symbol or lambda_form(w)))
+                fun aliasable
+                aliasable = a -> if (type(a) == Symbol) section.member(a) or marked.member(a)
+                    else is_head(a, 'If) and arity(a) == 3 and aliasable(arg(a, 1)) and aliasable(arg(a, 2))
                 locals(t) := {
                     fns := []
                     vals := []
                     resumes := []
                     typed := []
+                    aliases := []
                     fun walk
                     walk = x -> if (type(x) != MExpr or head(x) == 'Quote) none
                         else if (head(x) == 'Defun and arity(x) == 2) {
@@ -3024,7 +3028,9 @@ module pe {
                             ps := parts(arg(arg(x, 0), 0))
                             xs := parts(arg(x, 1))
                             list::range(0, ps.length()).each(i ->
-                                if (type(ps.nth(i)) == Symbol and typed_value(xs.nth(i), typed, vals))
+                                if (type(ps.nth(i)) == Symbol and aliasable(xs.nth(i)))
+                                    aliases = (ps.nth(i), xs.nth(i)) :: aliases
+                                else if (type(ps.nth(i)) == Symbol and typed_value(xs.nth(i), typed, vals))
                                     typed = ps.nth(i) :: typed
                                 else vals = pattern_names(ps.nth(i)).append(vals))
                             walk(arg(arg(x, 0), 1))
@@ -3034,7 +3040,7 @@ module pe {
                             walk(arg(x, 1))
                         } else parts(x).each(walk)
                     walk(t)
-                    (fns, vals, resumes, typed)
+                    (fns, vals, resumes, typed, aliases)
                 }
                 everything := false
                 redefs := []
@@ -3048,7 +3054,15 @@ module pe {
                 fun visit
                 scan_body(t) := scan(t, locals(t))
                 fixed_to_function(c, f) := arg(c, 0).member(f) and not(arg(c, 1).member(f))
-                passable(c, a) := if (type(a) != Symbol) true
+                alias_of(c, f) := if (arg(c, 1).member(f)) none else {
+                    q := arg(c, 4).find(q -> arg(q, 0) == f)
+                    if (q == none) none else arg(q, 1)
+                }
+                fun leaves
+                leaves = a -> if (is_head(a, 'If) and arity(a) == 3) leaves(arg(a, 1)).append(leaves(arg(a, 2))) else [a]
+                fun passable
+                passable = (c, a) -> if (type(a) != Symbol) true
+                    else if (alias_of(c, a) != none) leaves(alias_of(c, a)).all(b -> passable(c, b))
                     else if (constant_names.member(a) or fixed_to_function(c, a) or arg(c, 2).member(a)) true
                     else if (typed_value(a, arg(c, 3), arg(c, 1))) true
                     else if (arg(c, 1).member(a) or arg(c, 0).member(a)) false
@@ -3057,7 +3071,8 @@ module pe {
                         true
                     } else marked.member(a)
                 callee = (f, xs, c) -> if (type(f) == Symbol) {
-                        if (arg(c, 2).member(f) or fixed_to_function(c, f)) none
+                        if (alias_of(c, f) != none) callee(alias_of(c, f), xs, c)
+                        else if (arg(c, 2).member(f) or fixed_to_function(c, f)) none
                         else if (arg(c, 1).member(f) or arg(c, 0).member(f) or arg(c, 3).member(f)) halt()
                         else if (section.member(f)) visit(f)
                         else if (not(marked.member(f))) halt()
@@ -3129,12 +3144,18 @@ module pe {
                 loose := union(free(e), []).filter(x -> not(section.member(x) or before.member(x) or
                     constant_names.member(x) or binds(e, [x])))
                 bare := if (everything) loose else loose.filter(x -> redefs.member(x))
-                getters := bare.concat_map(x -> {
+                fun param_types
+                param_types = x -> if (type(x) != MExpr or head(x) == 'Quote or head(x) == float_tag) []
+                    else if (head(x) == 'Lambda and arity(x) == 2) pattern_types(arg(x, 0)).append(param_types(arg(x, 1)))
+                    else parts(x).concat_map(param_types)
+                typed_by := param_types(e)
+                getters := if (bare.any(x -> typed_by.member(x))) none else bare.concat_map(x -> {
                     g := handle { eval(term('Lambda, [term('Tuple, ['_]), x]), env_global()) }
                         with (Error{m, _}, k) -> none
                     if (g == none) [] else [(x, term('Quote, [g]))]
                 })
-                if (getters == []) e else {
+                if (getters == none) none
+                else if (getters == []) e else {
                     fun swap
                     swap = x -> if (type(x) == Symbol) {
                             g := getters.find(p -> arg(p, 0) == x)
