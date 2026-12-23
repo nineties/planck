@@ -2994,7 +2994,8 @@ module pe {
                     parts(v).all(w -> type(w) == Symbol or lambda_form(w)))
                 fun aliasable
                 aliasable = a -> if (type(a) == Symbol) section.member(a) or marked.member(a)
-                    else is_head(a, 'If) and arity(a) == 3 and aliasable(arg(a, 1)) and aliasable(arg(a, 2))
+                    else lambda_form(a) or
+                        (is_head(a, 'If) and arity(a) == 3 and aliasable(arg(a, 1)) and aliasable(arg(a, 2)))
                 locals(t) := {
                     fns := []
                     vals := []
@@ -3054,15 +3055,12 @@ module pe {
                 fun visit
                 scan_body(t) := scan(t, locals(t))
                 fixed_to_function(c, f) := arg(c, 0).member(f) and not(arg(c, 1).member(f))
-                alias_of(c, f) := if (arg(c, 1).member(f)) none else {
-                    q := arg(c, 4).find(q -> arg(q, 0) == f)
-                    if (q == none) none else arg(q, 1)
-                }
+                alias_of(c, f) := if (arg(c, 1).member(f)) [] else arg(c, 4).filter(q -> arg(q, 0) == f).map(q -> arg(q, 1))
                 fun leaves
                 leaves = a -> if (is_head(a, 'If) and arity(a) == 3) leaves(arg(a, 1)).append(leaves(arg(a, 2))) else [a]
                 fun passable
                 passable = (c, a) -> if (type(a) != Symbol) true
-                    else if (alias_of(c, a) != none) leaves(alias_of(c, a)).all(b -> passable(c, b))
+                    else if (alias_of(c, a) != []) alias_of(c, a).concat_map(leaves).all(b -> passable(c, b))
                     else if (constant_names.member(a) or fixed_to_function(c, a) or arg(c, 2).member(a)) true
                     else if (typed_value(a, arg(c, 3), arg(c, 1))) true
                     else if (arg(c, 1).member(a) or arg(c, 0).member(a)) false
@@ -3071,7 +3069,7 @@ module pe {
                         true
                     } else marked.member(a)
                 callee = (f, xs, c) -> if (type(f) == Symbol) {
-                        if (alias_of(c, f) != none) callee(alias_of(c, f), xs, c)
+                        if (alias_of(c, f) != []) alias_of(c, f).each(a -> callee(a, xs, c))
                         else if (arg(c, 2).member(f) or fixed_to_function(c, f)) none
                         else if (arg(c, 1).member(f) or arg(c, 0).member(f) or arg(c, 3).member(f)) halt()
                         else if (section.member(f)) visit(f)
