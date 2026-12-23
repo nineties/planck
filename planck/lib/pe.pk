@@ -702,7 +702,7 @@ module pe {
         if (names == []) [n] else list::range(n - 1, n + names.length())
     }
 
-    fn_of(f, items, set_names, opaque, plain_guards, calm) := {
+    fn_of(f, items, opaque, plain_guards) := {
         reads_skipped_definition(body) := {
             found := false
             fun walk
@@ -784,16 +784,23 @@ module pe {
             }, ps.first().length())
             sets := run.concat_map(c -> assigned(arg(c, 2)))
             cells := run.foldl((acc, c) -> union(captured(arg(c, 2)), acc), []).filter(x -> sets.member(x))
-            ok := not(set_names.member(f)) and (plain_guards or not(run.any(has_guard))) and
-                (types == [] or not(mine.any(d -> binds(d, types)))) and
-                not(ps.concat().concat_map(pattern_types).any(t -> opaque.member(t))) and
-                ps.all(p -> p.length() == n and params(p)) and run.all(c -> supported(arg(c, 2))) and
-                not(run.any(c -> reads_skipped_definition(arg(c, 2))))
+            checked := none
+            fits() := {
+                if (checked == none) checked = (plain_guards or not(run.any(has_guard))) and
+                    (types == [] or not(mine.any(d -> binds(d, types)))) and
+                    not(ps.concat().concat_map(pattern_types).any(t -> opaque.member(t))) and
+                    ps.all(p -> p.length() == n and params(p)) and run.all(c -> supported(arg(c, 2))) and
+                    not(run.any(c -> reads_skipped_definition(arg(c, 2))))
+                checked
+            }
             shared := run.foldl((acc, c) -> union(read_in_lambdas(arg(c, 2)), acc), union(sets, []))
-            wholes := run.map(c -> whole_numbers(parts(arg(c, 1)), arg(c, 2), calm))
-            whole := union(wholes.concat(), []).filter(x -> list::range(0, run.length()).all(i ->
-                wholes.nth(i).member(x) or not(mentions(x, run.nth(i)))))
-            Fn{f, run, n, ok, Info{cells, minus(union(sets, []), cells), shared, whole}}
+            (set_names, calm) -> {
+                ok := not(set_names.member(f)) and fits()
+                wholes := run.map(c -> whole_numbers(parts(arg(c, 1)), arg(c, 2), calm))
+                whole := union(wholes.concat(), []).filter(x -> list::range(0, run.length()).all(i ->
+                    wholes.nth(i).member(x) or not(mentions(x, run.nth(i)))))
+                Fn{f, run, n, ok, Info{cells, minus(union(sets, []), cells), shared, whole}}
+            }
         }
     }
 
@@ -1399,6 +1406,15 @@ module pe {
         } else term(head(e), parts(e).map(a -> expand(a, made)))
 
     export specialize(prog, entry, statics) := {
+        drafts := []
+        draft_of(name, items, opaque, plain_guards) := {
+            hit := drafts.find(d -> arg(d, 0) == name)
+            if (hit != none) arg(hit, 1) else {
+                draft := fn_of(name, items, opaque, plain_guards)
+                drafts = (name, draft) :: drafts
+                draft
+            }
+        }
         attempt(forced) := {
             items := parts(prog)
             section := section_names(items)
@@ -1626,8 +1642,9 @@ module pe {
                 if (hit != none) arg(hit, 1)
                 else if (not(section.member(name))) none
                 else {
-                    fn := fn_of(name, items, if (writes_outside and name == entry) entry :: set_names else set_names,
-                        opaque, plain_guards, calm)
+                    draft := draft_of(name, items, opaque, plain_guards)
+                    fn := if (draft == none) none
+                        else draft(if (writes_outside and name == entry) entry :: set_names else set_names, calm)
                     fns = (name, fn) :: fns
                     fn
                 }
@@ -2855,7 +2872,10 @@ module pe {
                 }
             }
 
-            fn := if (fn_named(entry) == none) none else fn_of(entry, items, set_names, opaque, plain_guards, calm)
+            fn := if (fn_named(entry) == none) none else {
+                draft := draft_of(entry, items, opaque, plain_guards)
+                draft(set_names, calm)
+            }
             if (fn == none) panic(f"pe::specialize: no function {entry} in the section")
             fixed := param_names(fn)
             for (kv in statics) if (not(fixed.member(arg(kv, 0))) and may_be_omitted(fn, arg(kv, 0)))
