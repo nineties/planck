@@ -1403,49 +1403,80 @@ module pe {
         attempt(forced) := {
             prof_t0 := os::time_ns()
             prof_children := 0
+            prof_last := prof_t0
+            prof_lap(n) := {
+                prof_now := os::time_ns()
+                print(f"PROF line forced={forced} name={n} ns={prof_now - prof_last}")
+                prof_last = os::time_ns()
+            }
             items := parts(prog)
+            prof_lap("items")
             section := section_names(items)
+            prof_lap("section")
             listed := '_member :: trusted.map(f -> if (type(f) == Symbol) f else arg(arg(f, 1), 0))
+            prof_lap("listed")
             rewritten := quoted_targets(prog).filter(x -> relied.append(steady).append(listed).member(x))
+            prof_lap("rewritten")
             replaced := union(items.concat_map(set_outside).append(rewritten), [])
+            prof_lap("replaced")
             opaque := union(items.concat_map(redefined).append(rewritten), [])
+            prof_lap("opaque")
             claimed := section.append(replaced).append(opaque)
+            prof_lap("claimed")
             shadowed := union(listed, []).filter(x -> binds(prog, [x]))
+            prof_lap("shadowed")
             writes_outside := forced or reaches_outside(items, entry)
+            prof_lap("writes_outside")
             safe := if (writes_outside or watched() != usual or mentions('_import_defs, prog) or items.any(extends_types) or
                     relied.append(steady).append(listed).any(x -> claimed.member(x))) []
                 else effects.filter(e -> not(arg(e, 1).member('opaque) or steady.member(arg(e, 0)))).map(e ->
                     arg(e, 0)).filter(f ->
                     if (type(f) == Symbol) not(shadowed.member(f))
                     else not(shadowed.member('_member) or shadowed.member(arg(arg(f, 1), 0))))
+            prof_lap("safe")
             steady_now := steady_values()
+            prof_lap("steady_now")
             calm := if (writes_outside) []
                 else list::range(0, steady.length()).filter(i -> steady_now.nth(i) == steady_usual.nth(i)).map(i ->
                     steady.nth(i)).filter(f -> not(opaque.member(f) or binds(prog, [f])))
+            prof_lap("calm")
             open_selectors := if (safe.member('_member) and safe.member('_method) and not(selector_values(prog))) []
                 else selector_names(prog)
+            prof_lap("open_selectors")
             known_for := safe.member('planck_for)
+            prof_lap("known_for")
             leaving := items.map(d -> without_loop_exits(d, known_for))
+            prof_lap("leaving")
             performs := leaving.any(captures)
+            prof_lap("performs")
             performers := if (performs) performing(leaving.concat_map(function_values)) else []
+            prof_lap("performers")
             handed_out := performs and (leaving.any(keeps_continuation) or
                 leaving.any(d -> hands_out(term('Do, [d, none]), performers, bound(d))) or
                 names_quoted(prog, performers) or open_selectors.any(x -> performers.member(x)))
+            prof_lap("handed_out")
             names := if (is_module_body(items)) union(items.concat_map(visible), []) else []
+            prof_lap("names")
             numbered := names.filter(x -> string::find_from(symbol::name(x), "%", 1) != none)
+            prof_lap("numbered")
             plain_guards := not(binds(prog, ['equal, 'none]))
+            prof_lap("plain_guards")
             rebound := union(items.concat_map(d -> if (type(d) == MExpr and head(d) != 'Quote and head(d) != 'Lambda)
                 parts(d).concat_map(bound_inside) else []), [])
+            prof_lap("rebound")
             outer_names := items.concat_map(d -> if ((is_head(d, 'Def) or is_head(d, 'Set)) and arity(d) == 2 and
                 not(opening(d))) pattern_names(arg(d, 0)) else [])
+            prof_lap("outer_names")
             unsettled := union(outer_names.append(rebound), []).filter(x -> not(section.member(x)) and
                 (writes_outside or not(bindings(prog, x) == 1 and not(open_selectors.member(x)) and
                     items.any(d -> is_head(d, 'Def) and arg(d, 0) == x and written_value(arg(d, 1))))))
+            prof_lap("unsettled")
             set_names := (if (writes_outside) section.filter(f -> f != entry and
                 items.any(d -> is_head(d, 'Defun) and arg(d, 0) == f)) else []).append(
                 items.concat_map(d -> if (is_head(d, 'Defun)) assigned(d)
                     else if (is_head(d, 'Def) or is_head(d, 'Set)) redefined(arg(d, 1))
                     else redefined(d)).append(if (names == []) [] else kept_whole(items, names)))
+            prof_lap("set_names")
             fns := []
             count := 0
             size := 0
@@ -1540,10 +1571,14 @@ module pe {
             }
 
             strict_input := embedding(false, true)
+            prof_lap("strict_input")
             loose_input := embedding(true, true)
+            prof_lap("loose_input")
             strict_size := embedding(false, false)
+            prof_lap("strict_size")
             loose_size := embedding(true, false)
 
+            prof_lap("loose_size")
             by_size(name) := crossed.member(name) or uneven.member(name) and not(jumped.member(name))
 
             comparison(name, loose) := if (by_size(name)) { if (loose) loose_size else strict_size }
@@ -2866,10 +2901,13 @@ module pe {
             }
 
             fn := if (fn_named(entry) == none) none else fn_of(entry, items, set_names, opaque, plain_guards, calm)
+            prof_lap("fn_of")
             if (fn == none) panic(f"pe::specialize: no function {entry} in the section")
             fixed := param_names(fn)
+            prof_lap("fixed")
             for (kv in statics) if (not(fixed.member(arg(kv, 0))) and may_be_omitted(fn, arg(kv, 0)))
                 panic(f"pe::specialize: the argument {arg(kv, 0)} of {entry} can be omitted, so it cannot be static")
+            prof_lap("omit_check")
             shapes := fixed.map(p -> {
                 kv := statics.find(kv -> arg(kv, 0) == p)
                 if (kv == none) Rt{} else Static{arg(kv, 1)}
