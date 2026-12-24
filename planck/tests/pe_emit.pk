@@ -22,12 +22,41 @@ import vm::interp
 import vm::compile
 import vm::reader
 import vm::print
+import list
+import table
 import os
 import string
 import pe
 import pe::emit
 
 exe := "tmp-pe-emit.bin"
+
+asks(x) := x + perform Amb{}
+
+run(r) := eval(r, env_global())
+elements(e) := {
+    r := []
+    i := arity(e)
+    while (i > 0) {
+        i = i - 1
+        r = arg(e, i) :: r
+    }
+    r
+}
+unpinned_name(e) := if (type(e) == MExpr and head(e) == 'Apply and arity(e) == 2 and type(arg(e, 0)) == MExpr and
+        head(arg(e, 0)) == 'Quote and type(arg(arg(e, 0), 0)) == Function and type(arg(e, 1)) == MExpr and
+        head(arg(e, 1)) == 'Tuple and arity(arg(e, 1)) == 1 and type(arg(arg(e, 1), 0)) == MExpr and
+        head(arg(arg(e, 1), 0)) == 'Quote and type(arg(arg(arg(e, 1), 0), 0)) == Symbol) arg(arg(arg(e, 1), 0), 0)
+    else none
+fun unpinned
+unpinned = e -> if (type(e) != MExpr) e
+    else if (unpinned_name(e) != none) unpinned_name(e)
+    else mexpr_new(head(e), elements(e).map(unpinned).list_to_array())
+fun pinned_names
+pinned_names = e -> if (type(e) != MExpr) []
+    else if (unpinned_name(e) != none) [unpinned_name(e)]
+    else elements(e).foldl((ns, a) -> ns.append(pinned_names(a)), [])
+source(b, f) := `Apply{Lambda{Tuple{}, !mexpr_new('Do, elements(b).append([f]).list_to_array())}, Tuple{}}
 
 prog := pe{|
 power(x, n) := if (n == 0) 1 else x * power(x, n - 1)
@@ -68,6 +97,28 @@ twofold := arg(arg(arg('(module twofold {
     export size(t) := t.len()
 }), 1), 0), 1)
 
+twice_prog := pe{|
+twice(f, x, n) := if (n == 0) x else f(twice(f, x, n - 1))
+|}
+walk_prog := pe{|
+walk(f, x, n) := if (n == 0) x else walk(f, f(x), n - 1)
+|}
+after_prog := pe{|
+after(x) := { c := x; r := asks(c); c = c + r; c }
+|}
+never_prog := pe{|
+never(x) := { c := x; r := asks(c); d := c + r; d }
+|}
+param_prog := pe{|
+param(x) := { r := asks(x); x = x + r; x }
+|}
+again_prog := pe{|
+again(x) := { c := x; c = c + asks(0); c = c + asks(c); c }
+|}
+deep_prog := pe{|
+deep(n) := if (n == 0) asks(0) else { c := n; r := deep(n - 1); c = c + r; c }
+|}
+
 residuals := [
     pe::specialize(prog, 'power, [('n, 3)]),
     pe::specialize(prog, 'twice, [('n, 2)]),
@@ -87,21 +138,11 @@ residuals := [
     pe::specialize(prog, 'two, []),
     pe::specialize(prog, 'none_or_three, []),
     pe::specialize(prog, 'two, [('a, 4)]),
-    pe::specialize(pe{|
-after(x) := { c := x; r := asks(c); c = c + r; c }
-|}, 'after, []),
-    pe::specialize(pe{|
-never(x) := { c := x; r := asks(c); d := c + r; d }
-|}, 'never, []),
-    pe::specialize(pe{|
-param(x) := { r := asks(x); x = x + r; x }
-|}, 'param, []),
-    pe::specialize(pe{|
-again(x) := { c := x; c = c + asks(0); c = c + asks(c); c }
-|}, 'again, []),
-    pe::specialize(pe{|
-deep(n) := if (n == 0) asks(0) else { c := n; r := deep(n - 1); c = c + r; c }
-|}, 'deep, []),
+    pe::specialize(after_prog, 'after, []),
+    pe::specialize(never_prog, 'never, []),
+    pe::specialize(param_prog, 'param, []),
+    pe::specialize(again_prog, 'again, []),
+    pe::specialize(deep_prog, 'deep, []),
     pe::specialize(pe{|
 fails(x) := { c := x; r := c + none; c = c + r; c }
 |}, 'fails, []),
@@ -112,6 +153,7 @@ fails(x) := { c := x; r := c + none; c = c + r; c }
     pe::specialize(twofold, 'size, []),
     'Apply{Lambda{Tuple{}, Do{Apply{_import_module, Tuple{"broken", Quote{table}}}, Apply{_import_module, Tuple{"symbol", Quote{symbol}}}, Apply{Lambda{Tuple{}, Do{Def{size, none}, Set{size, Lambda{Tuple{t}, Apply{Apply{_method, Tuple{t, Quote{len}}}, Tuple{t}}}}, size}}, Tuple{}}}}, Tuple{}}
 ]
+emitted := residuals.map(unpinned)
 
 entry := native{| import "planck/lib/vm/types.native";
     extern fn alloc(n: u64) -> *u8;
@@ -526,7 +568,7 @@ entry := native{| import "planck/lib/vm/types.native";
 
 results := (() -> {
     lib_object := asm::assemble_object(x86_64::machine, asm::link([interp::program, compile::program, reader::program, printer::program, verify::program, env::program, prim_str::program, prim_array::program, sys::program, builtin::program, num::program, gc::program, obj::program, bignum::program, fm::program, heap::program]))
-    tests_object := asm::assemble_object(x86_64::machine, asm::link([entry, emit::program(residuals)]))
+    tests_object := asm::assemble_object(x86_64::machine, asm::link([entry, emit::program(emitted)]))
     os::write_bytes(exe, elf::x86_64_executable(linker::link([tests_object, lib_object], [], "main", elf::code_address), "main"))
     os::chmod(exe, 493)
     unwrap(os::run(f"./{exe}", (), "", ""))
@@ -603,7 +645,7 @@ check(string::parse_int(codes.nth(21)), 0)
 
 section("send with a closure constant gives Err instead of a program")
 check(emit::program([closed]), Err{"pe::emit: the residual 0 has a closure in a constant"})
-check(emit::program(residuals.append([closed])), Err{"pe::emit: the residual 30 has a closure in a constant"})
+check(emit::program(emitted.append([closed])), Err{"pe::emit: the residual 30 has a closure in a constant"})
 
 section("a residual with a function or a term to build gives Err instead of a program")
 kept := pe{|
@@ -613,28 +655,28 @@ tested(v) := v
 tested((a, b)) := a
 called(y) := { f := x -> x + y; f(2) }
 |}
-left(f) := emit::program([residuals.first(), pe::specialize(kept, f, [])])
+left(f) := emit::program([emitted.first(), unpinned(pe::specialize(kept, f, []))])
 check(left('scaled), Err{"pe::emit: the residual 1 has Lambda in the body of a function"})
 check(left('pair), Err{"pe::emit: the residual 1 has Tuple in the body of a function"})
 check(left('tested), Err{"pe::emit: the residual 1 has Fusion in the body of a function"})
 check(head(left('called)), 'Prog)
 no_lambda(f) := `Apply{Lambda{Tuple{}, Do{Def{g, none}, Set{g, !f}, g}}, Tuple{}}
-check(emit::program([residuals.first(), no_lambda(5)]), Err{"pe::emit: the residual 1 has no lambda for the function g"})
+check(emit::program([emitted.first(), no_lambda(5)]), Err{"pe::emit: the residual 1 has no lambda for the function g"})
 check(emit::program([no_lambda('Fusion{Lambda{Tuple{x}, x}, h})]), Err{"pe::emit: the residual 0 has no lambda for the function g"})
 defining := arg(arg(arg('(module defining {
     shift(x) := x + 1
     export mapped(xs) := xs.map(shift)
     export plain(x) := shift(x)
 }), 1), 0), 1)
-check(emit::program([residuals.first(), pe::specialize(defining, 'mapped, [])]),
+check(emit::program([emitted.first(), unpinned(pe::specialize(defining, 'mapped, []))]),
     Err{"pe::emit: the residual 1 has the definition of shift"})
-check(head(emit::program([pe::specialize(defining, 'plain, [])])), 'Prog)
+check(head(emit::program([unpinned(pe::specialize(defining, 'plain, []))])), 'Prog)
 
 section("a residual with something else than imports before its functions gives Err, and one without imports is written as before")
 incremented := 'Apply{Lambda{Tuple{}, Do{Def{f, none}, Set{f, Lambda{Tuple{x}, Apply{int_add, Tuple{x, 1}}}}, f}}, Tuple{}}
 table_load := 'Apply{_import_module, Tuple{"table", Quote{table}}}
 check(head(emit::program([`Apply{Lambda{Tuple{}, Do{!table_load, !incremented}}, Tuple{}}])), 'Prog)
-check(emit::program([residuals.first(), `Apply{Lambda{Tuple{}, Do{!table_load, Def{g, 1}, !incremented}}, Tuple{}}]),
+check(emit::program([emitted.first(), `Apply{Lambda{Tuple{}, Do{!table_load, Def{g, 1}, !incremented}}, Tuple{}}]),
     Err{"pe::emit: the residual 1 has the definition of g"})
 check(emit::program([`Apply{Lambda{Tuple{}, Do{!table_load, Apply{print, Tuple{1}}, !incremented}}, Tuple{}}]),
     Err{"pe::emit: the residual 0 has the definition of f"})
@@ -647,7 +689,60 @@ shifted := arg(arg(arg('(module shifted {
     shift(x) := x + 1
     export mapped(xs) := xs.map(shift)
 }), 1), 0), 1)
-check(emit::program([pe::specialize(shifted, 'mapped, [])]), Err{"pe::emit: the residual 0 has the definition of shift"})
-check(head(emit::program([pe::specialize(loading, 'plain, [])])), 'Prog)
+check(emit::program([unpinned(pe::specialize(shifted, 'mapped, []))]), Err{"pe::emit: the residual 0 has the definition of shift"})
+check(head(emit::program([unpinned(pe::specialize(loading, 'plain, []))])), 'Prog)
+
+section("the residuals that read names fixed at specialization are the ones that call a parameter, asks or a method")
+fixed := []
+k := residuals.length()
+while (k > 0) {
+    k = k - 1
+    if (pinned_names(residuals.nth(k)) != []) fixed = k :: fixed
+}
+check(fixed, [1, 2, 18, 19, 20, 21, 22, 25, 26, 27, 28])
+
+section("a residual that reads a name fixed at specialization gives Err instead of a program")
+refuses(k) := {
+    e := emit::program([residuals.nth(k)])
+    pinned_names(residuals.nth(k)).any(n -> e == Err{f"pe::emit: the residual 0 reads {n} fixed to its definition at specialization"})
+}
+check(refuses(1), true)
+check(refuses(2), true)
+check(refuses(18), true)
+check(refuses(19), true)
+check(refuses(20), true)
+check(refuses(21), true)
+check(refuses(22), true)
+check(refuses(25), true)
+check(refuses(26), true)
+check(refuses(27), true)
+check(refuses(28), true)
+
+section("a residual that reads names fixed at specialization gives the values of the function through the VM")
+agrees(k, b, f, given, taken) := check(run(`Apply{!(source(b, residuals.nth(k))), !given}), run(`Apply{!(source(b, f)), !taken}))
+handled(k, b, f, given, taken, handler) := check(run(`Handle{Apply{!(source(b, residuals.nth(k))), !given}, !handler}),
+    run(`Handle{Apply{!(source(b, f)), !taken}, !handler}))
+twice_resumed := 'Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}
+agrees(1, twice_prog, 'twice, 'Tuple{Lambda{Tuple{y}, Apply{int_add, Tuple{y, 10}}}, 1}, 'Tuple{Lambda{Tuple{y}, Apply{int_add, Tuple{y, 10}}}, 1, 2})
+agrees(1, twice_prog, 'twice, 'Tuple{Lambda{Tuple{y}, Tuple{y}}, 7}, 'Tuple{Lambda{Tuple{y}, Tuple{y}}, 7, 2})
+agrees(2, walk_prog, 'walk, 'Tuple{Lambda{Tuple{y}, Apply{int_mul, Tuple{y, 2}}}, 1, 5}, 'Tuple{Lambda{Tuple{y}, Apply{int_mul, Tuple{y, 2}}}, 1, 5})
+agrees(2, walk_prog, 'walk, 'Tuple{Lambda{Tuple{y}, Apply{int_add, Tuple{y, 3}}}, 1, 4}, 'Tuple{Lambda{Tuple{y}, Apply{int_add, Tuple{y, 3}}}, 1, 4})
+handled(2, walk_prog, 'walk, 'Tuple{Lambda{Tuple{y}, Apply{int_add, Tuple{y, Perform{y}}}}, 1, 3}, 'Tuple{Lambda{Tuple{y}, Apply{int_add, Tuple{y, Perform{y}}}}, 1, 3},
+    'Lambda{Tuple{e, k}, Apply{int_add, Tuple{Apply{k, Tuple{10}}, Apply{k, Tuple{20}}}}})
+collected := 'Lambda{Tuple{y}, Do{Def{i, 0}, While{Apply{int_lt, Tuple{i, 3000}}, Do{Def{t, Tuple{i, Tuple{i}}}, Set{i, Apply{int_add, Tuple{i, 1}}}}}, Apply{int_add, Tuple{y, 1}}}}
+agrees(2, walk_prog, 'walk, `Tuple{!collected, 0, 10}, `Tuple{!collected, 0, 10})
+handled(18, after_prog, 'after, 'Tuple{3}, 'Tuple{3}, twice_resumed)
+handled(19, never_prog, 'never, 'Tuple{3}, 'Tuple{3}, twice_resumed)
+handled(20, param_prog, 'param, 'Tuple{3}, 'Tuple{3}, twice_resumed)
+handled(21, again_prog, 'again, 'Tuple{3}, 'Tuple{3}, twice_resumed)
+handled(22, deep_prog, 'deep, 'Tuple{3}, 'Tuple{3}, twice_resumed)
+handled(22, deep_prog, 'deep, 'Tuple{600}, 'Tuple{600}, twice_resumed)
+held := table::new()
+held[1] = 7
+held["a"] = 2
+agrees(25, loading, 'size, `Tuple{Quote{!held}}, `Tuple{Quote{!held}})
+agrees(26, loading, 'at, `Tuple{Quote{!held}}, `Tuple{Quote{!held}})
+agrees(27, loading, 'deep, `Tuple{Quote{!held}, 600}, `Tuple{Quote{!held}, 600})
+agrees(28, twofold, 'size, `Tuple{Quote{!held}}, `Tuple{Quote{!held}})
 
 finish()
