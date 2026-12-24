@@ -1415,6 +1415,169 @@ module pe {
                 draft
             }
         }
+        flow_out(items, section) := {
+            seeing := ['equal, 'not_equal]
+            flow := table::new()
+            flow_to := table::new()
+            flow_from := table::new()
+            gone := table::new()
+            lam_at := table::new()
+            lam_out := table::new()
+            lam_seq := 0
+            call_seq := 0
+            link(s, x) := if (x != 'drop) {
+                flow_to.set(s, x :: flow_to.get(s, []))
+                flow_from.set(x, s :: flow_from.get(x, []))
+            }
+            seed(s) := if (not(flow.has(s))) flow.set(s, [s])
+            fun binder_names
+            binder_names = x -> if (type(x) != MExpr or head(x) == 'Quote) []
+                else if (head(x) == 'Lambda and arity(x) == 2)
+                    parts(arg(x, 0)).concat_map(pattern_names).append(binder_names(arg(x, 1)))
+                else if ((head(x) == 'Def or head(x) == 'Defun) and arity(x) == 2)
+                    (if (type(arg(x, 0)) == Symbol) [arg(x, 0)] else pattern_names(arg(x, 0))).append(
+                        binder_names(arg(x, 1)))
+                else parts(x).concat_map(binder_names)
+            statement(x) := (is_head(x, 'Def) or is_head(x, 'Defun) or is_head(x, 'Set)) and arity(x) == 2
+            fun ew
+            ew = (x, to, i, ln) -> if (type(x) == Symbol) {
+                    if (ln.has(x)) link(('v, i, x), to)
+                    if (section.member(x)) link(('d, x), to)
+                    else if (not(ln.has(x)) and not(constant_names.member(x))) {
+                        seed(('p, x))
+                        link(('p, x), to)
+                    }
+                } else if (type(x) != MExpr or head(x) == 'Quote or head(x) == float_tag) none
+                else if (lambda_form(x)) {
+                    n := lam_seq
+                    lam_seq = lam_seq + 1
+                    k := ('l, n)
+                    lam_at.set(n, (i, x))
+                    seed(k)
+                    link(k, to)
+                    parts(arg(x, 0)).each(p -> if (gone.has(k) or type(p) != Symbol)
+                        pattern_names(p).each(q -> link('other, ('v, i, q))))
+                    if (gone.has(k)) link(('r, n), 'out)
+                    ew(arg(x, 1), ('r, n), i, ln)
+                } else if (head(x) == 'Apply and arity(x) == 2 and is_head(arg(x, 1), 'Tuple)) {
+                    n := call_seq
+                    call_seq = call_seq + 1
+                    ew(arg(x, 0), ('c, n), i, ln)
+                    got := flow.get(('c, n), [])
+                    lams := got.filter(v -> v != 'other and arg(v, 0) == 'l)
+                    loose_call := got.any(v -> v == 'other or (arg(v, 0) == 'p and not(seeing.member(arg(v, 1)))))
+                    xs := parts(arg(x, 1))
+                    aligned := not(xs.any(a -> is_head(a, 'Rest)))
+                    list::range(0, xs.length()).each(j -> {
+                        a := ('a, n, j)
+                        ew(xs.nth(j), a, i, ln)
+                        if (loose_call) link(a, 'out)
+                        lams.each(l -> {
+                            at := lam_at.get(arg(l, 1), none)
+                            ps := if (at == none) [] else parts(arg(arg(at, 1), 0))
+                            if (aligned and j < ps.length() and type(ps.nth(j)) == Symbol and plain_arg(xs.nth(j)))
+                                link(a, ('v, arg(at, 0), ps.nth(j)))
+                            else link(a, 'out)
+                        })
+                    })
+                    lams.each(l -> link(('r, arg(l, 1)), to))
+                    if (loose_call) link('other, to)
+                } else if (head(x) == 'Fusion and arity(x) == 2) {
+                    ew(arg(x, 0), to, i, ln)
+                    ew(arg(x, 1), to, i, ln)
+                } else if (head(x) == 'If and arity(x) == 3) {
+                    ew(arg(x, 0), 'out, i, ln)
+                    ew(arg(x, 1), to, i, ln)
+                    ew(arg(x, 2), to, i, ln)
+                } else if (head(x) == 'Do and arity(x) > 0) {
+                    es := parts(x)
+                    es.take(es.length() - 1).each(s -> ew(s, if (statement(s)) 'drop else 'out, i, ln))
+                    ew(es.last(), to, i, ln)
+                } else if (statement(x)) {
+                    lhs := arg(x, 0)
+                    if (head(x) == 'Def and arg(x, 1) == none) none
+                    else if (type(lhs) == Symbol and ln.has(lhs)) {
+                        ew(arg(x, 1), ('v, i, lhs), i, ln)
+                        link(('v, i, lhs), to)
+                    } else {
+                        ew(arg(x, 1), 'out, i, ln)
+                        if (type(lhs) != Symbol) pattern_names(lhs).each(q -> link('other, ('v, i, q)))
+                        link('other, to)
+                    }
+                } else if (head(x) == 'Handle and arity(x) == 2) {
+                    ew(arg(x, 0), to, i, ln)
+                    n := lam_seq
+                    ew(arg(x, 1), 'out, i, ln)
+                    if (lambda_form(arg(x, 1))) link(('r, n), to) else link('other, to)
+                } else {
+                    parts(x).each(a -> ew(a, 'out, i, ln))
+                    link('other, to)
+                }
+            spread() := {
+                work := flow.keys()
+                while (work != []) {
+                    s := work.first()
+                    work = work.rest()
+                    vs := flow.get(s, [])
+                    flow_to.get(s, []).each(x -> if (x != 'out) {
+                        old := flow.get(x, [])
+                        add := union(vs.filter(v -> not(old.member(v))), [])
+                        if (add != []) {
+                            flow.set(x, add.append(old))
+                            work = x :: work
+                        }
+                    })
+                }
+            }
+            sink_out() := {
+                work := flow_from.get('out, [])
+                while (work != []) {
+                    s := work.first()
+                    work = work.rest()
+                    if (not(gone.has(s))) {
+                        gone.set(s, true)
+                        work = flow_from.get(s, []).append(work)
+                    }
+                }
+            }
+            flow_size() := flow.keys().foldl((a, k) -> a + flow.get(k, []).length(), 0)
+            seed('other)
+            scopes := table::new()
+            items.foldl((i, d) -> {
+                scopes.set(i, table_of(binder_names(if (statement(d) and type(arg(d, 0)) == Symbol) arg(d, 1) else d)))
+                i + 1
+            }, 0)
+            more := true
+            while (more) {
+                before := (flow_size(), gone.len())
+                flow_to = table::new()
+                flow_from = table::new()
+                lam_seq = 0
+                call_seq = 0
+                items.foldl((i, d) -> {
+                    ln := scopes.get(i, none)
+                    if (statement(d) and type(arg(d, 0)) == Symbol) {
+                        if (is_head(d, 'Def) and arg(d, 1) == none) none
+                        else ew(arg(d, 1), if (section.member(arg(d, 0))) ('d, arg(d, 0)) else 'out, i, ln)
+                    } else ew(d, 'out, i, ln)
+                    i + 1
+                }, 0)
+                link(('d, entry), 'out)
+                spread()
+                sink_out()
+                more = (flow_size(), gone.len()) != before
+            }
+            list::range(0, lam_seq).each(n -> {
+                at := lam_at.get(n, none)
+                lam_out.set(at, lam_out.get(at, false) or gone.has(('l, n)))
+            })
+            lam_out
+        }
+        escapes := none
+        escaping(items, section) := {
+            if (escapes == none) escapes = flow_out(items, section)
+            escapes
+        }
         attempt(forced) := {
             items := parts(prog)
             section := section_names(items)
@@ -2955,7 +3118,7 @@ module pe {
                     else parts(x).any(calls)
                 calls(e)
             }
-            pinned(e) := {
+            pinned(e, out_of) := {
                 loaded(x) := arg(arg(arg(arg(x, 1), 0), 1), 0)
                 import_eval(x) := is_call_of(x, 'eval) and is_pair(arg(x, 1)) and
                     is_call_of(arg(arg(x, 1), 0), '_import_defs) and is_pair(arg(arg(arg(x, 1), 0), 1)) and
@@ -3067,169 +3230,7 @@ module pe {
                 }
                 with_bound(c, b) :=
                     (arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4), arg(c, 5), arg(c, 6), arg(c, 7), b, arg(c, 9))
-                seeing := ['equal, 'not_equal]
-                flow := table::new()
-                flow_to := table::new()
-                flow_from := table::new()
-                gone := table::new()
-                lam_at := table::new()
-                lam_out := table::new()
-                lam_seq := 0
-                call_seq := 0
-                flow_ready := false
-                link(s, x) := if (x != 'drop) {
-                    flow_to.set(s, x :: flow_to.get(s, []))
-                    flow_from.set(x, s :: flow_from.get(x, []))
-                }
-                seed(s) := if (not(flow.has(s))) flow.set(s, [s])
-                fun binder_names
-                binder_names = x -> if (type(x) != MExpr or head(x) == 'Quote) []
-                    else if (head(x) == 'Lambda and arity(x) == 2)
-                        parts(arg(x, 0)).concat_map(pattern_names).append(binder_names(arg(x, 1)))
-                    else if ((head(x) == 'Def or head(x) == 'Defun) and arity(x) == 2)
-                        (if (type(arg(x, 0)) == Symbol) [arg(x, 0)] else pattern_names(arg(x, 0))).append(
-                            binder_names(arg(x, 1)))
-                    else parts(x).concat_map(binder_names)
-                statement(x) := (is_head(x, 'Def) or is_head(x, 'Defun) or is_head(x, 'Set)) and arity(x) == 2
-                fun ew
-                ew = (x, to, i, ln) -> if (type(x) == Symbol) {
-                        if (ln.has(x)) link(('v, i, x), to)
-                        if (section.member(x)) link(('d, x), to)
-                        else if (not(ln.has(x)) and not(constant_names.member(x))) {
-                            seed(('p, x))
-                            link(('p, x), to)
-                        }
-                    } else if (type(x) != MExpr or head(x) == 'Quote or head(x) == float_tag) none
-                    else if (lambda_form(x)) {
-                        n := lam_seq
-                        lam_seq = lam_seq + 1
-                        k := ('l, n)
-                        lam_at.set(n, (i, x))
-                        seed(k)
-                        link(k, to)
-                        parts(arg(x, 0)).each(p -> if (gone.has(k) or type(p) != Symbol)
-                            pattern_names(p).each(q -> link('other, ('v, i, q))))
-                        if (gone.has(k)) link(('r, n), 'out)
-                        ew(arg(x, 1), ('r, n), i, ln)
-                    } else if (head(x) == 'Apply and arity(x) == 2 and is_head(arg(x, 1), 'Tuple)) {
-                        n := call_seq
-                        call_seq = call_seq + 1
-                        ew(arg(x, 0), ('c, n), i, ln)
-                        got := flow.get(('c, n), [])
-                        lams := got.filter(v -> v != 'other and arg(v, 0) == 'l)
-                        loose_call := got.any(v -> v == 'other or (arg(v, 0) == 'p and not(seeing.member(arg(v, 1)))))
-                        xs := parts(arg(x, 1))
-                        aligned := not(xs.any(a -> is_head(a, 'Rest)))
-                        list::range(0, xs.length()).each(j -> {
-                            a := ('a, n, j)
-                            ew(xs.nth(j), a, i, ln)
-                            if (loose_call) link(a, 'out)
-                            lams.each(l -> {
-                                at := lam_at.get(arg(l, 1), none)
-                                ps := if (at == none) [] else parts(arg(arg(at, 1), 0))
-                                if (aligned and j < ps.length() and type(ps.nth(j)) == Symbol and plain_arg(xs.nth(j)))
-                                    link(a, ('v, arg(at, 0), ps.nth(j)))
-                                else link(a, 'out)
-                            })
-                        })
-                        lams.each(l -> link(('r, arg(l, 1)), to))
-                        if (loose_call) link('other, to)
-                    } else if (head(x) == 'Fusion and arity(x) == 2) {
-                        ew(arg(x, 0), to, i, ln)
-                        ew(arg(x, 1), to, i, ln)
-                    } else if (head(x) == 'If and arity(x) == 3) {
-                        ew(arg(x, 0), 'out, i, ln)
-                        ew(arg(x, 1), to, i, ln)
-                        ew(arg(x, 2), to, i, ln)
-                    } else if (head(x) == 'Do and arity(x) > 0) {
-                        es := parts(x)
-                        es.take(es.length() - 1).each(s -> ew(s, if (statement(s)) 'drop else 'out, i, ln))
-                        ew(es.last(), to, i, ln)
-                    } else if (statement(x)) {
-                        lhs := arg(x, 0)
-                        if (head(x) == 'Def and arg(x, 1) == none) none
-                        else if (type(lhs) == Symbol and ln.has(lhs)) {
-                            ew(arg(x, 1), ('v, i, lhs), i, ln)
-                            link(('v, i, lhs), to)
-                        } else {
-                            ew(arg(x, 1), 'out, i, ln)
-                            if (type(lhs) != Symbol) pattern_names(lhs).each(q -> link('other, ('v, i, q)))
-                            link('other, to)
-                        }
-                    } else if (head(x) == 'Handle and arity(x) == 2) {
-                        ew(arg(x, 0), to, i, ln)
-                        n := lam_seq
-                        ew(arg(x, 1), 'out, i, ln)
-                        if (lambda_form(arg(x, 1))) link(('r, n), to) else link('other, to)
-                    } else {
-                        parts(x).each(a -> ew(a, 'out, i, ln))
-                        link('other, to)
-                    }
-                spread() := {
-                    work := flow.keys()
-                    while (work != []) {
-                        s := work.first()
-                        work = work.rest()
-                        vs := flow.get(s, [])
-                        flow_to.get(s, []).each(x -> if (x != 'out) {
-                            old := flow.get(x, [])
-                            add := union(vs.filter(v -> not(old.member(v))), [])
-                            if (add != []) {
-                                flow.set(x, add.append(old))
-                                work = x :: work
-                            }
-                        })
-                    }
-                }
-                sink_out() := {
-                    work := flow_from.get('out, [])
-                    while (work != []) {
-                        s := work.first()
-                        work = work.rest()
-                        if (not(gone.has(s))) {
-                            gone.set(s, true)
-                            work = flow_from.get(s, []).append(work)
-                        }
-                    }
-                }
-                flow_size() := flow.keys().foldl((a, k) -> a + flow.get(k, []).length(), 0)
-                know_flow() := if (not(flow_ready)) {
-                    seed('other)
-                    scopes := table::new()
-                    items.foldl((i, d) -> {
-                        scopes.set(i, table_of(binder_names(if (statement(d) and type(arg(d, 0)) == Symbol) arg(d, 1) else d)))
-                        i + 1
-                    }, 0)
-                    more := true
-                    while (more) {
-                        before := (flow_size(), gone.len())
-                        flow_to = table::new()
-                        flow_from = table::new()
-                        lam_seq = 0
-                        call_seq = 0
-                        items.foldl((i, d) -> {
-                            ln := scopes.get(i, none)
-                            if (statement(d) and type(arg(d, 0)) == Symbol) {
-                                if (is_head(d, 'Def) and arg(d, 1) == none) none
-                                else ew(arg(d, 1), if (section.member(arg(d, 0))) ('d, arg(d, 0)) else 'out, i, ln)
-                            } else ew(d, 'out, i, ln)
-                            i + 1
-                        }, 0)
-                        link(('d, entry), 'out)
-                        spread()
-                        sink_out()
-                        more = (flow_size(), gone.len()) != before
-                    }
-                    list::range(0, lam_seq).each(n -> {
-                        at := lam_at.get(n, none)
-                        lam_out.set(at, lam_out.get(at, false) or gone.has(('l, n)))
-                    })
-                    flow_ready = true
-                }
-                lam_gone(o, x) := {
-                    know_flow()
-                    lam_out.get((o, x), true)
-                }
+                lam_gone(o, x) := out_of().get((o, x), true)
                 everything := false
                 redefs := []
                 visited := []
@@ -3478,7 +3479,7 @@ module pe {
                     swap(e)
                 }
             }
-            if (writes_outside or not(blind_call(answer))) pinned(answer) else none
+            if (writes_outside or not(blind_call(answer))) pinned(answer, () -> escaping(items, section)) else none
         }
         tried := attempt(false)
         if (tried == none) attempt(true) else tried
