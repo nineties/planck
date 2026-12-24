@@ -3162,8 +3162,8 @@ module pe {
                     ['new, 'len, 'has].map(f -> member_of('table, f))).append(
                     ['new, 'cons, 'rest, 'is_nil, 'range].map(f -> member_of('list, f)))
                 ranged(a) := is_call_of(a, 'range) or is_call_of(a, member_of('list, 'range))
-                typed_value(a, typed, vals) := if (type(a) == Symbol)
-                        constant_names.member(a) or (typed.member(a) and not(vals.member(a)))
+                typed_value(a, typed, vals, dom) := if (type(a) == Symbol)
+                        constant_names.member(a) or (dom.member(a) and typed.member(a) and not(vals.member(a)))
                     else if (type(a) != MExpr) true
                     else head(a) == 'Quote or head(a) == float_tag or
                         (head(a) == 'Apply and arity(a) == 2 and typed_results.any(r -> r == arg(a, 0)))
@@ -3173,6 +3173,9 @@ module pe {
                 aliasable = a -> if (type(a) == Symbol) section.member(a) or marked.member(a)
                     else lambda_form(a) or
                         (is_head(a, 'If) and arity(a) == 3 and aliasable(arg(a, 1)) and aliasable(arg(a, 2)))
+                bound_by(s) := if ((is_head(s, 'Def) or is_head(s, 'Defun)) and arity(s) == 2 and type(arg(s, 0)) == Symbol)
+                    [arg(s, 0)] else []
+                params_of(x) := parts(arg(x, 0)).concat_map(pattern_names)
                 locals(t) := {
                     fns := []
                     vals := []
@@ -3183,67 +3186,77 @@ module pe {
                     loose := []
                     declared := []
                     fun walk
-                    walk = x -> if (type(x) != MExpr or head(x) == 'Quote) none
+                    walk = (x, dom) -> if (type(x) != MExpr or head(x) == 'Quote) none
+                        else if (head(x) == 'Do) parts(x).foldl((d, s) -> {
+                            walk(s, d)
+                            bound_by(s).append(d)
+                        }, dom)
                         else if (head(x) == 'Defun and arity(x) == 2) {
                             fns = arg(x, 0) :: fns
-                            sets = (arg(x, 0), arg(x, 1)) :: sets
+                            sets = (arg(x, 0), arg(x, 1), arg(x, 0) :: dom) :: sets
                             declared = arg(x, 0) :: declared
-                            walk(arg(x, 1))
+                            walk(arg(x, 1), arg(x, 0) :: dom)
                         } else if ((head(x) == 'Def or head(x) == 'Set) and arity(x) == 2) {
                             if (type(arg(x, 0)) != Symbol) loose = pattern_names(arg(x, 0)).append(loose)
                             else if (head(x) == 'Def) declared = arg(x, 0) :: declared
                             if (head(x) == 'Def and arg(x, 1) == none) none
                             else if (type(arg(x, 0)) == Symbol) {
-                                sets = (arg(x, 0), arg(x, 1)) :: sets
+                                sets = (arg(x, 0), arg(x, 1), dom) :: sets
                                 if (fusable(arg(x, 1))) fns = arg(x, 0) :: fns
                                 else vals = arg(x, 0) :: vals
                             } else vals = pattern_names(arg(x, 0)).append(vals)
-                            walk(arg(x, 1))
+                            walk(arg(x, 1), dom)
                         } else if (head(x) == 'Handle and arity(x) == 2 and lambda_form(arg(x, 1)) and
                                 arity(arg(arg(x, 1), 0)) == 2) {
                             vals = pattern_names(arg(arg(arg(x, 1), 0), 0)).append(vals)
                             loose = pattern_names(arg(arg(arg(x, 1), 0), 0)).append(loose)
                             resumes = pattern_names(arg(arg(arg(x, 1), 0), 1)).append(resumes)
-                            walk(arg(x, 0))
-                            walk(arg(arg(x, 1), 1))
+                            walk(arg(x, 0), dom)
+                            walk(arg(arg(x, 1), 1), params_of(arg(x, 1)).append(dom))
                         } else if (is_call_of(x, 'planck_for) and is_pair(arg(x, 1)) and ranged(arg(arg(x, 1), 0)) and
                                 lambda_form(arg(arg(x, 1), 1)) and arity(arg(arg(arg(x, 1), 1), 0)) == 1 and
                                 type(arg(arg(arg(arg(x, 1), 1), 0), 0)) == Symbol) {
                             typed = arg(arg(arg(arg(x, 1), 1), 0), 0) :: typed
                             loose = arg(arg(arg(arg(x, 1), 1), 0), 0) :: loose
-                            walk(arg(arg(x, 1), 0))
-                            walk(arg(arg(arg(x, 1), 1), 1))
+                            walk(arg(arg(x, 1), 0), dom)
+                            walk(arg(arg(arg(x, 1), 1), 1), params_of(arg(arg(x, 1), 1)).append(dom))
                         } else if (head(x) == 'Apply and arity(x) == 2 and lambda_form(arg(x, 0)) and
                                 is_head(arg(x, 1), 'Tuple) and arity(arg(arg(x, 0), 0)) == arity(arg(x, 1))) {
                             ps := parts(arg(arg(x, 0), 0))
                             xs := parts(arg(x, 1))
                             list::range(0, ps.length()).each(i -> {
                                 if (type(ps.nth(i)) == Symbol) {
-                                    sets = (ps.nth(i), xs.nth(i)) :: sets
+                                    sets = (ps.nth(i), xs.nth(i), dom) :: sets
                                     declared = ps.nth(i) :: declared
                                 } else loose = pattern_names(ps.nth(i)).append(loose)
                                 if (type(ps.nth(i)) == Symbol and aliasable(xs.nth(i)))
-                                    aliases = (ps.nth(i), xs.nth(i)) :: aliases
-                                else if (type(ps.nth(i)) == Symbol and typed_value(xs.nth(i), typed, vals))
+                                    aliases = (ps.nth(i), xs.nth(i), dom) :: aliases
+                                else if (type(ps.nth(i)) == Symbol and typed_value(xs.nth(i), typed, vals, dom))
                                     typed = ps.nth(i) :: typed
                                 else vals = pattern_names(ps.nth(i)).append(vals)
                             })
-                            walk(arg(arg(x, 0), 1))
-                            xs.each(walk)
+                            walk(arg(arg(x, 0), 1), params_of(arg(x, 0)).append(dom))
+                            xs.each(a -> walk(a, dom))
                         } else if (head(x) == 'Lambda and arity(x) == 2) {
                             vals = pattern_names(arg(x, 0)).append(vals)
                             loose = pattern_names(arg(x, 0)).append(loose)
-                            walk(arg(x, 1))
-                        } else parts(x).each(walk)
-                    walk(t)
+                            walk(arg(x, 1), (if (is_head(arg(x, 0), 'Tuple)) params_of(x) else pattern_names(arg(x, 0))).append(dom))
+                        } else parts(x).each(a -> walk(a, dom))
+                    walk(t, [])
                     (fns, vals, resumes, typed, aliases, sets, loose, declared)
                 }
                 ctx(t, o) := {
                     l := locals(t)
-                    (arg(l, 0), arg(l, 1), arg(l, 2), arg(l, 3), arg(l, 4), arg(l, 5), arg(l, 6), arg(l, 7), [], o)
+                    (arg(l, 0), arg(l, 1), arg(l, 2), arg(l, 3), arg(l, 4), arg(l, 5), arg(l, 6), arg(l, 7), [], o, [])
                 }
                 with_bound(c, b) :=
-                    (arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4), arg(c, 5), arg(c, 6), arg(c, 7), b, arg(c, 9))
+                    (arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4), arg(c, 5), arg(c, 6), arg(c, 7), b, arg(c, 9), arg(c, 10))
+                with_dom(c, d) :=
+                    (arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4), arg(c, 5), arg(c, 6), arg(c, 7), arg(c, 8), arg(c, 9), d)
+                add_dom(c, names) := with_dom(c, names.append(arg(c, 10)))
+                enter(c, x, b) := add_dom(with_bound(c, b), params_of(x))
+                spelled_local(c, m) := [0, 1, 2, 3, 6, 7].any(k -> arg(c, k).member(m)) or
+                    arg(c, 4).any(q -> arg(q, 0) == m) or arg(c, 5).any(q -> arg(q, 0) == m)
                 lam_gone(o, x) := out_of().get((o, x), true)
                 everything := false
                 redefs := []
@@ -3257,19 +3270,27 @@ module pe {
                 fun visit
                 scan_body(t, o) := scan(t, ctx(t, o))
                 fixed_to_function(c, f) := arg(c, 0).member(f) and not(arg(c, 1).member(f))
-                alias_of(c, f) := if (arg(c, 1).member(f)) [] else arg(c, 4).filter(q -> arg(q, 0) == f).map(q -> arg(q, 1))
+                alias_of(c, f) := if (arg(c, 1).member(f)) []
+                    else arg(c, 4).filter(q -> arg(q, 0) == f).map(q -> (arg(q, 1), arg(q, 2)))
                 fun leaves
                 leaves = a -> if (is_head(a, 'If) and arity(a) == 3) leaves(arg(a, 1)).append(leaves(arg(a, 2))) else [a]
                 fun passable
-                passable = (c, a) -> if (type(a) != Symbol) true
-                    else if (alias_of(c, a) != []) alias_of(c, a).concat_map(leaves).all(b -> passable(c, b))
-                    else if (constant_names.member(a) or fixed_to_function(c, a) or arg(c, 2).member(a)) true
-                    else if (typed_value(a, arg(c, 3), arg(c, 1))) true
-                    else if (arg(c, 1).member(a) or arg(c, 0).member(a)) false
-                    else if (section.member(a)) {
-                        visit(a)
-                        true
-                    } else marked.member(a)
+                passable = (c, a) -> if (type(a) != Symbol or constant_names.member(a)) true
+                    else {
+                        outer_ok() := if (section.member(a)) {
+                            visit(a)
+                            true
+                        } else marked.member(a)
+                        own := if (alias_of(c, a) != [])
+                                alias_of(c, a).all(q -> leaves(arg(q, 0)).all(b -> passable(with_dom(c, arg(q, 1)), b)))
+                            else if (fixed_to_function(c, a) or arg(c, 2).member(a)) true
+                            else if (typed_value(a, arg(c, 3), arg(c, 1), arg(c, 10))) true
+                            else if (arg(c, 1).member(a) or arg(c, 0).member(a)) false
+                            else none
+                        if (own == none) outer_ok()
+                        else if (arg(c, 10).member(a)) own
+                        else own and outer_ok()
+                    }
                 fun reach
                 fun returns
                 fun count_call
@@ -3280,13 +3301,17 @@ module pe {
                 mentions_of = (x, p) -> if (type(x) == Symbol) (if (x == p) 1 else 0)
                     else if (type(x) != MExpr or head(x) == 'Quote) 0
                     else parts(x).foldl((a, y) -> a + mentions_of(y, p), 0)
+                fun rebinds
+                rebinds = (e, p) -> type(e) == MExpr and head(e) != 'Quote and
+                    ((head(e) == 'Def or head(e) == 'Set) and arity(e) == 2 and pattern_names(arg(e, 0)).member(p) or
+                        binds(e, [p]) or parts(e).any(a -> rebinds(a, p)))
                 bindable(o, x) := {
                     known := own_names.get((o, x), none)
                     if (known != none) known else {
                         body := arg(x, 1)
                         whole := if (type(o) == Int and o >= 0 and o < items.length()) items.nth(o) else none
                         names := parts(arg(x, 0)).map(p -> if (is_head(p, 'Rest) and arity(p) == 1) arg(p, 0) else p).filter(p ->
-                            type(p) == Symbol and p != '_ and whole != none and not(binds(body, [p])) and
+                            type(p) == Symbol and p != '_ and whole != none and not(rebinds(body, p)) and
                                 mentions_of(whole, p) == mentions_of(body, p) + 1)
                         own_names.set((o, x), names)
                         names
@@ -3340,14 +3365,14 @@ module pe {
                     seen := marks.get(key, none)
                     if (seen == none) {
                         marks.set(key, ('once, s))
-                        scan(arg(x, 1), with_bound(cl, b))
+                        scan(arg(x, 1), enter(cl, x, b))
                     } else if (seen == ('once, s) or seen == 'twice) none
                     else {
                         marks.set(key, 'twice)
-                        scan(arg(x, 1), with_bound(cl, []))
+                        scan(arg(x, 1), enter(cl, x, []))
                     }
                 }
-                sets_of(c, f) :=arg(c, 5).filter(q -> arg(q, 0) == f).map(q -> arg(q, 1))
+                sets_of(c, f) := arg(c, 5).filter(q -> arg(q, 0) == f).map(q -> (arg(q, 1), arg(q, 2)))
                 outside(f) := if (section.member(f)) [('def, f)]
                     else if (constant_names.member(f)) [('fail, f)]
                     else if (marked.member(f)) [('prim, f)]
@@ -3356,28 +3381,35 @@ module pe {
                 reach = (e, c, ns, rs) -> if (type(e) == Symbol) {
                         if (ns.member(e)) []
                         else if (bound_of(c, e) != none) bound_of(c, e)
-                        else if (arg(c, 2).member(e)) [('cont, e)]
-                        else if (not(arg(c, 6).member(e)) and (arg(c, 7).member(e) or sets_of(c, e) != []))
-                            sets_of(c, e).concat_map(x -> reach(x, c, e :: ns, rs)).append(
-                                if (arg(c, 7).member(e)) [] else outside(e))
-                        else if (arg(c, 1).member(e) or arg(c, 0).member(e) or arg(c, 3).member(e)) [('unknown, e)]
-                        else outside(e)
+                        else {
+                            own := if (arg(c, 2).member(e)) [('cont, e)]
+                                else if (not(arg(c, 6).member(e)) and (arg(c, 7).member(e) or sets_of(c, e) != []))
+                                    sets_of(c, e).concat_map(q -> reach(arg(q, 0), with_dom(c, arg(q, 1)), e :: ns, rs))
+                                else if (arg(c, 1).member(e) or arg(c, 0).member(e) or arg(c, 3).member(e)) [('unknown, e)]
+                                else none
+                            if (own == none) outside(e)
+                            else if (arg(c, 10).member(e)) own
+                            else own.append(outside(e))
+                        }
                     } else if (type(e) != MExpr) [('fail, e)]
                     else if (lambda_form(e)) [('lam, e, c)]
                     else if (head(e) == 'Fusion and arity(e) == 2) parts(e).concat_map(x -> reach(x, c, ns, rs))
                     else if (head(e) == 'If and arity(e) == 3) reach(arg(e, 1), c, ns, rs).append(reach(arg(e, 2), c, ns, rs))
-                    else if (head(e) == 'Do) (if (arity(e) == 0) [('fail, e)] else reach(arg(e, arity(e) - 1), c, ns, rs))
+                    else if (head(e) == 'Do) (if (arity(e) == 0) [('fail, e)]
+                        else reach(arg(e, arity(e) - 1), add_dom(c, list::range(0, arity(e) - 1).concat_map(i ->
+                            bound_by(arg(e, i)))), ns, rs))
                     else if (head(e) == 'Handle and arity(e) == 2) reach(arg(e, 0), c, ns, rs).append(
-                        if (lambda_form(arg(e, 1)) and arity(arg(arg(e, 1), 0)) == 2) reach(arg(arg(e, 1), 1), c, ns, rs)
+                        if (lambda_form(arg(e, 1)) and arity(arg(arg(e, 1), 0)) == 2)
+                            reach(arg(arg(e, 1), 1), add_dom(c, params_of(arg(e, 1))), ns, rs)
                         else [('unknown, e)])
                     else if (head(e) == 'Quote) (if (arity(e) == 1 and type(arg(e, 0)) != Function) [('fail, e)]
                         else [('unknown, e)])
                     else if (data_heads.member(head(e))) [('fail, e)]
                     else if (is_call_of(e, '_member) and is_pair(arg(e, 1)) and type(arg(arg(e, 1), 0)) == Symbol and
                             marked.any(m -> m == e) and not(binds(prog, [arg(arg(e, 1), 0)])) and
-                            not(arg(c, 1).member(arg(arg(e, 1), 0)))) [('ok, e)]
+                            not(spelled_local(c, arg(arg(e, 1), 0)))) [('ok, e)]
                     else if (is_call_of(e, '_method) and is_pair(arg(e, 1)) and
-                            typed_value(arg(arg(e, 1), 0), arg(c, 3), arg(c, 1))) [('method, e)]
+                            typed_value(arg(arg(e, 1), 0), arg(c, 3), arg(c, 1), arg(c, 10))) [('method, e)]
                     else if (is_call_of(e, '_kwarg) and is_head(arg(e, 1), 'Tuple) and arity(arg(e, 1)) == 4 and
                             type(arg(arg(e, 1), 0)) == Symbol and kw_of(c, arg(arg(e, 1), 0)) != none and
                             is_head(arg(arg(e, 1), 2), 'Quote) and arity(arg(arg(e, 1), 2)) == 1) {
@@ -3396,7 +3428,7 @@ module pe {
                 returns = (v, xs, c, ns, rs) -> if (arg(v, 0) == 'lam) {
                         x := arg(v, 1)
                         if (rs.member(x)) [('unknown, x)]
-                        else reach(arg(x, 1), with_bound(arg(v, 2), binding(x, arg(v, 2), xs, c, ns, rs)), ns, x :: rs)
+                        else reach(arg(x, 1), enter(arg(v, 2), x, binding(x, arg(v, 2), xs, c, ns, rs)), ns, x :: rs)
                     } else if (arg(v, 0) == 'def) {
                         f := arg(v, 1)
                         if (rs.member(f)) [('unknown, f)]
@@ -3417,9 +3449,9 @@ module pe {
                     } else if (arg(v, 0) == 'lam) count_body(arg(v, 1), arg(v, 2), binding(arg(v, 1), arg(v, 2), xs, c, [], []))
                     else if (arg(v, 0) == 'prim) {
                         f := arg(v, 1)
-                        if (receivers.member(f) and not(xs != [] and typed_value(xs.first(), arg(c, 3), arg(c, 1))))
+                        if (receivers.member(f) and not(xs != [] and typed_value(xs.first(), arg(c, 3), arg(c, 1), arg(c, 10))))
                             halt()
-                        else if (printers.member(f) and not(xs.all(a -> typed_value(a, arg(c, 3), arg(c, 1))))) halt()
+                        else if (printers.member(f) and not(xs.all(a -> typed_value(a, arg(c, 3), arg(c, 1), arg(c, 10))))) halt()
                         else {
                             p := callers.find(p -> arg(p, 0) == f)
                             if (p != none and xs.length() > arg(p, 1)) callee(xs.nth(arg(p, 1)), [], c) else none
@@ -3443,6 +3475,11 @@ module pe {
                             parts(arg(x, 1)).each(a -> scan(a, c))
                         }
                     } else if (lambda_form(x)) (if (lam_gone(arg(c, 9), x)) count_body(x, c, outer_bound(x, c)) else none)
+                    else if (head(x) == 'Do) parts(x).foldl((d, s) -> {
+                        scan(s, d)
+                        add_dom(d, bound_by(s))
+                    }, c)
+                    else if (head(x) == 'Defun and arity(x) == 2 and type(arg(x, 0)) == Symbol) scan(arg(x, 1), add_dom(c, [arg(x, 0)]))
                     else parts(x).each(a -> scan(a, c))
                 visit = f -> if (not(visited.member(f))) {
                         visited = f :: visited
