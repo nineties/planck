@@ -1425,11 +1425,30 @@ module pe {
             lam_out := table::new()
             lam_seq := 0
             call_seq := 0
+            grew := false
+            in_section := table_of(section)
             link(s, x) := if (x != 'drop) {
                 flow_to.set(s, x :: flow_to.get(s, []))
                 flow_from.set(x, s :: flow_from.get(x, []))
             }
-            seed(s) := if (not(flow.has(s))) flow.set(s, [s])
+            values(s) := {
+                t := flow.get(s, none)
+                if (t == none) [] else t.keys()
+            }
+            add_value(x, v) := {
+                t := flow.get(x, none)
+                if (t == none) {
+                    t = table::new()
+                    flow.set(x, t)
+                }
+                if (t.has(v)) false
+                else {
+                    t.set(v, true)
+                    grew = true
+                    true
+                }
+            }
+            seed(s) := if (not(flow.has(s))) add_value(s, s)
             fun binder_names
             binder_names = x -> if (type(x) != MExpr or head(x) == 'Quote) []
                 else if (head(x) == 'Lambda and arity(x) == 2)
@@ -1442,7 +1461,7 @@ module pe {
             fun ew
             ew = (x, to, i, ln) -> if (type(x) == Symbol) {
                     if (ln.has(x)) link(('v, i, x), to)
-                    if (section.member(x)) link(('d, x), to)
+                    if (in_section.has(x)) link(('d, x), to)
                     else if (not(ln.has(x)) and not(constant_names.member(x))) {
                         seed(('p, x))
                         link(('p, x), to)
@@ -1463,7 +1482,7 @@ module pe {
                     n := call_seq
                     call_seq = call_seq + 1
                     ew(arg(x, 0), ('c, n), i, ln)
-                    got := flow.get(('c, n), [])
+                    got := values(('c, n))
                     lams := got.filter(v -> v != 'other and arg(v, 0) == 'l)
                     loose_call := got.any(v -> v == 'other or (arg(v, 0) == 'p and not(seeing.member(arg(v, 1)))))
                     xs := parts(arg(x, 1))
@@ -1518,14 +1537,9 @@ module pe {
                 while (work != []) {
                     s := work.first()
                     work = work.rest()
-                    vs := flow.get(s, [])
+                    vs := values(s)
                     flow_to.get(s, []).each(x -> if (x != 'out) {
-                        old := flow.get(x, [])
-                        add := union(vs.filter(v -> not(old.member(v))), [])
-                        if (add != []) {
-                            flow.set(x, add.append(old))
-                            work = x :: work
-                        }
+                        if (vs.foldl((a, v) -> add_value(x, v) or a, false)) work = x :: work
                     })
                 }
             }
@@ -1536,11 +1550,11 @@ module pe {
                     work = work.rest()
                     if (not(gone.has(s))) {
                         gone.set(s, true)
+                        grew = true
                         work = flow_from.get(s, []).append(work)
                     }
                 }
             }
-            flow_size() := flow.keys().foldl((a, k) -> a + flow.get(k, []).length(), 0)
             seed('other)
             scopes := table::new()
             items.foldl((i, d) -> {
@@ -1549,7 +1563,7 @@ module pe {
             }, 0)
             more := true
             while (more) {
-                before := (flow_size(), gone.len())
+                grew = false
                 flow_to = table::new()
                 flow_from = table::new()
                 lam_seq = 0
@@ -1558,14 +1572,14 @@ module pe {
                     ln := scopes.get(i, none)
                     if (statement(d) and type(arg(d, 0)) == Symbol) {
                         if (is_head(d, 'Def) and arg(d, 1) == none) none
-                        else ew(arg(d, 1), if (section.member(arg(d, 0))) ('d, arg(d, 0)) else 'out, i, ln)
+                        else ew(arg(d, 1), if (in_section.has(arg(d, 0))) ('d, arg(d, 0)) else 'out, i, ln)
                     } else ew(d, 'out, i, ln)
                     i + 1
                 }, 0)
                 link(('d, entry), 'out)
                 spread()
                 sink_out()
-                more = (flow_size(), gone.len()) != before
+                more = grew
             }
             list::range(0, lam_seq).each(n -> {
                 at := lam_at.get(n, none)
