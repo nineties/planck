@@ -702,10 +702,11 @@ while (k > 0) {
 check(fixed, [1, 2, 18, 19, 20, 21, 22, 25, 26, 27, 28])
 
 section("a residual that reads a name fixed at specialization gives Err instead of a program")
-refuses(k) := {
-    e := emit::program([residuals.nth(k)])
-    pinned_names(residuals.nth(k)).any(n -> e == Err{f"pe::emit: the residual 0 reads {n} fixed to its definition at specialization"})
+refused(r) := {
+    e := emit::program([r])
+    pinned_names(r).any(n -> e == Err{f"pe::emit: the residual 0 reads {n} fixed to its definition at specialization"})
 }
+refuses(k) := refused(residuals.nth(k))
 check(refuses(1), true)
 check(refuses(2), true)
 check(refuses(18), true)
@@ -717,6 +718,13 @@ check(refuses(25), true)
 check(refuses(26), true)
 check(refuses(27), true)
 check(refuses(28), true)
+
+section("the residuals of the later sections that read names fixed at specialization give Err instead of a program")
+check(refused(pe::specialize(kept, 'scaled, [])), true)
+check(refused(pe::specialize(defining, 'mapped, [])), true)
+check(refused(pe::specialize(defining, 'plain, [])), true)
+check(refused(pe::specialize(shifted, 'mapped, [])), true)
+check(refused(pe::specialize(loading, 'plain, [])), true)
 
 section("a residual that reads names fixed at specialization gives the values of the function through the VM")
 agrees(k, b, f, given, taken) := check(run(`Apply{!(source(b, residuals.nth(k))), !given}), run(`Apply{!(source(b, f)), !taken}))
