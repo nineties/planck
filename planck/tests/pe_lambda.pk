@@ -739,4 +739,29 @@ in_own_env(equal_variable, 'h, [('x, 5)], g -> mismatch_of(() -> g(5)), g -> mis
 in_own_env(named, 'inner_guard, [('x, 2)],
     g -> mismatch_of(() -> g((y, z) -> true, 2)), g -> mismatch_of(() -> g((y, z) -> true)))
 
+section("a built-in set again by eval with a name built from a string")
+built_name := pe{|
+put_built(s, v) := eval(mexpr_new('Set, [symbol::intern(s), mexpr_new('Quote, [v].list_to_array())].list_to_array()),
+    env_global())
+arity_built(e, s) := { put_built(s, z -> 99); arity(e) + 1 }
+arity_here(e, s) := {
+    eval(mexpr_new('Set, [symbol::intern(s), mexpr_new('Quote, [z -> 99].list_to_array())].list_to_array()),
+        env_global())
+    arity(e) + 1
+}
+|}
+eval(built_name, env_global())
+kept_arity := arity
+arity_after(g) := {
+    v := g()
+    eval(`Set{arity, Quote{!kept_arity}}, env_global())
+    v
+}
+for (f in ['arity_built, 'arity_here]) {
+    original := eval(f, env_global())
+    g := run(pe::specialize(built_name, f, [('e, 'F{1, 2})]))
+    check((f, arity_after(() -> g("arity"))), (f, arity_after(() -> original('F{1, 2}, "arity"))))
+}
+
 finish()
+
