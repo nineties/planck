@@ -1,6 +1,7 @@
 # Copyright (C) 2026 nineties
 
 import test (*)
+import list
 import os
 import string
 import pe
@@ -8,6 +9,24 @@ import pe
 run(r) := eval(r, env_global())
 last_part(e) := arg(e, arity(e) - 1)
 inner(r) := arg(arg(r, 0), 1)
+elements(e) := {
+    r := []
+    i := arity(e)
+    while (i > 0) {
+        i = i - 1
+        r = arg(e, i) :: r
+    }
+    r
+}
+unpinned_name(e) := if (type(e) == MExpr and head(e) == 'Apply and arity(e) == 2 and type(arg(e, 0)) == MExpr and
+        head(arg(e, 0)) == 'Quote and type(arg(arg(e, 0), 0)) == Function and type(arg(e, 1)) == MExpr and
+        head(arg(e, 1)) == 'Tuple and arity(arg(e, 1)) == 1 and type(arg(arg(e, 1), 0)) == MExpr and
+        head(arg(arg(e, 1), 0)) == 'Quote and type(arg(arg(arg(e, 1), 0), 0)) == Symbol) arg(arg(arg(e, 1), 0), 0)
+    else none
+fun unpinned
+unpinned = e -> if (type(e) != MExpr) e
+    else if (unpinned_name(e) != none) unpinned_name(e)
+    else mexpr_new(head(e), elements(e).map(unpinned).list_to_array())
 
 text := unwrap(os::read_file("planck/lib/pe.pk"))
 self := none
@@ -24,7 +43,7 @@ again := run(residual)
 agrees(prog, entry, statics, call, answer) := {
     expected := pe::specialize(prog, entry, statics)
     r := again(prog, entry, statics)
-    check(r == expected, true)
+    check(unpinned(r) == unpinned(expected), true)
     check(call(run(expected)), answer)
     check(call(run(r)), answer)
 }

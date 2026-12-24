@@ -279,8 +279,13 @@ for (name in ["each%1", "xs%2", "x%3"])
     same(renamed(numbered, 'limit, symbol::intern(name)), 'each, f -> f([1, 2]))
 
 section("an import of the module that a residual without the names of the module needs")
+unpinned_name(e) := if (type(e) == MExpr and head(e) == 'Apply and arity(e) == 2 and type(arg(e, 0)) == MExpr and
+        head(arg(e, 0)) == 'Quote and type(arg(arg(e, 0), 0)) == Function and type(arg(e, 1)) == MExpr and
+        head(arg(e, 1)) == 'Tuple and arity(arg(e, 1)) == 1 and type(arg(arg(e, 1), 0)) == MExpr and
+        head(arg(arg(e, 1), 0)) == 'Quote and type(arg(arg(arg(e, 1), 0), 0)) == Symbol) arg(arg(arg(e, 1), 0), 0)
+    else e
 loads_in(e) := if (type(e) != MExpr) 0
-    else elements(e).foldl((n, a) -> n + loads_in(a), if (head(e) == 'Apply and arg(e, 0) == '_import_module) 1 else 0)
+    else elements(e).foldl((n, a) -> n + loads_in(a), if (head(e) == 'Apply and unpinned_name(arg(e, 0)) == '_import_module) 1 else 0)
 sized := table::new()
 sized.set(1, 2)
 measured := body_of('(module measured {
