@@ -1608,7 +1608,8 @@ module pe {
                     not(writing and (m == member_of('table, 'set) or m == '_index_set)))
                 receivers := ['planck_for, '_index_get, '_index_set]
                 printers := ['print, '_to_text]
-                as_loaded := watched() == usual
+                as_loaded := watched() == usual and not(mentions('_import_defs, prog)) and not(items.any(extends_types)) and
+                    not(relied.append(steady).append(listed).any(x -> claimed.member(x)))
                 quiet := writing and as_loaded
                 numeric := ['int_add, 'int_sub, 'int_mul, 'int_quo, 'int_div, 'int_mod].filter(f ->
                     as_loaded and not(binds(prog, [f])))
@@ -1945,9 +1946,11 @@ module pe {
                 }, (0, [])), 1)
                 top_reach = (e, ns, rs) -> if (section.member(e)) outside(e) else {
                     ds := defs_of(e)
-                    if (ds == []) outside(e) else {
-                        vs := ds.concat_map(p -> reach(arg(p, 1), ctx(arg(p, 1), arg(p, 0)), e :: ns, rs))
-                        settled := list::range(0, entry_at).any(i -> {
+                    n := bindings(prog, e)
+                    if (n == 0) outside(e) else {
+                        vs := ds.concat_map(p -> reach(arg(p, 1), ctx(arg(p, 1), arg(p, 0)), e :: ns, rs)).append(
+                            if (n > ds.length()) [('unknown, e)] else [])
+                        settled := n == ds.length() and list::range(0, entry_at).any(i -> {
                             d := items.nth(i)
                             is_head(d, 'Def) and arity(d) == 2 and arg(d, 0) == e and arg(d, 1) != none
                         })
@@ -1979,12 +1982,14 @@ module pe {
                     } else if (arg(v, 0) == 'lam) count_body(arg(v, 1), arg(v, 2), binding(arg(v, 1), arg(v, 2), xs, c, [], []))
                     else if (arg(v, 0) == 'prim) {
                         f := arg(v, 1)
-                        if (receivers.member(f) and not(quiet and (f == '_index_get or f == 'planck_for)) and
+                        if (receivers.member(f) and
+                                not(quiet and not(shadowed.member(f)) and (f == '_index_get or f == 'planck_for)) and
                                 not(xs != [] and typed_value(xs.first(), arg(c, 3), arg(c, 1), arg(c, 10))))
                             halt()
-                        else if (printers.member(f) and not(quiet) and
+                        else if (printers.member(f) and not(quiet and not(shadowed.member(f))) and
                             not(xs.all(a -> typed_value(a, arg(c, 3), arg(c, 1), arg(c, 10))))) halt()
-                        else if (f == 'planck_for and as_loaded and xs.length() == 2 and literal_elements(xs.first()) != none) {
+                        else if (f == 'planck_for and as_loaded and not(shadowed.member(f)) and xs.length() == 2 and
+                                literal_elements(xs.first()) != none) {
                             vals := literal_elements(xs.first()).concat_map(a -> reach(a, c, [], []))
                             reach(xs.nth(1), c, [], []).each(w -> if (arg(w, 0) == 'lam)
                                 count_body(arg(w, 1), arg(w, 2), element_binding(arg(w, 1), arg(w, 2), vals))
