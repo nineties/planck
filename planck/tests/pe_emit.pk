@@ -506,6 +506,32 @@ entry := native{| import "planck/lib/vm/types.native";
         h
     }
 
+    fn define_read(h: *Heap, name: [u8], path: [u8]) -> i64 {
+        let p = alloc(path.len + 1);
+        let mut i = 0 as u64;
+        while i < path.len {
+            p[i] = path[i];
+            i = i + 1;
+        }
+        p[path.len] = 0;
+        let fd = syscall(2, p as u64, 0, 0);
+        let cap = 1048576 as u64;
+        let b = alloc(cap);
+        let mut n = 0 as u64;
+        while n < cap {
+            let m = syscall(0, fd, (b as u64) + n, cap - n);
+            if m == 0 || m > cap { break; }
+            n = n + m;
+        }
+        syscall(3, fd);
+        let at = alloc(8) as *u64;
+        at[0] = 0;
+        let l = alloc_obj(h, Kind::Lambda, 3);
+        obj_put(h, l, 2, compile_expr(h, 0, h.w[0], h.w[1], h.w[4], parse_one(h, b, n, at)));
+        obj_put(h, l, 3, sym(h, "none"));
+        cell_set(h, etab_define(h, h.w[0], h.w[1], sym(h, name)), vm_run(h, l, 64 * 64, 64))
+    }
+
     fn imports_first() -> i64 {
         let mut h = loading_vm();
         if gives(h, "Apply{call_residual, Tuple{25, Tuple{5}}}", 5001) != 0 { return 1; }
@@ -515,7 +541,8 @@ entry := native{| import "planck/lib/vm/types.native";
         if gives(h, "Apply{Apply{Lambda{Tuple{}, Do{Apply{_import_module, Tuple{\"table\", Quote{table}}}, Apply{Lambda{Tuple{}, Do{Def{size, none}, Set{size, Lambda{Tuple{t}, Apply{Apply{_method, Tuple{t, Quote{len}}}, Tuple{t}}}}, size}}, Tuple{}}}}, Tuple{}}, Tuple{5}}", 5011) != 0 { return 4; }
         h = loading_vm();
         if gives(h, "Apply{call_residual, Tuple{26, Tuple{5}}}", 5101) != 0 { return 5; }
-        if gives_deep(h, "Apply{Apply{eval, Tuple{Apply{mexpr_arg, Tuple{Apply{parse, Tuple{Apply{mexpr_arg, Tuple{Apply{os_read_file, Tuple{\"tmp-pe-emit-27.txt\"}}, 0}}}}, 0}}, Apply{env_global, Tuple{}}}}, Tuple{5, 600}}", 5011) != 0 { return 6; }
+        define_read(h, "residual_27", "tmp-pe-emit-27.txt");
+        if gives_deep(h, "Apply{residual_27, Tuple{5, 600}}", 5011) != 0 { return 6; }
         h = loading_vm();
         if gives(h, "Apply{call_residual, Tuple{27, Tuple{5}}}", 5012) != 0 { return 7; }
         if gives(h, "Apply{Apply{Lambda{Tuple{}, Do{Apply{_import_module, Tuple{\"table\", Quote{table}}}, Apply{_import_module, Tuple{\"symbol\", Quote{symbol}}}, Apply{Lambda{Tuple{}, Do{Def{size, none}, Set{size, Lambda{Tuple{t}, Apply{Apply{_method, Tuple{t, Quote{len}}}, Tuple{t}}}}, size}}, Tuple{}}}}, Tuple{}}, Tuple{5}}", 6212) != 0 { return 8; }
