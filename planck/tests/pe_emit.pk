@@ -153,7 +153,10 @@ fails(x) := { c := x; r := c + none; c = c + r; c }
     pe::specialize(twofold, 'size, []),
     'Apply{Lambda{Tuple{}, Do{Apply{_import_module, Tuple{"broken", Quote{table}}}, Apply{_import_module, Tuple{"symbol", Quote{symbol}}}, Apply{Lambda{Tuple{}, Do{Def{size, none}, Set{size, Lambda{Tuple{t}, Apply{Apply{_method, Tuple{t, Quote{len}}}, Tuple{t}}}}, size}}, Tuple{}}}}, Tuple{}}
 ]
-emitted := residuals.map(unpinned)
+emitted := residuals.take(27).append(residuals.drop(28)).map(unpinned)
+fun plain
+plain = e -> if (type(e) == MExpr) f"{head(e)}{{{elements(e).map(plain).join(", ")}}}" else show(e)
+deep_text := "tmp-pe-emit-27.txt"
 
 entry := native{| import "planck/lib/vm/types.native";
     extern fn alloc(n: u64) -> *u8;
@@ -512,17 +515,17 @@ entry := native{| import "planck/lib/vm/types.native";
         if gives(h, "Apply{Apply{Lambda{Tuple{}, Do{Apply{_import_module, Tuple{\"table\", Quote{table}}}, Apply{Lambda{Tuple{}, Do{Def{size, none}, Set{size, Lambda{Tuple{t}, Apply{Apply{_method, Tuple{t, Quote{len}}}, Tuple{t}}}}, size}}, Tuple{}}}}, Tuple{}}, Tuple{5}}", 5011) != 0 { return 4; }
         h = loading_vm();
         if gives(h, "Apply{call_residual, Tuple{26, Tuple{5}}}", 5101) != 0 { return 5; }
-        if gives_deep(h, "Apply{call_residual, Tuple{27, Tuple{5, 600}}}", 5011) != 0 { return 6; }
+        if gives_deep(h, "Apply{Apply{eval, Tuple{Apply{mexpr_arg, Tuple{Apply{parse, Tuple{Apply{mexpr_arg, Tuple{Apply{os_read_file, Tuple{\"tmp-pe-emit-27.txt\"}}, 0}}}}, 0}}, Apply{env_global, Tuple{}}}}, Tuple{5, 600}}", 5011) != 0 { return 6; }
         h = loading_vm();
-        if gives(h, "Apply{call_residual, Tuple{28, Tuple{5}}}", 5012) != 0 { return 7; }
+        if gives(h, "Apply{call_residual, Tuple{27, Tuple{5}}}", 5012) != 0 { return 7; }
         if gives(h, "Apply{Apply{Lambda{Tuple{}, Do{Apply{_import_module, Tuple{\"table\", Quote{table}}}, Apply{_import_module, Tuple{\"symbol\", Quote{symbol}}}, Apply{Lambda{Tuple{}, Do{Def{size, none}, Set{size, Lambda{Tuple{t}, Apply{Apply{_method, Tuple{t, Quote{len}}}, Tuple{t}}}}, size}}, Tuple{}}}}, Tuple{}}, Tuple{5}}", 6212) != 0 { return 8; }
         h = loading_vm();
         if caught(h, "Handle{Apply{call_residual, Tuple{25, Tuple{1, 2}}}, Lambda{Tuple{e, k}, e}}", "call_residual: wrong arguments: ") != 0 { return 9; }
         if gives(h, "seen", 1) != 0 { return 10; }
         h = loading_vm();
-        if gives_deep(h, "Handle{Apply{call_residual, Tuple{29, Tuple{5}}}, Lambda{Tuple{e, k}, 7}}", 7) != 0 { return 11; }
+        if gives_deep(h, "Handle{Apply{call_residual, Tuple{28, Tuple{5}}}, Lambda{Tuple{e, k}, 7}}", 7) != 0 { return 11; }
         if gives(h, "seen", 0) != 0 { return 12; }
-        if gives_deep(h, "Handle{Apply{call_residual, Tuple{29, Tuple{5}}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{0}}}}, Apply{q, Tuple{0}}}}}}", 501206212) != 0 { return 13; }
+        if gives_deep(h, "Handle{Apply{call_residual, Tuple{28, Tuple{5}}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{0}}}}, Apply{q, Tuple{0}}}}}}", 501206212) != 0 { return 13; }
         h = loading_vm();
         if gives_deep(h, "Handle{Apply{Apply{Lambda{Tuple{}, Do{Apply{_import_module, Tuple{\"broken\", Quote{table}}}, Apply{_import_module, Tuple{\"symbol\", Quote{symbol}}}, Apply{Lambda{Tuple{}, Do{Def{size, none}, Set{size, Lambda{Tuple{t}, Apply{Apply{_method, Tuple{t, Quote{len}}}, Tuple{t}}}}, size}}, Tuple{}}}}, Tuple{}}, Tuple{5}}, Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{0}}}}, Apply{q, Tuple{0}}}}}}", 501206212) != 0 { return 14; }
         0
@@ -571,6 +574,7 @@ results := (() -> {
     tests_object := asm::assemble_object(x86_64::machine, asm::link([entry, emit::program(emitted)]))
     os::write_bytes(exe, elf::x86_64_executable(linker::link([tests_object, lib_object], [], "main", elf::code_address), "main"))
     os::chmod(exe, 493)
+    unwrap(os::write_file(deep_text, plain(unpinned(residuals.nth(27)))))
     unwrap(os::run(f"./{exe}", (), "", ""))
 })()
 codes := results[1].split("\n")
@@ -645,7 +649,7 @@ check(string::parse_int(codes.nth(21)), 0)
 
 section("send with a closure constant gives Err instead of a program")
 check(emit::program([closed]), Err{"pe::emit: the residual 0 has a closure in a constant"})
-check(emit::program(emitted.append([closed])), Err{"pe::emit: the residual 30 has a closure in a constant"})
+check(emit::program(emitted.append([closed])), Err{"pe::emit: the residual 29 has a closure in a constant"})
 
 section("a residual with a function or a term to build gives Err instead of a program")
 kept := pe{|
