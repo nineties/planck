@@ -423,7 +423,8 @@ module pe {
     bindings(e, x) := if (type(e) != MExpr) 0
         else if (head(e) == 'Quote or head(e) == 'QuasiQuote) { if (mentions(x, e)) 1 else 0 }
         else {
-            n := if ((head(e) == 'Def or head(e) == 'Set or head(e) == 'Defun) and arg(e, 0) == x) 1 else 0
+            n := if ((head(e) == 'Def or head(e) == 'Set or head(e) == 'Defun) and arity(e) > 0 and
+                pattern_names(arg(e, 0)).member(x)) 1 else 0
             counted_parts(e).foldl((acc, a) -> acc + bindings(a, x), n)
         }
 
@@ -594,9 +595,16 @@ module pe {
         else if (head(e) == 'Def or head(e) == 'Defun or head(e) == 'Set) arg(e, 0) :: redefined(arg(e, 1))
         else parts(e).concat_map(redefined)
 
+    top_names(e) := if (type(e) != MExpr or head(e) == 'Quote or head(e) == 'QuasiQuote or head(e) == 'Lambda) []
+        else if (head(e) == 'Defun) (if (arity(e) > 0) pattern_names(arg(e, 0)) else [])
+        else if ((head(e) == 'Def or head(e) == 'Set) and arity(e) == 2)
+            pattern_names(arg(e, 0)).append(top_names(arg(e, 1)))
+        else parts(e).concat_map(top_names)
+
     binds(e, xs) := type(e) == MExpr and head(e) != 'Quote and
         (head(e) == 'Lambda and parts(arg(e, 0)).concat_map(pattern_names).any(x -> xs.member(x)) or
-            (head(e) == 'Def or head(e) == 'Defun or head(e) == 'Set) and xs.member(arg(e, 0)) or
+            (head(e) == 'Def or head(e) == 'Defun or head(e) == 'Set) and arity(e) > 0 and
+                pattern_names(arg(e, 0)).any(x -> xs.member(x)) or
             parts(e).any(a -> binds(a, xs)))
 
     staged(f) := {
@@ -2043,16 +2051,13 @@ module pe {
                 visit(entry)
                 list::range(if (writing) 0 else at + 1, items.length()).each(i -> {
                     d := items.nth(i)
+                    redefs = top_names(d).append(redefs)
                     if (naming(d)) {
-                        redefs = arg(d, 0) :: redefs
                         if (arg(d, 1) != none and not(fusable(arg(d, 1)))) scan_body(arg(d, 1), i)
                     } else if (not(is_head(d, 'Set) and arity(d) == 2 and fusable(arg(d, 1)))) scan_body(d, i)
                 })
                 if (writing) everything else {
-                    before := list::range(0, at).concat_map(i -> {
-                        d := items.nth(i)
-                        if ((naming(d) or is_head(d, 'Set)) and arity(d) == 2 and type(arg(d, 0)) == Symbol) [arg(d, 0)] else []
-                    })
+                    before := list::range(0, at).concat_map(i -> top_names(items.nth(i)))
                     loose := union(free(e), []).filter(x -> not(section.member(x) or before.member(x) or
                         constant_names.member(x) or binds(e, [x])))
                     bare := if (everything) loose else loose.filter(x -> redefs.member(x))
@@ -2105,8 +2110,7 @@ module pe {
             plain_guards := not(binds(prog, ['equal, 'none]))
             rebound := union(items.concat_map(d -> if (type(d) == MExpr and head(d) != 'Quote and head(d) != 'Lambda)
                 parts(d).concat_map(bound_inside) else []), [])
-            outer_names := items.concat_map(d -> if ((is_head(d, 'Def) or is_head(d, 'Set)) and arity(d) == 2 and
-                not(opening(d))) pattern_names(arg(d, 0)) else [])
+            outer_names := items.concat_map(d -> if (opening(d)) [] else top_names(d))
             unsettled := union(outer_names.append(rebound), []).filter(x -> not(section.member(x)) and
                 (writes_outside or not(bindings(prog, x) == 1 and not(open_selectors.member(x)) and
                     items.any(d -> is_head(d, 'Def) and arg(d, 0) == x and written_value(arg(d, 1))))))
