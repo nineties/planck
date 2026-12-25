@@ -1888,15 +1888,20 @@ module pe {
                     }))
                 count_body(x, cl, b) := {
                     key := (arg(cl, 9), x)
-                    s := sig_bound(b)
                     seen := marks.get(key, none)
                     if (seen == none) {
-                        marks.set(key, ('once, s))
+                        marks.set(key, b)
                         scan(arg(x, 1), enter(cl, x, b))
-                    } else if (seen == ('once, s) or seen == 'twice) none
-                    else {
-                        marks.set(key, 'twice)
-                        scan(arg(x, 1), enter(cl, x, []))
+                    } else {
+                        kept := seen.filter(q -> {
+                            w := b.find(w -> arg(w, 0) == arg(q, 0))
+                            w != none and sig_bound([w]) == sig_bound([q])
+                        })
+                        if (kept.length() == seen.length()) none
+                        else {
+                            marks.set(key, kept)
+                            scan(arg(x, 1), enter(cl, x, kept))
+                        }
                     }
                 }
                 sets_of(c, f) := arg(c, 5).filter(q -> arg(q, 0) == f).map(q -> (arg(q, 1), arg(q, 2)))
