@@ -134,9 +134,9 @@ has_while(e) := type(e) == MExpr and {
     while (i < arity(e) and not(found)) { found = has_while(arg(e, i)); i = i + 1 }
     found
 }
-for (f in ['printing, 'texts, 'products, 'sums, 'stores])
+for (f in ['printing, 'texts, 'products, 'sums])
     check((f, has_while(pe::specialize(loops, f, [('n, 3)]))), (f, false))
-for (f in ['same_key, 'lengths])
+for (f in ['stores, 'same_key, 'lengths])
     check((f, has_while(pe::specialize(loops, f, [('n, 3)]))), (f, true))
 check(run(pe::specialize(loops, 'texts, [('n, 3)]))(5), " 5 6 7")
 check(run(pe::specialize(loops, 'products, [('n, 3)]))((1, 2, 3), (4, 5, 6)), 32)
@@ -791,12 +791,13 @@ fused_by_loop(x, y) := { 0; c := x; g := arg(y, 0); r := 0; i := 0; while (i < a
 same_once_and_twice(fused_in_loop, 'fused_by_loop, Given{outside_add, 2})
 
 section("an index known to be a whole number in a static loop, one form in each program")
-unrolled(program, f) := {
+loop_left(program, f, kept) := {
     eval(program, env_global())
     r := pe::specialize(program, f, [('n, 3)])
-    check((f, has_while(r)), (f, false))
+    check((f, has_while(r)), (f, kept))
     check((f, run(r)(3)), (f, eval(f, env_global())(3, 3)))
 }
+unrolled(program, f) := loop_left(program, f, false)
 index_counted_down := pe{|
 down_weights := Pk{1, 2, 3, 4}
 counted_down(n, y) := { s := 0; i := n; while (i > 0) { i = i - 1; s = s + down_weights[i] * y }; s }
@@ -832,7 +833,7 @@ store_at_top := pe{|
 top_cells := array_new(3)
 stored_at_top(n, y) := { i := 0; while (i < n) { top_cells[i] = y + i; i = i + 1 }; top_cells[0] + top_cells[1] * 10 + top_cells[2] * 100 }
 |}
-unrolled(store_at_top, 'stored_at_top)
+loop_left(store_at_top, 'stored_at_top, true)
 fused_at_top := pe{|
 top_fused_add(a, b) := a + b
 top_fused := ((1, b) -> b + 50) | top_fused_add
