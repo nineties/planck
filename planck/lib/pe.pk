@@ -1194,6 +1194,15 @@ module pe {
 
     part_at(e, places) := part_of_module(e) and places.member(arg(arg(e, 1), 1))
 
+    names_own_type(d) := is_head(d, 'Def) and arity(d) == 2 and arg(d, 0) == module_tag and
+        is_call_of(arg(d, 1), 'type_new) and is_head(arg(arg(d, 1), 1), 'Tuple) and
+        arity(arg(arg(d, 1), 1)) == 1 and names_one(arg(arg(arg(d, 1), 1), 0))
+
+    registers_own_type(d) := registers(d) and is_head(arg(d, 1), 'Tuple) and arity(arg(d, 1)) == 4 and
+        part_at(arg(arg(d, 1), 0), [0]) and is_head(arg(arg(d, 1), 1), 'Quote) and arity(arg(arg(d, 1), 1)) == 1 and
+        listed(arg(arg(d, 1), 2)) != none and arg(arg(arg(d, 1), 1), 0) == listed(arg(arg(d, 1), 2)) and
+        (arg(arg(d, 1), 3) == none or lambda_form(arg(arg(d, 1), 3)))
+
     guards(d) := is_head(d, 'Defun) and arity(d) == 2 and is_head(arg(d, 1), 'Apply) and arity(arg(d, 1)) == 2 and
         lambda_form(arg(arg(d, 1), 0)) and one_symbol(arg(arg(arg(d, 1), 0), 0)) and
         is_head(arg(arg(arg(d, 1), 0), 1), 'Fusion) and arity(arg(arg(arg(d, 1), 0), 1)) == 2 and
@@ -1296,15 +1305,6 @@ module pe {
                     else parts(e).concat_map(defined_within)
 
                 shaped(items) := {
-                    names_own_type(d) := is_head(d, 'Def) and arity(d) == 2 and arg(d, 0) == module_tag and
-                        is_call_of(arg(d, 1), 'type_new) and is_head(arg(arg(d, 1), 1), 'Tuple) and
-                        arity(arg(arg(d, 1), 1)) == 1 and names_one(arg(arg(arg(d, 1), 1), 0))
-
-                    registers_own_type(d) := registers(d) and is_head(arg(d, 1), 'Tuple) and arity(arg(d, 1)) == 4 and
-                        part_at(arg(arg(d, 1), 0), [0]) and is_head(arg(arg(d, 1), 1), 'Quote) and arity(arg(arg(d, 1), 1)) == 1 and
-                        listed(arg(arg(d, 1), 2)) != none and arg(arg(arg(d, 1), 1), 0) == listed(arg(arg(d, 1), 2)) and
-                        (arg(arg(d, 1), 3) == none or lambda_form(arg(arg(d, 1), 3)))
-
                     guarded(e) := type(e) == MExpr and head(e) != 'Quote and (guards(e) or parts(e).any(guarded))
 
                     fuses_value(items) := {
@@ -1772,15 +1772,6 @@ module pe {
                     arity(arg(x, 1)) >= 1 and fresh_table(arg(arg(x, 1), 0)) and
                     (arg(x, 0) == member_of('table, 'set) and not(binds(prog, ['table])) or
                         arg(x, 0) == '_index_set and not(binds(prog, ['_index_set])))
-                type_new_call(x) := is_call_of(x, 'type_new) and is_head(arg(x, 1), 'Tuple) and
-                    not(binds(prog, ['type_new]))
-                made_type(n) := type(n) == Symbol and bindings(prog, n) == 1 and not(bound(prog).member(n)) and
-                    not(patterned(prog, n)) and items.any(d -> is_head(d, 'Def) and arity(d) == 2 and arg(d, 0) == n and
-                        type_new_call(arg(d, 1)))
-                fresh_type(t) := is_call_of(t, 'arg) and is_pair(arg(t, 1)) and arg(arg(t, 1), 1) == 0 and
-                    made_type(arg(arg(t, 1), 0))
-                fresh_module(x) := is_call_of(x, '_module) and is_head(arg(x, 1), 'Tuple) and arity(arg(x, 1)) >= 1 and
-                    not(binds(prog, ['_module])) and fresh_type(arg(arg(x, 1), 0))
                 fun imports_in
                 imports_in = x -> if (type(x) != MExpr or head(x) == 'Quote) []
                     else if (import_eval(x)) {
@@ -2035,8 +2026,7 @@ module pe {
                         q := arg(arg(arg(x, 1), 0), 0)
                         if (free(q).any(n -> brought_all.member(n))) halt() else scan(q, ctx(q, 'quoted))
                         parts(arg(x, 1)).rest().each(a -> if (a != call('env_global, [])) scan(a, c))
-                    } else if (writing and (fresh_write(x) or type_new_call(x) or fresh_module(x)))
-                        parts(arg(x, 1)).each(a -> scan(a, c))
+                    } else if (writing and fresh_write(x)) parts(arg(x, 1)).each(a -> scan(a, c))
                     else if (head(x) == 'Apply and arity(x) == 2) {
                         if (not(is_head(arg(x, 1), 'Tuple))) halt()
                         else {
@@ -2062,12 +2052,14 @@ module pe {
                         })
                     }
                 naming(d) := (is_head(d, 'Def) or is_head(d, 'Defun)) and arity(d) == 2 and type(arg(d, 0)) == Symbol
+                module_syntax(d) := (names_own_type(d) or registers_own_type(d)) and not(binds(prog, table_writers))
                 at := entry_at
                 visit(entry)
                 list::range(if (writing) 0 else at + 1, items.length()).each(i -> {
                     d := items.nth(i)
                     redefs = top_names(d).append(redefs)
-                    if (naming(d)) {
+                    if (writing and module_syntax(d)) none
+                    else if (naming(d)) {
                         if (arg(d, 1) != none and not(fusable(arg(d, 1)))) scan_body(arg(d, 1), i)
                     } else if (not(is_head(d, 'Set) and arity(d) == 2 and fusable(arg(d, 1)))) scan_body(d, i)
                 })
