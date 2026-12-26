@@ -4,6 +4,8 @@ import test (*)
 import list
 import symbol
 import pe
+import os
+import string
 
 log := []
 emit(v) := {
@@ -187,172 +189,11 @@ gone(r, names) := for (x in names) check((x, uses(r, x)), (x, 0))
 inspections := ['type, 'head, 'arity, 'arg, 'equal,
     symbol::intern("%list_is_empty"), symbol::intern("%list_head"), symbol::intern("%list_tail")]
 
-section("a static list chooses the clauses")
-r := agree('twice_length, [('xs, [5, 6, 7])], () -> twice_length([5, 6, 7]), f -> f())
-gone(r, 'length_of :: 'If :: inspections)
-r = agree('sum_of, [], () -> sum_of([1, 2, 3]), f -> f([1, 2, 3]))
-
-section("a run-time list keeps the tests")
-r = agree('twice_length, [], () -> twice_length([5, 6, 7]), f -> f([5, 6, 7]))
-gone(r, ['length_of])
-check(uses(r, symbol::intern("%list_is_empty")) > 0, true)
-check(functions(r), 2)
-
-section("a static term chooses the clauses")
-program := Add{Mul{Var{}, Num{3}}, Add{Num{1}, Var{}}}
-r = agree('value_of_term, [('e, program)], () -> value(program, 5), f -> f(5))
-value_of := pe{|
-interpret(e, x) := value(e, x)
-value(Num{v}, x) := v
-value(Var{}, x) := x
-value(Add{a, b}, x) := value(a, x) + value(b, x)
-value(Mul{a, b}, x) := value(a, x) * value(b, x)
-|}
-r = pe::specialize(value_of, 'interpret, [('e, program)])
-gone(r, 'value :: 'If :: inspections)
-check(functions(r), 1)
-check([0, 5, -7].map(run(r)), [0, 5, -7].map(x -> value(program, x)))
-
-section("constants")
-r = agree('fact, [('n, 5)], () -> fact(5), f -> f())
-gone(r, ['fact, 'If, 'equal])
-r = agree('fact, [], () -> fact(5), f -> f(5))
-gone(r, ['fact])
-for (v in ["a", 7, 'b, (1, 2), [], 8, "c"])
-    r = agree('kind, [], () -> kind(v), f -> f(v))
-for (v in [3, 4, 5]) {
-    r = agree('guarded, [('n, v)], () -> guarded(v, 10), f -> f(10))
-    gone(r, ['If, 'equal])
-    r = agree('guarded, [], () -> guarded(v, 10), f -> f(v, 10))
-}
-
-section("an argument without a name is still evaluated")
-r = agree('skips, [], () -> skips(4), f -> f(4))
-check(('skip, uses(r, 'skip)), ('skip, 1))
-
-section("a tuple taken apart")
-r = agree('swapped, [], () -> swapped(1, 2), f -> f(1, 2))
-gone(r, ['swap])
-r = agree('swapped_twice, [('p, (1, 2))], () -> swapped_twice((1, 2)), f -> f())
-
-section("lambdas called where they are known")
-r = agree('in_place, [], () -> in_place(4), f -> f(4))
-check(lambdas(r), 2)
-r = agree('in_variable, [], () -> in_variable(4), f -> f(4))
-check(lambdas(r), 2)
-r = agree('passed, [], () -> passed(4), f -> f(4))
-gone(r, ['apply_to])
-check(lambdas(r), 2)
-r = agree('curried, [], () -> curried(4, 5), f -> f(4, 5))
-gone(r, ['adder])
-check(lambdas(r), 2)
-r = agree('composed, [], () -> composed(4), f -> f(4))
-gone(r, ['compose])
-check(lambdas(r), 2)
-r = agree('my_mapped, [('xs, [1, 2])], () -> my_mapped([1, 2], 3), f -> f(3))
-gone(r, ['my_map, 'If])
-check(lambdas(r), 2)
-
-section("lambdas left in the residual")
-r = agree('returned, [], () -> returned(4)(1), f -> f(4)(1))
-gone(r, ['returned])
-r = agree('returned, [('y, 4)], () -> returned(4)(1), f -> f()(1))
-gone(r, ['int_mul])
-r = agree('mapped, [], () -> mapped([1, 2], 3), f -> f([1, 2], 3))
-gone(r, ['mapped])
-r = agree('folded, [], () -> folded([1, 2, 3]), f -> f([1, 2, 3]))
-gone(r, ['folded])
-r = agree('my_mapped, [], () -> my_mapped([1, 2], 3), f -> f([1, 2], 3))
-r = agree('chosen, [], () -> (chosen(true, 1), chosen(false, 1)), f -> (f(true, 1), f(false, 1)))
-gone(r, ['chosen])
-r = agree('chosen, [('b, false)], () -> chosen(false, 1), f -> f(1))
-gone(r, ['If])
-check(lambdas(r), 2)
-
-section("the arguments of lambdas")
-r = agree('ignores, [], () -> ignores(4), f -> f(4))
-gone(r, ['ignores])
-r = agree('ignores_by_name, [], () -> ignores_by_name(4), f -> f(4))
-gone(r, ['ignores_by_name])
-r = agree('order, [], () -> order(4), f -> f(4))
-gone(r, ['order])
-r = agree('function_first, [], () -> function_first(4), f -> f(4))
-gone(r, ['function_first])
-
-section("the identity of functions")
-r = agree('same_function, [], () -> same_function(4), f -> f(4))
-gone(r, ['same_function])
-r = agree('kept_in_list, [],
-    () -> { fs := kept_in_list(4); (fs.first() == fs.last(), fs.first()(1)) },
-    f -> { fs := f(4); (fs.first() == fs.last(), fs.first()(1)) })
-gone(r, ['kept_in_list])
-
-section("assignments to captured variables")
-r = agree('later, [], () -> later(4), f -> f(4))
-gone(r, ['later])
-r = agree('inside, [], () -> inside(4), f -> f(4))
-r = agree('inside, [('x, 4)], () -> inside(4), f -> f())
-gone(r, ['inside])
-r = agree('redefined, [], () -> redefined(4), f -> f(4))
-gone(r, ['redefined])
-r = agree('in_branch, [], () -> (in_branch(4, true), in_branch(4, false)),
-    f -> (f(4, true), f(4, false)))
-r = agree('in_branch, [('b, true)], () -> in_branch(4, true), f -> f(4))
-gone(r, ['in_branch])
-r = agree('counted, [], () -> counted(4), f -> f(4))
-gone(r, ['counted])
-r = agree('counted, [('n, 4)], () -> counted(4), f -> f())
-r = agree('argument_changed, [], () -> argument_changed(4), f -> f(4))
-
-section("variables of the same name")
-r = agree('names, [], () -> names(4), f -> f(4))
-gone(r, ['names, 'adds_x])
-r = agree('names_again, [], () -> names_again(4), f -> f(4))
-gone(r, ['names_again])
-r = agree('kept_names, [], () -> kept_names(4)(9), f -> f(4)(9))
-gone(r, ['kept_names])
-
-section("functions inside a function")
-r = agree('inner_function, [], () -> inner_function(4), f -> f(4))
-check(lambdas(r), 2)
-r = agree('inner_recursion, [('n, 3)], () -> inner_recursion(3, 4), f -> f(4))
-check(lambdas(r), 2)
-r = agree('inner_recursion, [], () -> inner_recursion(3, 4), f -> f(3, 4))
-gone(r, ['inner_recursion])
-r = agree('inner_assigned, [], () -> inner_assigned(4), f -> f(4))
-check(lambdas(r), 2)
-r = agree('inner_mutual, [], () -> (inner_mutual(7), inner_mutual(8)), f -> (f(7), f(8)))
-gone(r, ['inner_mutual])
-r = agree('inner_mutual, [('n, 7)], () -> inner_mutual(7), f -> f())
-check(lambdas(r), 2)
-r = agree('inner_lists, [], () -> inner_lists([1, 2, 3]), f -> f([1, 2, 3]))
-gone(r, ['inner_lists])
-r = agree('inner_lists, [('xs, [1, 2, 3])], () -> inner_lists([1, 2, 3]), f -> f())
-gone(r, ['If])
-r = agree('inner_kept, [], () -> inner_kept([1, 2], 3), f -> f([1, 2], 3))
-gone(r, ['inner_kept])
-
-section("for")
-r = agree('for_sum, [], () -> for_sum([1, 2, 3]), f -> f([1, 2, 3]))
-gone(r, ['for_sum])
-check(uses(r, 'planck_for), 1)
-r = agree('for_scaled, [('n, 3)], () -> for_scaled([1, 2], 3), f -> f([1, 2]))
-check(uses(r, 9), 1)
-r = agree('for_nested, [], () -> for_nested([1, 2, 3]), f -> f([1, 2, 3]))
-gone(r, ['for_nested])
-r = agree('for_closures, [], () -> for_closures([1, 2, 3]), f -> f([1, 2, 3]))
-gone(r, ['for_closures])
-
-section("closures made in a loop")
-r = agree('while_closures, [], () -> while_closures(3), f -> f(3))
-gone(r, ['while_closures])
-r = agree('while_closures, [('n, 3)], () -> while_closures(3), f -> f())
-r = agree('while_calls, [], () -> while_calls(3), f -> f(3))
-gone(r, ['while_calls])
-r = agree('while_calls, [('n, 3)], () -> while_calls(3), f -> f())
-gone(r, ['While])
-r = agree('while_static, [], () -> while_static(5), f -> f(5))
-check(lambdas(r), 2)
+lambda_args := os::argv()
+lambda_sharded := array_len(lambda_args) > 2
+lambda_shard := if (lambda_sharded) string::parse_int(lambda_args[1]) else 0
+lambda_shards := if (lambda_sharded) string::parse_int(lambda_args[2]) else 1
+lambda_selected(n) := n % lambda_shards == lambda_shard
 
 in_own_env(section, f, statics, original, residual) := {
     env := env_new()
@@ -360,10 +201,12 @@ in_own_env(section, f, statics, original, residual) := {
     g := eval(pe::specialize(section, f, statics), env)
     check((f, statics, residual(g)), (f, statics, original(eval(f, env))))
 }
+
 of_x(section, f, x) := {
     in_own_env(section, f, [], g -> g(x), g -> g(x))
     in_own_env(section, f, [('x, x)], g -> g(x), g -> g())
 }
+
 of_two(section, f, name, v, x) := {
     in_own_env(section, f, [], g -> g(v, x), g -> g(v, x))
     in_own_env(section, f, [('x, x)], g -> g(v, x), g -> g(v))
@@ -371,7 +214,7 @@ of_two(section, f, name, v, x) := {
     in_own_env(section, f, [(name, v), ('x, x)], g -> g(v, x), g -> g())
 }
 
-section("variables of a function with the name of a builtin")
+
 named := pe{|
 arg_head(head, x) := head(x)
 local_head(x) := { head := y -> 5; head(x) }
@@ -395,56 +238,7 @@ own_type(T, x) := { g := (n @ T -> n | m -> "other"); g(x) }
 literal(equal, x) := match x { 0 -> 1 | n -> 2 }
 inner_guard(equal, x) := { go(n) := 1; go(n) if (n > 3) := 2; go(x) }
 |}
-for (f in ['local_head, 'before_head, 'late_head, 'inner_arity, 'inner_type, 'lambda_arg])
-    of_x(named, f, Foo{1, 2})
-of_x(named, 'local_add, 4)
-of_x(named, 'list_var, [1])
-of_two(named, 'arg_head, 'head, y -> 5, Foo{1, 2})
-of_two(named, 'branch_head, 'b, true, Foo{1, 2})
-of_two(named, 'for_head, 'xs, [y -> 1, y -> 2], Foo{1, 2})
-of_two(named, 'while_head, 'n, 2, Foo{1, 2})
-of_two(named, 'match_not, 'p, (y -> 5, 1), true)
-in_own_env(named, 'pair_equal, [('x, 3)], g -> g(((y, z) -> 5, 3), 3), g -> g(((y, z) -> 5, 3)))
-for (v in [1, "a"]) for (t in [Int, String]) {
-    for (f in ['int_var, 'lambda_type, 'match_type, 'kept_type]) of_two(named, f, 'Int, t, v)
-    of_two(named, 'own_type, 'T, t, v)
-}
-of_two(named, 'literal, 'equal, (y, z) -> true, 5)
-of_two(named, 'literal, 'equal, (y, z) -> false, 0)
-of_two(named, 'inner_guard, 'equal, (y, z) -> false, 5)
-of_two(named, 'inner_guard, 'equal, (y, z) -> true, 5)
 
-section("variables of the section with the name of a builtin")
-functions_named := pe{|
-head := x -> 5
-fun arity
-arity = x -> 6
-(arg, tail) := (((a, b) -> 8), 1)
-{ type := x -> 7 }
-not := x -> 9
-call_head(x) := head(x)
-call_arity(x) := arity(x)
-call_arg(x) := arg(x, 0)
-call_type(x) := type(x)
-call_not(x) := not(x)
-through(x) := { f := y -> head(y); f(x) }
-as_value(x) := { f := head; f(x) }
-|}
-for (f in ['call_head, 'call_arity, 'call_arg, 'call_type, 'call_not, 'through, 'as_value])
-    of_x(functions_named, f, Foo{1, 2})
-of_x(functions_named, 'call_not, true)
-set_head := pe{|
-fun head
-setup() := { head = x -> 5 }
-set_later(x) := { setup(); head(x) }
-set_here(x) := { head = y -> 6; head(x) }
-|}
-of_x(set_head, 'set_later, Foo{1, 2})
-of_x(set_head, 'set_here, Foo{1, 2})
-r = pe::specialize(named, 'before_head, [('x, Foo{1, 2})])
-check(('head, uses(r, 'head)), ('head, 1))
-
-section("the functions of the operators defined again")
 equal_variable := pe{|
 equal := (a, b) -> true
 same(x) := x == 3
@@ -455,138 +249,8 @@ h(x) := 1
 h(x) if (x > 3) := 2
 h(x) if (x > 5) := 3
 |}
-for (v in [0, 5, 7]) for (f in ['same, 'literal, 'g]) of_x(equal_variable, f, v)
-of_x(equal_variable, 'h, 7)
-equal_function := pe{|
-equal(a, b) := true
-same(x) := x == 3
-literal(x) := match x { 0 -> 1 | n -> 2 }
-|}
-for (v in [0, 5]) for (f in ['same, 'literal]) of_x(equal_function, f, v)
-integers := pe{|
-int_add := (a, b) -> a * b
-fun int_sub
-int_sub = (a, b) -> 20
-int_lt(a, b) := "lt"
-not_equal := (a, b) -> "ne"
-add(x) := x + 3
-sub(x) := x - 3
-less(x) := x < 3
-differ(x) := x != 3
-|}
-for (f in ['add, 'sub, 'less, 'differ]) of_x(integers, f, 4)
 
-section("the names of types and constants defined again")
-types := pe{|
-before(x) := 2
-before(x @ Int) := 1
-Int := String
-List := 5
-kind(x) := type(x)
-name(x) := Int
-list(x) := List
-after(x) := 2
-after(x @ Int) := 1
-called_before(x) := before(x)
-called_after(x) := after(x)
-lambda(x) := { f := (n @ Int -> 1 | n -> 2); f(x) }
-|}
-for (v in [1, "a"])
-    for (f in ['kind, 'name, 'list, 'before, 'after, 'called_before, 'called_after, 'lambda])
-        of_x(types, f, v)
-section("true, false and none as patterns")
-constants := pe{|
-by_truth(v, x) := x + 1
-by_truth(true, x) := x
-truth(x) := match x { true -> "yes" | none -> "nothing" | _ -> "other" }
-inner(x) := (false -> 1 | (none, y) -> y | _ -> 3)(x)
-always(v, x) := { f := ((true, y) -> y | (_, y) -> y * 2); f(v, x) }
-|}
-for (v in [true, false, none, 1, (none, 4), 'true]) {
-    for (f in ['truth, 'inner]) of_x(constants, f, v)
-    for (f in ['by_truth, 'always]) of_two(constants, f, 'v, v, 7)
-}
-
-section("constants when equal is defined again outside the section")
-matches_constants := pe{|
-m(v) := match v { 1 -> "one" | _ -> "other" }
-one(v) := (1 -> "one" | x -> x)(v)
-quoted(v) := match v { '(a(b)) -> "call" | 'a -> "name" | _ -> "other" }
-truth(v) := match v { true -> "yes" | none -> "nothing" | _ -> "other" }
-two(v, w) := ((1, 'a) -> "one a" | (2, "b") -> "two b" | (_, _) -> "other")(v, w)
-|}
 equal_of_boxes := (Box{a}, b) -> a == b | equal
-in_boxes(f, statics, original, residual) := {
-    env := env_new()
-    eval(`Def{equal, Quote{!equal_of_boxes}}, env)
-    eval(matches_constants, env)
-    g := eval(pe::specialize(matches_constants, f, statics), env)
-    check((f, statics, residual(g)), (f, statics, original(eval(f, env))))
-}
-for (f in ['m, 'one, 'quoted, 'truth]) for (v in [1, Box{1}, 'a, Box{'a}, '(a(b)), Box{'(a(b))}, true, Box{true}, none]) {
-    in_boxes(f, [], g -> g(v), g -> g(v))
-    in_boxes(f, [('v, v)], g -> g(v), g -> g())
-}
-for (v in [1, 2, Box{1}]) for (w in ['a, "b", Box{'a}]) {
-    in_boxes('two, [], g -> g(v, w), g -> g(v, w))
-    in_boxes('two, [('v, v)], g -> g(v, w), g -> g(w))
-    in_boxes('two, [('v, v), ('w, w)], g -> g(v, w), g -> g())
-}
-
-section("types with the name of a variable")
-typed_by_variable := pe{|
-ty(T, x) := match x { n @ T -> 1 | _ -> 2 }
-local_type(x) := { Int := x; match 5 { n @ Int -> 1 | _ -> 2 } }
-|}
-for (t in [Int, String]) of_two(typed_by_variable, 'ty, 'T, t, 5)
-of_x(typed_by_variable, 'local_type, Int)
-of_x(typed_by_variable, 'local_type, String)
-
-section("the function is read before its arguments")
-read_first := pe{|
-hook(y) := 7
-other(y) := 99
-set_hook(v) := { hook = other; v }
-fused(x) := { t := hook; (1 -> 2 | t)({ t = other; x }) }
-fused_closure(x) := { t := y -> y + x; (1 -> 2 | t)({ t = other; x }) }
-fused_either(b, x) := { t := if (b) hook else other; (1 -> 2 | t)({ t = y -> 5; x }) }
-fused_cell(b, x) := { t := if (b) hook else other; s := () -> { t = y -> 5; x }; (1 -> 2 | t)(s()) }
-fused_name(x) := (1 -> 2 | hook)({ hook = other; x })
-fused_call(x) := (1 -> 2 | hook)(set_hook(x))
-in_variable(x) := { f := hook; f({ f = other; x }) }
-by_name(x) := hook({ hook = other; x })
-kept_value(x) := { f := hook; set_hook(1); f(x) }
-by_call(x) := hook({ a := set_hook(x); a })
-|}
-read_fresh(f, statics, original, residual) := {
-    result(g) := {
-        env := env_new()
-        eval(read_first, env)
-        g(env)
-    }
-    check((f, statics, result(env -> residual(eval(pe::specialize(read_first, f, statics), env)))),
-        (f, statics, result(env -> original(eval(f, env)))))
-}
-of_x_fresh(f, x) := {
-    read_fresh(f, [], g -> g(x), g -> g(x))
-    read_fresh(f, [('x, x)], g -> g(x), g -> g())
-}
-for (f in ['fused, 'fused_closure, 'fused_name, 'fused_call, 'in_variable, 'by_name, 'by_call, 'kept_value]) {
-    of_x_fresh(f, 1)
-    of_x_fresh(f, 3)
-}
-for (b in [true, false]) for (f in ['fused_either, 'fused_cell]) {
-    read_fresh(f, [], g -> g(b, 3), g -> g(b, 3))
-    read_fresh(f, [('b, b)], g -> g(b, 3), g -> g(3))
-    read_fresh(f, [('b, b), ('x, 3)], g -> g(b, 3), g -> g())
-}
-
-section("functions given as static inputs")
-for (h in [adder, equal_of_boxes, 1]) for (f in ['is_adder, 'is_not_adder, 'adder_is, 'is_local, 'is_one]) {
-    original := eval(f, env_global())
-    r = agree(f, [], () -> original(h), g -> g(h))
-    r = agree(f, [('h, h)], () -> original(h), g -> g())
-}
 
 mismatch_of(thunk) := {
     log = []
@@ -594,173 +258,595 @@ mismatch_of(thunk) := {
     (xs, reverse(log))
 }
 
-section("a static input goes to the parameter with its name only")
-partly_named := pe{|
-pick(a, true) := a
-pick(a, false) := a + 1
-scale(a, 0) := 0
-scale(a, 1) := a * 10
-crossed(_, a) := a * 2
-crossed(a, 0) := a
-unnamed(_, _) := 1
-unnamed(0, 0) := 2
-|}
-for (c in [('pick, true), ('pick, false), ('scale, 0), ('scale, 1), ('crossed, 0), ('crossed, 1)]) {
-    v := arg(c, 1)
-    in_own_env(partly_named, arg(c, 0), [], g -> g(5, v), g -> g(5, v))
-    in_own_env(partly_named, arg(c, 0), [('a, 5)], g -> g(5, v), g -> g(v))
-}
-eval(partly_named, env_global())
-for (v in [0, 1]) check(run(pe::specialize(partly_named, 'unnamed, [('a, 0)]))(v, 0), unnamed(v, 0))
 
-section("a function fused with itself again and again")
-fused_often := pe{|
-fused_up(n, x) := { f := 1 -> 2; i := 0; while (i < n) { f = (f | f); i = i + 1 }; f(x) }
-fused_down(f, n, x) := if (n == 0) f(x) else fused_down((f | f), n - 1, x)
-fused_calls(n, x) := fused_down(1 -> 2, n, x)
-|}
-eval(fused_often, env_global())
-for (f in ['fused_up, 'fused_calls]) {
-    original := eval(f, env_global())
-    for (n in [2, 8]) {
-        r = pe::specialize(fused_often, f, [('n, n)])
-        check((f, n, uses(r, 2) <= 64), (f, n, true))
-        check(run(r)(1), 2)
-        check(mismatch_of(() -> run(r)(3)), mismatch_of(() -> original(n, 3)))
+if (lambda_selected(0)) {
+    section("a static list chooses the clauses")
+    r := agree('twice_length, [('xs, [5, 6, 7])], () -> twice_length([5, 6, 7]), f -> f())
+    gone(r, 'length_of :: 'If :: inspections)
+    r = agree('sum_of, [], () -> sum_of([1, 2, 3]), f -> f([1, 2, 3]))
+}
+
+if (lambda_selected(1)) {
+    section("a run-time list keeps the tests")
+    r := agree('twice_length, [], () -> twice_length([5, 6, 7]), f -> f([5, 6, 7]))
+    gone(r, ['length_of])
+    check(uses(r, symbol::intern("%list_is_empty")) > 0, true)
+    check(functions(r), 2)
+}
+
+if (lambda_selected(2)) {
+    section("a static term chooses the clauses")
+    program := Add{Mul{Var{}, Num{3}}, Add{Num{1}, Var{}}}
+    r := agree('value_of_term, [('e, program)], () -> value(program, 5), f -> f(5))
+    value_of := pe{|
+    interpret(e, x) := value(e, x)
+    value(Num{v}, x) := v
+    value(Var{}, x) := x
+    value(Add{a, b}, x) := value(a, x) + value(b, x)
+    value(Mul{a, b}, x) := value(a, x) * value(b, x)
+    |}
+    r = pe::specialize(value_of, 'interpret, [('e, program)])
+    gone(r, 'value :: 'If :: inspections)
+    check(functions(r), 1)
+    check([0, 5, -7].map(run(r)), [0, 5, -7].map(x -> value(program, x)))
+}
+
+if (lambda_selected(3)) {
+    section("constants")
+    r := agree('fact, [('n, 5)], () -> fact(5), f -> f())
+    gone(r, ['fact, 'If, 'equal])
+    r = agree('fact, [], () -> fact(5), f -> f(5))
+    gone(r, ['fact])
+    for (v in ["a", 7, 'b, (1, 2), [], 8, "c"])
+        r = agree('kind, [], () -> kind(v), f -> f(v))
+    for (v in [3, 4, 5]) {
+        r = agree('guarded, [('n, v)], () -> guarded(v, 10), f -> f(10))
+        gone(r, ['If, 'equal])
+        r = agree('guarded, [], () -> guarded(v, 10), f -> f(v, 10))
     }
-    check((f, uses(pe::specialize(fused_often, f, [('n, 40)]), 2) <= 64), (f, true))
 }
 
-section("the largest number of clauses fused into one function")
-fused_to_limit := pe{|
-clauses_64(n, x) := { f := 3 -> 1; g := 1 -> 2; i := 0; while (i < n) { f = (f | g); g = (g | g); i = i + 1 }; f(x) }
-clauses_65(n, x) := {
-    f := 3 -> 1
-    g := 1 -> 2
-    i := 0
-    while (i < n) { f = (f | g); g = (g | g); i = i + 1 }
-    (f | (4 -> 2))(x)
-}
-around_large(n, x) := {
-    h := 1 -> 2
-    i := 0
-    while (i < n) { h = (h | h); i = i + 1 }
-    (((3 -> 1) | h) | (4 -> 2))(x)
-}
-|}
-eval(fused_to_limit, env_global())
-for (c in [('clauses_64, 6, true, [1, 3]), ('clauses_65, 6, false, [1, 3, 4]), ('around_large, 7, false, [1, 3, 4])]) {
-    f := arg(c, 0)
-    n := arg(c, 1)
-    original := eval(f, env_global())
-    r = pe::specialize(fused_to_limit, f, [('n, n)])
-    g := run(r)
-    check((f, n, uses(r, 2) > 32), (f, n, arg(c, 2)))
-    for (v in arg(c, 3)) check((f, n, v, g(v)), (f, n, v, original(n, v)))
-    check(mismatch_of(() -> g(5)), mismatch_of(() -> original(n, 5)))
+if (lambda_selected(4)) {
+    section("an argument without a name is still evaluated")
+    r := agree('skips, [], () -> skips(4), f -> f(4))
+    check(('skip, uses(r, 'skip)), ('skip, 1))
 }
 
-section("a static list that grows by sharing")
-for (n in [3, 12, 60]) r = agree('doubled, [('xs, []), ('n, n)], () -> doubled([], n), f -> f())
-r = agree('doubled, [('xs, [])], () -> doubled([], 12), f -> f(12))
-r = agree('doubled_length, [('n, 12)], () -> doubled_length(12), f -> f())
-
-section("a function of the section set by a lambda of the section")
-set_by_lambda := pe{|
-value(y) := 5
-change := () -> { value = y -> 6; 0 }
-changed(x) := { change(); value(x) }
-|}
-of_x(set_by_lambda, 'changed, 3)
-
-section("methods and members")
-r = agree('methods, [], () -> methods([1, 2]), f -> f([1, 2]))
-gone(r, ['methods])
-r = agree('member_call, [], () -> member_call("abc"), f -> f("abc"))
-gone(r, ['member_call])
-
-section("specialization stops")
-for (f in ['omega, 'omega_in_place, 'growing_omega, 'lambda_forever, 'inner_forever])
-    check(type(pe::specialize(prog, f, [])), MExpr)
-until_enough(thunk) := handle thunk() with (Enough{}, k) -> "enough"
-for (f in ['omega_ticks, 'omega_in_place_ticks, 'growing_omega_ticks, 'lambda_forever_ticks, 'inner_forever_ticks]) {
-    original := eval(f, env_global())
-    r = agree(f, [], () -> until_enough(() -> original(3)), g -> until_enough(() -> g(3)))
-    r = agree(f, [('x, 3)], () -> until_enough(() -> original(3)), g -> until_enough(() -> g()))
+if (lambda_selected(5)) {
+    section("a tuple taken apart")
+    r := agree('swapped, [], () -> swapped(1, 2), f -> f(1, 2))
+    gone(r, ['swap])
+    r = agree('swapped_twice, [('p, (1, 2))], () -> swapped_twice((1, 2)), f -> f())
 }
-r = agree('grown, [], () -> grown(20), f -> f(20))
-r = agree('grown, [('n, 5)], () -> grown(5), f -> f())
-r = agree('grown, [('n, 100)], () -> grown(100), f -> f())
-r = agree('towered, [], () -> towered(20, 1), f -> f(20, 1))
-r = agree('towered, [('n, 5)], () -> towered(5, 1), f -> f(1))
-r = agree('towered, [('n, 100)], () -> towered(100, 1), f -> f(1))
-r = agree('fixed_fact, [], () -> fixed_fact(5), f -> f(5))
-r = agree('fixed_fact, [('n, 5)], () -> fixed_fact(5), f -> f())
-r = agree('tetration, [], () -> tetration(3), f -> f(3))
 
-section("a call without a matching clause in a branch that is not taken")
-for (f in ['missing_if, 'missing_if_lambda, 'missing_if_inner]) {
-    original := eval(f, env_global())
-    r = agree(f, [], () -> original(false, 5), g -> g(false, 5))
-    gone(r, [f])
-    r = agree(f, [('x, 5)], () -> original(false, 5), g -> g(false))
-    gone(r, [f])
-    r = agree(f, [('b, false), ('x, 5)], () -> original(false, 5), g -> g())
+if (lambda_selected(6)) {
+    section("lambdas called where they are known")
+    r := agree('in_place, [], () -> in_place(4), f -> f(4))
+    check(lambdas(r), 2)
+    r = agree('in_variable, [], () -> in_variable(4), f -> f(4))
+    check(lambdas(r), 2)
+    r = agree('passed, [], () -> passed(4), f -> f(4))
+    gone(r, ['apply_to])
+    check(lambdas(r), 2)
+    r = agree('curried, [], () -> curried(4, 5), f -> f(4, 5))
+    gone(r, ['adder])
+    check(lambdas(r), 2)
+    r = agree('composed, [], () -> composed(4), f -> f(4))
+    gone(r, ['compose])
+    check(lambdas(r), 2)
+    r = agree('my_mapped, [('xs, [1, 2])], () -> my_mapped([1, 2], 3), f -> f(3))
+    gone(r, ['my_map, 'If])
+    check(lambdas(r), 2)
 }
-r = agree('missing_while, [('x, 5)], () -> missing_while(0, 5), f -> f(0))
-gone(r, ['missing_while])
 
-section("no clause matches")
-fails(f, statics, original, residual) := {
-    g := run(pe::specialize(prog, f, statics))
-    check(mismatch_of(() -> residual(g)), mismatch_of(original))
+if (lambda_selected(7)) {
+    section("lambdas left in the residual")
+    r := agree('returned, [], () -> returned(4)(1), f -> f(4)(1))
+    gone(r, ['returned])
+    r = agree('returned, [('y, 4)], () -> returned(4)(1), f -> f()(1))
+    gone(r, ['int_mul])
+    r = agree('mapped, [], () -> mapped([1, 2], 3), f -> f([1, 2], 3))
+    gone(r, ['mapped])
+    r = agree('folded, [], () -> folded([1, 2, 3]), f -> f([1, 2, 3]))
+    gone(r, ['folded])
+    r = agree('my_mapped, [], () -> my_mapped([1, 2], 3), f -> f([1, 2], 3))
+    r = agree('chosen, [], () -> (chosen(true, 1), chosen(false, 1)), f -> (f(true, 1), f(false, 1)))
+    gone(r, ['chosen])
+    r = agree('chosen, [('b, false)], () -> chosen(false, 1), f -> f(1))
+    gone(r, ['If])
+    check(lambdas(r), 2)
 }
-fails('missing, [], () -> missing(5), f -> f(5))
-fails('missing, [], () -> missing(Foo{1, 2}), f -> f(Foo{1, 2}))
-fails('missing, [], () -> missing(1), f -> f(1))
-fails('missing, [('x, 5)], () -> missing(5), f -> f())
-fails('missing_lambda, [], () -> missing_lambda(5), f -> f(5))
-fails('missing_lambda, [('x, 5)], () -> missing_lambda(5), f -> f())
-fails('missing_inner, [], () -> missing_inner(5), f -> f(5))
-fails('missing_inner, [('x, 5)], () -> missing_inner(5), f -> f())
-for (f in ['missing_if, 'missing_if_lambda, 'missing_if_inner]) {
-    original := eval(f, env_global())
-    fails(f, [], () -> original(true, 5), g -> g(true, 5))
-    fails(f, [('x, 5)], () -> original(true, 5), g -> g(true))
-    fails(f, [('b, true), ('x, 5)], () -> original(true, 5), g -> g())
+
+if (lambda_selected(8)) {
+    section("the arguments of lambdas")
+    r := agree('ignores, [], () -> ignores(4), f -> f(4))
+    gone(r, ['ignores])
+    r = agree('ignores_by_name, [], () -> ignores_by_name(4), f -> f(4))
+    gone(r, ['ignores_by_name])
+    r = agree('order, [], () -> order(4), f -> f(4))
+    gone(r, ['order])
+    r = agree('function_first, [], () -> function_first(4), f -> f(4))
+    gone(r, ['function_first])
 }
-fails('missing_while, [('x, 5)], () -> missing_while(2, 5), f -> f(2))
-fails('missing_argument, [], () -> missing_argument(5), f -> f(5))
-fails('missing_argument, [('x, 5)], () -> missing_argument(5), f -> f())
 
-section("a guard when equal is defined again")
-in_own_env(equal_variable, 'h, [], g -> mismatch_of(() -> g(5)), g -> mismatch_of(() -> g(5)))
-in_own_env(equal_variable, 'h, [('x, 5)], g -> mismatch_of(() -> g(5)), g -> mismatch_of(() -> g()))
-in_own_env(named, 'inner_guard, [('x, 2)],
-    g -> mismatch_of(() -> g((y, z) -> true, 2)), g -> mismatch_of(() -> g((y, z) -> true)))
+if (lambda_selected(9)) {
+    section("the identity of functions")
+    r := agree('same_function, [], () -> same_function(4), f -> f(4))
+    gone(r, ['same_function])
+    r = agree('kept_in_list, [],
+        () -> { fs := kept_in_list(4); (fs.first() == fs.last(), fs.first()(1)) },
+        f -> { fs := f(4); (fs.first() == fs.last(), fs.first()(1)) })
+    gone(r, ['kept_in_list])
+}
 
-section("a built-in set again by eval with a name built from a string")
-built_name := pe{|
-put_built(s, v) := eval(mexpr_new('Set, [symbol::intern(s), mexpr_new('Quote, [v].list_to_array())].list_to_array()),
-    env_global())
-arity_built(e, s) := { put_built(s, z -> 99); arity(e) + 1 }
-arity_here(e, s) := {
-    eval(mexpr_new('Set, [symbol::intern(s), mexpr_new('Quote, [z -> 99].list_to_array())].list_to_array()),
+if (lambda_selected(10)) {
+    section("assignments to captured variables")
+    r := agree('later, [], () -> later(4), f -> f(4))
+    gone(r, ['later])
+    r = agree('inside, [], () -> inside(4), f -> f(4))
+    r = agree('inside, [('x, 4)], () -> inside(4), f -> f())
+    gone(r, ['inside])
+    r = agree('redefined, [], () -> redefined(4), f -> f(4))
+    gone(r, ['redefined])
+    r = agree('in_branch, [], () -> (in_branch(4, true), in_branch(4, false)),
+        f -> (f(4, true), f(4, false)))
+    r = agree('in_branch, [('b, true)], () -> in_branch(4, true), f -> f(4))
+    gone(r, ['in_branch])
+    r = agree('counted, [], () -> counted(4), f -> f(4))
+    gone(r, ['counted])
+    r = agree('counted, [('n, 4)], () -> counted(4), f -> f())
+    r = agree('argument_changed, [], () -> argument_changed(4), f -> f(4))
+}
+
+if (lambda_selected(11)) {
+    section("variables of the same name")
+    r := agree('names, [], () -> names(4), f -> f(4))
+    gone(r, ['names, 'adds_x])
+    r = agree('names_again, [], () -> names_again(4), f -> f(4))
+    gone(r, ['names_again])
+    r = agree('kept_names, [], () -> kept_names(4)(9), f -> f(4)(9))
+    gone(r, ['kept_names])
+}
+
+if (lambda_selected(12)) {
+    section("functions inside a function")
+    r := agree('inner_function, [], () -> inner_function(4), f -> f(4))
+    check(lambdas(r), 2)
+    r = agree('inner_recursion, [('n, 3)], () -> inner_recursion(3, 4), f -> f(4))
+    check(lambdas(r), 2)
+    r = agree('inner_recursion, [], () -> inner_recursion(3, 4), f -> f(3, 4))
+    gone(r, ['inner_recursion])
+    r = agree('inner_assigned, [], () -> inner_assigned(4), f -> f(4))
+    check(lambdas(r), 2)
+    r = agree('inner_mutual, [], () -> (inner_mutual(7), inner_mutual(8)), f -> (f(7), f(8)))
+    gone(r, ['inner_mutual])
+    r = agree('inner_mutual, [('n, 7)], () -> inner_mutual(7), f -> f())
+    check(lambdas(r), 2)
+    r = agree('inner_lists, [], () -> inner_lists([1, 2, 3]), f -> f([1, 2, 3]))
+    gone(r, ['inner_lists])
+    r = agree('inner_lists, [('xs, [1, 2, 3])], () -> inner_lists([1, 2, 3]), f -> f())
+    gone(r, ['If])
+    r = agree('inner_kept, [], () -> inner_kept([1, 2], 3), f -> f([1, 2], 3))
+    gone(r, ['inner_kept])
+}
+
+if (lambda_selected(13)) {
+    section("for")
+    r := agree('for_sum, [], () -> for_sum([1, 2, 3]), f -> f([1, 2, 3]))
+    gone(r, ['for_sum])
+    check(uses(r, 'planck_for), 1)
+    r = agree('for_scaled, [('n, 3)], () -> for_scaled([1, 2], 3), f -> f([1, 2]))
+    check(uses(r, 9), 1)
+    r = agree('for_nested, [], () -> for_nested([1, 2, 3]), f -> f([1, 2, 3]))
+    gone(r, ['for_nested])
+    r = agree('for_closures, [], () -> for_closures([1, 2, 3]), f -> f([1, 2, 3]))
+    gone(r, ['for_closures])
+}
+
+if (lambda_selected(14)) {
+    section("closures made in a loop")
+    r := agree('while_closures, [], () -> while_closures(3), f -> f(3))
+    gone(r, ['while_closures])
+    r = agree('while_closures, [('n, 3)], () -> while_closures(3), f -> f())
+    r = agree('while_calls, [], () -> while_calls(3), f -> f(3))
+    gone(r, ['while_calls])
+    r = agree('while_calls, [('n, 3)], () -> while_calls(3), f -> f())
+    gone(r, ['While])
+    r = agree('while_static, [], () -> while_static(5), f -> f(5))
+    check(lambdas(r), 2)
+}
+
+if (lambda_selected(15)) {
+    section("variables of a function with the name of a builtin")
+    for (f in ['local_head, 'before_head, 'late_head, 'inner_arity, 'inner_type, 'lambda_arg])
+        of_x(named, f, Foo{1, 2})
+    of_x(named, 'local_add, 4)
+    of_x(named, 'list_var, [1])
+    of_two(named, 'arg_head, 'head, y -> 5, Foo{1, 2})
+    of_two(named, 'branch_head, 'b, true, Foo{1, 2})
+    of_two(named, 'for_head, 'xs, [y -> 1, y -> 2], Foo{1, 2})
+    of_two(named, 'while_head, 'n, 2, Foo{1, 2})
+    of_two(named, 'match_not, 'p, (y -> 5, 1), true)
+    in_own_env(named, 'pair_equal, [('x, 3)], g -> g(((y, z) -> 5, 3), 3), g -> g(((y, z) -> 5, 3)))
+    for (v in [1, "a"]) for (t in [Int, String]) {
+        for (f in ['int_var, 'lambda_type, 'match_type, 'kept_type]) of_two(named, f, 'Int, t, v)
+        of_two(named, 'own_type, 'T, t, v)
+    }
+    of_two(named, 'literal, 'equal, (y, z) -> true, 5)
+    of_two(named, 'literal, 'equal, (y, z) -> false, 0)
+    of_two(named, 'inner_guard, 'equal, (y, z) -> false, 5)
+    of_two(named, 'inner_guard, 'equal, (y, z) -> true, 5)
+}
+
+if (lambda_selected(16)) {
+    section("variables of the section with the name of a builtin")
+    functions_named := pe{|
+    head := x -> 5
+    fun arity
+    arity = x -> 6
+    (arg, tail) := (((a, b) -> 8), 1)
+    { type := x -> 7 }
+    not := x -> 9
+    call_head(x) := head(x)
+    call_arity(x) := arity(x)
+    call_arg(x) := arg(x, 0)
+    call_type(x) := type(x)
+    call_not(x) := not(x)
+    through(x) := { f := y -> head(y); f(x) }
+    as_value(x) := { f := head; f(x) }
+    |}
+    for (f in ['call_head, 'call_arity, 'call_arg, 'call_type, 'call_not, 'through, 'as_value])
+        of_x(functions_named, f, Foo{1, 2})
+    of_x(functions_named, 'call_not, true)
+    set_head := pe{|
+    fun head
+    setup() := { head = x -> 5 }
+    set_later(x) := { setup(); head(x) }
+    set_here(x) := { head = y -> 6; head(x) }
+    |}
+    of_x(set_head, 'set_later, Foo{1, 2})
+    of_x(set_head, 'set_here, Foo{1, 2})
+    r := pe::specialize(named, 'before_head, [('x, Foo{1, 2})])
+    check(('head, uses(r, 'head)), ('head, 1))
+}
+
+if (lambda_selected(17)) {
+    section("the functions of the operators defined again")
+    for (v in [0, 5, 7]) for (f in ['same, 'literal, 'g]) of_x(equal_variable, f, v)
+    of_x(equal_variable, 'h, 7)
+    equal_function := pe{|
+    equal(a, b) := true
+    same(x) := x == 3
+    literal(x) := match x { 0 -> 1 | n -> 2 }
+    |}
+    for (v in [0, 5]) for (f in ['same, 'literal]) of_x(equal_function, f, v)
+    integers := pe{|
+    int_add := (a, b) -> a * b
+    fun int_sub
+    int_sub = (a, b) -> 20
+    int_lt(a, b) := "lt"
+    not_equal := (a, b) -> "ne"
+    add(x) := x + 3
+    sub(x) := x - 3
+    less(x) := x < 3
+    differ(x) := x != 3
+    |}
+    for (f in ['add, 'sub, 'less, 'differ]) of_x(integers, f, 4)
+}
+
+if (lambda_selected(18)) {
+    section("the names of types and constants defined again")
+    types := pe{|
+    before(x) := 2
+    before(x @ Int) := 1
+    Int := String
+    List := 5
+    kind(x) := type(x)
+    name(x) := Int
+    list(x) := List
+    after(x) := 2
+    after(x @ Int) := 1
+    called_before(x) := before(x)
+    called_after(x) := after(x)
+    lambda(x) := { f := (n @ Int -> 1 | n -> 2); f(x) }
+    |}
+    for (v in [1, "a"])
+        for (f in ['kind, 'name, 'list, 'before, 'after, 'called_before, 'called_after, 'lambda])
+            of_x(types, f, v)
+}
+
+if (lambda_selected(19)) {
+    section("true, false and none as patterns")
+    constants := pe{|
+    by_truth(v, x) := x + 1
+    by_truth(true, x) := x
+    truth(x) := match x { true -> "yes" | none -> "nothing" | _ -> "other" }
+    inner(x) := (false -> 1 | (none, y) -> y | _ -> 3)(x)
+    always(v, x) := { f := ((true, y) -> y | (_, y) -> y * 2); f(v, x) }
+    |}
+    for (v in [true, false, none, 1, (none, 4), 'true]) {
+        for (f in ['truth, 'inner]) of_x(constants, f, v)
+        for (f in ['by_truth, 'always]) of_two(constants, f, 'v, v, 7)
+    }
+}
+
+if (lambda_selected(20)) {
+    section("constants when equal is defined again outside the section")
+    matches_constants := pe{|
+    m(v) := match v { 1 -> "one" | _ -> "other" }
+    one(v) := (1 -> "one" | x -> x)(v)
+    quoted(v) := match v { '(a(b)) -> "call" | 'a -> "name" | _ -> "other" }
+    truth(v) := match v { true -> "yes" | none -> "nothing" | _ -> "other" }
+    two(v, w) := ((1, 'a) -> "one a" | (2, "b") -> "two b" | (_, _) -> "other")(v, w)
+    |}
+    in_boxes(f, statics, original, residual) := {
+        env := env_new()
+        eval(`Def{equal, Quote{!equal_of_boxes}}, env)
+        eval(matches_constants, env)
+        g := eval(pe::specialize(matches_constants, f, statics), env)
+        check((f, statics, residual(g)), (f, statics, original(eval(f, env))))
+    }
+    for (f in ['m, 'one, 'quoted, 'truth]) for (v in [1, Box{1}, 'a, Box{'a}, '(a(b)), Box{'(a(b))}, true, Box{true}, none]) {
+        in_boxes(f, [], g -> g(v), g -> g(v))
+        in_boxes(f, [('v, v)], g -> g(v), g -> g())
+    }
+    for (v in [1, 2, Box{1}]) for (w in ['a, "b", Box{'a}]) {
+        in_boxes('two, [], g -> g(v, w), g -> g(v, w))
+        in_boxes('two, [('v, v)], g -> g(v, w), g -> g(w))
+        in_boxes('two, [('v, v), ('w, w)], g -> g(v, w), g -> g())
+    }
+}
+
+if (lambda_selected(21)) {
+    section("types with the name of a variable")
+    typed_by_variable := pe{|
+    ty(T, x) := match x { n @ T -> 1 | _ -> 2 }
+    local_type(x) := { Int := x; match 5 { n @ Int -> 1 | _ -> 2 } }
+    |}
+    for (t in [Int, String]) of_two(typed_by_variable, 'ty, 'T, t, 5)
+    of_x(typed_by_variable, 'local_type, Int)
+    of_x(typed_by_variable, 'local_type, String)
+}
+
+if (lambda_selected(22)) {
+    section("the function is read before its arguments")
+    read_first := pe{|
+    hook(y) := 7
+    other(y) := 99
+    set_hook(v) := { hook = other; v }
+    fused(x) := { t := hook; (1 -> 2 | t)({ t = other; x }) }
+    fused_closure(x) := { t := y -> y + x; (1 -> 2 | t)({ t = other; x }) }
+    fused_either(b, x) := { t := if (b) hook else other; (1 -> 2 | t)({ t = y -> 5; x }) }
+    fused_cell(b, x) := { t := if (b) hook else other; s := () -> { t = y -> 5; x }; (1 -> 2 | t)(s()) }
+    fused_name(x) := (1 -> 2 | hook)({ hook = other; x })
+    fused_call(x) := (1 -> 2 | hook)(set_hook(x))
+    in_variable(x) := { f := hook; f({ f = other; x }) }
+    by_name(x) := hook({ hook = other; x })
+    kept_value(x) := { f := hook; set_hook(1); f(x) }
+    by_call(x) := hook({ a := set_hook(x); a })
+    |}
+    read_fresh(f, statics, original, residual) := {
+        result(g) := {
+            env := env_new()
+            eval(read_first, env)
+            g(env)
+        }
+        check((f, statics, result(env -> residual(eval(pe::specialize(read_first, f, statics), env)))),
+            (f, statics, result(env -> original(eval(f, env)))))
+    }
+    of_x_fresh(f, x) := {
+        read_fresh(f, [], g -> g(x), g -> g(x))
+        read_fresh(f, [('x, x)], g -> g(x), g -> g())
+    }
+    for (f in ['fused, 'fused_closure, 'fused_name, 'fused_call, 'in_variable, 'by_name, 'by_call, 'kept_value]) {
+        of_x_fresh(f, 1)
+        of_x_fresh(f, 3)
+    }
+    for (b in [true, false]) for (f in ['fused_either, 'fused_cell]) {
+        read_fresh(f, [], g -> g(b, 3), g -> g(b, 3))
+        read_fresh(f, [('b, b)], g -> g(b, 3), g -> g(3))
+        read_fresh(f, [('b, b), ('x, 3)], g -> g(b, 3), g -> g())
+    }
+}
+
+if (lambda_selected(23)) {
+    section("functions given as static inputs")
+    for (h in [adder, equal_of_boxes, 1]) for (f in ['is_adder, 'is_not_adder, 'adder_is, 'is_local, 'is_one]) {
+        original := eval(f, env_global())
+        r := agree(f, [], () -> original(h), g -> g(h))
+        r = agree(f, [('h, h)], () -> original(h), g -> g())
+    }
+}
+
+if (lambda_selected(24)) {
+    section("a static input goes to the parameter with its name only")
+    partly_named := pe{|
+    pick(a, true) := a
+    pick(a, false) := a + 1
+    scale(a, 0) := 0
+    scale(a, 1) := a * 10
+    crossed(_, a) := a * 2
+    crossed(a, 0) := a
+    unnamed(_, _) := 1
+    unnamed(0, 0) := 2
+    |}
+    for (c in [('pick, true), ('pick, false), ('scale, 0), ('scale, 1), ('crossed, 0), ('crossed, 1)]) {
+        v := arg(c, 1)
+        in_own_env(partly_named, arg(c, 0), [], g -> g(5, v), g -> g(5, v))
+        in_own_env(partly_named, arg(c, 0), [('a, 5)], g -> g(5, v), g -> g(v))
+    }
+    eval(partly_named, env_global())
+    for (v in [0, 1]) check(run(pe::specialize(partly_named, 'unnamed, [('a, 0)]))(v, 0), unnamed(v, 0))
+}
+
+if (lambda_selected(25)) {
+    section("a function fused with itself again and again")
+    fused_often := pe{|
+    fused_up(n, x) := { f := 1 -> 2; i := 0; while (i < n) { f = (f | f); i = i + 1 }; f(x) }
+    fused_down(f, n, x) := if (n == 0) f(x) else fused_down((f | f), n - 1, x)
+    fused_calls(n, x) := fused_down(1 -> 2, n, x)
+    |}
+    eval(fused_often, env_global())
+    for (f in ['fused_up, 'fused_calls]) {
+        original := eval(f, env_global())
+        for (n in [2, 8]) {
+            r := pe::specialize(fused_often, f, [('n, n)])
+            check((f, n, uses(r, 2) <= 64), (f, n, true))
+            check(run(r)(1), 2)
+            check(mismatch_of(() -> run(r)(3)), mismatch_of(() -> original(n, 3)))
+        }
+        check((f, uses(pe::specialize(fused_often, f, [('n, 40)]), 2) <= 64), (f, true))
+    }
+}
+
+if (lambda_selected(26)) {
+    section("the largest number of clauses fused into one function")
+    fused_to_limit := pe{|
+    clauses_64(n, x) := { f := 3 -> 1; g := 1 -> 2; i := 0; while (i < n) { f = (f | g); g = (g | g); i = i + 1 }; f(x) }
+    clauses_65(n, x) := {
+        f := 3 -> 1
+        g := 1 -> 2
+        i := 0
+        while (i < n) { f = (f | g); g = (g | g); i = i + 1 }
+        (f | (4 -> 2))(x)
+    }
+    around_large(n, x) := {
+        h := 1 -> 2
+        i := 0
+        while (i < n) { h = (h | h); i = i + 1 }
+        (((3 -> 1) | h) | (4 -> 2))(x)
+    }
+    |}
+    eval(fused_to_limit, env_global())
+    for (c in [('clauses_64, 6, true, [1, 3]), ('clauses_65, 6, false, [1, 3, 4]), ('around_large, 7, false, [1, 3, 4])]) {
+        f := arg(c, 0)
+        n := arg(c, 1)
+        original := eval(f, env_global())
+        r := pe::specialize(fused_to_limit, f, [('n, n)])
+        g := run(r)
+        check((f, n, uses(r, 2) > 32), (f, n, arg(c, 2)))
+        for (v in arg(c, 3)) check((f, n, v, g(v)), (f, n, v, original(n, v)))
+        check(mismatch_of(() -> g(5)), mismatch_of(() -> original(n, 5)))
+    }
+}
+
+if (lambda_selected(27)) {
+    section("a static list that grows by sharing")
+    for (n in [3, 12, 60]) r = agree('doubled, [('xs, []), ('n, n)], () -> doubled([], n), f -> f())
+    r := agree('doubled, [('xs, [])], () -> doubled([], 12), f -> f(12))
+    r = agree('doubled_length, [('n, 12)], () -> doubled_length(12), f -> f())
+}
+
+if (lambda_selected(28)) {
+    section("a function of the section set by a lambda of the section")
+    set_by_lambda := pe{|
+    value(y) := 5
+    change := () -> { value = y -> 6; 0 }
+    changed(x) := { change(); value(x) }
+    |}
+    of_x(set_by_lambda, 'changed, 3)
+}
+
+if (lambda_selected(29)) {
+    section("methods and members")
+    r := agree('methods, [], () -> methods([1, 2]), f -> f([1, 2]))
+    gone(r, ['methods])
+    r = agree('member_call, [], () -> member_call("abc"), f -> f("abc"))
+    gone(r, ['member_call])
+}
+
+if (lambda_selected(30)) {
+    section("specialization stops")
+    for (f in ['omega, 'omega_in_place, 'growing_omega, 'lambda_forever, 'inner_forever])
+        check(type(pe::specialize(prog, f, [])), MExpr)
+    until_enough(thunk) := handle thunk() with (Enough{}, k) -> "enough"
+    for (f in ['omega_ticks, 'omega_in_place_ticks, 'growing_omega_ticks, 'lambda_forever_ticks, 'inner_forever_ticks]) {
+        original := eval(f, env_global())
+        r := agree(f, [], () -> until_enough(() -> original(3)), g -> until_enough(() -> g(3)))
+        r = agree(f, [('x, 3)], () -> until_enough(() -> original(3)), g -> until_enough(() -> g()))
+    }
+    r := agree('grown, [], () -> grown(20), f -> f(20))
+    r = agree('grown, [('n, 5)], () -> grown(5), f -> f())
+    r = agree('grown, [('n, 100)], () -> grown(100), f -> f())
+    r = agree('towered, [], () -> towered(20, 1), f -> f(20, 1))
+    r = agree('towered, [('n, 5)], () -> towered(5, 1), f -> f(1))
+    r = agree('towered, [('n, 100)], () -> towered(100, 1), f -> f(1))
+    r = agree('fixed_fact, [], () -> fixed_fact(5), f -> f(5))
+    r = agree('fixed_fact, [('n, 5)], () -> fixed_fact(5), f -> f())
+    r = agree('tetration, [], () -> tetration(3), f -> f(3))
+}
+
+if (lambda_selected(31)) {
+    section("a call without a matching clause in a branch that is not taken")
+    for (f in ['missing_if, 'missing_if_lambda, 'missing_if_inner]) {
+        original := eval(f, env_global())
+        r := agree(f, [], () -> original(false, 5), g -> g(false, 5))
+        gone(r, [f])
+        r = agree(f, [('x, 5)], () -> original(false, 5), g -> g(false))
+        gone(r, [f])
+        r = agree(f, [('b, false), ('x, 5)], () -> original(false, 5), g -> g())
+    }
+    r := agree('missing_while, [('x, 5)], () -> missing_while(0, 5), f -> f(0))
+    gone(r, ['missing_while])
+}
+
+if (lambda_selected(32)) {
+    section("no clause matches")
+    fails(f, statics, original, residual) := {
+        g := run(pe::specialize(prog, f, statics))
+        check(mismatch_of(() -> residual(g)), mismatch_of(original))
+    }
+    fails('missing, [], () -> missing(5), f -> f(5))
+    fails('missing, [], () -> missing(Foo{1, 2}), f -> f(Foo{1, 2}))
+    fails('missing, [], () -> missing(1), f -> f(1))
+    fails('missing, [('x, 5)], () -> missing(5), f -> f())
+    fails('missing_lambda, [], () -> missing_lambda(5), f -> f(5))
+    fails('missing_lambda, [('x, 5)], () -> missing_lambda(5), f -> f())
+    fails('missing_inner, [], () -> missing_inner(5), f -> f(5))
+    fails('missing_inner, [('x, 5)], () -> missing_inner(5), f -> f())
+    for (f in ['missing_if, 'missing_if_lambda, 'missing_if_inner]) {
+        original := eval(f, env_global())
+        fails(f, [], () -> original(true, 5), g -> g(true, 5))
+        fails(f, [('x, 5)], () -> original(true, 5), g -> g(true))
+        fails(f, [('b, true), ('x, 5)], () -> original(true, 5), g -> g())
+    }
+    fails('missing_while, [('x, 5)], () -> missing_while(2, 5), f -> f(2))
+    fails('missing_argument, [], () -> missing_argument(5), f -> f(5))
+    fails('missing_argument, [('x, 5)], () -> missing_argument(5), f -> f())
+}
+
+if (lambda_selected(33)) {
+    section("a guard when equal is defined again")
+    in_own_env(equal_variable, 'h, [], g -> mismatch_of(() -> g(5)), g -> mismatch_of(() -> g(5)))
+    in_own_env(equal_variable, 'h, [('x, 5)], g -> mismatch_of(() -> g(5)), g -> mismatch_of(() -> g()))
+    in_own_env(named, 'inner_guard, [('x, 2)],
+        g -> mismatch_of(() -> g((y, z) -> true, 2)), g -> mismatch_of(() -> g((y, z) -> true)))
+}
+
+if (lambda_selected(34)) {
+    section("a built-in set again by eval with a name built from a string")
+    built_name := pe{|
+    put_built(s, v) := eval(mexpr_new('Set, [symbol::intern(s), mexpr_new('Quote, [v].list_to_array())].list_to_array()),
         env_global())
-    arity(e) + 1
-}
-|}
-eval(built_name, env_global())
-kept_arity := arity
-arity_after(g) := {
-    v := g()
-    eval(`Set{arity, Quote{!kept_arity}}, env_global())
-    v
-}
-for (f in ['arity_built, 'arity_here]) {
-    original := eval(f, env_global())
-    g := run(pe::specialize(built_name, f, [('e, 'F{1, 2})]))
-    check((f, arity_after(() -> g("arity"))), (f, arity_after(() -> original('F{1, 2}, "arity"))))
+    arity_built(e, s) := { put_built(s, z -> 99); arity(e) + 1 }
+    arity_here(e, s) := {
+        eval(mexpr_new('Set, [symbol::intern(s), mexpr_new('Quote, [z -> 99].list_to_array())].list_to_array()),
+            env_global())
+        arity(e) + 1
+    }
+    |}
+    eval(built_name, env_global())
+    kept_arity := arity
+    arity_after(g) := {
+        v := g()
+        eval(`Set{arity, Quote{!kept_arity}}, env_global())
+        v
+    }
+    for (f in ['arity_built, 'arity_here]) {
+        original := eval(f, env_global())
+        g := run(pe::specialize(built_name, f, [('e, 'F{1, 2})]))
+        check((f, arity_after(() -> g("arity"))), (f, arity_after(() -> original('F{1, 2}, "arity"))))
+    }
 }
 
 finish()

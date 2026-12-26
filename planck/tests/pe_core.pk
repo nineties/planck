@@ -3,6 +3,8 @@
 import test (*)
 import pe
 import symbol
+import os
+import string
 
 log := []
 emit(v) := {
@@ -72,233 +74,275 @@ heads(e, h) := if (type(e) != MExpr) 0 else {
 }
 mismatch_of(thunk) := handle { thunk(); "no error" } with (MatchingFailed{_, xs, _}, k) -> xs
 
-section("power")
-r := pe::specialize(prog, 'power, [('n, 3)])
-check(arity(functions(r)), 3)
-f := only_function(r)
-x := arg(arg(f, 0), 0)
-check(arg(f, 1), `Apply{int_mul, Tuple{!x, Apply{int_mul, Tuple{!x, Apply{int_mul, Tuple{!x, 1}}}}}})
-check(run(r)(2), 8)
-check(run(r)(-3), -27)
+core_args := os::argv()
+core_sharded := array_len(core_args) > 2
+core_shard := if (core_sharded) string::parse_int(core_args[1]) else 0
+core_shards := if (core_sharded) string::parse_int(core_args[2]) else 1
+core_selected(n) := n % core_shards == core_shard
 
-section("stops")
-check(run(pe::specialize(prog, 'down, [('n, 1000)]))(), 0)
-check(run(pe::specialize(prog, 'deep, [('n, 1000)]))(5), 1005)
-check(run(pe::specialize(prog, 'power, [('n, 1000)]))(2), power(2, 1000))
-check(type(pe::specialize(prog, 'spin, [('n, 0)])), MExpr)
-check(type(pe::specialize(prog, 'ping, [('n, 1)])), MExpr)
-check(type(pe::specialize(prog, 'forever, [('x, 0)])), MExpr)
-z := pe::specialize(prog, 'divz, [])
-g := only_function(z)
-y := arg(arg(g, 0), 0)
-check(arg(g, 1), `Apply{int_add, Tuple{!y, Apply{int_div, Tuple{1, 0}}}})
-
-section("same output")
-s := pe::specialize(prog, 'show, [('n, 3)])
-log = []
-check(show(5, 3), 65)
-expected := log
-log = []
-check(run(s)(5), 65)
-check(log, expected)
-c := pe::specialize(prog, 'count3, [])
-log = []
-check(count3(4), 11)
-expected = log
-log = []
-check(run(c)(4), 11)
-check(log, expected)
-
-section("argument order")
-r = pe::specialize(prog, 'order2, [])
-log = []
-check(order2(5, 2), 3)
-expected = log
-log = []
-check(run(r)(5, 2), 3)
-check(log, expected)
-r = pe::specialize(prog, 'order3, [])
-log = []
-check(order3(10, 3, 2), 5)
-expected = log
-log = []
-check(run(r)(10, 3, 2), 5)
-check(log, expected)
-
-section("wrong number of arguments")
-r = pe::specialize(prog, 'extra, [])
-log = []
-m := mismatch_of(() -> extra(3))
-expected = log
-log = []
-check(mismatch_of(() -> run(r)(3)), m)
-check(log, expected)
-r = pe::specialize(prog, 'fewer, [])
-log = []
-m = mismatch_of(() -> fewer(3))
-expected = log
-log = []
-check(mismatch_of(() -> run(r)(3)), m)
-check(log, expected)
-
-section("dynamic branch")
-c20 := pe::specialize(prog, 'countdown, [('n, 20)])
-c60 := pe::specialize(prog, 'countdown, [('n, 60)])
-check(heads(c20, 'If), heads(c60, 'If))
-check(run(c20)(1), countdown(1, 20))
-check(run(c60)(7), countdown(7, 60))
-cb := pe::specialize(prog, 'countdown, [('n, 1000000000)])
-check(heads(cb, 'If), heads(c20, 'If))
-check(run(cb)(3), 3)
-
-section("static loop")
-r = pe::specialize(prog, 'sum5, [])
-check(heads(r, 'While), 0)
-check(run(r)(1), sum5(1))
-c = pe::specialize(prog, 'count3, [])
-check(heads(c, 'While), 1)
-r = pe::specialize(prog, 'long_loop, [])
-check(heads(r, 'While), 1)
-check(run(r)(1), long_loop(1))
-r = pe::specialize(prog, 'many, [])
-check(heads(r, 'Def) < 256, true)
-check(run(r)(1), many(1))
-check(run(r)(-4), many(-4))
-
-section("dynamic loop")
-w20 := pe::specialize(prog, 'wcnt, [('n, 20)])
-w60 := pe::specialize(prog, 'wcnt, [('n, 60)])
-check(heads(w20, 'While), heads(w60, 'While))
-check(run(w20)(-5), wcnt(-5, 20))
-check(run(w60)(0), wcnt(0, 60))
-
-section("static assignments joined by a dynamic if")
-r = pe::specialize(prog, 'joined, [])
-check(run(r)(1), joined(1))
-check(run(r)(0), joined(0))
-check(run(r)(-2), joined(-2))
-
-section("full residual functions calling one another")
-p20 := pe::specialize(prog, 'pa, [('n, 20)])
-p60 := pe::specialize(prog, 'pa, [('n, 60)])
-p1000 := pe::specialize(prog, 'pa, [('n, 1000)])
-check(arity(functions(p60)), arity(functions(p20)))
-check(arity(functions(p1000)), arity(functions(p20)))
-check(run(p20)(3), pa(3, 20))
-check(run(p60)(100), pa(100, 60))
-check(run(p1000)(3), pa(3, 1000))
-check(run(p1000)(100), pa(100, 1000))
-
-section("a later argument assigns to an earlier one")
-r = pe::specialize(prog, 'argset4, [])
-check(run(r)(1), argset4(1))
-check(run(r)(-1), argset4(-1))
-r = pe::specialize(prog, 'argset5, [])
-check(run(r)(0), argset5(0))
-check(run(r)(7), argset5(7))
-
-section("arguments that a call may omit")
-r = pe::specialize(prog, 'scaled, [])
-check(run(r)(3), 31)
-check(run(r)(3, 2), 7)
-check(run(r)(3, 2, 4), 10)
-check(run(r)(3, b = 5), 35)
-check(run(r)(3, b = 5, k = 2), 11)
-check(mismatch_of(() -> run(r)()), mismatch_of(() -> scaled()))
-r = pe::specialize(prog, 'scaled, [('x, 3)])
-check(run(r)(), 31)
-check(run(r)(2), 7)
-check(run(r)(b = 5), 35)
-
-section("arguments that a call may omit in a function with return")
-r = pe::specialize(prog, 'early, [])
-check(run(r)(3), 30)
-check(run(r)(3, 4), 12)
-check(run(r)(3, k = 4), 12)
-check(run(r)(-1), 0)
-check(run(r)(-1, 4), 0)
-check(mismatch_of(() -> run(r)()), mismatch_of(() -> early()))
-r = pe::specialize(prog, 'early, [('x, 3)])
-check(run(r)(), 30)
-check(run(r)(k = 4), 12)
-
-section("arguments that a call may omit in a function with its own handler")
-r = pe::specialize(prog, 'asking, [])
-check(run(r)(3), asking(3))
-check(run(r)(3, 2), asking(3, 2))
-check(run(r)(3, k = 4), asking(3, k = 4))
-r = pe::specialize(prog, 'own_check, [])
-check(run(r)(3, 4), own_check(3, 4))
-
-section("clauses that take different numbers of arguments")
-r = pe::specialize(prog, 'two, [])
-check(run(r)(4), 400)
-check(run(r)(4, 3), 43)
-check(mismatch_of(() -> run(r)(1, 2, 3)), mismatch_of(() -> two(1, 2, 3)))
-r = pe::specialize(prog, 'two, [('a, 4)])
-check(run(r)(), 400)
-check(run(r)(3), 43)
-r = pe::specialize(prog, 'none_or_three, [])
-check(run(r)(), 42)
-check(run(r)(1, 2, 3), 5)
-check(mismatch_of(() -> run(r)(1)), mismatch_of(() -> none_or_three(1)))
-
-section("argument names given by a variable")
-check(names_elsewhere(3, 4), 4)
-r = pe::specialize(prog, 'names_elsewhere, [])
-check(run(r)(3, 4), 4)
-
-section("a static value for an argument that a call may omit")
-plain_panic := panic
-panic = msg -> perform Stopped{msg}
-stop_of(f, statics) := handle { pe::specialize(prog, f, statics); "no error" } with (Stopped{msg}, k) -> msg
-omitted(f, name) := f"pe::specialize: the argument {name} of {f} can be omitted, so it cannot be static"
-check(stop_of('scaled, [('b, 5)]), omitted('scaled, 'b))
-check(stop_of('scaled, [('x, 3), ('k, 2)]), omitted('scaled, 'k))
-check(stop_of('two, [('b, 5)]), omitted('two, 'b))
-check(stop_of('none_or_three, [('a, 1)]), omitted('none_or_three, 'a))
-check(stop_of('one_or_more, [('bs, 5)]), omitted('one_or_more, 'bs))
-check(stop_of('late_default, [('b, 5)]), omitted('late_default, 'b))
-check(stop_of('late_default, [('c, 5)]), omitted('late_default, 'c))
-check(stop_of('early, [('k, 2)]), omitted('early, 'k))
-check(stop_of('asking, [('k, 2)]), omitted('asking, 'k))
-check(stop_of('own_check, [('k, 2)]), "no error")
-panic = plain_panic
-r = pe::specialize(prog, 'scaled, [('z, 5)])
-check(run(r)(3), 31)
-check(run(r)(3, b = 5), 35)
-r = pe::specialize(prog, 'two, [('z, 5), ('a, 4)])
-check(run(r)(), 400)
-check(run(r)(3), 43)
-
-section("many residual functions")
-hop(i) := symbol::intern(f"hop{i}")
-hop_prog(n) := {
-    decls := []
-    defs := []
-    i := n - 1
-    while (i >= 0) {
-        name := hop(i)
-        next := hop(i + 1)
-        last := if (i == n - 1) 'y else `Apply{!next, Tuple{y}}
-        stmts := [last]
-        j := 0
-        while (j < 63) {
-            stmts = `Def{y, y} :: stmts
-            j = j + 1
-        }
-        body := mexpr_new('Do, (`Def{y, Apply{int_add, Tuple{x, 1}}} :: stmts).list_to_array())
-        defs = `Defun{!name, Lambda{Tuple{x}, !body}} :: defs
-        decls = `Def{!name, none} :: decls
-        i = i - 1
-    }
-    mexpr_new('Do, decls.append(defs).list_to_array())
+if (core_selected(0)) {
+    section("power")
+    r := pe::specialize(prog, 'power, [('n, 3)])
+    check(arity(functions(r)), 3)
+    f := only_function(r)
+    x := arg(arg(f, 0), 0)
+    check(arg(f, 1), `Apply{int_mul, Tuple{!x, Apply{int_mul, Tuple{!x, Apply{int_mul, Tuple{!x, 1}}}}}})
+    check(run(r)(2), 8)
+    check(run(r)(-3), -27)
 }
-hops := hop_prog(210)
-eval(hops, env_global())
-r = pe::specialize(hops, 'hop0, [])
-check(arity(functions(r)), 401)
-check(run(r)(1), hop0(1))
-check(run(r)(1), 211)
+
+if (core_selected(1)) {
+    section("stops")
+    check(run(pe::specialize(prog, 'down, [('n, 1000)]))(), 0)
+    check(run(pe::specialize(prog, 'deep, [('n, 1000)]))(5), 1005)
+    check(run(pe::specialize(prog, 'power, [('n, 1000)]))(2), power(2, 1000))
+    check(type(pe::specialize(prog, 'spin, [('n, 0)])), MExpr)
+    check(type(pe::specialize(prog, 'ping, [('n, 1)])), MExpr)
+    check(type(pe::specialize(prog, 'forever, [('x, 0)])), MExpr)
+    z := pe::specialize(prog, 'divz, [])
+    g := only_function(z)
+    y := arg(arg(g, 0), 0)
+    check(arg(g, 1), `Apply{int_add, Tuple{!y, Apply{int_div, Tuple{1, 0}}}})
+}
+
+if (core_selected(2)) {
+    section("same output")
+    s := pe::specialize(prog, 'show, [('n, 3)])
+    log = []
+    check(show(5, 3), 65)
+    expected := log
+    log = []
+    check(run(s)(5), 65)
+    check(log, expected)
+    c := pe::specialize(prog, 'count3, [])
+    log = []
+    check(count3(4), 11)
+    expected = log
+    log = []
+    check(run(c)(4), 11)
+    check(log, expected)
+}
+
+if (core_selected(3)) {
+    section("argument order")
+    r := pe::specialize(prog, 'order2, [])
+    log = []
+    check(order2(5, 2), 3)
+    expected := log
+    log = []
+    check(run(r)(5, 2), 3)
+    check(log, expected)
+    r = pe::specialize(prog, 'order3, [])
+    log = []
+    check(order3(10, 3, 2), 5)
+    expected = log
+    log = []
+    check(run(r)(10, 3, 2), 5)
+    check(log, expected)
+}
+
+if (core_selected(4)) {
+    section("wrong number of arguments")
+    r := pe::specialize(prog, 'extra, [])
+    log = []
+    m := mismatch_of(() -> extra(3))
+    expected := log
+    log = []
+    check(mismatch_of(() -> run(r)(3)), m)
+    check(log, expected)
+    r = pe::specialize(prog, 'fewer, [])
+    log = []
+    m = mismatch_of(() -> fewer(3))
+    expected = log
+    log = []
+    check(mismatch_of(() -> run(r)(3)), m)
+    check(log, expected)
+}
+
+if (core_selected(5)) {
+    section("dynamic branch")
+    c20 := pe::specialize(prog, 'countdown, [('n, 20)])
+    c60 := pe::specialize(prog, 'countdown, [('n, 60)])
+    check(heads(c20, 'If), heads(c60, 'If))
+    check(run(c20)(1), countdown(1, 20))
+    check(run(c60)(7), countdown(7, 60))
+    cb := pe::specialize(prog, 'countdown, [('n, 1000000000)])
+    check(heads(cb, 'If), heads(c20, 'If))
+    check(run(cb)(3), 3)
+}
+
+if (core_selected(6)) {
+    section("static loop")
+    r := pe::specialize(prog, 'sum5, [])
+    check(heads(r, 'While), 0)
+    check(run(r)(1), sum5(1))
+    c := pe::specialize(prog, 'count3, [])
+    check(heads(c, 'While), 1)
+    r = pe::specialize(prog, 'long_loop, [])
+    check(heads(r, 'While), 1)
+    check(run(r)(1), long_loop(1))
+    r = pe::specialize(prog, 'many, [])
+    check(heads(r, 'Def) < 256, true)
+    check(run(r)(1), many(1))
+    check(run(r)(-4), many(-4))
+}
+
+if (core_selected(7)) {
+    section("dynamic loop")
+    w20 := pe::specialize(prog, 'wcnt, [('n, 20)])
+    w60 := pe::specialize(prog, 'wcnt, [('n, 60)])
+    check(heads(w20, 'While), heads(w60, 'While))
+    check(run(w20)(-5), wcnt(-5, 20))
+    check(run(w60)(0), wcnt(0, 60))
+}
+
+if (core_selected(8)) {
+    section("static assignments joined by a dynamic if")
+    r := pe::specialize(prog, 'joined, [])
+    check(run(r)(1), joined(1))
+    check(run(r)(0), joined(0))
+    check(run(r)(-2), joined(-2))
+}
+
+if (core_selected(9)) {
+    section("full residual functions calling one another")
+    p20 := pe::specialize(prog, 'pa, [('n, 20)])
+    p60 := pe::specialize(prog, 'pa, [('n, 60)])
+    p1000 := pe::specialize(prog, 'pa, [('n, 1000)])
+    check(arity(functions(p60)), arity(functions(p20)))
+    check(arity(functions(p1000)), arity(functions(p20)))
+    check(run(p20)(3), pa(3, 20))
+    check(run(p60)(100), pa(100, 60))
+    check(run(p1000)(3), pa(3, 1000))
+    check(run(p1000)(100), pa(100, 1000))
+}
+
+if (core_selected(10)) {
+    section("a later argument assigns to an earlier one")
+    r := pe::specialize(prog, 'argset4, [])
+    check(run(r)(1), argset4(1))
+    check(run(r)(-1), argset4(-1))
+    r = pe::specialize(prog, 'argset5, [])
+    check(run(r)(0), argset5(0))
+    check(run(r)(7), argset5(7))
+}
+
+if (core_selected(11)) {
+    section("arguments that a call may omit")
+    r := pe::specialize(prog, 'scaled, [])
+    check(run(r)(3), 31)
+    check(run(r)(3, 2), 7)
+    check(run(r)(3, 2, 4), 10)
+    check(run(r)(3, b = 5), 35)
+    check(run(r)(3, b = 5, k = 2), 11)
+    check(mismatch_of(() -> run(r)()), mismatch_of(() -> scaled()))
+    r = pe::specialize(prog, 'scaled, [('x, 3)])
+    check(run(r)(), 31)
+    check(run(r)(2), 7)
+    check(run(r)(b = 5), 35)
+}
+
+if (core_selected(12)) {
+    section("arguments that a call may omit in a function with return")
+    r := pe::specialize(prog, 'early, [])
+    check(run(r)(3), 30)
+    check(run(r)(3, 4), 12)
+    check(run(r)(3, k = 4), 12)
+    check(run(r)(-1), 0)
+    check(run(r)(-1, 4), 0)
+    check(mismatch_of(() -> run(r)()), mismatch_of(() -> early()))
+    r = pe::specialize(prog, 'early, [('x, 3)])
+    check(run(r)(), 30)
+    check(run(r)(k = 4), 12)
+}
+
+if (core_selected(13)) {
+    section("arguments that a call may omit in a function with its own handler")
+    r := pe::specialize(prog, 'asking, [])
+    check(run(r)(3), asking(3))
+    check(run(r)(3, 2), asking(3, 2))
+    check(run(r)(3, k = 4), asking(3, k = 4))
+    r = pe::specialize(prog, 'own_check, [])
+    check(run(r)(3, 4), own_check(3, 4))
+}
+
+if (core_selected(14)) {
+    section("clauses that take different numbers of arguments")
+    r := pe::specialize(prog, 'two, [])
+    check(run(r)(4), 400)
+    check(run(r)(4, 3), 43)
+    check(mismatch_of(() -> run(r)(1, 2, 3)), mismatch_of(() -> two(1, 2, 3)))
+    r = pe::specialize(prog, 'two, [('a, 4)])
+    check(run(r)(), 400)
+    check(run(r)(3), 43)
+    r = pe::specialize(prog, 'none_or_three, [])
+    check(run(r)(), 42)
+    check(run(r)(1, 2, 3), 5)
+    check(mismatch_of(() -> run(r)(1)), mismatch_of(() -> none_or_three(1)))
+}
+
+if (core_selected(15)) {
+    section("argument names given by a variable")
+    check(names_elsewhere(3, 4), 4)
+    r := pe::specialize(prog, 'names_elsewhere, [])
+    check(run(r)(3, 4), 4)
+}
+
+if (core_selected(16)) {
+    section("a static value for an argument that a call may omit")
+    plain_panic := panic
+    panic = msg -> perform Stopped{msg}
+    stop_of(f, statics) := handle { pe::specialize(prog, f, statics); "no error" } with (Stopped{msg}, k) -> msg
+    omitted(f, name) := f"pe::specialize: the argument {name} of {f} can be omitted, so it cannot be static"
+    check(stop_of('scaled, [('b, 5)]), omitted('scaled, 'b))
+    check(stop_of('scaled, [('x, 3), ('k, 2)]), omitted('scaled, 'k))
+    check(stop_of('two, [('b, 5)]), omitted('two, 'b))
+    check(stop_of('none_or_three, [('a, 1)]), omitted('none_or_three, 'a))
+    check(stop_of('one_or_more, [('bs, 5)]), omitted('one_or_more, 'bs))
+    check(stop_of('late_default, [('b, 5)]), omitted('late_default, 'b))
+    check(stop_of('late_default, [('c, 5)]), omitted('late_default, 'c))
+    check(stop_of('early, [('k, 2)]), omitted('early, 'k))
+    check(stop_of('asking, [('k, 2)]), omitted('asking, 'k))
+    check(stop_of('own_check, [('k, 2)]), "no error")
+    panic = plain_panic
+    r := pe::specialize(prog, 'scaled, [('z, 5)])
+    check(run(r)(3), 31)
+    check(run(r)(3, b = 5), 35)
+    r = pe::specialize(prog, 'two, [('z, 5), ('a, 4)])
+    check(run(r)(), 400)
+    check(run(r)(3), 43)
+}
+
+if (core_selected(17)) {
+    section("many residual functions")
+    hop(i) := symbol::intern(f"hop{i}")
+    hop_prog(n) := {
+        decls := []
+        defs := []
+        i := n - 1
+        while (i >= 0) {
+            name := hop(i)
+            next := hop(i + 1)
+            last := if (i == n - 1) 'y else `Apply{!next, Tuple{y}}
+            stmts := [last]
+            j := 0
+            while (j < 63) {
+                stmts = `Def{y, y} :: stmts
+                j = j + 1
+            }
+            body := mexpr_new('Do, (`Def{y, Apply{int_add, Tuple{x, 1}}} :: stmts).list_to_array())
+            defs = `Defun{!name, Lambda{Tuple{x}, !body}} :: defs
+            decls = `Def{!name, none} :: decls
+            i = i - 1
+        }
+        mexpr_new('Do, decls.append(defs).list_to_array())
+    }
+    hops := hop_prog(210)
+    eval(hops, env_global())
+    r := pe::specialize(hops, 'hop0, [])
+    check(arity(functions(r)), 401)
+    check(run(r)(1), hop0(1))
+    check(run(r)(1), 211)
+}
 
 finish()
