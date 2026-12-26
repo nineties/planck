@@ -288,6 +288,8 @@ r := if (sys_selected(5)) run(5, native{| import "planck/lib/vm/types.native";
     extern fn sys_read_file(h: *Heap, path: u64) -> u64;
     extern fn sys_list_dir(h: *Heap, path: u64) -> u64;
     extern fn sys_run(h: *Heap, path: u64, args: u64, input: u64, dir: u64) -> u64;
+    extern fn alloc_obj(h: *Heap, kind: Kind, size: u64) -> u64;
+    extern fn obj_put(h: *Heap, o: u64, j: u64, v: u64) -> i64;
     extern fn new_mexpr(h: *Heap, head: u64, n: u64) -> u64;
     extern fn set_arg(h: *Heap, m: u64, i: u64, v: u64) -> i64;
     extern fn fin_mexpr(h: *Heap, m: u64) -> u64;
@@ -363,6 +365,11 @@ r := if (sys_selected(5)) run(5, native{| import "planck/lib/vm/types.native";
         if mexpr_head(h, ok) != intern_sym(h, mkstr(h, "Ok")) { return 70; }
         let v = mexpr_arg(h, ok, 0);
         if obj_get(h, v, 3) != good || obj_get(h, v, 4) != empty { return 71; }
+        let arr = alloc_obj(h, Kind::Array, 2);
+        obj_put(h, arr, 2, mkstr(h, "tmp-vm-sys-utf8.txt"));
+        let by_array = sys_run(h, cat, arr, empty, empty);
+        if mexpr_head(h, by_array) != intern_sym(h, mkstr(h, "Ok")) { return 75; }
+        if obj_get(h, mexpr_arg(h, by_array, 0), 3) != good { return 76; }
         if is_decode_err(h, sys_run(h, cat, tuple1(h, mkstr(h, "tmp-vm-sys-bad-0.txt")), empty, empty), cat) == 0 { return 72; }
         let sh = mkstr(h, "/bin/sh");
         let t = new_mexpr(h, intern_sym(h, mkstr(h, "Tuple")), 2);
