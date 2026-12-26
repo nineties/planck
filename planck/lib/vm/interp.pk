@@ -88,7 +88,16 @@ import native
 "   prim_str::program, prim_array::program, sys::program, "
 "   builtin::program, num::program, gc::program, obj::program, "
 "   bignum::program, fm::program and heap::program, and defines "
-"   fail_value and call_residual. "
+"   fail_value and call_residual. vm_run_recorded(h, f, rcap, fcap, rec) "
+"   stops with the message builtins do not fit in the record when "
+"   builtin_count() is more than 128, and otherwise "
+"   runs f as vm_run does and keeps a record of the run in the three "
+"   words of rec: the bit 64 * j + i of the words rec[0] and rec[1] is "
+"   set when the program calls the builtin of that number as a function, "
+"   not when it runs the instruction that compile::program makes of a "
+"   call such as int_add(a, b), and rec[2] is "
+"   the List of the first arguments of the calls of the builtins for "
+"   which builtin_reads_file is 1, the last call first. "
 module interp {
     export program := native{|
         import "planck/lib/vm/types.native";
@@ -148,6 +157,8 @@ module interp {
         extern fn gc_root_records(h: *Heap, p: *u64, count: u64, stride: u64, width: u64) -> i64;
         extern fn gc_end(h: *Heap) -> i64;
         extern fn wrap_id() -> u64;
+        extern fn builtin_reads_file(id: u64) -> u64;
+        extern fn builtin_count() -> u64;
         extern fn unwrap_id() -> u64;
         extern fn p_wrap(h: *Heap, self: u64, v: u64) -> u64;
         extern fn p_unwrap(h: *Heap, self: u64, x: u64) -> u64;
@@ -263,7 +274,8 @@ module interp {
             val: u64,
             done: u64,
             rw: u64,
-            tmp: *Frame
+            tmp: *Frame,
+            rec: *u64
         }
 
         fn ip_sym(h: *Heap, m: [u8]) -> u64 {
@@ -399,6 +411,7 @@ module interp {
             gc_root(h, vm.regs, vm.high);
             gc_root_records(h, (vm.fs as u64) as *u64, vm.fp, 7, 3);
             gc_root(h, vm.syms, 6);
+            if (vm.rec as u64) != 0 { gc_root(h, ((vm.rec as u64) + 16) as *u64, 1); }
             gc_end(h);
             0
         }
@@ -793,6 +806,13 @@ module interp {
             ip_residual(vm, q + 1, ret_make(0, 3, 3), nb, f, 0, 0, 0)
         }
 
+        fn ip_note(vm: *Vm, id: u64, nb: u64) -> i64 {
+            let r = vm.rec;
+            r[id >> 6] = r[id >> 6] | ((1 as u64) << (id & 63));
+            if builtin_reads_file(id) == 1 { r[2] = p_list_cons(vm.h, vm.regs[nb], r[2]); }
+            0
+        }
+
         fn ip_enter(vm: *Vm, q: u64, f: u64, c: u64, nb: u64, rt: u64, start: u64, sl: u64) -> u64 {
             let h = vm.h;
             if ip_is_func(h, f) == 0 {
@@ -810,6 +830,7 @@ module interp {
             let ak = kind_of(h, alt);
             if ak == Kind::Builtin {
                 let bid = int_of(obj_get(h, alt, 2)) as u64;
+                if (vm.rec as u64) != 0 { ip_note(vm, bid, nb); }
                 if bid == BuiltinId::Eval as u64 { return ip_eval(vm, q, nb, rt, sl); }
                 if bid == BuiltinId::CallResidual as u64 { return ip_call_residual(vm, q, alt, nb, rt); }
                 vm.val = ip_builtin(vm, alt, nb);
@@ -1319,7 +1340,7 @@ module interp {
             0
         }
 
-        fn vm_run(h: *Heap, f: u64, rcap: u64, fcap: u64) -> u64 {
+        fn ip_run(h: *Heap, f: u64, rcap: u64, fcap: u64, rec: *u64) -> u64 {
             let vm = alloc(size_of(Vm)) as *Vm;
             vm.h = h;
             vm.regs = alloc(rcap * 8) as *u64;
@@ -1339,6 +1360,7 @@ module interp {
             vm.done = 0;
             vm.rw = 0;
             vm.tmp = alloc(size_of(Frame)) as *Frame;
+            vm.rec = rec;
             ip_window(vm, 0, 1);
             vm.regs[0] = f;
             let st = ip_enter(vm, 0, f, 0, 1, ret_make(0, 0, 0), 0, 0);
@@ -1356,6 +1378,16 @@ module interp {
             free(vm.tmp as *u8);
             free(vm as *u8);
             v
+        }
+
+        fn vm_run(h: *Heap, f: u64, rcap: u64, fcap: u64) -> u64 { ip_run(h, f, rcap, fcap, 0 as *u64) }
+
+        fn vm_run_recorded(h: *Heap, f: u64, rcap: u64, fcap: u64, rec: *u64) -> u64 {
+            if builtin_count() > 128 { die("builtins do not fit in the record"); }
+            rec[0] = 0;
+            rec[1] = 0;
+            rec[2] = p_list_new(h);
+            ip_run(h, f, rcap, fcap, rec)
         }
     |}
 }

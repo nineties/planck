@@ -17,13 +17,70 @@ import native
 "   it with defprim or the name of the float builtin, and puts its number "
 "   of arguments in arity[0]. A program that uses them declares them "
 "   with extern fn and joins it with asm::link to builtin::program. "
+"   builtin_writes_outside(id) is 1 for os_put, os_write_file, "
+"   os_write_bytes, os_chmod and os_exit, and builtin_reads_outside(id) "
+"   is 1 for os_time_ns, os_argv, os_run, os_list_dir, gc_count and "
+"   gc_allocated_bytes; builtin_reads_file(id) is 1 for os_read_file and "
+"   os_read_bytes. Each is 0 for the other numbers. "
+"   builtin_count() is the number of the builtins, one more than the "
+"   number of call_residual. "
+"   builtin_refusal(seen) gives the name of the builtin of the lowest "
+"   number below builtin_count() whose bit is set in the two words of "
+"   seen, bit i of "
+"   word j being the number 64 * j + i, and that writes or reads outside, "
+"   or the empty string when there is none. "
 module builtin {
     export program := native{|
         import "planck/lib/vm/types.native";
+        extern fn alloc(n: u64) -> *u8;
+        extern fn free(p: *u8) -> i64;
 
         fn wrap_id() -> u64 { BuiltinId::Wrap as u64 }
 
         fn unwrap_id() -> u64 { BuiltinId::Unwrap as u64 }
+
+        fn builtin_count() -> u64 { BuiltinId::CallResidual as u64 + 1 }
+
+        fn builtin_writes_outside(id: u64) -> u64 {
+            if id == BuiltinId::OsPut as u64 { return 1; }
+            if id == BuiltinId::OsWriteFile as u64 { return 1; }
+            if id == BuiltinId::OsWriteBytes as u64 { return 1; }
+            if id == BuiltinId::OsChmod as u64 { return 1; }
+            if id == BuiltinId::OsExit as u64 { return 1; }
+            0
+        }
+
+        fn builtin_reads_outside(id: u64) -> u64 {
+            if id == BuiltinId::OsTimeNs as u64 { return 1; }
+            if id == BuiltinId::OsArgv as u64 { return 1; }
+            if id == BuiltinId::OsRun as u64 { return 1; }
+            if id == BuiltinId::OsListDir as u64 { return 1; }
+            if id == BuiltinId::GcCount as u64 { return 1; }
+            if id == BuiltinId::GcAllocatedBytes as u64 { return 1; }
+            0
+        }
+
+        fn builtin_reads_file(id: u64) -> u64 {
+            if id == BuiltinId::OsReadFile as u64 { return 1; }
+            if id == BuiltinId::OsReadBytes as u64 { return 1; }
+            0
+        }
+
+        fn builtin_refusal(seen: *u64) -> [u8] {
+            let mut id = 0 as u64;
+            while id < builtin_count() {
+                if ((seen[id >> 6] >> (id & 63)) & 1) == 1 {
+                    if builtin_writes_outside(id) == 1 || builtin_reads_outside(id) == 1 {
+                        let arity = alloc(8) as *u64;
+                        let name = builtin_name(id, arity);
+                        free(arity as *u8);
+                        return name;
+                    }
+                }
+                id = id + 1;
+            }
+            ""
+        }
 
         fn builtin_name(id: u64, arity: *u64) -> [u8] {
             if id == BuiltinId::OsPut as u64 { arity[0] = 1; return "os_put"; }

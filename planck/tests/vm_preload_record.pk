@@ -1,0 +1,347 @@
+# Copyright (C) 2026 nineties
+
+import test (*)
+import asm
+import asm::x86_64
+import asm::elf
+import asm::linker
+import native
+import native::bignum
+import native::fm
+import native::heap
+import vm::num
+import vm::obj
+import vm::gc
+import vm::env
+import vm::verify
+import vm::builtin
+import vm::prim_str
+import vm::prim_array
+import vm::sys
+import vm::interp
+import vm::compile
+import vm::reader
+import vm::print
+import os
+import string
+
+exe := "tmp-vm-preload-record.bin"
+
+entry := native{| import "planck/lib/vm/types.native";
+    extern fn alloc(n: u64) -> *u8;
+    extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
+    extern fn alloc_obj(h: *Heap, kind: Kind, size: u64) -> u64;
+    extern fn obj_put(h: *Heap, o: u64, j: u64, v: u64) -> i64;
+    extern fn mk_int(n: i64) -> u64;
+    extern fn new_string(h: *Heap, n: u64) -> u64;
+    extern fn set_byte(h: *Heap, s: u64, i: u64, b: u64) -> i64;
+    extern fn fin_string(h: *Heap, s: u64) -> u64;
+    extern fn intern_sym(h: *Heap, s: u64) -> u64;
+    extern fn new_mexpr(h: *Heap, head: u64, n: u64) -> u64;
+    extern fn set_arg(h: *Heap, m: u64, i: u64, v: u64) -> i64;
+    extern fn fin_mexpr(h: *Heap, m: u64) -> u64;
+    extern fn mexpr_arg(h: *Heap, m: u64, i: u64) -> u64;
+    extern fn str_len(h: *Heap, s: u64) -> u64;
+    extern fn str_byte(h: *Heap, s: u64, i: u64) -> u64;
+    extern fn parse_one(h: *Heap, s: *u8, n: u64, at: *u64) -> u64;
+    extern fn etab_new(h: *Heap, tty: u64, cap: u64) -> u64;
+    extern fn etab_define(h: *Heap, t: u64, cty: u64, sym: u64) -> u64;
+    extern fn cell_set(h: *Heap, c: u64, v: u64) -> i64;
+    extern fn new_builtin(h: *Heap, id: u64, arity: u64, ref: u64) -> u64;
+    extern fn compile_expr(h: *Heap, scope: u64, global: u64, cty: u64, kty: u64, e: u64) -> u64;
+    extern fn obj_size(h: *Heap, v: u64) -> u64;
+    extern fn obj_get(h: *Heap, o: u64, j: u64) -> u64;
+    extern fn vm_run_recorded(h: *Heap, f: u64, rcap: u64, fcap: u64, rec: *u64) -> u64;
+    extern fn builtin_writes_outside(id: u64) -> u64;
+    extern fn builtin_reads_outside(id: u64) -> u64;
+    extern fn builtin_reads_file(id: u64) -> u64;
+    extern fn builtin_refusal(seen: *u64) -> [u8];
+    extern fn builtin_count() -> u64;
+
+    fn text(h: *Heap, t: [u8]) -> u64 {
+        let s = new_string(h, t.len);
+        let mut i = 0 as u64;
+        while i < t.len {
+            set_byte(h, s, i, t[i] as u64);
+            i = i + 1;
+        }
+        fin_string(h, s)
+    }
+
+    fn sym(h: *Heap, t: [u8]) -> u64 {
+        let s = new_string(h, t.len);
+        let mut i = 0 as u64;
+        while i < t.len {
+            set_byte(h, s, i, t[i] as u64);
+            i = i + 1;
+        }
+        intern_sym(h, s)
+    }
+
+    fn fail_value(h: *Heap, msg: [u8], v: u64) -> i64 {
+        let e = new_mexpr(h, sym(h, "Error"), 2);
+        set_arg(h, e, 0, sym(h, "none"));
+        set_arg(h, e, 1, text(h, msg));
+        h.pending = fin_mexpr(h, e);
+        0
+    }
+
+    fn tuple1(h: *Heap, a: u64) -> u64 {
+        let t = new_mexpr(h, sym(h, "Tuple"), 1);
+        set_arg(h, t, 0, a);
+        fin_mexpr(h, t)
+    }
+
+    fn tuple3(h: *Heap, a: u64, b: u64, c: u64) -> u64 {
+        let t = new_mexpr(h, sym(h, "Tuple"), 3);
+        set_arg(h, t, 0, a);
+        set_arg(h, t, 1, b);
+        set_arg(h, t, 2, c);
+        fin_mexpr(h, t)
+    }
+
+    fn call_residual(h: *Heap, key: u64, args: u64, s: u64, r: u64) -> u64 {
+        if s == 0 { return tuple3(h, mexpr_arg(h, args, 0), tuple1(h, mexpr_arg(h, args, 1)), mk_int(1)); }
+        tuple1(h, r)
+    }
+
+    fn builtin(h: *Heap, g: u64, cty: u64, name: [u8], id: u64, arity: u64) -> i64 {
+        cell_set(h, etab_define(h, g, cty, sym(h, name)), new_builtin(h, id, arity, sym(h, name)))
+    }
+
+    fn value(h: *Heap, g: u64, cty: u64, name: [u8], v: u64) -> i64 {
+        cell_set(h, etab_define(h, g, cty, sym(h, name)), v)
+    }
+
+    fn new_heap(words: u64, nursery: u64) -> *Heap {
+        let h = heap_new(words, nursery, 16384, 4096, 4096);
+        h.w[7] = alloc_obj(h, Kind::Type, 4);
+        h
+    }
+
+    fn run_recorded(h: *Heap, t: [u8], rec: *u64) -> u64 {
+        let tty = alloc_obj(h, Kind::Type, 4);
+        let cty = alloc_obj(h, Kind::Type, 4);
+        let g = etab_new(h, tty, 64);
+        builtin(h, g, cty, "call_residual", BuiltinId::CallResidual as u64, 2);
+        builtin(h, g, cty, "int_add", BuiltinId::NumAdd as u64, 2);
+        builtin(h, g, cty, "int_lt", BuiltinId::NumLt as u64, 2);
+        builtin(h, g, cty, "int_to_str", BuiltinId::IntToStr as u64, 2);
+        builtin(h, g, cty, "os_put", BuiltinId::OsPut as u64, 1);
+        builtin(h, g, cty, "os_time_ns", BuiltinId::OsTimeNs as u64, 0);
+        builtin(h, g, cty, "os_read_file", BuiltinId::OsReadFile as u64, 1);
+        value(h, g, cty, "empty", text(h, ""));
+        value(h, g, cty, "path", text(h, "planck/lib/vm/builtin.pk"));
+        value(h, g, cty, "missing", text(h, "tmp-vm-preload-record-missing"));
+        let at = alloc(8) as *u64;
+        at[0] = 0;
+        let l = alloc_obj(h, Kind::Lambda, 3);
+        obj_put(h, l, 2, compile_expr(h, 0, g, alloc_obj(h, Kind::Type, 4), cty, parse_one(h, t.ptr, t.len, at)));
+        obj_put(h, l, 3, sym(h, "none"));
+        vm_run_recorded(h, l, 4096, 64, rec)
+    }
+
+    fn same(a: [u8], b: [u8]) -> u64 {
+        if a.len != b.len { return 0; }
+        let mut i = 0 as u64;
+        while i < a.len {
+            if a[i] != b[i] { return 0; }
+            i = i + 1;
+        }
+        1
+    }
+
+    fn same_text(h: *Heap, s: u64, t: [u8]) -> u64 {
+        if str_len(h, s) != t.len { return 0; }
+        let mut i = 0 as u64;
+        while i < t.len {
+            if str_byte(h, s, i) != t[i] as u64 { return 0; }
+            i = i + 1;
+        }
+        1
+    }
+
+    fn seen(rec: *u64, id: u64) -> u64 { (rec[id >> 6] >> (id & 63)) & 1 }
+
+    fn rec_empty(h: *Heap, l: u64) -> u64 {
+        if obj_size(h, l) == 0 { return 1; }
+        0
+    }
+
+    fn rec_head(h: *Heap, l: u64) -> u64 { obj_get(h, l, 1) }
+
+    fn rec_tail(h: *Heap, l: u64) -> u64 { obj_get(h, l, 2) }
+
+    fn new_rec() -> *u64 { alloc(24) as *u64 }
+
+    fn kind_of_id(id: u64) -> u64 { builtin_writes_outside(id) + 2 * builtin_reads_outside(id) + 4 * builtin_reads_file(id) }
+
+    fn kinds() -> i64 {
+        if kind_of_id(BuiltinId::OsPut as u64) != 1 { return 1; }
+        if kind_of_id(BuiltinId::OsWriteFile as u64) != 1 { return 2; }
+        if kind_of_id(BuiltinId::OsWriteBytes as u64) != 1 { return 3; }
+        if kind_of_id(BuiltinId::OsChmod as u64) != 1 { return 4; }
+        if kind_of_id(BuiltinId::OsExit as u64) != 1 { return 5; }
+        if kind_of_id(BuiltinId::OsTimeNs as u64) != 2 { return 6; }
+        if kind_of_id(BuiltinId::OsArgv as u64) != 2 { return 7; }
+        if kind_of_id(BuiltinId::OsRun as u64) != 2 { return 8; }
+        if kind_of_id(BuiltinId::OsListDir as u64) != 2 { return 9; }
+        if kind_of_id(BuiltinId::GcCount as u64) != 2 { return 10; }
+        if kind_of_id(BuiltinId::GcAllocatedBytes as u64) != 2 { return 11; }
+        if kind_of_id(BuiltinId::OsReadFile as u64) != 4 { return 12; }
+        if kind_of_id(BuiltinId::OsReadBytes as u64) != 4 { return 13; }
+        let mut id = 0 as u64;
+        let mut n = 0 as u64;
+        while id < builtin_count() {
+            if kind_of_id(id) != 0 { n = n + 1; }
+            id = id + 1;
+        }
+        if n != 13 { return 14; }
+        0
+    }
+
+    fn refusals() -> i64 {
+        let s = new_rec();
+        s[0] = 0;
+        s[1] = 0;
+        if same(builtin_refusal(s), "") == 0 { return 1; }
+        s[0] = ((1 as u64) << (BuiltinId::OsReadFile as u64)) | ((1 as u64) << (BuiltinId::NumAdd as u64));
+        if same(builtin_refusal(s), "") == 0 { return 2; }
+        s[1] = (1 as u64) << ((BuiltinId::OsListDir as u64) - 64);
+        if same(builtin_refusal(s), "os_list_dir") == 0 { return 3; }
+        s[1] = s[1] | ((1 as u64) << ((BuiltinId::GcCount as u64) - 64));
+        if same(builtin_refusal(s), "gc_count") == 0 { return 4; }
+        s[0] = s[0] | ((1 as u64) << (BuiltinId::OsPut as u64));
+        if same(builtin_refusal(s), "os_put") == 0 { return 5; }
+        0
+    }
+
+    fn pure_run() -> i64 {
+        let h = new_heap(1048576, 262144);
+        let rec = new_rec();
+        if run_recorded(h, "Do{Apply{int_to_str, Tuple{3, 10}}, Apply{int_add, Tuple{1, 2}}}", rec) != mk_int(3) { return 1; }
+        if seen(rec, BuiltinId::IntToStr as u64) != 1 { return 2; }
+        if seen(rec, BuiltinId::OsPut as u64) != 0 { return 3; }
+        if rec_empty(h, rec[2]) != 1 { return 4; }
+        if same(builtin_refusal(rec), "") == 0 { return 5; }
+        0
+    }
+
+    fn put_run() -> i64 {
+        let h = new_heap(1048576, 262144);
+        let rec = new_rec();
+        run_recorded(h, "Do{Apply{os_put, Tuple{empty}}, 0}", rec);
+        if seen(rec, BuiltinId::OsPut as u64) != 1 { return 1; }
+        if same(builtin_refusal(rec), "os_put") == 0 { return 2; }
+        0
+    }
+
+    fn time_run() -> i64 {
+        let h = new_heap(1048576, 262144);
+        let rec = new_rec();
+        run_recorded(h, "Do{Def{f, os_time_ns}, Apply{f, Tuple{}}}", rec);
+        if seen(rec, BuiltinId::OsTimeNs as u64) != 1 { return 1; }
+        if same(builtin_refusal(rec), "os_time_ns") == 0 { return 2; }
+        0
+    }
+
+    fn read_run() -> i64 {
+        let h = new_heap(1048576, 262144);
+        let rec = new_rec();
+        run_recorded(h, "Do{Apply{os_read_file, Tuple{path}}, Apply{os_read_file, Tuple{missing}}, 0}", rec);
+        if seen(rec, BuiltinId::OsReadFile as u64) != 1 { return 1; }
+        if same(builtin_refusal(rec), "") == 0 { return 2; }
+        let l = rec[2];
+        if rec_empty(h, l) == 1 { return 3; }
+        if same_text(h, rec_head(h, l), "tmp-vm-preload-record-missing") == 0 { return 4; }
+        let m = rec_tail(h, l);
+        if rec_empty(h, m) == 1 { return 5; }
+        if same_text(h, rec_head(h, m), "planck/lib/vm/builtin.pk") == 0 { return 6; }
+        if rec_empty(h, rec_tail(h, m)) != 1 { return 7; }
+        0
+    }
+
+    fn residual_run() -> i64 {
+        let h = new_heap(1048576, 262144);
+        let rec = new_rec();
+        run_recorded(h, "Apply{call_residual, Tuple{1, Tuple{Lambda{Tuple{x}, Apply{os_time_ns, Tuple{}}}, 1}}}", rec);
+        if seen(rec, BuiltinId::CallResidual as u64) != 1 { return 1; }
+        if same(builtin_refusal(rec), "os_time_ns") == 0 { return 2; }
+        0
+    }
+
+    fn collected_run() -> i64 {
+        let h = new_heap(65536, 4096);
+        let rec = new_rec();
+        if run_recorded(h, "Do{Def{i, 0}, While{Apply{int_lt, Tuple{i, 2000}}, Do{Apply{os_read_file, Tuple{missing}}, Set{i, Apply{int_add, Tuple{i, 1}}}}}, i}", rec) != mk_int(2000) { return 1; }
+        if h.minors == 0 { return 2; }
+        let mut l = rec[2];
+        let mut n = 0 as u64;
+        while rec_empty(h, l) == 0 {
+            if same_text(h, rec_head(h, l), "tmp-vm-preload-record-missing") == 0 { return 3; }
+            n = n + 1;
+            l = rec_tail(h, l);
+        }
+        if n != 2000 { return 4; }
+        if same(builtin_refusal(rec), "") == 0 { return 5; }
+        0
+    }
+
+    fn report(code: i64) -> i64 {
+        let b = alloc(3);
+        let c = code as u64;
+        let mut n = 0 as u64;
+        if c >= 10 { b[0] = (48 + c / 10) as u8; n = 1; }
+        b[n] = (48 + c % 10) as u8;
+        b[n + 1] = 10;
+        syscall(1, 1, b as u64, n + 2);
+        0
+    }
+
+    fn main() -> i64 {
+        report(kinds());
+        report(refusals());
+        report(pure_run());
+        report(put_run());
+        report(time_run());
+        report(read_run());
+        report(residual_run());
+        report(collected_run());
+        0
+    }
+|}
+
+results := (() -> {
+    lib_object := asm::assemble_object(x86_64::machine, asm::link([interp::program, compile::program, reader::program, printer::program, verify::program, env::program, prim_str::program, prim_array::program, sys::program, builtin::program, num::program, gc::program, obj::program, bignum::program, fm::program, heap::program]))
+    tests_object := asm::assemble_object(x86_64::machine, asm::link([entry]))
+    os::write_bytes(exe, elf::x86_64_executable(linker::link([tests_object, lib_object], [], "main", elf::code_address), "main"))
+    os::chmod(exe, 493)
+    unwrap(os::run(f"./{exe}", (), "", ""))
+})()
+codes := results[1].split("\n")
+
+section("the kinds of the builtins")
+check(string::parse_int(codes.nth(0)), 0)
+
+section("the refusal from the bits of the builtins")
+check(string::parse_int(codes.nth(1)), 0)
+
+section("a run that calls no builtin outside")
+check(string::parse_int(codes.nth(2)), 0)
+
+section("a run that writes to the standard output")
+check(string::parse_int(codes.nth(3)), 0)
+
+section("a run that reads the time through a variable")
+check(string::parse_int(codes.nth(4)), 0)
+
+section("a run that reads files")
+check(string::parse_int(codes.nth(5)), 0)
+
+section("a run that reads the time from a closure that the residual calls")
+check(string::parse_int(codes.nth(6)), 0)
+
+section("collections during a run that reads files")
+check(string::parse_int(codes.nth(7)), 0)
+
+finish()
