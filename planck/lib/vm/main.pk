@@ -3,6 +3,7 @@
 import asm
 import asm::x86_64
 import asm::elf
+import asm::linker
 import native
 import native::bignum
 import native::fm
@@ -20,6 +21,8 @@ import vm::compile
 import vm::reader
 import vm::print
 import os
+import list
+import string
 
 " main::program is the value Prog{funcs, datas} of asm::ir for the start "
 "   of the VM, written in native. main() makes the heap, puts in its words "
@@ -54,12 +57,37 @@ import os
 "   a colon and a space, and the message alone otherwise. "
 "   call_residual(h, key, args, s, r) fails with call_residual: no "
 "   residual program: key, as the VM has no residual program. "
-"   main::write_executable(path) joins main::program with asm::link to "
-"   interp::program, compile::program, reader::program, printer::program, "
-"   env::program, prim_str::program, prim_array::program, sys::program, "
-"   builtin::program, num::program, gc::program, obj::program, "
-"   bignum::program, fm::program and heap::program, with main as the "
-"   entry, and writes the executable to path with the mode 0755. "
+"   main::write_executable(path, preload = none) joins main::program with "
+"   asm::link to interp::program, compile::program, reader::program, "
+"   printer::program, env::program, prim_str::program, prim_array::program, "
+"   sys::program, builtin::program, num::program, gc::program, obj::program, "
+"   bignum::program, fm::program and heap::program, and with the program "
+"   of mn_image, that gives the address of the bytes of the image, and "
+"   writes the executable to path with the mode 0755, its entry main. "
+"   Without preload, the first word of the image is 0 and main reads "
+"   planck/init.pk as above. preload is a List of paths: write_executable "
+"   first writes to path the executable whose entry is mn_preload_main and "
+"   runs it with the paths as its arguments. mn_preload_main reads each "
+"   path in order as main reads a file, keeping with vm_run_recorded the "
+"   builtins that the runs call and the paths that they read with "
+"   os_read_file and os_read_bytes. When builtin_refusal of the builtins "
+"   is a name, it writes preload: the program calls and the name with a "
+"   newline on the standard error and stops with the status 1, and "
+"   write_executable fails with main::write_executable: and what it wrote. "
+"   Otherwise it collects the heap with a major collection and writes in "
+"   hexadecimal the bytes of the image: the words 1, the number of the "
+"   words of the heap, the number of the entries of the table of names, "
+"   the hash of the inputs, h.old_want, the number of the bytes of the "
+"   paths of preload and that of the paths read, then those paths each "
+"   with a 0 byte after it and 0 bytes to a multiple of 8, the words of "
+"   the heap and the entries of the table of names. The hash of the "
+"   inputs mixes each path and the bytes of its file, or a mark when it "
+"   cannot be opened. write_executable then writes the executable with "
+"   that image. When main finds the image and the hash of the same paths "
+"   is the same, it copies the words to the heap and puts the entries "
+"   back in the table of names in place of the types, the builtins and "
+"   the reading of planck/init.pk; when the hash differs, it makes the "
+"   types and the builtins and reads the paths of preload in order. "
 module main {
     export program := native{|
         import "planck/lib/vm/types.native";
@@ -90,6 +118,14 @@ module main {
         extern fn cell_set(h: *Heap, c: u64, v: u64) -> i64;
         extern fn compile_expr(h: *Heap, scope: u64, global: u64, cty: u64, kty: u64, e: u64) -> u64;
         extern fn vm_run(h: *Heap, f: u64, rcap: u64, fcap: u64) -> u64;
+        extern fn vm_run_recorded(h: *Heap, f: u64, rcap: u64, fcap: u64, rec: *u64) -> u64;
+        extern fn builtin_refusal(seen: *u64) -> [u8];
+        extern fn gc_begin(h: *Heap) -> i64;
+        extern fn gc_end(h: *Heap) -> i64;
+        extern fn it_put(h: *Heap, v: u64) -> u64;
+        extern fn obj_size(h: *Heap, v: u64) -> u64;
+        extern fn sys_bytes(h: *Heap, b: *u8, n: u64) -> u64;
+        extern fn mn_image() -> *u64;
         extern fn sys_argv(h: *Heap) -> u64;
         extern fn sys_read_file(h: *Heap, path: u64) -> u64;
         extern fn show_value(h: *Heap, v: u64) -> u64;
@@ -221,13 +257,85 @@ module main {
             free(arity as *u8)
         }
 
-        fn mn_run(h: *Heap, e: u64) -> u64 {
+        fn mn_buf_new() -> *u64 {
+            let b = alloc(24) as *u64;
+            b[0] = alloc(4096) as u64;
+            b[1] = 0;
+            b[2] = 4096;
+            b
+        }
+
+        fn mn_buf_byte(b: *u64, x: u64) -> i64 {
+            if b[1] == b[2] {
+                let n = alloc(b[2] * 2);
+                let o = b[0] as *u8;
+                let mut i = 0 as u64;
+                while i < b[1] {
+                    n[i] = o[i];
+                    i = i + 1;
+                }
+                free(o);
+                b[0] = n as u64;
+                b[2] = b[2] * 2;
+            }
+            let p = b[0] as *u8;
+            p[b[1]] = x as u8;
+            b[1] = b[1] + 1;
+            0
+        }
+
+        fn mn_buf_text(h: *Heap, b: *u64, s: u64) -> i64 {
+            if is_kind(h, s, Kind::String) == 0 { return 0; }
+            let n = str_len(h, s);
+            let mut i = 0 as u64;
+            while i < n {
+                if str_byte(h, s, i) == 0 { return 0; }
+                i = i + 1;
+            }
+            i = 0;
+            while i < n {
+                mn_buf_byte(b, str_byte(h, s, i));
+                i = i + 1;
+            }
+            mn_buf_byte(b, 0)
+        }
+
+        fn mn_note(h: *Heap, ctx: *u64) -> i64 {
+            let rec = ctx[0] as *u64;
+            let seen = ctx[1] as *u64;
+            seen[0] = seen[0] | rec[0];
+            seen[1] = seen[1] | rec[1];
+            let mut n = 0 as u64;
+            let mut l = rec[2];
+            while obj_size(h, l) != 0 {
+                n = n + 1;
+                l = obj_get(h, l, 2);
+            }
+            let a = alloc(n * 8 + 8) as *u64;
+            l = rec[2];
+            let mut i = 0 as u64;
+            while i < n {
+                a[i] = obj_get(h, l, 1);
+                l = obj_get(h, l, 2);
+                i = i + 1;
+            }
+            while i > 0 {
+                i = i - 1;
+                mn_buf_text(h, ctx[2] as *u64, a[i]);
+            }
+            free(a as *u8)
+        }
+
+        fn mn_run(h: *Heap, e: u64, ctx: *u64) -> u64 {
             let code = compile_expr(h, 0, h.w[0], h.w[1], h.w[4], e);
             if h.pending != 0 { mn_stop_pending(h); }
             let l = alloc_obj(h, Kind::Lambda, 3);
             obj_put(h, l, 2, code);
             obj_put(h, l, 3, mn_sym(h, "none"));
-            vm_run(h, l, 2097152, 262144)
+            if (ctx as u64) == 0 { return vm_run(h, l, 2097152, 262144); }
+            let r = vm_run_recorded(h, l, 2097152, 262144, ctx[0] as *u64);
+            mn_note(h, ctx);
+            r
         }
 
         fn mn_path(h: *Heap, which: u64) -> u64 {
@@ -284,7 +392,7 @@ module main {
             mn_expr2(h, "Handle", mn_expr2(h, "Apply", mn_sym(h, "parse"), mn_expr1(h, "Tuple", mn_expr1(h, "Quote", text))), handler)
         }
 
-        fn mn_keep(h: *Heap, e: u64, source: u64) -> u64 { mn_run(h, mn_expr2(h, "Tuple", e, mn_expr1(h, "Quote", source))) }
+        fn mn_keep(h: *Heap, e: u64, source: u64, ctx: *u64) -> u64 { mn_run(h, mn_expr2(h, "Tuple", e, mn_expr1(h, "Quote", source)), ctx) }
 
         fn mn_syntax_fault(h: *Heap, f: u64) -> i64 {
             let mut s = mexpr_arg(h, f, 0);
@@ -296,7 +404,7 @@ module main {
             0
         }
 
-        fn mn_source(h: *Heap, file: u64, start: u64) -> i64 {
+        fn mn_source(h: *Heap, file: u64, start: u64, ctx: *u64) -> i64 {
             let mut path = file;
             let mut source = start;
             let mut text = start;
@@ -317,7 +425,7 @@ module main {
                     at = at + 1;
                 }
                 let origin = mn_expr3(h, "Loc", path, mk_int(line as i64), mk_int(col as i64));
-                let t = mn_keep(h, mn_parse(h, text, origin), mn_expr2(h, "Tuple", source, path));
+                let t = mn_keep(h, mn_parse(h, text, origin), mn_expr2(h, "Tuple", source, path), ctx);
                 source = mexpr_arg(h, mexpr_arg(h, t, 1), 0);
                 path = mexpr_arg(h, mexpr_arg(h, t, 1), 1);
                 let r = mexpr_arg(h, t, 0);
@@ -335,7 +443,7 @@ module main {
                     if mn_has_head(h, e, "SyntaxError") == 1 { mn_syntax_error(h, path, e); }
                     let env = mn_expr2(h, "Apply", mn_sym(h, "env_global"), mn_none_args(h));
                     let call = mn_expr2(h, "Apply", mn_sym(h, "eval"), mn_expr2(h, "Tuple", mn_expr1(h, "Quote", e), env));
-                    let u = mn_keep(h, mn_expr2(h, "Do", call, mn_expr1(h, "Quote", mexpr_arg(h, r, 1))), mn_expr2(h, "Tuple", source, path));
+                    let u = mn_keep(h, mn_expr2(h, "Do", call, mn_expr1(h, "Quote", mexpr_arg(h, r, 1))), mn_expr2(h, "Tuple", source, path), ctx);
                     text = mexpr_arg(h, u, 0);
                     source = mexpr_arg(h, mexpr_arg(h, u, 1), 0);
                     path = mexpr_arg(h, mexpr_arg(h, u, 1), 1);
@@ -346,14 +454,188 @@ module main {
 
         fn mn_file(h: *Heap, which: u64) -> i64 {
             let path = mn_path(h, which);
-            mn_source(h, path, mn_read(h, path))
+            mn_source(h, path, mn_read(h, path), 0 as *u64)
+        }
+
+        fn mn_clen(p: *u8) -> u64 {
+            let mut n = 0 as u64;
+            while p[n] != 0 { n = n + 1; }
+            n
+        }
+
+        fn mn_load(h: *Heap, p: *u8, ctx: *u64) -> u64 {
+            let n = mn_clen(p);
+            let path = fin_string(h, sys_bytes(h, p, n));
+            mn_source(h, path, mn_read(h, path), ctx);
+            n + 1
+        }
+
+        fn mn_mix(x: u64, b: u64) -> u64 { (x ^ b) * 1099511628211 }
+
+        fn mn_hash_file(x: u64, p: *u8) -> u64 {
+            let fd = syscall(2, p as u64, 0, 0);
+            if sys_failed(fd) == 1 { return mn_mix(x, 256); }
+            let buf = alloc(65536);
+            let mut y = mn_mix(x, 257);
+            let mut r = syscall(0, fd, buf as u64, 65536);
+            while sys_failed(r) == 0 && r > 0 {
+                let mut i = 0 as u64;
+                while i < r {
+                    y = mn_mix(y, buf[i] as u64);
+                    i = i + 1;
+                }
+                r = syscall(0, fd, buf as u64, 65536);
+            }
+            syscall(3, fd);
+            free(buf);
+            if sys_failed(r) == 1 { return mn_mix(y, 259); }
+            mn_mix(y, 258)
+        }
+
+        fn mn_hash_paths(p: *u8, n: u64) -> u64 {
+            let mut x = 1469598103934665603 as u64;
+            let mut at = 0 as u64;
+            while at < n {
+                let q = ((p as u64) + at) as *u8;
+                let m = mn_clen(q);
+                let mut i = 0 as u64;
+                while i <= m {
+                    x = mn_mix(x, q[i] as u64);
+                    i = i + 1;
+                }
+                x = mn_hash_file(x, q);
+                at = at + m + 1;
+            }
+            x
+        }
+
+        fn mn_heap() -> *Heap { heap_new(33554432, 2097152, 1048576, 1048576, 1048576) }
+
+        fn mn_hex(d: *u8, at: u64, s: *u8, n: u64) -> u64 {
+            let digits = "0123456789abcdef";
+            let mut i = 0 as u64;
+            while i < n {
+                let b = s[i] as u64;
+                d[at + 2 * i] = digits[b >> 4];
+                d[at + 2 * i + 1] = digits[b & 15];
+                i = i + 1;
+            }
+            at + 2 * n
+        }
+
+        fn mn_put_image(h: *Heap, paths: *u64, np: u64, hash: u64) -> i64 {
+            let t = alloc(h.tab_cap * 8 + 8) as *u64;
+            let mut k = 0 as u64;
+            let mut i = 0 as u64;
+            while i < h.tab_cap {
+                if h.tab[i] > 1 {
+                    t[k] = h.tab[i];
+                    k = k + 1;
+                }
+                i = i + 1;
+            }
+            let head = alloc(56) as *u64;
+            head[0] = 1;
+            head[1] = h.old_top;
+            head[2] = k;
+            head[3] = hash;
+            head[4] = h.old_want;
+            head[5] = np;
+            head[6] = paths[1] - np;
+            let pad = (paths[1] + 7) / 8 * 8;
+            while paths[1] < pad { mn_buf_byte(paths, 0); }
+            let size = 56 + pad + h.old_top * 8 + k * 8;
+            let d = alloc(size * 2);
+            let mut at = mn_hex(d, 0, head as *u8, 56);
+            at = mn_hex(d, at, paths[0] as *u8, pad);
+            at = mn_hex(d, at, h.w as *u8, h.old_top * 8);
+            at = mn_hex(d, at, t as *u8, k * 8);
+            let mut done = 0 as u64;
+            while done < at {
+                let r = syscall(1, 1, (d as u64) + done, at - done);
+                if sys_failed(r) == 1 || r == 0 { syscall(231, 1); }
+                done = done + r;
+            }
+            free(d);
+            free(head as *u8);
+            free(t as *u8)
+        }
+
+        fn mn_preload_main() -> i64 {
+            let h = mn_heap();
+            let a = sys_argv(h);
+            if h.pending != 0 { mn_stop_pending(h); }
+            if is_kind(h, a, Kind::MExpr) == 1 { mn_io_stop(h, mexpr_arg(h, a, 0)); }
+            let paths = mn_buf_new();
+            let mut i = 0 as u64;
+            while i < obj_get(h, a, 1) {
+                mn_buf_text(h, paths, obj_get(h, a, 2 + i));
+                i = i + 1;
+            }
+            let np = paths[1];
+            mn_types(h);
+            mn_builtins(h);
+            let seen = alloc(16) as *u64;
+            seen[0] = 0;
+            seen[1] = 0;
+            let ctx = alloc(24) as *u64;
+            ctx[0] = alloc(24) as u64;
+            ctx[1] = seen as u64;
+            ctx[2] = paths as u64;
+            let mut at = 0 as u64;
+            while at < np { at = at + mn_load(h, (paths[0] + at) as *u8, ctx); }
+            let name = builtin_refusal(seen);
+            if name.len > 0 {
+                mn_say("preload: the program calls ");
+                mn_say(name);
+                mn_stop();
+            }
+            let hash = mn_hash_paths(paths[0] as *u8, paths[1]);
+            h.old_want = 0;
+            gc_begin(h);
+            gc_end(h);
+            mn_put_image(h, paths, np, hash);
+            0
+        }
+
+        fn mn_restore(h: *Heap, img: *u64) -> i64 {
+            let base = 7 + (img[5] + img[6] + 7) / 8;
+            let n = img[1];
+            let mut i = 0 as u64;
+            while i < n {
+                h.w[i] = img[base + i];
+                i = i + 1;
+            }
+            h.old_top = n;
+            h.old_want = img[4];
+            let mut j = 0 as u64;
+            while j < img[2] {
+                it_put(h, img[base + n + j]);
+                j = j + 1;
+            }
+            0
+        }
+
+        fn mn_start(h: *Heap, img: *u64) -> i64 {
+            let p = ((img as u64) + 56) as *u8;
+            if mn_hash_paths(p, img[5] + img[6]) == img[3] { return mn_restore(h, img); }
+            mn_types(h);
+            mn_builtins(h);
+            let mut at = 0 as u64;
+            while at < img[5] { at = at + mn_load(h, ((p as u64) + at) as *u8, 0 as *u64); }
+            0
         }
 
         fn main() -> i64 {
-            let h = heap_new(33554432, 2097152, 1048576, 1048576, 1048576);
-            mn_types(h);
-            mn_builtins(h);
-            mn_file(h, 0);
+            let h = mn_heap();
+            let img = mn_image();
+            if img[0] == 0 {
+                mn_types(h);
+                mn_builtins(h);
+                mn_file(h, 0);
+            } else {
+                mn_start(h, img);
+            }
             let args = sys_argv(h);
             if h.pending != 0 { mn_stop_pending(h); }
             if is_kind(h, args, Kind::MExpr) == 1 { mn_io_stop(h, mexpr_arg(h, args, 0)); }
@@ -362,8 +644,25 @@ module main {
         }
     |}
 
-    export write_executable(path) := {
-        os::write_bytes(path, elf::x86_64_executable(asm::assemble(x86_64::machine, asm::link([program, interp::program, compile::program, reader::program, printer::program, env::program, prim_str::program, prim_array::program, sys::program, builtin::program, num::program, gc::program, obj::program, bignum::program, fm::program, heap::program])), "main"))
-        os::chmod(path, 493)
+    export write_executable(path, preload = none) := {
+        lib := asm::assemble_object(x86_64::machine, asm::link([program, interp::program, compile::program, reader::program, printer::program, env::program, prim_str::program, prim_array::program, sys::program, builtin::program, num::program, gc::program, obj::program, bignum::program, fm::program, heap::program]))
+        image(bytes) := asm::assemble_object(x86_64::machine, Prog{[Export{Func{"mn_image", [], [Addr{Reg{"a"}, "mn_image.bytes"}, Ret{Reg{"a"}}]}}], [Data{"mn_image.bytes", bytes}]})
+        write(bytes, entry) := {
+            os::write_bytes(path, elf::x86_64_executable(linker::link([lib, image(bytes)], [], entry, elf::code_address), entry))
+            os::chmod(path, 493)
+        }
+        absent := [0, 0, 0, 0, 0, 0, 0, 0]
+        if (preload == none) write(absent, "main")
+        else {
+            write(absent, "mn_preload_main")
+            r := unwrap(os::run(path, preload.list_to_array(), "", ""))
+            if (r[0] != 0 or string::length(r[1]) == 0) panic(f"main::write_executable: {r[2]}")
+            text := r[1]
+            digit(i) := {
+                c := string::char_code(text, i)
+                if (c < 97) c - 48 else c - 87
+            }
+            write(list::range(0, string::length(text) / 2).map(i -> digit(2 * i) * 16 + digit(2 * i + 1)), "main")
+        }
     }
 }
