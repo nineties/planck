@@ -1772,6 +1772,15 @@ module pe {
                     arity(arg(x, 1)) >= 1 and fresh_table(arg(arg(x, 1), 0)) and
                     (arg(x, 0) == member_of('table, 'set) and not(binds(prog, ['table])) or
                         arg(x, 0) == '_index_set and not(binds(prog, ['_index_set])))
+                type_new_call(x) := is_call_of(x, 'type_new) and is_head(arg(x, 1), 'Tuple) and
+                    not(binds(prog, ['type_new]))
+                made_type(n) := type(n) == Symbol and bindings(prog, n) == 1 and not(bound(prog).member(n)) and
+                    not(patterned(prog, n)) and items.any(d -> is_head(d, 'Def) and arity(d) == 2 and arg(d, 0) == n and
+                        type_new_call(arg(d, 1)))
+                fresh_type(t) := is_call_of(t, 'arg) and is_pair(arg(t, 1)) and arg(arg(t, 1), 1) == 0 and
+                    made_type(arg(arg(t, 1), 0))
+                fresh_module(x) := is_call_of(x, '_module) and is_head(arg(x, 1), 'Tuple) and arity(arg(x, 1)) >= 1 and
+                    not(binds(prog, ['_module])) and fresh_type(arg(arg(x, 1), 0))
                 fun imports_in
                 imports_in = x -> if (type(x) != MExpr or head(x) == 'Quote) []
                     else if (import_eval(x)) {
@@ -2026,7 +2035,8 @@ module pe {
                         q := arg(arg(arg(x, 1), 0), 0)
                         if (free(q).any(n -> brought_all.member(n))) halt() else scan(q, ctx(q, 'quoted))
                         parts(arg(x, 1)).rest().each(a -> if (a != call('env_global, [])) scan(a, c))
-                    } else if (writing and fresh_write(x)) parts(arg(x, 1)).each(a -> scan(a, c))
+                    } else if (writing and (fresh_write(x) or type_new_call(x) or fresh_module(x)))
+                        parts(arg(x, 1)).each(a -> scan(a, c))
                     else if (head(x) == 'Apply and arity(x) == 2) {
                         if (not(is_head(arg(x, 1), 'Tuple))) halt()
                         else {
