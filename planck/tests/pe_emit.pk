@@ -846,4 +846,16 @@ check(list::range(0, 151).map(i -> given[i]), list::range(0, 151).map(i -> told[
 check(nodes(logged150) < bound(logged_part), true)
 check(unused(logged150), [])
 
+section("a loop that prints is unrolled within the budget")
+w_part := pe{|
+w(k) := { i := 0; while (i < k) { print(i); i = i + 1 }; i }
+|}
+w3 := pe::specialize(w_part, 'w, [('k, 3)])
+check(whiles(w3), 0)
+check(run(`Apply{!(source(w_part, w3)), Tuple{}}), 3)
+w300 := pe::specialize(w_part, 'w, [('k, 300)])
+check(nodes(w300) < bound(w_part), true)
+check(whiles(w300), 1)
+check(run(`Apply{!(source(w_part, w300)), Tuple{}}), 300)
+
 finish()
