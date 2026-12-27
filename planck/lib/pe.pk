@@ -2134,6 +2134,40 @@ module pe {
             max_clauses := 64
             steps := 0
             max_steps := 100000
+            budget_of() := {
+                fun weight_of
+                weight_of = x -> if (type(x) == MExpr) parts(x).foldl((acc, a) -> acc + weight_of(a), 1)
+                    else if (type(x) == List) x.foldl((acc, a) -> acc + weight_of(a), 1)
+                    else 1
+                used := [entry]
+                todo := [entry]
+                while (todo != []) {
+                    name := todo.first()
+                    todo = todo.rest()
+                    for (d in items) {
+                        if (is_head(d, 'Defun) and arg(d, 0) == name) {
+                            for (s in section) {
+                                if (not(used.member(s)) and mentions(s, arg(d, 1))) {
+                                    used = s :: used
+                                    todo = s :: todo
+                                } else 0
+                            }
+                        } else 0
+                    }
+                }
+                own := items.filter(d -> is_head(d, 'Defun) and used.member(arg(d, 0)))
+                2 * (own.foldl((acc, d) -> acc + weight_of(d), 0) +
+                    statics.foldl((acc, kv) -> acc + weight_of(arg(kv, 1)), 0)) + 64
+            }
+            budget := budget_of()
+            in_fn := 0
+            over() := size >= budget or in_fn >= limit
+            grow() := {
+                size = size + 1
+                in_fn = in_fn + 1
+            }
+            opened := []
+            doomed := none
             memo := []
             funs := []
             constants := []
@@ -2293,6 +2327,28 @@ module pe {
             noisy_names := table::new()
             calls_found := table::new()
 
+            state() := (size, memo, funs, constants, slots, built, crossed, uneven, jumped, moves, first_steps,
+                unpacked, grabs, rough, guests, in_fn)
+
+            restore(s) := {
+                size = arg(s, 0)
+                memo = arg(s, 1)
+                funs = arg(s, 2)
+                constants = arg(s, 3)
+                slots = arg(s, 4)
+                built = arg(s, 5)
+                crossed = arg(s, 6)
+                uneven = arg(s, 7)
+                jumped = arg(s, 8)
+                moves = arg(s, 9)
+                first_steps = arg(s, 10)
+                unpacked = arg(s, 11)
+                grabs = arg(s, 12)
+                rough = arg(s, 13)
+                guests = arg(s, 14)
+                in_fn = arg(s, 15)
+            }
+
             label(base) := {
                 count = count + 1
                 n := symbol::intern(f"{symbol::name(base)}%{count}")
@@ -2300,7 +2356,7 @@ module pe {
             }
 
             fresh(base) := {
-                size = size + 1
+                grow()
                 label(base)
             }
 
@@ -2991,9 +3047,11 @@ module pe {
                 own := defined(e)
                 shares := own.any(x -> arg(info_of(hist), 2).member(x))
                 unrolls := not(own.any(x -> inside.member(x))) and not(shares and rough.member(e))
+                saved := state()
                 while (out == none) {
-                    start := (grabs, size)
-                    c := if (unrolls and steps < max_steps and size < limit) before(e, cur, () -> ev_test(arg(e, 0), cur, hist))
+                    start := (grabs, size, in_fn)
+                    going := unrolls and steps < max_steps
+                    c := if (going and not(over())) before(e, cur, () -> ev_test(arg(e, 0), cur, hist))
                         else none
                     if (c != none and arg(c, 1) == Static{true}) {
                         steps = steps + 1
@@ -3003,13 +3061,17 @@ module pe {
                             unrolls = false
                             grabs = arg(start, 0)
                             size = arg(start, 1)
+                            in_fn = arg(start, 2)
                         } else {
                             acc = push_all(push_all(acc, arg(c, 0)), arg(b, 0).append(dropped(arg(b, 1))))
                             cur = arg(b, 2).rest()
                         }
                     } else if (c != none and arg(c, 1) == Static{false})
                         out = Res{reverse(push_all(acc, arg(c, 0))), Static{none}, arg(c, 2)}
-                    else {
+                    else if (c == none and going and doomed == none) {
+                        restore(saved)
+                        out = residual_while(e, env, hist)
+                    } else {
                         r := residual_while(e, cur, hist)
                         out = Res{reverse(push_all(acc, arg(r, 0))), arg(r, 1), arg(r, 2)}
                     }
@@ -3278,16 +3340,35 @@ module pe {
                     h := arg(hist, 0).find(c -> cfg_embeds(c, cfg, within))
                     open := without_packed(cfg)
                     if (open != cfg) kept(residual_call(fn, open, vals, hist))
-                    else if (h == none and size >= limit) kept(residual_call(fn, cfg, vals, hist))
-                    else if (h == none) {
-                        size = size + 1
+                    else if (h == none and over()) {
+                        mine := opened.filter(o -> arg(o, 0) == name)
+                        if (doomed == none and mine == []) kept(residual_call(fn, cfg, vals, hist))
+                        else {
+                            if (mine != [] and (doomed == none or arg(mine.last(), 1) < doomed))
+                                doomed = arg(mine.last(), 1)
+                            else 0
+                            kept(Dyn{call(name, vals.map(expr))})
+                        }
+                    } else if (h == none) {
+                        saved := state()
+                        grow()
                         steps = steps + 1
                         alts := clauses_functions(arg(fn, 1), [], none, arg(fn, 4), hist)
                         meets(a) := meet_all(arg(a, 0), vals, typed_for(a, cur, hist))
                         chosen := alts.find(a -> not(is_head(meets(a), 'No)))
                         if (chosen != none and mixes_frames(chosen, meets(chosen), cur, hist))
                             kept(residual_call(fn, cfg, vals, hist))
-                        else dispatch(alts, vals, none, name, cur, into_call(hist, cfg))
+                        else {
+                            depth := opened.length()
+                            opened = (name, depth) :: opened
+                            r := dispatch(alts, vals, none, name, cur, into_call(hist, cfg))
+                            opened = opened.rest()
+                            if (doomed == depth) {
+                                doomed = none
+                                restore(saved)
+                                kept(residual_call(fn, all_runtime(cfg), vals, hist))
+                            } else r
+                        }
                     } else if (h == cfg) kept(residual_call(fn, cfg, vals, hist))
                     else {
                         g := generalize(h, cfg)
@@ -3306,12 +3387,12 @@ module pe {
                 } else {
                     cfg := Cfg{lambda_tag, passed_shape(f) :: vals.map(passed_shape), none :: vals.map(_ -> none)}
                     within := comparison(lambda_tag, arg(hist, 2))
-                    if (steps >= max_steps or size >= limit or
+                    if (steps >= max_steps or over() or
                             arg(hist, 0).any(c -> cfg_embeds(c, cfg, within)))
                         if (asked(() -> noisy_value(f, hist))) grab(call(expr(f), vals.map(expr)), cur)
                         else Res{[], Dyn{call(expr(f), vals.map(expr))}, cur}
                     else {
-                        size = size + 1
+                        grow()
                         steps = steps + 1
                         dispatch(arg(f, 0), vals, none, arg(f, 1), cur, into_call(hist, cfg))
                     }
@@ -3479,11 +3560,11 @@ module pe {
             residual = (fn, cfg, hist) -> {
                 hit := memo_of(cfg)
                 if (hit != none) arg(hit, 1) else {
-                    outer := size
+                    outer_in_fn := in_fn
                     outer_slots := slots
                     outer_built := built
                     built = []
-                    size = 0
+                    in_fn = 0
                     slots = []
                     steps = steps + 1
                     n := fresh(arg(fn, 0))
@@ -3532,7 +3613,7 @@ module pe {
                     else funs = Fun{n, if (r == none) passing_on(fn, params, vals)
                         else term('Lambda, [term('Tuple, params),
                             compact(filled(block(pre.append(arg(r, 0)), expr(arg(r, 1)))))])} :: funs
-                    size = outer
+                    in_fn = outer_in_fn
                     slots = outer_slots
                     built = outer_built
                     n

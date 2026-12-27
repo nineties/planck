@@ -786,4 +786,63 @@ agrees(26, loading, 'at, `Tuple{Quote{!held}}, `Tuple{Quote{!held}})
 agrees(27, loading, 'deep, `Tuple{Quote{!held}, 600}, `Tuple{Quote{!held}, 600})
 agrees(28, twofold, 'size, `Tuple{Quote{!held}}, `Tuple{Quote{!held}})
 
+section("a recursion or a loop that does not reach its exit within the budget is kept whole and gives the values of the function")
+fun nodes
+nodes = e -> if (type(e) == MExpr) elements(e).foldl((acc, a) -> acc + nodes(a), 1) else 1
+fun whiles
+whiles = e -> if (type(e) == MExpr) elements(e).foldl((acc, a) -> acc + whiles(a), if (head(e) == 'While) 1 else 0) else 0
+fun refers
+refers = (x, e) -> e == x or type(e) == MExpr and elements(e).any(a -> refers(x, a))
+functions_of(r) := elements(arg(arg(r, 0), 1)).filter(s -> type(s) == MExpr and head(s) == 'Set)
+unused(r) := {
+    body := elements(arg(arg(r, 0), 1))
+    sets := functions_of(r)
+    sets.filter(s -> not(refers(arg(s, 0), body.last()) or
+        sets.any(t -> arg(t, 0) != arg(s, 0) and refers(arg(s, 0), arg(t, 1))))).map(s -> arg(s, 0))
+}
+bound(part) := 2 * nodes(part) + 64
+deep_part := pe{|
+deep(x, n) := if (n == 0) x else deep(x + 1, n - 1)
+|}
+many_part := pe{|
+many(x, k) := { i := 0; s := 0; while (i < k) { y := x + i; s = y; i = i + 1 }; s }
+|}
+pa_part := pe{|
+pa(x, n) := { i := 0; while (i < 20) { y1 := x + i; y2 := x + i; y3 := x + i; y4 := x + i; i = i + 1 }; if (n == 0) 0 else if (x > 0) pb(x - 1, n - 1) else n }
+pb(x, n) := { i := 0; while (i < 20) { y1 := x + i; y2 := x + i; y3 := x + i; y4 := x + i; i = i + 1 }; if (n == 0) 0 else if (x > 0) pa(x - 1, n - 1) else n }
+|}
+deep600 := pe::specialize(deep_part, 'deep, [('n, 600)])
+check(run(`Apply{!deep600, Tuple{5}}), run(`Apply{!(source(deep_part, 'deep)), Tuple{5, 600}}))
+check(nodes(deep600) < bound(deep_part), true)
+check(unused(deep600), [])
+many300 := pe::specialize(many_part, 'many, [('k, 300)])
+check(run(`Apply{!many300, Tuple{1}}), run(`Apply{!(source(many_part, 'many)), Tuple{1, 300}}))
+check(whiles(many300), 1)
+check(nodes(many300) < bound(many_part), true)
+pa1000 := pe::specialize(pa_part, 'pa, [('n, 1000)])
+check(run(`Apply{!pa1000, Tuple{3}}), run(`Apply{!(source(pa_part, 'pa)), Tuple{3, 1000}}))
+check(run(`Apply{!pa1000, Tuple{2000}}), run(`Apply{!(source(pa_part, 'pa)), Tuple{2000, 1000}}))
+check(nodes(pa1000) < bound(pa_part), true)
+check(unused(pa1000), [])
+
+section("a recursion or a loop that reaches its exit within the budget is unrolled whole")
+deep5 := pe::specialize(deep_part, 'deep, [('n, 5)])
+check(run(`Apply{!deep5, Tuple{5}}), 10)
+check(functions_of(deep5).length(), 1)
+many5 := pe::specialize(many_part, 'many, [('k, 5)])
+check(run(`Apply{!many5, Tuple{1}}), 5)
+check(whiles(many5), 0)
+
+section("the writes of an unrolling that is given up are done by the call that replaces it, as many times as the function does")
+logged_part := pe{|
+logged(t, x, n) := { t[n] = x; if (n == 0) x else logged(t, x + 1, n - 1) }
+|}
+logged150 := pe::specialize(logged_part, 'logged, [('n, 150)])
+told := table::new()
+given := table::new()
+check(run(`Apply{!logged150, Tuple{Quote{!given}, 1}}), run(`Apply{!(source(logged_part, 'logged)), Tuple{Quote{!told}, 1, 150}}))
+check(list::range(0, 151).map(i -> given[i]), list::range(0, 151).map(i -> told[i]))
+check(nodes(logged150) < bound(logged_part), true)
+check(unused(logged150), [])
+
 finish()
