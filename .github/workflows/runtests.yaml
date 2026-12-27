@@ -63,13 +63,13 @@ jobs:
             echo "matrix=$(jq -nc --arg name "$name" '{include: [{title: $name, units: $name}]}')" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          sharded="vm_gc.pk:9 vm_obj.pk:5 vm_prim_str.pk:5 vm_prim_array.pk:4 run_errors.pk:8 run_examples.pk:5 native.pk:3 vm_num.pk:8 vm_sys.pk:9"
-          skipped="run_all.pk define_load.pk vm_reader.pk vm_compile.pk vm_interp.pk"
-          nightly="pe_core.pk pe_lambda.pk pe_static.pk pe_self_specialize.pk pe_self.pk pe_emit.pk pe_same.pk pe_terminate.pk vm_main.pk vm_pe_entry.pk"
+          sharded="vm_gc.pk:9 vm_obj.pk:5 vm_prim_str.pk:5 vm_prim_array.pk:4 run_errors.pk:8 run_examples.pk:5 native.pk:3 vm_num.pk:8 vm_sys.pk:9 pe_core.pk:4 pe_lambda.pk:4"
+          skipped="run_all.pk define_load.pk vm_interp.pk"
+          nightly="pe_self_specialize.pk pe_emit.pk pe_same.pk pe_terminate.pk vm_main.pk vm_pe_entry.pk"
           units_per_job=2
-          max_jobs=37
+          max_jobs=40
           if [ -n "$PLANCK" ]; then
-            sharded="$sharded pe_core.pk:4 pe_lambda.pk:4"
+            skipped="$skipped vm_reader.pk vm_compile.pk"
           else
             skipped="$skipped $nightly"
           fi
@@ -94,7 +94,37 @@ jobs:
           if [ -z "$PLANCK" ] && [ "$jobs" -gt "$max_jobs" ]; then
             jobs=$max_jobs
           fi
-          awk -v jobs="$jobs" '{ print (NR - 1) % jobs "\t" $0 }' units.txt \
+          awk -v jobs="$jobs" '
+              BEGIN {
+                split("vm_gc.pk:5 vm_num.pk:6 vm_sys.pk:6 run_errors.pk:4 run_examples.pk:5 vm_prim_array.pk:6 vm_prim_str.pk:5 vm_obj.pk:3 native.pk:3 pe_core.pk:8 pe_lambda.pk:8 pe_static.pk:8 pe_self.pk:8 vm_compile.pk:6 vm_reader.pk:4 vm_preload_record.pk:100", ws, " ")
+                for (i in ws) { split(ws[i], kv, ":"); weight[kv[1]] = kv[2] }
+              }
+              {
+                n++
+                unit[n] = $0
+                w[n] = ($1 in weight) ? weight[$1] : 2
+              }
+              END {
+                for (i = 1; i <= n; i++) order[i] = i
+                for (i = 2; i <= n; i++) {
+                  k = order[i]
+                  for (j = i - 1; j >= 1 && w[order[j]] < w[k]; j--) order[j + 1] = order[j]
+                  order[j + 1] = k
+                }
+                for (i = 1; i <= n; i++) {
+                  u = order[i]
+                  split(unit[u], f, " ")
+                  best = -1
+                  for (b = 0; b < jobs; b++) {
+                    if (f[1] == "vm_num.pk" && has_num[b]) continue
+                    if (best < 0 || load[b] < load[best]) best = b
+                  }
+                  if (best < 0) best = 0
+                  load[best] += w[u]
+                  if (f[1] == "vm_num.pk") has_num[best] = 1
+                  print best "\t" unit[u]
+                }
+              }' units.txt \
             | jq -Rsc --argjson jobs "$jobs" '
                 split("\n") | map(select(length > 0) | split("\t") | {job: (.[0] | tonumber), unit: .[1]})
                 | group_by(.job)
