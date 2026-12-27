@@ -63,17 +63,10 @@ jobs:
             echo "matrix=$(jq -nc --arg name "$name" '{include: [{title: $name, units: $name}]}')" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          sharded="vm_gc.pk:9 vm_obj.pk:5 vm_prim_str.pk:5 vm_prim_array.pk:4 run_errors.pk:8 run_examples.pk:5 native.pk:3 vm_num.pk:8 vm_sys.pk:9"
-          skipped="run_all.pk define_load.pk vm_interp.pk"
-          nightly="pe_core.pk pe_lambda.pk pe_static.pk pe_self.pk pe_self_specialize.pk pe_emit.pk pe_same.pk pe_terminate.pk vm_main.pk vm_pe_entry.pk vm_preload_record.pk"
+          sharded="vm_gc.pk:9 vm_obj.pk:5 vm_prim_str.pk:5 vm_prim_array.pk:4 run_errors.pk:8 run_examples.pk:5 native.pk:3 vm_num.pk:8 vm_sys.pk:9 pe_core.pk:4 pe_lambda.pk:4"
+          skipped="run_all.pk define_load.pk vm_reader.pk vm_compile.pk vm_interp.pk"
           units_per_job=2
           max_jobs=40
-          if [ -n "$PLANCK" ]; then
-            sharded="$sharded pe_core.pk:4 pe_lambda.pk:4"
-            skipped="$skipped vm_reader.pk vm_compile.pk"
-          else
-            skipped="$skipped $nightly"
-          fi
           {
             for entry in $sharded; do
               name=${entry%%:*}
@@ -252,7 +245,7 @@ jobs:
           if-no-files-found: error
   vm-all:
     needs: [plan, test]
-    if: always() && needs.plan.outputs.code == 'true' && !inputs.test && inputs.planck
+    if: always() && needs.plan.outputs.code == 'true' && !inputs.test
     runs-on: ubuntu-latest
     timeout-minutes: 360
     strategy:
