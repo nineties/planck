@@ -833,14 +833,14 @@ many5 := pe::specialize(many_part, 'many, [('k, 5)])
 check(run(`Apply{!many5, Tuple{1}}), 5)
 check(whiles(many5), 0)
 
-section("the writes of an unrolling that is given up are done by the call that replaces it, as many times as the function does")
+section("a recursion that writes to a table does the writes of the function, as many times as the function does, within the budget")
 logged_part := pe{|
 logged(t, x, n) := { t[n] = x; if (n == 0) x else logged(t, x + 1, n - 1) }
 |}
 logged150 := pe::specialize(logged_part, 'logged, [('n, 150)])
 told := table::new()
 given := table::new()
-check(run(`Apply{!logged150, Tuple{Quote{!given}, 1}}), run(`Apply{!(source(logged_part, 'logged)), Tuple{Quote{!told}, 1, 150}}))
+check(run(`Apply{!(source(logged_part, logged150)), Tuple{Quote{!given}, 1}}), run(`Apply{!(source(logged_part, 'logged)), Tuple{Quote{!told}, 1, 150}}))
 check(list::range(0, 151).map(i -> given[i]), list::range(0, 151).map(i -> told[i]))
 check(nodes(logged150) < bound(logged_part), true)
 check(unused(logged150), [])
