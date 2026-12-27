@@ -644,17 +644,6 @@ while (self == none) {
     text = arg(t, 1)
     if (type(d) == MExpr and head(d) == 'Def and arg(d, 0) == 'pe) self = body_of(d)
 }
-stmt_name(s) := if (type(s) != MExpr or arity(s) == 0) none
-    else if (type(arg(s, 0)) == Symbol) arg(s, 0)
-    else if (type(arg(s, 0)) == MExpr and arity(arg(s, 0)) > 0) arg(arg(s, 0), 0)
-    else none
-kept := []
-before := true
-for (s in elements(self)) {
-    if (stmt_name(s) == 'term) before = false
-    if (before or stmt_name(s) == 'pattern_types) kept = s :: kept
-}
-self = mexpr_new(head(self), reverse(kept).list_to_array())
 q := 'Foo{a, TypeOf{b, List}}
 r = pe::specialize(self, 'pattern_types, [])
 check(run(r)(q), ['List])
