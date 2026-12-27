@@ -398,7 +398,7 @@ end
             new_reg(t, base) := if (is_float(t)) FReg{fresh(string::concat("$", base))} else Reg{fresh(base)}
             reg_named(t, r) := if (is_float(t)) FReg{r} else Reg{r}
             emit(i) := {
-                code = code.append([i])
+                code = i :: code
             }
             move(t, d, x) := emit(if (is_float(t)) FMov{d, x} else Mov{d, x})
             join(a, b) := if (a == none) b else if (b == none) a
@@ -1195,7 +1195,7 @@ end
                     (arg(x, 0), arg(new_reg(arg(x, 1), f"{arg(p, 0)}_{arg(x, 0)}"), 0), arg(x, 1))), arg(p, 1), false)
             regs := params.map(param_entry)
             finish(gen(body, regs, ret))
-            (Func{name, (if (retp == none) [] else [arg(retp, 0)]).append(regs.concat_map(r -> if (struct_of(arg(r, 2)) == none or big_struct(arg(r, 2))) [arg(r, 1)] else arg(r, 1).map(x -> arg(x, 1)))), entry.append(code)}, datas)
+            (Func{name, (if (retp == none) [] else [arg(retp, 0)]).append(regs.concat_map(r -> if (struct_of(arg(r, 2)) == none or big_struct(arg(r, 2))) [arg(r, 1)] else arg(r, 1).map(x -> arg(x, 1)))), entry.append(reverse(code))}, datas)
         }
     }
 
