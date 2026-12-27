@@ -2126,7 +2126,11 @@ module pe {
                 items.concat_map(d -> if (is_head(d, 'Defun)) assigned(d)
                     else if (is_head(d, 'Def) or is_head(d, 'Set)) redefined(arg(d, 1))
                     else redefined(d)).append(if (names == []) [] else kept_whole(items, names)))
-            fns := []
+            section_set := table_of(section)
+            opaque_set := table_of(opaque)
+            set_name_set := table_of(set_names)
+            calm_set := table_of(calm)
+            fns := table::new()
             count := 0
             size := 0
             limit := 64
@@ -2360,32 +2364,29 @@ module pe {
                 label(base)
             }
 
-            fn_named(name) := {
-                hit := fns.find(f -> arg(f, 0) == name)
-                if (hit != none) arg(hit, 1)
-                else if (not(section.member(name))) none
+            fn_named(name) := if (fns.has(name)) fns.get(name, none)
+                else if (not(section_set.has(name))) none
                 else {
                     draft := draft_of(name, items, opaque, plain_guards)
                     fn := if (draft == none) none
                         else draft(if (writes_outside and name == entry) entry :: set_names else set_names, calm)
-                    fns = (name, fn) :: fns
+                    fns.set(name, fn)
                     fn
                 }
-            }
 
             memo_of(cfg) := memo.find(m -> arg(m, 0) == cfg)
 
             read(env, x) := {
                 b := lookup(env, x)
                 if (b != none) b
-                else if (fn_named(x) != none and not(set_names.member(x))) Top{x}
-                else if (opaque.member(x)) Dyn{x}
+                else if (fn_named(x) != none and not(set_name_set.has(x))) Top{x}
+                else if (opaque_set.has(x)) Dyn{x}
                 else if (names_constant(x)) Static{x}
                 else if (type_named(x) != none) Static{type_named(x)}
                 else Dyn{x}
             }
 
-            typed(env) := t -> if (lookup(env, t) == none and not(opaque.member(t))) type_named(t) else none
+            typed(env) := t -> if (lookup(env, t) == none and not(opaque_set.has(t))) type_named(t) else none
 
             constant(v) := if (opaque.member(if (type(v) == Symbol) v else type_name(v))) term('Quote, [v])
                 else {
@@ -3440,17 +3441,18 @@ module pe {
                 vals := arg(a, 1)
                 cur := arg(a, 2)
                 fn := fn_named(f)
-                folded := if (calm.member(f)) fold(f, vals) else none
+                is_calm := calm_set.has(f)
+                folded := if (is_calm) fold(f, vals) else none
                 k := if (f == cons_name and folded != none and not(holdable(arg(folded, 0)))) none else folded
                 if (k == none and (fn == none or not(arg(fn, 3))) and
-                        not(calm.member(f)) and arg(a, 0).any(s -> changes(s, f))) {
+                        not(is_calm) and arg(a, 0).any(s -> changes(s, f))) {
                     n := fresh(f)
                     after(term('Def, [n, f]) :: arg(a, 0), grab(call(n, vals.map(expr)), cur))
                 } else if (fn != none) after(arg(a, 0), call_user(fn, vals, cur, hist))
                 else if (k != none and (f == cons_name or f == nil_name) and type(arg(k, 0)) == List)
                     Res{made_here(arg(k, 0), call(f, vals.map(expr)), arg(a, 0)), Static{arg(k, 0)}, cur}
                 else if (k != none) Res{arg(a, 0), Static{arg(k, 0)}, cur}
-                else if (calm.member(f))
+                else if (is_calm)
                     Res{arg(a, 0), Dyn{call(f, vals.map(expr))}, cur}
                 else after(arg(a, 0), call_outside(f, xs, vals, cur, hist))
             }
