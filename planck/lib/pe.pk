@@ -2210,6 +2210,14 @@ module pe {
             code_nodes = x -> if (type(x) == MExpr) parts(x).foldl((acc, a) -> acc + code_nodes(a), 1)
                 else if (type(x) == List) x.foldl((acc, a) -> acc + code_nodes(a), 1)
                 else 1
+            wider(a, b) := if (a > b) a else b
+            fun temps_of
+            temps_of = x -> {
+                xs := if (type(x) == MExpr) parts(x) else if (type(x) == List) x else []
+                reused := type(x) == List or is_head(x, 'Do)
+                arg(xs.foldl((acc, a) -> (arg(acc, 0) + 1, wider(arg(acc, 1), temps_of(a) + (if (reused) 0 else arg(acc, 0)))), (0, 1)), 1)
+            }
+            fits(r) := named_count + wider(temps_of(arg(r, 0)), if (is_head(arg(r, 1), 'Dyn)) temps_of(arg(arg(r, 1), 0)) else 0) <= max_named
             reach_size(start_size, emitted) := if (start_size + emitted > size) size = start_size + emitted else 0
             opened := []
             doomed := none
@@ -3427,7 +3435,11 @@ module pe {
                                 doomed = none
                                 restore(saved)
                                 kept(residual_call(fn, all_runtime(cfg), vals, hist))
-                            } else r
+                            } else if (fits(r)) r
+                            else {
+                                restore(saved)
+                                kept(residual_call(fn, cfg, vals, hist))
+                            }
                         }
                     } else if (h == cfg) kept(residual_call(fn, cfg, vals, hist))
                     else {
