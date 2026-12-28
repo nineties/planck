@@ -1384,6 +1384,21 @@ module pe {
         } else term(head(e), parts(e).map(a -> expand(a, made)))
 
     export specialize(prog, entry, statics) := {
+        binders_of(e) := {
+            found := table::new()
+            fun gather
+            gather = x -> if (type(x) == MExpr and head(x) != 'Quote) {
+                if (head(x) == 'Lambda) parts(arg(x, 0)).concat_map(pattern_names).each(n -> found.set(n, true))
+                else if ((head(x) == 'Def or head(x) == 'Defun or head(x) == 'Set) and arity(x) > 0)
+                    pattern_names(arg(x, 0)).each(n -> found.set(n, true))
+                else none
+                parts(x).each(gather)
+            } else none
+            gather(e)
+            found
+        }
+        bound_in_prog := binders_of(prog)
+        binds_in_prog(xs) := xs.any(x -> bound_in_prog.has(x))
         drafts := []
         draft_of(name, items, opaque, plain_guards) := {
             hit := drafts.find(d -> arg(d, 0) == name)
@@ -1436,7 +1451,7 @@ module pe {
                         binder_names(arg(x, 1)))
                 else parts(x).concat_map(binder_names)
             statement(x) := (is_head(x, 'Def) or is_head(x, 'Defun) or is_head(x, 'Set)) and arity(x) == 2
-            loaded_for := not(binds(prog, ['planck_for])) and watched() == usual
+            loaded_for := not(binds_in_prog(['planck_for])) and watched() == usual
             looping(x, ln) := is_call_of(x, 'planck_for) and is_pair(arg(x, 1)) and parts(arg(x, 1)).all(plain_arg) and
                 not(ln.has('planck_for)) and not(in_section.has('planck_for)) and loaded_for
             fun ew
@@ -1593,7 +1608,7 @@ module pe {
             replaced := union(items.concat_map(set_outside).append(rewritten), [])
             opaque := union(items.concat_map(redefined).append(rewritten), [])
             claimed := section.append(replaced).append(opaque)
-            shadowed := union(listed, []).filter(x -> binds(prog, [x]))
+            shadowed := union(listed, []).filter(x -> binds_in_prog([x]))
             pinned(e, out_of, writing) := {
                 loaded(x) := arg(arg(arg(arg(x, 1), 0), 1), 0)
                 import_eval(x) := is_call_of(x, 'eval) and is_pair(arg(x, 1)) and
@@ -1604,13 +1619,13 @@ module pe {
                     file := arg(arg(loaded(x), 1), 0)
                     m := arg(arg(arg(loaded(x), 1), 1), 0)
                     hidden := parts(arg(arg(arg(arg(arg(x, 1), 0), 1), 1), 0))
-                    if (binds(prog, [m]) or not(table::get(eval('used_libs, env_global()), file, false))) none
+                    if (binds_in_prog([m]) or not(table::get(eval('used_libs, env_global()), file, false))) none
                     else {
                         t := _module_members(eval(m, env_global()))
                         if (t == none) none else t.keys().filter(k -> not(hidden.member(k)))
                     }
                 }
-                imported(x) := not(binds(prog, [arg(arg(arg(x, 1), 1), 0)])) and
+                imported(x) := not(binds_in_prog([arg(arg(arg(x, 1), 1), 0)])) and
                     table::get(eval('used_libs, env_global()), arg(arg(x, 1), 0), false)
                 marked := effects.filter(t -> not(arg(t, 1).member('opaque))).map(t -> arg(t, 0)).append(['_nomatch]).filter(m ->
                     not(writing and (m == member_of('table, 'set) or m == '_index_set)))
@@ -1620,7 +1635,7 @@ module pe {
                     not(relied.append(steady).append(listed).any(x -> claimed.member(x)))
                 quiet := writing and as_loaded
                 numeric := ['int_add, 'int_sub, 'int_mul, 'int_quo, 'int_div, 'int_mod].filter(f ->
-                    as_loaded and not(binds(prog, [f])))
+                    as_loaded and not(binds_in_prog([f])))
                 entry_found := list::range(0, items.length()).find(i -> {
                     d := items.nth(i)
                     (is_head(d, 'Defun) or is_head(d, 'Def) or is_head(d, 'Set)) and arity(d) == 2 and
@@ -1628,7 +1643,7 @@ module pe {
                 })
                 entry_at := if (entry_found == none) items.length() else entry_found
                 fun literal_elements
-                literal_elements = xs -> if (binds(prog, [nil_name, cons_name])) none
+                literal_elements = xs -> if (binds_in_prog([nil_name, cons_name])) none
                     else if (is_call_of(xs, nil_name) and is_head(arg(xs, 1), 'Tuple) and arity(arg(xs, 1)) == 0) []
                     else if (is_call_of(xs, cons_name) and is_pair(arg(xs, 1))) {
                         rest := literal_elements(arg(arg(xs, 1), 1))
@@ -1756,8 +1771,8 @@ module pe {
                 quoted_eval(x) := is_call_of(x, 'eval) and is_head(arg(x, 1), 'Tuple) and arity(arg(x, 1)) >= 1 and
                     is_head(arg(arg(x, 1), 0), 'Quote) and arity(arg(arg(x, 1), 0)) == 1
                 fresh_call(v) := is_head(v, 'Apply) and arity(v) == 2 and is_head(arg(v, 1), 'Tuple) and
-                    arity(arg(v, 1)) == 0 and (arg(v, 0) == member_of('table, 'new) and not(binds(prog, ['table])) or
-                        arg(v, 0) == 'table_new and not(binds(prog, ['table_new])))
+                    arity(arg(v, 1)) == 0 and (arg(v, 0) == member_of('table, 'new) and not(binds_in_prog(['table])) or
+                        arg(v, 0) == 'table_new and not(binds_in_prog(['table_new])))
                 fun made_fresh
                 made_fresh = (x, n) -> if (type(x) != MExpr or head(x) == 'Quote) false
                     else if (is_head(x, 'Def) and arity(x) == 2 and arg(x, 0) == n) fresh_call(arg(x, 1))
@@ -1770,8 +1785,8 @@ module pe {
                     not(bound(prog).member(t)) and not(patterned(prog, t)) and made_fresh(prog, t)
                 fresh_write(x) := is_head(x, 'Apply) and arity(x) == 2 and is_head(arg(x, 1), 'Tuple) and
                     arity(arg(x, 1)) >= 1 and fresh_table(arg(arg(x, 1), 0)) and
-                    (arg(x, 0) == member_of('table, 'set) and not(binds(prog, ['table])) or
-                        arg(x, 0) == '_index_set and not(binds(prog, ['_index_set])))
+                    (arg(x, 0) == member_of('table, 'set) and not(binds_in_prog(['table])) or
+                        arg(x, 0) == '_index_set and not(binds_in_prog(['_index_set])))
                 fun imports_in
                 imports_in = x -> if (type(x) != MExpr or head(x) == 'Quote) []
                     else if (import_eval(x)) {
@@ -1938,7 +1953,7 @@ module pe {
                         else [('unknown, e)])
                     else if (data_heads.member(head(e))) [('fail, e)]
                     else if (is_call_of(e, '_member) and is_pair(arg(e, 1)) and type(arg(arg(e, 1), 0)) == Symbol and
-                            marked.any(m -> m == e) and not(binds(prog, [arg(arg(e, 1), 0)])) and
+                            marked.any(m -> m == e) and not(binds_in_prog([arg(arg(e, 1), 0)])) and
                             not(spelled_local(c, arg(arg(e, 1), 0)))) [('ok, e)]
                     else if (is_call_of(e, '_method) and is_pair(arg(e, 1)) and
                             typed_value(arg(arg(e, 1), 0), arg(c, 3), arg(c, 1), arg(c, 10))) [('method, e)]
@@ -2052,7 +2067,7 @@ module pe {
                         })
                     }
                 naming(d) := (is_head(d, 'Def) or is_head(d, 'Defun)) and arity(d) == 2 and type(arg(d, 0)) == Symbol
-                module_syntax(d) := (names_own_type(d) or registers_own_type(d)) and not(binds(prog, table_writers))
+                module_syntax(d) := (names_own_type(d) or registers_own_type(d)) and not(binds_in_prog(table_writers))
                 at := entry_at
                 visit(entry)
                 list::range(if (writing) 0 else at + 1, items.length()).each(i -> {
@@ -2102,7 +2117,7 @@ module pe {
             steady_now := steady_values()
             calm := if (writes_outside) []
                 else list::range(0, steady.length()).filter(i -> steady_now.nth(i) == steady_usual.nth(i)).map(i ->
-                    steady.nth(i)).filter(f -> not(opaque.member(f) or binds(prog, [f])))
+                    steady.nth(i)).filter(f -> not(opaque.member(f) or binds_in_prog([f])))
             open_selectors := if (safe.member('_member) and safe.member('_method) and not(selector_values(prog))) []
                 else selector_names(prog)
             known_for := safe.member('planck_for)
@@ -2114,7 +2129,7 @@ module pe {
                 names_quoted(prog, performers) or open_selectors.any(x -> performers.member(x)))
             names := if (is_module_body(items)) union(items.concat_map(visible), []) else []
             numbered := names.filter(x -> string::find_from(symbol::name(x), "%", 1) != none)
-            plain_guards := not(binds(prog, ['equal, 'none]))
+            plain_guards := not(binds_in_prog(['equal, 'none]))
             rebound := union(items.concat_map(d -> if (type(d) == MExpr and head(d) != 'Quote and head(d) != 'Lambda)
                 parts(d).concat_map(bound_inside) else []), [])
             outer_names := items.concat_map(d -> if (opening(d)) [] else top_names(d))
