@@ -21,6 +21,7 @@ jobs:
     outputs:
       code: ${{ steps.changes.outputs.code }}
       matrix: ${{ steps.matrix.outputs.matrix }}
+      pe_matrix: ${{ steps.matrix.outputs.pe_matrix }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -60,7 +61,11 @@ jobs:
               echo "::error::$TEST is not a test in planck/tests"
               exit 1
             fi
-            echo "matrix=$(jq -nc --arg name "$name" '{include: [{title: $name, units: $name}]}')" >> "$GITHUB_OUTPUT"
+            one=$(jq -nc --arg name "$name" '{include: [{title: $name, units: $name}]}')
+            case "$name" in
+              pe_*) echo "pe_matrix=$one" >> "$GITHUB_OUTPUT" ;;
+              *) echo "matrix=$one" >> "$GITHUB_OUTPUT" ;;
+            esac
             exit 0
           fi
           sharded="vm_gc.pk:9 vm_obj.pk:5 vm_prim_str.pk:5 vm_prim_array.pk:4 run_errors.pk:8 run_examples.pk:5 native.pk:3 vm_num.pk:8 vm_sys.pk:9 pe_core.pk:4 pe_lambda.pk:4"
@@ -82,13 +87,18 @@ jobs:
               esac
               echo "$name"
             done
-          } > units.txt
+          } > all-units.txt
+          grep -E '^pe_' all-units.txt > pe-units.txt || true
+          grep -vE '^pe_' all-units.txt > units.txt || true
+          pe_total=$(wc -l < pe-units.txt)
           total=$(wc -l < units.txt)
+          pe_jobs=$(( (pe_total + units_per_job - 1) / units_per_job ))
           jobs=$(( (total + units_per_job - 1) / units_per_job ))
-          if [ -z "$PLANCK" ] && [ "$jobs" -gt "$max_jobs" ]; then
-            jobs=$max_jobs
+          if [ -z "$PLANCK" ] && [ $((jobs + pe_jobs)) -gt "$max_jobs" ]; then
+            jobs=$((max_jobs - pe_jobs))
           fi
-          awk -v jobs="$jobs" '
+          pack() {
+          awk -v jobs="$2" '
               BEGIN {
                 split("vm_gc.pk:5 vm_num.pk:6 vm_sys.pk:6 run_errors.pk:4 run_examples.pk:5 vm_prim_array.pk:6 vm_prim_str.pk:5 vm_obj.pk:3 native.pk:3 pe_core.pk/0:6 pe_core.pk/1:80 pe_core.pk/2:10 pe_core.pk/3:5 pe_lambda.pk/0:45 pe_lambda.pk/1:8 pe_lambda.pk/2:57 pe_lambda.pk/3:65 pe_static.pk:117 pe_self_specialize.pk:106 vm_main.pk:77 pe_self.pk:62 pe_emit.pk:31 vm_pe_entry.pk:17 pe_same.pk:9 pe_terminate.pk:8 pe_projection.pk:4 vm_compile.pk:6 vm_reader.pk:4 vm_preload_record.pk:1000", ws, " ")
                 for (i in ws) { split(ws[i], kv, ":"); weight[kv[1]] = kv[2] }
@@ -118,19 +128,21 @@ jobs:
                   if (f[1] == "vm_num.pk") has_num[best] = 1
                   print best "\t" unit[u]
                 }
-              }' units.txt \
-            | jq -Rsc --argjson jobs "$jobs" '
+              }' "$1" \
+            | jq -Rsc '
                 split("\n") | map(select(length > 0) | split("\t") | {job: (.[0] | tonumber), unit: .[1]})
                 | group_by(.job)
                 | map({
                     title: (map(.unit | split(" ") | if length == 3 then "\(.[0]) \((.[1] | tonumber) + 1)/\(.[2])" else .[0] end) | join(", ")),
                     units: (map(.unit) | join(";"))
                   })
-                | {include: .}' > matrix.json
-          echo "matrix=$(cat matrix.json)" >> "$GITHUB_OUTPUT"
+                | {include: .}'
+          }
+          if [ "$total" -gt 0 ]; then echo "matrix=$(pack units.txt "$jobs")" >> "$GITHUB_OUTPUT"; fi
+          if [ "$pe_total" -gt 0 ]; then echo "pe_matrix=$(pack pe-units.txt "$pe_jobs")" >> "$GITHUB_OUTPUT"; fi
   test:
     needs: plan
-    if: needs.plan.outputs.code == 'true'
+    if: needs.plan.outputs.code == 'true' && needs.plan.outputs.matrix != ''
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -243,6 +255,100 @@ jobs:
           name: planck-vm
           path: vm-exe/planck-vm
           if-no-files-found: error
+  pe-image:
+    needs: plan
+    if: needs.plan.outputs.code == 'true' && needs.plan.outputs.pe_matrix != '' && !inputs.planck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download Planck
+        run: |
+          gh release download "$(cat .github/planck-version)" --repo nineties/planck --pattern "planck*" --dir planck-bin
+          (cd planck-bin && sha256sum -c planck.sha256)
+          chmod +x planck-bin/planck
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Restore the Planck that has read pe
+        id: restore-pe
+        uses: actions/cache/restore@v4
+        with:
+          path: pe-image
+          key: pe-image-${{ hashFiles('planck/lib/**', 'planck/init.pk', 'planck/syntax.pk', 'planck/peg.pk', 'planck/runtime.pk', '.github/import-pe.pk', '.github/planck-version') }}
+      - name: Write the state after reading pe on the released Planck
+        if: steps.restore-pe.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p pe-image
+          cat > "$RUNNER_TEMP/pe-image.pk" <<'EOF'
+          import vm::main
+          main::write_executable("pe-image/planck", preload = ["planck/init.pk", ".github/import-pe.pk"], base = "planck-bin/planck")
+          EOF
+          ./planck-bin/planck "$RUNNER_TEMP/pe-image.pk" < /dev/null
+      - name: Save the Planck that has read pe
+        if: steps.restore-pe.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: pe-image
+          key: ${{ steps.restore-pe.outputs.cache-primary-key }}
+      - name: Upload the Planck that has read pe
+        uses: actions/upload-artifact@v4
+        with:
+          name: planck-pe
+          path: pe-image/planck
+          if-no-files-found: error
+  test-pe:
+    needs: [plan, pe-image]
+    if: always() && needs.plan.outputs.code == 'true' && needs.plan.outputs.pe_matrix != '' && (needs.pe-image.result == 'success' || (needs.pe-image.result == 'skipped' && inputs.planck))
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.pe_matrix) }}
+    name: ${{ matrix.title }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download the Planck that has read pe
+        if: ${{ !inputs.planck }}
+        uses: actions/download-artifact@v4
+        with:
+          name: planck-pe
+          path: planck-bin
+      - name: Download the given Planck
+        if: ${{ inputs.planck }}
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.planck }}
+          path: planck-bin
+      - name: Check the given Planck
+        if: ${{ inputs.planck }}
+        run: (cd planck-bin && sha256sum -c planck.sha256)
+      - name: Run tests
+        env:
+          UNITS: ${{ matrix.units }}
+        run: |
+          chmod +x planck-bin/planck
+          IFS=';' read -ra units <<< "$UNITS"
+          for i in "${!units[@]}"; do
+            (
+              start=$(date +%s)
+              set -- ${units[$i]}
+              name=$1
+              shift
+              if ./planck-bin/planck "planck/tests/$name" "$@" < /dev/null > "unit-$i.log" 2>&1; then status=0; else status=$?; fi
+              echo "$status $(( $(date +%s) - start ))" > "unit-$i.status"
+            ) &
+          done
+          wait
+          failed=0
+          for i in "${!units[@]}"; do
+            read -r status secs < "unit-$i.status"
+            echo "::group::${units[$i]}: exit $status, ${secs}s"
+            cat "unit-$i.log"
+            echo "::endgroup::"
+            if [ "$status" != 0 ]; then
+              echo "::error::${units[$i]} failed with exit $status"
+              failed=1
+            fi
+          done
+          exit "$failed"
   vm-all:
     needs: [plan, test]
     if: always() && needs.plan.outputs.code == 'true' && !inputs.test
@@ -323,7 +429,7 @@ jobs:
           path: lib-objects/vm-main.bin
           key: ${{ steps.restore-vmmain.outputs.cache-primary-key }}
   runtests:
-    needs: [plan, test, vm-all]
+    needs: [plan, test, pe-image, test-pe, vm-all]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -331,6 +437,12 @@ jobs:
         env:
           PLAN: ${{ needs.plan.result }}
           TEST: ${{ needs.test.result }}
+          PE_IMAGE: ${{ needs.pe-image.result }}
+          TEST_PE: ${{ needs.test-pe.result }}
           VM_ALL: ${{ needs.vm-all.result }}
+          CODE: ${{ needs.plan.outputs.code }}
+          PE_MATRIX: ${{ needs.plan.outputs.pe_matrix }}
         run: |
-          [ "$PLAN" = success ] && { [ "$TEST" = success ] || [ "$TEST" = skipped ]; } && { [ "$VM_ALL" = success ] || [ "$VM_ALL" = skipped ]; }
+          ok() { [ "$1" = success ] || [ "$1" = skipped ]; }
+          [ "$PLAN" = success ] && ok "$TEST" && ok "$PE_IMAGE" && ok "$TEST_PE" && ok "$VM_ALL" || exit 1
+          if [ "$CODE" = true ] && [ -n "$PE_MATRIX" ] && [ "$TEST_PE" != success ]; then exit 1; fi
