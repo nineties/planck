@@ -29,6 +29,29 @@ counter::next()
 check(counter::start, 0)
 check(counter::current(), 2)
 
+n := 100
+check(counter::current(), 2)
+n = 7
+check(counter::next(), 3)
+check(n, 7)
+
+hits := 100
+module clicks {
+    hits := 0
+    export next() := {
+        hits = hits + 1
+        hits
+    }
+    export current() := hits
+}
+read_hits() := hits
+check(clicks::next(), 1)
+check((hits, read_hits()), (100, 100))
+hits = 5
+check(clicks::current(), 1)
+check(clicks::next(), 2)
+check((hits, read_hits()), (5, 5))
+
 module outer {
     module hidden {
         export f(x) := x + 1
