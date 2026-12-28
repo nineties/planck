@@ -1,0 +1,45 @@
+# Copyright (C) 2026 nineties
+
+import test (*)
+import vm::main
+import os
+import packedarray
+import string
+
+main_args := os::argv()
+base := if (array_len(main_args) > 1) main_args[1] else "planck-bin/planck"
+exe := "tmp-vm-base.bin"
+pre := "tmp-vm-base-pre.pk"
+
+number_at(bs, at, k) := {
+    w := 0
+    i := k - 1
+    while (i >= 0) {
+        w = w * 256 + bs[at + i]
+        i = i - 1
+    }
+    w
+}
+
+unwrap(os::write_file(pre, "base_answer := 6 * 7\n"))
+main::write_executable(exe, preload = ["planck/init.pk", pre], base = base)
+from := unwrap(os::read_bytes(base))
+out := unwrap(os::read_bytes(exe))
+
+run(src) := {
+    unwrap(os::write_file("tmp-vm-base.pk", src))
+    r := unwrap(os::run(f"./{exe}", Tuple{"tmp-vm-base.pk"}, "", ""))
+    (r[0], r[1], r[2])
+}
+
+section("the executable written on a released Planck")
+check(number_at(out, 96, 8), packedarray::len(out))
+check(number_at(out, 104, 8), packedarray::len(out))
+check(number_at(out, 129, 4), number_at(from, 129, 4))
+check(number_at(out, 383648, 8), 1)
+differ := 0
+for (i in 0..383647) if ((i < 96 or i >= 112) and out[i] != from[i]) differ = differ + 1
+check(differ, 0)
+
+section("a program run on the heap of the preloaded programs")
+check(run("print(base_answer)\nprint(1 + 2 * 3)\n"), (0, "42\n7\n", ""))
