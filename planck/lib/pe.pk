@@ -2200,11 +2200,31 @@ module pe {
                     statics.foldl((acc, kv) -> acc + weight_of(arg(kv, 1)), 0)) + 64
             }
             budget := budget_of()
+            in_fn := 0
+            written := 0
             named_count := 0
+            own_steps := 0
             blocks_done := 0
-            over() := size >= budget or named_count >= max_named
+            opened := []
+            innermost := none
+            watched := none
+            doomed := none
+            refusing := none
+            refused := []
+            within_steps() := size < budget and in_fn < limit
+            within_nodes(emitted) := emitted < budget
+            within_names() := named_count <= max_named
+            goes_on(emitted) := doomed == none and (within_steps() or within_nodes(emitted)) and within_names()
+            refuse(depth, reason) := if (depth != none and doomed == none) {
+                doomed = depth
+                refusing = reason
+            } else 0
             grow() := {
                 size = size + 1
+                in_fn = in_fn + 1
+                written = written + 1
+                own_steps = own_steps + 1
+                if (own_steps >= limit) refuse(watched, 'steps) else 0
             }
             fun code_nodes
             code_nodes = x -> if (type(x) == MExpr) parts(x).foldl((acc, a) -> acc + code_nodes(a), 1)
@@ -2218,9 +2238,7 @@ module pe {
                 arg(xs.foldl((acc, a) -> (arg(acc, 0) + 1, wider(arg(acc, 1), temps_of(a) + (if (reused) 0 else arg(acc, 0)))), (0, 1)), 1)
             }
             fits(r) := named_count + wider(temps_of(arg(r, 0)), if (is_head(arg(r, 1), 'Dyn)) temps_of(arg(arg(r, 1), 0)) else 0) <= max_named
-            reach_size(start_size, emitted) := if (start_size + emitted > size) size = start_size + emitted else 0
-            opened := []
-            doomed := none
+            reach_written(start, emitted) := if (start + emitted > written) written = start + emitted else 0
             memo := []
             funs := []
             constants := []
@@ -2381,7 +2399,7 @@ module pe {
             calls_found := table::new()
 
             state() := (size, memo, funs, constants, slots, built, crossed, uneven, jumped, moves, first_steps,
-                unpacked, grabs, rough, guests, named_count)
+                unpacked, grabs, rough, guests, in_fn, written, named_count, own_steps)
 
             restore(s) := {
                 size = arg(s, 0)
@@ -2399,7 +2417,53 @@ module pe {
                 grabs = arg(s, 12)
                 rough = arg(s, 13)
                 guests = arg(s, 14)
-                named_count = arg(s, 15)
+                in_fn = arg(s, 15)
+                written = arg(s, 16)
+                named_count = arg(s, 17)
+                own_steps = arg(s, 18)
+            }
+
+            abandon(saved) := {
+                doomed = none
+                refusing = none
+                restore(saved)
+            }
+
+            abandon_call(saved, cfg) := {
+                if (refusing != none) refused = (cfg, refusing) :: refused else 0
+                abandon(saved)
+            }
+
+            is_refused(cfg) := {
+                m := refused.find(m -> arg(m, 0) == cfg)
+                m != none and (arg(m, 1) == 'names or not(within_steps()))
+            }
+
+            unfolding(name, thunk) := {
+                outer := (innermost, watched, own_steps)
+                depth := opened.length()
+                watched = if (within_steps()) none else depth
+                innermost = depth
+                own_steps = 0
+                opened = (name, depth) :: opened
+                grow()
+                steps = steps + 1
+                r := thunk()
+                opened = opened.rest()
+                innermost = arg(outer, 0)
+                watched = arg(outer, 1)
+                own_steps = arg(outer, 2)
+                r
+            }
+
+            in_pass(thunk) := {
+                outer := innermost
+                innermost = opened.length()
+                opened = (none, innermost) :: opened
+                r := thunk()
+                opened = opened.rest()
+                innermost = outer
+                r
             }
 
             label(base) := {
@@ -2407,6 +2471,7 @@ module pe {
                 n := symbol::intern(f"{symbol::name(base)}%{count}")
                 if (numbered.member(n)) label(base) else {
                     named_count = named_count + 1
+                    if (not(within_names())) refuse(innermost, 'names) else 0
                     n
                 }
             }
@@ -3035,7 +3100,7 @@ module pe {
                 n := es.length()
                 i := 0
                 rest := es
-                start_size := size
+                start := written
                 emitted := 0
                 for (e in es) {
                     rest = rest.rest()
@@ -3043,14 +3108,14 @@ module pe {
                     r := before(term('Do, rest), cur, () -> ev(e, cur, hist))
                     i = i + 1
                     acc = push_all(acc, arg(r, 0))
-                    emitted = if (blocks_done == blocks_before) emitted + code_nodes(arg(r, 0)) else size - start_size
+                    emitted = if (blocks_done == blocks_before) emitted + code_nodes(arg(r, 0)) else written - start
                     if (i == n) val = arg(r, 1)
                     else {
                         d := dropped(arg(r, 1))
                         acc = push_all(acc, d)
                         emitted = emitted + code_nodes(d)
                     }
-                    reach_size(start_size, emitted)
+                    reach_written(start, emitted)
                     cur = arg(r, 2)
                 }
                 blocks_done = blocks_done + 1
@@ -3110,36 +3175,46 @@ module pe {
                 own := defined(e)
                 shares := own.any(x -> arg(info_of(hist), 2).member(x))
                 unrolls := not(own.any(x -> inside.member(x))) and not(shares and rough.member(e))
-                loop_start := size
+                loop_start := written
                 last := 0
+                depth := opened.length()
                 saved := state()
+                whole() := {
+                    abandon(saved)
+                    residual_while(e, env, hist)
+                }
                 while (out == none) {
-                    start := (grabs, size, named_count)
+                    start := (grabs, size, in_fn, written, named_count, own_steps)
                     going := unrolls and steps < max_steps
-                    c := if (going and size - loop_start + last < budget and named_count < max_named) before(e, cur, () -> ev_test(arg(e, 0), cur, hist))
+                    c := if (going and goes_on(written - loop_start + last))
+                            in_pass(() -> before(e, cur, () -> ev_test(arg(e, 0), cur, hist)))
                         else none
-                    if (c != none and arg(c, 1) == Static{true}) {
+                    if (doomed == depth) out = whole()
+                    else if (c != none and arg(c, 1) == Static{true}) {
                         steps = steps + 1
-                        b := before(e, cur, () -> ev(arg(e, 1), [] :: arg(c, 2), hist))
-                        if (shares and grabs > arg(start, 0)) {
+                        b := in_pass(() -> before(e, cur, () -> ev(arg(e, 1), [] :: arg(c, 2), hist)))
+                        if (doomed == depth) out = whole()
+                        else if (shares and grabs > arg(start, 0)) {
                             rough = e :: rough
                             unrolls = false
                             grabs = arg(start, 0)
                             size = arg(start, 1)
-                            named_count = arg(start, 2)
+                            in_fn = arg(start, 2)
+                            written = arg(start, 3)
+                            named_count = arg(start, 4)
+                            own_steps = arg(start, 5)
                         } else {
                             left := arg(c, 0).append(arg(b, 0)).append(dropped(arg(b, 1)))
                             if (left != []) grow() else 0
                             acc = push_all(acc, left)
                             cur = arg(b, 2).rest()
-                            last = size - arg(start, 1)
+                            last = written - arg(start, 3)
                         }
-                    } else if (c != none and arg(c, 1) == Static{false})
-                        out = Res{reverse(push_all(acc, arg(c, 0))), Static{none}, arg(c, 2)}
-                    else if (c == none and going and doomed == none) {
-                        restore(saved)
-                        out = residual_while(e, env, hist)
-                    } else {
+                    } else if (c != none and arg(c, 1) == Static{false}) {
+                        r := Res{reverse(push_all(acc, arg(c, 0))), Static{none}, arg(c, 2)}
+                        out = if (doomed == none and not(fits(r))) whole() else r
+                    } else if (c == none and going and doomed == none) out = whole()
+                    else {
                         r := residual_while(e, cur, hist)
                         out = Res{reverse(push_all(acc, arg(r, 0))), arg(r, 1), arg(r, 2)}
                     }
@@ -3401,6 +3476,7 @@ module pe {
                 if (not(arg(fn, 3)) or arg(fn, 2) != vals.length())
                     kept(Dyn{call(name, vals.map(expr))})
                 else if (hit != none) kept(outcome(arg(hit, 1), runtime_args(cfg, vals)))
+                else if (refusing != none) kept(Dyn{call(name, vals.map(expr))})
                 else if (steps >= max_steps) kept(residual_call(fn, all_runtime(cfg), vals, hist))
                 else {
                     follow(hist, cfg)
@@ -3408,7 +3484,9 @@ module pe {
                     h := arg(hist, 0).find(c -> cfg_embeds(c, cfg, within))
                     open := without_packed(cfg)
                     if (open != cfg) kept(residual_call(fn, open, vals, hist))
-                    else if (h == none and over()) {
+                    else if (h == none and doomed == none and (is_refused(cfg) or not(within_names())))
+                        kept(residual_call(fn, cfg, vals, hist))
+                    else if (h == none and not(goes_on(written))) {
                         mine := opened.filter(o -> arg(o, 0) == name)
                         if (doomed == none and mine == []) kept(residual_call(fn, cfg, vals, hist))
                         else {
@@ -3419,27 +3497,21 @@ module pe {
                         }
                     } else if (h == none) {
                         saved := state()
-                        grow()
-                        steps = steps + 1
                         alts := clauses_functions(arg(fn, 1), [], none, arg(fn, 4), hist)
                         meets(a) := meet_all(arg(a, 0), vals, typed_for(a, cur, hist))
                         chosen := alts.find(a -> not(is_head(meets(a), 'No)))
-                        if (chosen != none and mixes_frames(chosen, meets(chosen), cur, hist))
+                        if (chosen != none and mixes_frames(chosen, meets(chosen), cur, hist)) {
+                            grow()
+                            steps = steps + 1
                             kept(residual_call(fn, cfg, vals, hist))
-                        else {
-                            depth := opened.length()
-                            opened = (name, depth) :: opened
-                            r := dispatch(alts, vals, none, name, cur, into_call(hist, cfg))
-                            opened = opened.rest()
-                            if (doomed == depth) {
-                                doomed = none
-                                restore(saved)
-                                kept(residual_call(fn, all_runtime(cfg), vals, hist))
-                            } else if (fits(r)) r
-                            else {
-                                restore(saved)
-                                kept(residual_call(fn, cfg, vals, hist))
-                            }
+                        } else {
+                            r := unfolding(name, () -> dispatch(alts, vals, none, name, cur, into_call(hist, cfg)))
+                            if (doomed == none and not(fits(r))) refuse(opened.length(), 'names) else 0
+                            if (doomed == opened.length()) {
+                                g := if (refusing == none) all_runtime(cfg) else cfg
+                                abandon_call(saved, cfg)
+                                kept(residual_call(fn, g, vals, hist))
+                            } else r
                         }
                     } else if (h == cfg) kept(residual_call(fn, cfg, vals, hist))
                     else {
@@ -3459,14 +3531,19 @@ module pe {
                 } else {
                     cfg := Cfg{lambda_tag, passed_shape(f) :: vals.map(passed_shape), none :: vals.map(_ -> none)}
                     within := comparison(lambda_tag, arg(hist, 2))
-                    if (steps >= max_steps or over() or
-                            arg(hist, 0).any(c -> cfg_embeds(c, cfg, within)))
-                        if (asked(() -> noisy_value(f, hist))) grab(call(expr(f), vals.map(expr)), cur)
+                    left() := if (asked(() -> noisy_value(f, hist))) grab(call(expr(f), vals.map(expr)), cur)
                         else Res{[], Dyn{call(expr(f), vals.map(expr))}, cur}
+                    if (steps >= max_steps or not(goes_on(written)) or is_refused(cfg) or
+                            arg(hist, 0).any(c -> cfg_embeds(c, cfg, within))) left()
                     else {
-                        grow()
-                        steps = steps + 1
-                        dispatch(arg(f, 0), vals, none, arg(f, 1), cur, into_call(hist, cfg))
+                        saved := state()
+                        r := unfolding(lambda_tag, () ->
+                            dispatch(arg(f, 0), vals, none, arg(f, 1), cur, into_call(hist, cfg)))
+                        if (doomed == none and not(fits(r))) refuse(opened.length(), 'names) else 0
+                        if (doomed == opened.length()) {
+                            abandon_call(saved, cfg)
+                            left()
+                        } else r
                     }
                 }
 
@@ -3633,11 +3710,15 @@ module pe {
             residual = (fn, cfg, hist) -> {
                 hit := memo_of(cfg)
                 if (hit != none) arg(hit, 1) else {
-                    outer_named := named_count
+                    outer := (in_fn, named_count, own_steps, innermost, watched)
                     outer_slots := slots
                     outer_built := built
                     built = []
+                    in_fn = 0
                     named_count = 0
+                    own_steps = 0
+                    innermost = none
+                    watched = none
                     slots = []
                     steps = steps + 1
                     n := fresh(arg(fn, 0))
@@ -3686,7 +3767,11 @@ module pe {
                     else funs = Fun{n, if (r == none) passing_on(fn, params, vals)
                         else term('Lambda, [term('Tuple, params),
                             compact(filled(block(pre.append(arg(r, 0)), expr(arg(r, 1)))))])} :: funs
-                    named_count = outer_named
+                    in_fn = arg(outer, 0)
+                    named_count = arg(outer, 1)
+                    own_steps = arg(outer, 2)
+                    innermost = arg(outer, 3)
+                    watched = arg(outer, 4)
                     slots = outer_slots
                     built = outer_built
                     n

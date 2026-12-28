@@ -877,4 +877,14 @@ check(defs(wide400) <= 256, true)
 check(whiles(wide400), 1)
 check(run(`Apply{!wide400, Tuple{1}}), run(`Apply{!(source(wide_part, 'wide)), Tuple{1, 400, Quote{!pad}}}))
 
+section("a loop of 16 or 32 passes is unrolled whole and gives the values of the function through the VM")
+summed_part := pe{|
+summed(x, k) := { s := 0; i := 0; while (i < k) { s = s + x; i = i + 1 }; s }
+|}
+for (k in [16, 32]) {
+    summed_k := pe::specialize(summed_part, 'summed, [('k, k)])
+    check(whiles(summed_k), 0)
+    check(run(`Apply{!summed_k, Tuple{7}}), run(`Apply{!(source(summed_part, 'summed)), Tuple{7, !k}}))
+}
+
 finish()
