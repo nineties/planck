@@ -2205,6 +2205,11 @@ module pe {
             grow() := {
                 size = size + 1
             }
+            fun code_nodes
+            code_nodes = x -> if (type(x) == MExpr) parts(x).foldl((acc, a) -> acc + code_nodes(a), 1)
+                else if (type(x) == List) x.foldl((acc, a) -> acc + code_nodes(a), 1)
+                else 1
+            reach_size(start_size, emitted) := if (start_size + emitted > size) size = start_size + emitted else 0
             opened := []
             doomed := none
             memo := []
@@ -3019,13 +3024,21 @@ module pe {
                 n := es.length()
                 i := 0
                 rest := es
+                start_size := size
+                emitted := 0
                 for (e in es) {
                     rest = rest.rest()
                     r := before(term('Do, rest), cur, () -> ev(e, cur, hist))
                     i = i + 1
                     acc = push_all(acc, arg(r, 0))
+                    emitted = emitted + code_nodes(arg(r, 0))
                     if (i == n) val = arg(r, 1)
-                    else acc = push_all(acc, dropped(arg(r, 1)))
+                    else {
+                        d := dropped(arg(r, 1))
+                        acc = push_all(acc, d)
+                        emitted = emitted + code_nodes(d)
+                    }
+                    reach_size(start_size, emitted)
                     cur = arg(r, 2)
                 }
                 Res{reverse(acc), val, cur}
