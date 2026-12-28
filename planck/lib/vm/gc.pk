@@ -12,7 +12,8 @@ import native
 "   registers, the frames, constants), then gc_end(h) copies the live "
 "   objects and leaves h.free at h.ns. A minor collection copies the live "
 "   objects of the nursery to the end of the old generation; its roots "
-"   are those places and the objects that obj_put remembered. A major "
+"   are those places, the words that obj_put remembered and the objects "
+"   that alloc_obj made in the old generation. A major "
 "   collection also makes the words 0 to 16 of the heap new and copies the "
 "   live objects of both generations to the array h.t and back, so that the "
 "   old generation is compact. gc_begin also makes h.pending new, the "
@@ -26,7 +27,6 @@ module gc {
         import "planck/lib/vm/types.native";
         extern fn kind_from(n: u64) -> Kind;
         extern fn it_put(h: *Heap, v: u64) -> u64;
-        extern fn remember(h: *Heap, idx: u64) -> i64;
 
         fn cont_slot(a: *u64, at: u64, j: u64) -> u64 {
             if j <= 3 { return 0; }
@@ -231,7 +231,13 @@ module gc {
                 let n = h.nrem;
                 let mut i = 0 as u64;
                 while i < n {
-                    scan(h, h.w, h.rem[i] );
+                    let at = h.rem[i];
+                    let j = h.rem[h.rem_cap + i];
+                    if j == 0 {
+                        scan(h, h.w, at);
+                    } else {
+                        if is_slot(h.w, at, kind_from(h.w[at] >> 2), j) == 1 { h.w[at + j] = fwd(h, h.w[at + j]); }
+                    }
                     i = i + 1;
                 }
             }

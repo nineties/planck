@@ -22,7 +22,7 @@ import native
 "   zeros in the nursery, or in the old generation when size is h.big_size or "
 "   more or the nursery is full, and sets h.want when a collection is "
 "   wanted; it never collects. A word that is put in an object that is "
-"   already made is put with obj_put, which remembers an object of the old "
+"   already made is put with obj_put, which remembers a word of the old "
 "   generation that refers to the nursery. Strings, symbols and M-expressions "
 "   are interned: fin_string, fin_mexpr and intern_sym give the one object "
 "   that is equal to a new one, so that equal ones are the same reference; "
@@ -97,7 +97,7 @@ module obj {
             let h = alloc(size_of(Heap)) as *Heap;
             h.w = alloc(words * 8) as *u64;
             h.t = alloc(words * 8) as *u64;
-            h.rem = alloc(rem_cap * 8) as *u64;
+            h.rem = alloc(rem_cap * 16) as *u64;
             h.tab = alloc(tab_cap * 8) as *u64;
             h.rec = alloc(rec_cap * 8) as *u64;
             h.ns = words - nursery;
@@ -114,27 +114,28 @@ module obj {
             h
         }
 
-        fn remember(h: *Heap, idx: u64) -> i64 {
+        fn remember(h: *Heap, idx: u64, j: u64) -> i64 {
             let c = h.nrem;
             if c >= h.rem_cap {
                 h.rem_over = 1;
                 return 0;
             }
             h.rem[c] = idx;
+            h.rem[h.rem_cap + c] = j;
             h.nrem = c + 1;
             0
         }
 
-        fn wb(h: *Heap, o: u64, v: u64) -> i64 {
+        fn wb(h: *Heap, o: u64, j: u64, v: u64) -> i64 {
             if (v & 1) == 1 { return 0; }
             if (v >> 3) < h.ns { return 0; }
             if (o >> 3) >= h.ns { return 0; }
-            remember(h, o >> 3)
+            remember(h, o >> 3, j)
         }
 
         fn obj_put(h: *Heap, o: u64, j: u64, v: u64) -> i64 {
             h.w[(o >> 3) + j] = v;
-            wb(h, o, v)
+            wb(h, o, j, v)
         }
 
         fn alloc_obj(h: *Heap, kind: Kind, size: u64) -> u64 {
@@ -163,7 +164,7 @@ module obj {
             h.old_top = ot + 1 + size;
             if ot + 1 + size > h.old_want { h.want = 1; }
             if size < h.big_size { h.want = 1; }
-            remember(h, ot);
+            remember(h, ot, 0);
             ot * 8
         }
 
