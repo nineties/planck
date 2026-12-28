@@ -2169,6 +2169,7 @@ module pe {
             count := 0
             size := 0
             limit := 64
+            max_named := 256
             max_funs := 200
             max_clauses := 64
             steps := 0
@@ -2199,11 +2200,10 @@ module pe {
                     statics.foldl((acc, kv) -> acc + weight_of(arg(kv, 1)), 0)) + 64
             }
             budget := budget_of()
-            in_fn := 0
-            over() := size >= budget or in_fn >= limit
+            named_count := 0
+            over() := size >= budget or named_count >= max_named
             grow() := {
                 size = size + 1
-                in_fn = in_fn + 1
             }
             opened := []
             doomed := none
@@ -2367,7 +2367,7 @@ module pe {
             calls_found := table::new()
 
             state() := (size, memo, funs, constants, slots, built, crossed, uneven, jumped, moves, first_steps,
-                unpacked, grabs, rough, guests, in_fn)
+                unpacked, grabs, rough, guests, named_count)
 
             restore(s) := {
                 size = arg(s, 0)
@@ -2385,7 +2385,7 @@ module pe {
                 grabs = arg(s, 12)
                 rough = arg(s, 13)
                 guests = arg(s, 14)
-                in_fn = arg(s, 15)
+                named_count = arg(s, 15)
             }
 
             label(base) := {
@@ -2396,6 +2396,7 @@ module pe {
 
             fresh(base) := {
                 grow()
+                named_count = named_count + 1
                 label(base)
             }
 
@@ -3085,7 +3086,7 @@ module pe {
                 unrolls := not(own.any(x -> inside.member(x))) and not(shares and rough.member(e))
                 saved := state()
                 while (out == none) {
-                    start := (grabs, size, in_fn)
+                    start := (grabs, size, named_count)
                     going := unrolls and steps < max_steps
                     c := if (going and not(over())) before(e, cur, () -> ev_test(arg(e, 0), cur, hist))
                         else none
@@ -3097,7 +3098,7 @@ module pe {
                             unrolls = false
                             grabs = arg(start, 0)
                             size = arg(start, 1)
-                            in_fn = arg(start, 2)
+                            named_count = arg(start, 2)
                         } else {
                             left := arg(c, 0).append(arg(b, 0)).append(dropped(arg(b, 1)))
                             if (left != []) grow() else 0
@@ -3599,11 +3600,11 @@ module pe {
             residual = (fn, cfg, hist) -> {
                 hit := memo_of(cfg)
                 if (hit != none) arg(hit, 1) else {
-                    outer_in_fn := in_fn
+                    outer_named := named_count
                     outer_slots := slots
                     outer_built := built
                     built = []
-                    in_fn = 0
+                    named_count = 0
                     slots = []
                     steps = steps + 1
                     n := fresh(arg(fn, 0))
@@ -3652,7 +3653,7 @@ module pe {
                     else funs = Fun{n, if (r == none) passing_on(fn, params, vals)
                         else term('Lambda, [term('Tuple, params),
                             compact(filled(block(pre.append(arg(r, 0)), expr(arg(r, 1)))))])} :: funs
-                    in_fn = outer_in_fn
+                    named_count = outer_named
                     slots = outer_slots
                     built = outer_built
                     n
