@@ -177,6 +177,21 @@ stop_of(call) := {
 check(stop_of("_module(m, ['v], [2], none)"), (true, "1\n", "undefined variable: _module\n"))
 check(stop_of("_module_members(m)"), (true, "1\n", "undefined variable: _module_members\n"))
 
+check(stop_of("module mine @ List {\n    total(self) := 99\n}"),
+    (true, "1\ncannot define a module of List: its methods are already defined\n", ""))
+check([1, 2].length(), 2)
+
+fresh_type := type_new('Fresh)
+Fresh := arg(fresh_type, 0)
+module fresh @ Fresh {
+    total(self) := 99
+}
+check(arg(fresh_type, 1)(0).total(), 99)
+
+import table
+import table
+check(table::new().len(), 0)
+
 _module := (t, names, values, new) -> "a function of the program"
 module after {
     export v := 1
