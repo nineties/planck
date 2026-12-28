@@ -81,15 +81,18 @@ _import_module := (() -> {
 
 " the definitions of the fields of the module that are not in hidden, which "
 "   import runs by eval "
-_import_defs(m, hidden) := {
+_import_defs := (() -> {
+    members_of := eval(sym_intern("%module_members"), env_global())
     vector_new := vector_new
     vector_push := vector_push
-    ds := vector_new()
-    for ((k, v) in _module_members(m)) {
-        skip := false
-        for (h in hidden) if (h == k) skip = true
-        if (not(skip)) vector_push(ds, `Def{!k, Quote{!v}})
+    (m, hidden) -> {
+        ds := vector_new()
+        for ((k, v) in members_of(m)) {
+            skip := false
+            for (h in hidden) if (h == k) skip = true
+            if (not(skip)) vector_push(ds, `Def{!k, Quote{!v}})
+        }
+        vector_push(ds, none)
+        peg_vector_expr('Do, ds)
     }
-    vector_push(ds, none)
-    peg_vector_expr('Do, ds)
-}
+})()

@@ -14,7 +14,7 @@ _to_text(x @ Float) := ftos(x)
 "   no file of planck sets it. "
 _testing = false
 
-(_module, _module_members, _member, _method, _field_get, _field_set, _own_get, _own_set) := {
+(_member, _method, _field_get, _field_set, _own_get, _own_set) := {
     list_head := list_head
     list_tail := list_tail
     os_put := os_put
@@ -50,6 +50,10 @@ _testing = false
 
     members_of(t) := table_get(members, t, none)
 
+    hide(name, f) := eval(`Def{!sym_intern(name), Quote{!f}}, env_global())
+    hide("%module_register", define)
+    hide("%module_members", members_of)
+
     member(t, name) := {
         tb := table_get(members, t, none)
         if (tb == none) fail(("not a module: ", t))
@@ -77,7 +81,7 @@ _testing = false
         x
     }
 
-    (define, members_of, member, method, outside, (v, name, x) -> outside(v, name), own_get, own_set)
+    (member, method, outside, (v, name, x) -> outside(v, name), own_get, own_set)
 }
 
 mexpr_subst(t, f) := {
