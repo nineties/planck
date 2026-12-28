@@ -1,5 +1,6 @@
 # Copyright (C) 2026 nineties
 
+import os
 import test (*)
 
 module bitset {
@@ -164,6 +165,17 @@ module probe {
 }
 check(probe::v, 1)
 check(_testing, false)
+
+stop_of(call) := {
+    path := "module_stop.pk"
+    program := "module m { export v := 1 }\nprint(m::v)\n"
+    unwrap(os::write_file(path, f"{program}{call}\nprint(m::v)\n"))
+    r := unwrap(os::run("/proc/self/exe", Tuple{path}, "", ""))
+    unwrap(os::run("/bin/rm", Tuple{path}, "", ""))
+    (r[0] != 0, r[1], r[2])
+}
+check(stop_of("_module(m, ['v], [2], none)"), (true, "1\n", "undefined variable: _module\n"))
+check(stop_of("_module_members(m)"), (true, "1\n", "undefined variable: _module_members\n"))
 
 _module := (t, names, values, new) -> "a function of the program"
 module after {
