@@ -174,6 +174,47 @@ scenarios := native{| import "planck/lib/vm/types.native";
         0
     }
 
+    fn moved(h: *Heap, o: u64, j: u64, n: i64) -> i64 {
+        let y = obj_get(h, o, j);
+        if y >= h.ns * 8 { return 0; }
+        if kind_of(h, y) != Kind::Env { return 0; }
+        if int_of(obj_get(h, y, 2)) != n { return 0; }
+        1
+    }
+
+    fn scenario_words() -> i64 {
+        let h = heap_new(65536, 16384, 1024, 256, 256);
+        let roots = alloc(128) as *u64;
+        roots[0] = alloc_obj(h, Kind::Array, 6);
+        roots[1] = alloc_obj(h, Kind::Data, 5);
+        roots[2] = alloc_obj(h, Kind::Cont, 15);
+        h.w[(roots[2] >> 3) + 3] = 1;
+        collect(h, roots, 3);
+        let ar = roots[0];
+        let dt = roots[1];
+        let ct = roots[2];
+        if ar >= h.ns * 8 || dt >= h.ns * 8 || ct >= h.ns * 8 { return 1; }
+        if h.old_top != 17 + 29 || h.nrem != 0 { return 2; }
+        let shared = env(h, mk_int(0), mk_int(31));
+        obj_put(h, ar, 3, shared);
+        obj_put(h, ar, 6, env(h, mk_int(0), mk_int(99)));
+        obj_put(h, ar, 6, env(h, mk_int(0), mk_int(32)));
+        obj_put(h, dt, 2, shared);
+        obj_put(h, dt, 5, env(h, mk_int(0), mk_int(33)));
+        obj_put(h, ct, 5, env(h, mk_int(0), mk_int(34)));
+        obj_put(h, ct, 15, env(h, mk_int(0), mk_int(35)));
+        garbage(h, 20);
+        collect(h, roots, 3);
+        if h.minors != 2 || h.majors != 0 { return 3; }
+        if roots[0] != ar || roots[1] != dt || roots[2] != ct { return 4; }
+        if moved(h, ar, 3, 31) != 1 || moved(h, ar, 6, 32) != 1 { return 5; }
+        if moved(h, dt, 5, 33) != 1 || obj_get(h, dt, 2) != obj_get(h, ar, 3) { return 6; }
+        if moved(h, ct, 5, 34) != 1 || moved(h, ct, 15, 35) != 1 { return 7; }
+        if obj_get(h, ar, 4) != 0 || obj_get(h, dt, 4) != 0 || obj_get(h, ct, 14) != 0 { return 8; }
+        if h.old_top != 17 + 29 + 15 { return 9; }
+        0
+    }
+
     fn scenario_major() -> i64 {
         let h = heap_new(65536, 16384, 1024, 256, 256);
         let roots = alloc(128) as *u64;
@@ -415,6 +456,9 @@ if (gc_selected(0)) check(run(native{| extern fn scenario_minor() -> i64; fn mai
 
 section("remembered set overflow")
 if (gc_selected(1)) check(run(native{| extern fn scenario_overflow() -> i64; fn main() -> i64 { scenario_overflow() } |}), 0)
+
+section("words of old objects")
+if (gc_selected(10)) check(run(native{| extern fn scenario_words() -> i64; fn main() -> i64 { scenario_words() } |}), 0)
 
 section("major collection")
 if (gc_selected(2)) check(run(native{| extern fn scenario_major() -> i64; fn main() -> i64 { scenario_major() } |}), 0)
