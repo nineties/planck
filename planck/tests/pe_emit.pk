@@ -887,4 +887,31 @@ for (k in [16, 32]) {
     check(run(`Apply{!summed_k, Tuple{7}}), run(`Apply{!(source(summed_part, 'summed)), Tuple{7, !k}}))
 }
 
+section("a loop after two loops of 70 passes and a call that returns a constant is unrolled")
+after_part := pe{|
+four(x, n) := if (n == 0) 4 else four(x + 1, n - 1)
+after(x, k, pad) := { s := 0; i := 0; while (i < k) { s = s + x; i = i + 1 }; i = 0; while (i < k) { s = s + x; i = i + 1 }; m := four(x, 3); j := 0; while (j < m) { s = s * 2 + j; j = j + 1 }; s }
+|}
+short_pad := list::range(0, 250)
+after70 := pe::specialize(after_part, 'after, [('k, 70), ('pad, short_pad)])
+check(whiles(after70), 0)
+check(run(`Apply{!after70, Tuple{3}}), run(`Apply{!(source(after_part, 'after)), Tuple{3, 70, Quote{!short_pad}}}))
+
+section("a loop of 3 passes that reads a constant of 300 elements is unrolled")
+picked_part := pe{|
+picked(x, t) := { s := 0; i := 0; while (i < 3) { s = s + arg(t, x + i); i = i + 1 }; s }
+|}
+row300 := mexpr_new('Row, list::range(0, 300).list_to_array())
+picked300 := pe::specialize(picked_part, 'picked, [('t, row300)])
+check(whiles(picked300), 0)
+check(run(`Apply{!picked300, Tuple{7}}), run(`Apply{!(source(picked_part, 'picked)), Tuple{7, Quote{!row300}}}))
+
+section("a recursion that only returns an expression stops within twice the budget")
+sums_part := pe{|
+sums(x, n) := if (n == 0) x else (x + 1) * (x + 2) + (x + 3) * (x + 4) + (x + 5) * (x + 6) + (x + 7) * (x + 8) + sums(x, n - 1)
+|}
+sums100 := pe::specialize(sums_part, 'sums, [('n, 100)])
+check(nodes(sums100) < 2 * bound(sums_part), true)
+check(run(`Apply{!sums100, Tuple{3}}), run(`Apply{!(source(sums_part, 'sums)), Tuple{3, 100}}))
+
 finish()

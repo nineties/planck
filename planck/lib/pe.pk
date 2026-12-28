@@ -2204,6 +2204,7 @@ module pe {
             written := 0
             named_count := 0
             own_steps := 0
+            left_whole := 0
             blocks_done := 0
             opened := []
             innermost := none
@@ -2233,7 +2234,7 @@ module pe {
             wider(a, b) := if (a > b) a else b
             fun temps_of
             temps_of = x -> {
-                xs := if (type(x) == MExpr) parts(x) else if (type(x) == List) x else []
+                xs := if (is_head(x, 'Quote)) [] else if (type(x) == MExpr) parts(x) else if (type(x) == List) x else []
                 reused := type(x) == List or is_head(x, 'Do)
                 arg(xs.foldl((acc, a) -> (arg(acc, 0) + 1, wider(arg(acc, 1), temps_of(a) + (if (reused) 0 else arg(acc, 0)))), (0, 1)), 1)
             }
@@ -2439,8 +2440,13 @@ module pe {
                 m != none and (arg(m, 1) == 'names or not(within_steps()))
             }
 
+            step_out(size_before, in_fn_before) := if (doomed == none and not(within_steps())) {
+                size = size_before
+                in_fn = in_fn_before
+            } else 0
+
             unfolding(name, thunk) := {
-                outer := (innermost, watched, own_steps)
+                outer := (innermost, watched, own_steps, size, in_fn, left_whole)
                 depth := opened.length()
                 watched = if (within_steps()) none else depth
                 innermost = depth
@@ -2453,6 +2459,7 @@ module pe {
                 innermost = arg(outer, 0)
                 watched = arg(outer, 1)
                 own_steps = arg(outer, 2)
+                if (left_whole == arg(outer, 5)) step_out(arg(outer, 3), arg(outer, 4)) else 0
                 r
             }
 
@@ -3077,6 +3084,23 @@ module pe {
                 }
             }
 
+            counted(v) := {
+                start := written
+                e := expr(v)
+                if (is_head(v, 'Dyn) and type(e) == MExpr) 0 else reach_written(start, code_nodes(e))
+                e
+            }
+
+            applied(f, args) := {
+                written = written + (if (type(f) == MExpr) 2 else 3)
+                call(f, args)
+            }
+
+            composed(h, args) := {
+                written = written + 1
+                term(h, args)
+            }
+
             grab(e, cur) := {
                 p := spill(cur, () -> true)
                 grabs = grabs + 1
@@ -3122,7 +3146,7 @@ module pe {
                 Res{reverse(acc), val, cur}
             }
 
-            value_of(r) := block(arg(r, 0), expr(arg(r, 1)))
+            value_of(r) := block(arg(r, 0), counted(arg(r, 1)))
 
             fun ev_test
 
@@ -3142,7 +3166,7 @@ module pe {
                     t := if (in_test) ev_test(arg(e, 1), env2, inner) else ev(arg(e, 1), [] :: env2, inner)
                     u := if (in_test) ev_test(arg(e, 2), arg(t, 2), inner) else ev(arg(e, 2), [] :: env2, inner)
                     Res{arg(c, 0).append(arg(s, 0)).append(arg(m, 0)),
-                        Dyn{term('If, [expr(cv), value_of(t), value_of(u)])}, if (in_test) arg(u, 2) else env2}
+                        Dyn{composed('If, [counted(cv), value_of(t), value_of(u)])}, if (in_test) arg(u, 2) else env2}
                 }
             }
 
@@ -3158,11 +3182,12 @@ module pe {
                 env2 := arg(m, 1)
                 inner := into_loop(hist)
                 if (grabbing) grabs = grabs + 1 else 0
+                left_whole = left_whole + 1
                 c := before(e, env2, () -> ev_test(arg(e, 0), env2, inner))
                 b := before(e, env2, () -> ev(arg(e, 1), [] :: arg(c, 2), inner))
                 body := arg(b, 0).append(dropped(arg(b, 1)))
                 Res{arg(s, 0).append(arg(m, 0)),
-                    Dyn{term('While, [value_of(c),
+                    Dyn{composed('While, [value_of(c),
                         if (body == []) none else term('Do, body)])},
                     arg(c, 2)}
             }
@@ -3212,7 +3237,10 @@ module pe {
                         }
                     } else if (c != none and arg(c, 1) == Static{false}) {
                         r := Res{reverse(push_all(acc, arg(c, 0))), Static{none}, arg(c, 2)}
-                        out = if (doomed == none and not(fits(r))) whole() else r
+                        out = if (doomed == none and not(fits(r))) whole() else {
+                            step_out(arg(saved, 0), arg(saved, 15))
+                            r
+                        }
                     } else if (c == none and going and doomed == none) out = whole()
                     else {
                         r := residual_while(e, cur, hist)
@@ -3244,13 +3272,13 @@ module pe {
                 v := arg(r, 1)
                 cur := arg(r, 2)
                 b := lookup(cur, x)
-                if (b == none) Res{arg(r, 0), Dyn{term('Set, [x, expr(v)])}, cur}
+                if (b == none) Res{arg(r, 0), Dyn{composed('Set, [x, counted(v)])}, cur}
                 else if (is_known(b) and is_known(v)) Res{arg(r, 0), v, rebind(cur, x, v)}
                 else if (is_known(b)) {
                     n := fresh(x)
                     after_set := rebind(cur, x, Mut{n})
                     Res{arg(r, 0).append(declare(n, x, expr(v), after_set, hist)), Mut{n}, after_set}
-                } else Res{arg(r, 0), Dyn{term('Set, [arg(b, 0), expr(v)])}, cur}
+                } else Res{arg(r, 0), Dyn{composed('Set, [arg(b, 0), counted(v)])}, cur}
             }
 
             ev_args(xs, env, hist) := {
@@ -3387,7 +3415,7 @@ module pe {
                     }
                 } else 0
                 f := fs.rest().foldl((acc, g) -> term('Fusion, [g, acc]), fs.first())
-                Res{pre, Dyn{call(f, vals.map(expr))}, if (shares) rebind(env, tail, g) else env}
+                Res{pre, Dyn{applied(f, vals.map(counted))}, if (shares) rebind(env, tail, g) else env}
             }
 
             answers(ps, b) := term('Lambda, [term('Tuple, ps), term('Quote, [b])])
@@ -3404,8 +3432,8 @@ module pe {
                         else meet_all(arg(a, 0), vals, typed_for(a, cur, hist))
                     if (is_head(m, 'No)) rest = rest.rest() else 0
                 }
-                if (rest == []) Res{[], Dyn{call(failure, vals.map(expr))}, cur}
-                else if (is_run(rest.first())) grab(call(expr(arg(rest.first(), 0)), vals.map(expr)), cur)
+                if (rest == []) Res{[], Dyn{applied(failure, vals.map(counted))}, cur}
+                else if (is_run(rest.first())) grab(applied(expr(arg(rest.first(), 0)), vals.map(counted)), cur)
                 else {
                     a := rest.first()
                     kept := in_loop(hist) and closes(arg(a, 1)) or mixes_frames(a, m, cur, hist)
@@ -3429,7 +3457,7 @@ module pe {
                             n := meet_all(arg(a, 0), vs, typed_for(a, env, hist))
                             t := enter(a, arg(n, 0), env, h)
                             u := dispatch(rest.rest(), vs, tail, failure, env, h)
-                            Res{pre, Dyn{term('If, [matches(arg(n, 1)), value_of(t), value_of(u)])}, env}
+                            Res{pre, Dyn{composed('If, [matches(arg(n, 1)), value_of(t), value_of(u)])}, env}
                         }
                     }
                 }
@@ -3451,18 +3479,18 @@ module pe {
 
             runtime_args(cfg, vals) := {
                 ps := arg(cfg, 1).zip(arg(cfg, 2)).zip(vals).filter(p -> is_head(arg(arg(p, 0), 0), 'Rt) or arg(arg(p, 0), 1) != none)
-                ps.map(p -> expr(arg(p, 1)))
+                ps.map(p -> counted(arg(p, 1)))
             }
 
             outcome(n, args) := {
                 known := find_bind(constants, n)
-                if (known == none) Dyn{call(n, args)} else arg(known, 1)
+                if (known == none) Dyn{applied(n, args)} else arg(known, 1)
             }
 
             residual_call(fn, cfg, vals, hist) := {
                 g := settle(runtime_functions(cfg))
                 if (memo_of(g) == none and memo.length() >= max_funs)
-                    Dyn{call(arg(fn, 0), vals.map(expr))}
+                    Dyn{applied(arg(fn, 0), vals.map(counted))}
                 else outcome(residual(fn, g, hist), runtime_args(g, vals))
             }
 
@@ -3471,12 +3499,15 @@ module pe {
                 cfg := Cfg{name, vals.map(kept_shape), vals.map(held_of)}
                 hit := memo_of(cfg)
                 kept(v) := if (is_static(v)) Res{[], v, cur}
-                    else if (asked(() -> noisy_function(name) or list::range(0, vals.length()).any(i ->
-                        calls_given(name, i) and noisy_value(vals.nth(i), hist)))) grab(arg(v, 0), cur) else Res{[], v, cur}
+                    else {
+                        left_whole = left_whole + 1
+                        if (asked(() -> noisy_function(name) or list::range(0, vals.length()).any(i ->
+                            calls_given(name, i) and noisy_value(vals.nth(i), hist)))) grab(arg(v, 0), cur) else Res{[], v, cur}
+                    }
                 if (not(arg(fn, 3)) or arg(fn, 2) != vals.length())
-                    kept(Dyn{call(name, vals.map(expr))})
+                    kept(Dyn{applied(name, vals.map(counted))})
                 else if (hit != none) kept(outcome(arg(hit, 1), runtime_args(cfg, vals)))
-                else if (refusing != none) kept(Dyn{call(name, vals.map(expr))})
+                else if (refusing != none) kept(Dyn{applied(name, vals.map(counted))})
                 else if (steps >= max_steps) kept(residual_call(fn, all_runtime(cfg), vals, hist))
                 else {
                     follow(hist, cfg)
@@ -3493,7 +3524,7 @@ module pe {
                             if (mine != [] and (doomed == none or arg(mine.last(), 1) < doomed))
                                 doomed = arg(mine.last(), 1)
                             else 0
-                            kept(Dyn{call(name, vals.map(expr))})
+                            kept(Dyn{applied(name, vals.map(counted))})
                         }
                     } else if (h == none) {
                         saved := state()
@@ -3531,8 +3562,12 @@ module pe {
                 } else {
                     cfg := Cfg{lambda_tag, passed_shape(f) :: vals.map(passed_shape), none :: vals.map(_ -> none)}
                     within := comparison(lambda_tag, arg(hist, 2))
-                    left() := if (asked(() -> noisy_value(f, hist))) grab(call(expr(f), vals.map(expr)), cur)
-                        else Res{[], Dyn{call(expr(f), vals.map(expr))}, cur}
+                    left() := {
+                        left_whole = left_whole + 1
+                        noisy_call := asked(() -> noisy_value(f, hist))
+                        e := applied(counted(f), vals.map(counted))
+                        if (noisy_call) grab(e, cur) else Res{[], Dyn{e}, cur}
+                    }
                     if (steps >= max_steps or not(goes_on(written)) or is_refused(cfg) or
                             arg(hist, 0).any(c -> cfg_embeds(c, cfg, within))) left()
                     else {
@@ -3572,7 +3607,7 @@ module pe {
             }
 
             call_outside(f, xs, vals, cur, hist) := {
-                e := call(f, vals.map(expr))
+                e := applied(f, vals.map(counted))
                 whole := arg(info_of(hist), 3)
                 if (quiet_outside(f) and
                         (whole_index(f, xs, vals, cur) or
@@ -3593,13 +3628,13 @@ module pe {
                 if (k == none and (fn == none or not(arg(fn, 3))) and
                         not(is_calm) and arg(a, 0).any(s -> changes(s, f))) {
                     n := fresh(f)
-                    after(term('Def, [n, f]) :: arg(a, 0), grab(call(n, vals.map(expr)), cur))
+                    after(term('Def, [n, f]) :: arg(a, 0), grab(applied(n, vals.map(counted)), cur))
                 } else if (fn != none) after(arg(a, 0), call_user(fn, vals, cur, hist))
                 else if (k != none and (f == cons_name or f == nil_name) and type(arg(k, 0)) == List)
                     Res{made_here(arg(k, 0), call(f, vals.map(expr)), arg(a, 0)), Static{arg(k, 0)}, cur}
                 else if (k != none) Res{arg(a, 0), Static{arg(k, 0)}, cur}
                 else if (is_calm)
-                    Res{arg(a, 0), Dyn{call(f, vals.map(expr))}, cur}
+                    Res{arg(a, 0), Dyn{applied(f, vals.map(counted))}, cur}
                 else after(arg(a, 0), call_outside(f, xs, vals, cur, hist))
             }
 
@@ -3610,7 +3645,7 @@ module pe {
                 else if (fs != []) ev_here(fs, xs, env, hist)
                 else if (is_static(local) or is_head(local, 'Loc)) {
                     a := ev_args(xs, env, hist)
-                    after(arg(a, 0), grab(call(expr(local), arg(a, 1).map(expr)), arg(a, 2)))
+                    after(arg(a, 0), grab(applied(expr(local), arg(a, 1).map(counted)), arg(a, 2)))
                 } else {
                     a := ev_args(f :: xs, env, hist)
                     v := arg(a, 1).first()
@@ -3630,7 +3665,7 @@ module pe {
                 if (f == Static{none}) Res{arg(a, 0), g, arg(a, 2)}
                 else if (g == Static{none}) Res{arg(a, 0), f, arg(a, 2)}
                 else if (fs == none or gs == none or fs.length() + gs.length() > max_clauses)
-                    Res{arg(a, 0), Dyn{term('Fusion, [expr(f), expr(g)])}, arg(a, 2)}
+                    Res{arg(a, 0), Dyn{composed('Fusion, [counted(f), counted(g)])}, arg(a, 2)}
                 else {
                     n := label('fn)
                     s := slot(n, [n], false, () -> [term('Def, [n, term('Fusion, [expr(f), expr(g)])])])
@@ -3659,7 +3694,7 @@ module pe {
                         vals := arg(a, 1)
                         whole := if (vals.all(is_data)) term(h, vals.map(v -> arg(v, 0))) else none
                         made := if (whole != none and holdable(whole)) Static{whole}
-                            else Dyn{term(h, vals.map(expr))}
+                            else Dyn{composed(h, vals.map(counted))}
                         if (is_static(made) and vals.any(v -> holds_made(arg(v, 0))))
                             Res{made_here(whole, term(h, vals.map(expr)), arg(a, 0)), made, arg(a, 2)}
                         else Res{arg(a, 0), made, arg(a, 2)}
@@ -3710,7 +3745,7 @@ module pe {
             residual = (fn, cfg, hist) -> {
                 hit := memo_of(cfg)
                 if (hit != none) arg(hit, 1) else {
-                    outer := (in_fn, named_count, own_steps, innermost, watched)
+                    outer := (in_fn, named_count, own_steps, innermost, watched, left_whole)
                     outer_slots := slots
                     outer_built := built
                     built = []
@@ -3772,6 +3807,7 @@ module pe {
                     own_steps = arg(outer, 2)
                     innermost = arg(outer, 3)
                     watched = arg(outer, 4)
+                    left_whole = arg(outer, 5)
                     slots = outer_slots
                     built = outer_built
                     n
