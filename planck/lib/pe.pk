@@ -1399,6 +1399,26 @@ module pe {
         }
         bound_in_prog := binders_of(prog)
         binds_in_prog(xs) := xs.any(x -> bound_in_prog.has(x))
+        binding_table(e) := {
+            counts := table::new()
+            add(y) := counts.set(y, counts.get(y, 0) + 1)
+            fun tally
+            tally = x -> if (type(x) != MExpr) none
+                else if (head(x) == 'Quote or head(x) == 'QuasiQuote) quoted_targets(x).each(add)
+                else {
+                    if ((head(x) == 'Def or head(x) == 'Set or head(x) == 'Defun) and arity(x) > 0)
+                        union(pattern_names(arg(x, 0)), []).each(add)
+                    else none
+                    counted_parts(x).each(tally)
+                }
+            tally(e)
+            counts
+        }
+        binding_counts := none
+        bindings_in_prog(x) := {
+            if (binding_counts == none) binding_counts = binding_table(prog) else none
+            binding_counts.get(x, 0)
+        }
         drafts := []
         draft_of(name, items, opaque, plain_guards) := {
             hit := drafts.find(d -> arg(d, 0) == name)
@@ -1781,7 +1801,7 @@ module pe {
                 patterned = (x, n) -> type(x) == MExpr and head(x) != 'Quote and
                     ((head(x) == 'Def or head(x) == 'Set) and arity(x) == 2 and type(arg(x, 0)) != Symbol and
                         pattern_names(arg(x, 0)).member(n) or parts(x).any(a -> patterned(a, n)))
-                fresh_table(t) := fresh_call(t) or type(t) == Symbol and bindings(prog, t) == 1 and
+                fresh_table(t) := fresh_call(t) or type(t) == Symbol and bindings_in_prog(t) == 1 and
                     not(bound(prog).member(t)) and not(patterned(prog, t)) and made_fresh(prog, t)
                 fresh_write(x) := is_head(x, 'Apply) and arity(x) == 2 and is_head(arg(x, 1), 'Tuple) and
                     arity(arg(x, 1)) >= 1 and fresh_table(arg(arg(x, 1), 0)) and
@@ -1974,7 +1994,7 @@ module pe {
                 }, (0, [])), 1)
                 top_reach = (e, ns, rs) -> if (section.member(e)) outside(e) else {
                     ds := defs_of(e)
-                    n := bindings(prog, e)
+                    n := bindings_in_prog(e)
                     if (n == 0) outside(e) else {
                         vs := ds.concat_map(p -> reach(arg(p, 1), ctx(arg(p, 1), arg(p, 0)), e :: ns, rs)).append(
                             if (n > ds.length()) [('unknown, e)] else [])
@@ -2134,7 +2154,7 @@ module pe {
                 parts(d).concat_map(bound_inside) else []), [])
             outer_names := items.concat_map(d -> if (opening(d)) [] else top_names(d))
             unsettled := union(outer_names.append(rebound), []).filter(x -> not(section.member(x)) and
-                (writes_outside or not(bindings(prog, x) == 1 and not(open_selectors.member(x)) and
+                (writes_outside or not(bindings_in_prog(x) == 1 and not(open_selectors.member(x)) and
                     items.any(d -> is_head(d, 'Def) and arg(d, 0) == x and written_value(arg(d, 1))))))
             set_names := (if (writes_outside) section.filter(f -> f != entry and
                 items.any(d -> is_head(d, 'Defun) and arg(d, 0) == f)) else []).append(
@@ -2508,7 +2528,7 @@ module pe {
                     arg(arg(xs.nth(1), 0), 0) :: whole
                 else whole
 
-            whole_at_top(x, env) := type(x) == Symbol and lookup(env, x) == none and bindings(prog, x) == 1 and
+            whole_at_top(x, env) := type(x) == Symbol and lookup(env, x) == none and bindings_in_prog(x) == 1 and
                 not(open_selectors.member(x)) and
                 items.any(d -> is_head(d, 'Def) and arity(d) == 2 and arg(d, 0) == x and type(arg(d, 1)) == Int)
 
