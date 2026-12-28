@@ -2201,6 +2201,7 @@ module pe {
             }
             budget := budget_of()
             named_count := 0
+            blocks_done := 0
             over() := size >= budget or named_count >= max_named
             grow() := {
                 size = size + 1
@@ -2396,12 +2397,14 @@ module pe {
             label(base) := {
                 count = count + 1
                 n := symbol::intern(f"{symbol::name(base)}%{count}")
-                if (numbered.member(n)) label(base) else n
+                if (numbered.member(n)) label(base) else {
+                    named_count = named_count + 1
+                    n
+                }
             }
 
             fresh(base) := {
                 grow()
-                named_count = named_count + 1
                 label(base)
             }
 
@@ -3028,10 +3031,11 @@ module pe {
                 emitted := 0
                 for (e in es) {
                     rest = rest.rest()
+                    blocks_before := blocks_done
                     r := before(term('Do, rest), cur, () -> ev(e, cur, hist))
                     i = i + 1
                     acc = push_all(acc, arg(r, 0))
-                    emitted = emitted + code_nodes(arg(r, 0))
+                    emitted = if (blocks_done == blocks_before) emitted + code_nodes(arg(r, 0)) else size - start_size
                     if (i == n) val = arg(r, 1)
                     else {
                         d := dropped(arg(r, 1))
@@ -3041,6 +3045,7 @@ module pe {
                     reach_size(start_size, emitted)
                     cur = arg(r, 2)
                 }
+                blocks_done = blocks_done + 1
                 Res{reverse(acc), val, cur}
             }
 
@@ -3097,11 +3102,13 @@ module pe {
                 own := defined(e)
                 shares := own.any(x -> arg(info_of(hist), 2).member(x))
                 unrolls := not(own.any(x -> inside.member(x))) and not(shares and rough.member(e))
+                loop_start := size
+                last := 0
                 saved := state()
                 while (out == none) {
                     start := (grabs, size, named_count)
                     going := unrolls and steps < max_steps
-                    c := if (going and not(over())) before(e, cur, () -> ev_test(arg(e, 0), cur, hist))
+                    c := if (going and size - loop_start + last < budget and named_count < max_named) before(e, cur, () -> ev_test(arg(e, 0), cur, hist))
                         else none
                     if (c != none and arg(c, 1) == Static{true}) {
                         steps = steps + 1
@@ -3117,6 +3124,7 @@ module pe {
                             if (left != []) grow() else 0
                             acc = push_all(acc, left)
                             cur = arg(b, 2).rest()
+                            last = size - arg(start, 1)
                         }
                     } else if (c != none and arg(c, 1) == Static{false})
                         out = Res{reverse(push_all(acc, arg(c, 0))), Static{none}, arg(c, 2)}

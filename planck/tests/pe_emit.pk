@@ -865,4 +865,16 @@ check(nodes(w2_300) < bound(w2_part), true)
 check(whiles(w2_300), 1)
 check(run(`Apply{!(source(w2_part, w2_300)), Tuple{}}), 300)
 
+section("a loop that would make more than 256 variables in one function is kept whole and gives the values of the function through the VM")
+fun defs
+defs = e -> if (type(e) == MExpr) elements(e).foldl((acc, a) -> acc + defs(a), if (head(e) == 'Def) 1 else 0) else 0
+wide_part := pe{|
+wide(x, k, pad) := { i := 0; s := x; while (i < k) { y := s + i; s = y; i = i + 1 }; s }
+|}
+pad := list::range(0, 3000)
+wide400 := pe::specialize(wide_part, 'wide, [('k, 400), ('pad, pad)])
+check(defs(wide400) <= 256, true)
+check(whiles(wide400), 1)
+check(run(`Apply{!wide400, Tuple{1}}), run(`Apply{!(source(wide_part, 'wide)), Tuple{1, 400, Quote{!pad}}}))
+
 finish()
