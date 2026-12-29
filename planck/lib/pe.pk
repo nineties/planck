@@ -52,8 +52,7 @@ module pe {
     identical := eval('identical, env_global())
     mexpr_new := eval('mexpr_new, env_global())
     reverse := eval('reverse, env_global())
-    _module_members := eval('_module_members, env_global())
-    _module := eval('_module, env_global())
+    module_members := eval(symbol::intern("%module_members"), env_global())
     _method := eval('_method, env_global())
     _member := eval('_member, env_global())
     eval := eval('eval, env_global())
@@ -88,6 +87,8 @@ module pe {
     cat_name := symbol::intern("%str_cat")
     head_name := symbol::intern("%list_head")
     tail_name := symbol::intern("%list_tail")
+    register_name := symbol::intern("%module_register")
+    members_name := symbol::intern("%module_members")
 
     steady := ['equal, 'not_equal, 'not, 'type, 'head, 'arity, 'arg, 'int_add,
         'int_sub, 'int_mul, 'int_lt, 'int_le, 'int_gt, 'int_ge, 'int_quo,
@@ -123,9 +124,9 @@ module pe {
 
     steady_usual := steady_values()
 
-    import_readers := ['_import_module, '_member, 'eval, '_import_defs, 'env_global]
+    import_readers := ['_import_module, '_member, 'eval, 'eval_global, '_import_defs, 'env_global]
 
-    module_makers := ['_module, 'type_new]
+    module_makers := [register_name, 'type_new]
 
     table_writers := ['arg, nil_name, cons_name].append(module_makers)
 
@@ -135,7 +136,7 @@ module pe {
 
     ambient := steady.append(relied.filter(x -> x != 'symbol and x != 'table)).append(
         trusted.filter(f -> type(f) == Symbol)).append(
-        ['_nomatch, '_module, 'type_new, 'Int, 'String, 'List, 'MExpr, 'Symbol])
+        ['_nomatch, register_name, 'type_new, 'Int, 'String, 'List, 'MExpr, 'Symbol])
 
     effects := steady.map(f -> (f, if (['equal, 'not_equal, 'type, nil_name].member(f)) [] else ['fails])).append(
         trusted.map(f -> (f, ['fails, 'ends, 'calls]))).append(
@@ -1086,7 +1087,7 @@ module pe {
 
     is_call_of(e, f) := is_head(e, 'Apply) and arity(e) == 2 and arg(e, 0) == f
 
-    registers(d) := is_call_of(d, '_module)
+    registers(d) := is_call_of(d, register_name)
 
     extends_type(d) := defines(d) and arg(d, 0) == module_tag and is_head(arg(d, 1), 'Tuple)
 
@@ -1266,12 +1267,12 @@ module pe {
 
     definitions_for(bodies, root, items, names) := {
         with_own_tables(ds) := {
-            own_tables := '((() -> {
+            own_tables := `((() -> {
                 place := t -> none
-                register := (t, names, values, new) -> if (_module_members(t) == none) _module(t, names, values, new) else {
+                register := (t, names, values, new) -> if ((!members_name)(t) == none) (!register_name)(t, names, values, new) else {
                     own := arg(type_new('Module), 0)
                     before := place
-                    _module(own, names, values, new)
+                    (!register_name)(own, names, values, new)
                     place = u -> if (u == t) own else before(u)
                     t
                 }
@@ -1288,7 +1289,7 @@ module pe {
 
             if (not(ds.any(extends_types))) ds else {
                 part(x, i) := `Def{!x, Apply{arg, Tuple{!tables_tag, !i}}}
-                [`Def{!tables_tag, !own_tables}, part('_module, 0), part('_member, 1), part('_method, 2)].append(ds)
+                [`Def{!tables_tag, !own_tables}, part(register_name, 0), part('_member, 1), part('_method, 2)].append(ds)
             }
         }
 
@@ -1631,7 +1632,7 @@ module pe {
             shadowed := union(listed, []).filter(x -> binds_in_prog([x]))
             pinned(e, out_of, writing) := {
                 loaded(x) := arg(arg(arg(arg(x, 1), 0), 1), 0)
-                import_eval(x) := is_call_of(x, 'eval) and is_pair(arg(x, 1)) and
+                import_eval(x) := is_call_of(x, 'eval_global) and is_pair(arg(x, 1)) and
                     is_call_of(arg(arg(x, 1), 0), '_import_defs) and is_pair(arg(arg(arg(x, 1), 0), 1)) and
                     is_load(loaded(x)) and is_head(arg(arg(arg(arg(x, 1), 0), 1), 1), 'Quote) and
                     arg(arg(x, 1), 1) == call('env_global, [])
@@ -1641,7 +1642,7 @@ module pe {
                     hidden := parts(arg(arg(arg(arg(arg(x, 1), 0), 1), 1), 0))
                     if (binds_in_prog([m]) or not(table::get(eval('used_libs, env_global()), file, false))) none
                     else {
-                        t := _module_members(eval(m, env_global()))
+                        t := module_members(eval(m, env_global()))
                         if (t == none) none else t.keys().filter(k -> not(hidden.member(k)))
                     }
                 }
@@ -1788,7 +1789,7 @@ module pe {
                 }
                 fun scan
                 fun callee
-                quoted_eval(x) := is_call_of(x, 'eval) and is_head(arg(x, 1), 'Tuple) and arity(arg(x, 1)) >= 1 and
+                quoted_eval(x) := (is_call_of(x, 'eval) or is_call_of(x, 'eval_global)) and is_head(arg(x, 1), 'Tuple) and arity(arg(x, 1)) >= 1 and
                     is_head(arg(arg(x, 1), 0), 'Quote) and arity(arg(arg(x, 1), 0)) == 1
                 fresh_call(v) := is_head(v, 'Apply) and arity(v) == 2 and is_head(arg(v, 1), 'Tuple) and
                     arity(arg(v, 1)) == 0 and (arg(v, 0) == member_of('table, 'new) and not(binds_in_prog(['table])) or
