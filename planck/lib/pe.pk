@@ -1632,7 +1632,8 @@ module pe {
             shadowed := union(listed, []).filter(x -> binds_in_prog([x]))
             pinned(e, out_of, writing) := {
                 loaded(x) := arg(arg(arg(arg(x, 1), 0), 1), 0)
-                import_eval(x) := is_call_of(x, 'eval_global) and is_pair(arg(x, 1)) and
+                calls_builtin(x, f) := is_call_of(x, f) and not(binds_in_prog([f])) and bindings_in_prog(f) == 0
+                import_eval(x) := calls_builtin(x, 'eval_global) and is_pair(arg(x, 1)) and
                     is_call_of(arg(arg(x, 1), 0), '_import_defs) and is_pair(arg(arg(arg(x, 1), 0), 1)) and
                     is_load(loaded(x)) and is_head(arg(arg(arg(arg(x, 1), 0), 1), 1), 'Quote) and
                     arg(arg(x, 1), 1) == call('env_global, [])
@@ -1789,7 +1790,8 @@ module pe {
                 }
                 fun scan
                 fun callee
-                quoted_eval(x) := (is_call_of(x, 'eval) or is_call_of(x, 'eval_global)) and is_head(arg(x, 1), 'Tuple) and arity(arg(x, 1)) >= 1 and
+                quoted_eval(x) := (calls_builtin(x, 'eval) or calls_builtin(x, 'eval_global)) and
+                    is_head(arg(x, 1), 'Tuple) and arity(arg(x, 1)) >= 1 and
                     is_head(arg(arg(x, 1), 0), 'Quote) and arity(arg(arg(x, 1), 0)) == 1
                 fresh_call(v) := is_head(v, 'Apply) and arity(v) == 2 and is_head(arg(v, 1), 'Tuple) and
                     arity(arg(v, 1)) == 0 and (arg(v, 0) == member_of('table, 'new) and not(binds_in_prog(['table])) or

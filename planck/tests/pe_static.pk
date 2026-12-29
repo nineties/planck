@@ -263,4 +263,23 @@ check(type(residual('forever_start, [('all, list::range(0, 5))])), MExpr)
 section("the same arguments give the same residual")
 check(residual('interp, [('prog, fact)]), residual('interp, [('prog, fact)]))
 
+section("a program that defines eval_global itself")
+own_eval := pe{|
+eval_global(q, e) := eval(e, env_global())
+remainder(e, n, y) := { eval_global('x, e); int_mod(n, 3) + y }
+|}
+kept_mod := int_mod
+fifty := (a, b) -> 50
+mod_to_fifty := `Set{int_mod, Quote{!fifty}}
+with_mod_kept(f) := {
+    v := f()
+    eval(`Set{int_mod, Quote{!kept_mod}}, env_global())
+    v
+}
+own_env := env_new()
+eval(own_eval, own_env)
+remainder := eval('remainder, own_env)
+r = eval(pe::specialize(own_eval, 'remainder, [('n, 7)]), own_env)
+check((with_mod_kept(() -> remainder(mod_to_fifty, 7, 5)), with_mod_kept(() -> r(mod_to_fifty, 5))), (55, 55))
+
 finish()
