@@ -17,8 +17,9 @@ import native
 "   returns the same value. equal and not_equal are value_equal of "
 "   obj::program; identical is true for the same reference and for two "
 "   Big or two Float of the same bits; array_freeze(a) is a new Frozen of "
-"   the elements of the Array a, which array_get, array_len and the source "
-"   of array_copy take as they take an Array; hash is value_hash of obj::program "
+"   the elements of the Array a, or a itself when a is a Frozen; "
+"   array_get, array_len and the source "
+"   of array_copy take a Frozen as they take an Array; hash is value_hash of obj::program "
 "   below 2^28. A list is a List and a packed array is a Plain of "
 "   obj::program. An element of "
 "   i64 or u64 out of the range of an integer of obj::program is a Big. "
@@ -111,6 +112,7 @@ module prim_array {
         }
 
         fn p_array_freeze(h: *Heap, a: u64) -> u64 {
+            if is_kind(h, a, Kind::Frozen) == 1 { return a; }
             if is_kind(h, a, Kind::Array) == 0 { return fail_value(h, "array_freeze: Array is expected: ", a) as u64; }
             let n = obj_size(h, a);
             let r = alloc_obj(h, Kind::Frozen, n);

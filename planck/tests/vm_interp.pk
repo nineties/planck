@@ -1901,6 +1901,26 @@ builtin_ops := native{| import "planck/lib/vm/types.native";
         0
     }
 
+    fn runs_array_freeze() -> i64 {
+        let h = new_heap();
+        let cty = fresh_type(h);
+        let g = array_globals(h);
+        prim_n(h, g, "array_freeze", BuiltinId::ArrayFreeze, 1);
+        let a = seven_eight_nine(h);
+        let freeze = compiled_fn(h, g, cty, of_x(h, "array_freeze"));
+        let c = apply2(h, cty, freeze, a, mk_int(0));
+        if is_kind(h, c, Kind::Frozen) != 1 { return 1; }
+        obj_put(h, a, 3, mk_int(5));
+        let get = compiled_fn(h, g, cty, call_of(h, "array_get"));
+        if apply2(h, cty, get, c, mk_int(1)) != mk_int(8) { return 2; }
+        if apply2(h, cty, get, a, mk_int(1)) != mk_int(5) { return 3; }
+        let len = compiled_fn(h, g, cty, of_x(h, "array_len"));
+        if apply2(h, cty, len, c, mk_int(0)) != mk_int(3) { return 4; }
+        if apply2(h, cty, freeze, c, mk_int(0)) != c { return 5; }
+        if third_of(h, cty, c) != mk_int(9) { return 6; }
+        0
+    }
+
     fn fails_array_get() -> i64 {
         let h = new_heap();
         let cty = fresh_type(h);
@@ -2225,6 +2245,7 @@ sections := native{| import "planck/lib/vm/types.native";
     extern fn fails_builtin_call() -> i64;
     extern fn stops_builtin_unsupported() -> i64;
     extern fn runs_array_ops() -> i64;
+    extern fn runs_array_freeze() -> i64;
     extern fn fails_array_get() -> i64;
     extern fn fails_builtin_sqrt() -> i64;
     extern fn runs_eval() -> i64;
@@ -2328,6 +2349,7 @@ sections := native{| import "planck/lib/vm/types.native";
         report(exit_code(35));
         report(exit_code(36));
         report(runs_big_expressions());
+        report(runs_array_freeze());
         0
     }
 |}
@@ -2463,5 +2485,8 @@ check((string::parse_int(codes.nth(54)), errors.nth(36)), (1, "parse: String is 
 
 section("expressions wider than the registers")
 check(string::parse_int(codes.nth(55)), 0)
+
+section("a call of array_freeze")
+check(string::parse_int(codes.nth(56)), 0)
 
 finish()

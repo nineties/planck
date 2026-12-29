@@ -162,6 +162,34 @@ check(run_main("print(1)\nDef{parse, Lambda{Tuple{s}, Apply{int_add, Tuple{1, \"
 section("an eval_global put in the global variable eval_global by the file")
 check(run_main("Def{old_eval, eval_global}\nDef{eval_global, Lambda{Tuple{e, env}, Do{Apply{print, Tuple{7}}, Apply{old_eval, Tuple{e, env}}}}}\nx := 1\nprint(x)\n"), (0, "7\n7\n1\n", ""))
 
+section("array_freeze copies the array and keeps the arrays in it")
+check(run_main("inner := array_new(1)\na := array_new(2)\na[0] = 1\na[1] = inner\nb := array_freeze(a)\na[0] = 9\ninner[0] = 7\nprint(array_len(b))\nprint(array_get(b, 0))\nprint(array_get(array_get(b, 1), 0))\nprint(a[0])\n"), (0, "2\n1\n7\n9\n", ""))
+
+section("the equality of immutable arrays")
+check(run_main("a := array_new(1)\na[0] = \"x\"\nb := array_freeze(a)\nc := array_freeze(a)\nprint(b == c)\nprint(identical(b, c))\nprint(a == b)\nprint(b == a)\nprint(identical(b, array_freeze(b)))\nx := `F{1, !b}\ny := `F{1, !c}\nprint(x == y)\n"), (0, "true\nfalse\nfalse\nfalse\ntrue\ntrue\n", ""))
+
+section("the type of an immutable array")
+check(run_main("a := array_new(1)\nb := array_freeze(a)\nprint(type(b))\nprint(b)\nprint(match b { x @ ImmutableArray -> \"immutable\" | _ -> \"other\" })\nprint(match b { x @ Array -> \"array\" | _ -> \"other\" })\nprint(match a { x @ ImmutableArray -> \"immutable\" | _ -> \"other\" })\n"), (0, "ImmutableArray\nImmutableArray\nimmutable\nother\nother\n", ""))
+
+section("an immutable array as a key of a table")
+check(run_main("import table\na := array_new(2)\na[0] = 1\na[1] = \"x\"\nt := table::new()\nt.set(array_freeze(a), \"immutable\")\nprint(t.get(array_freeze(a), \"none\"))\nprint(t.has(a))\nt.set(a, \"array\")\nprint(t.get(array_freeze(a), \"none\"))\nprint(t.get(a, \"none\"))\nprint(t.len())\na[0] = 2\nprint(t.has(array_freeze(a)))\n"), (0, "immutable\nfalse\nimmutable\narray\n2\nfalse\n", ""))
+
+section("an immutable array as the arguments of mexpr_new, join_array and run")
+check(run_main("import string\nimport os\na := array_new(2)\na[0] = \"x\"\na[1] = \"y\"\nb := array_freeze(a)\nm := mexpr_new('F, b)\na[0] = \"z\"\nprint(arity(m))\nprint(arg(m, 0))\nprint(string::join_array(b))\nprint(unwrap(os::run(\"/bin/echo\", b, \"\", \"\"))[1])\n"), (0, "2\nx\nxy\nx y\n\n", ""))
+
+section("a write to an immutable array")
+check(run_main("b := array_freeze(array_new(1))\nprint(1)\narray_set(b, 0, 2)\nprint(2)\n"), (1, "1\n", "array_set: Array is expected: <immutable array>\n"))
+
+section("a copy into an immutable array")
+check(run_main("b := array_freeze(array_new(1))\nprint(1)\narray_copy(b, 0, array_new(1), 0, 1)\nprint(2)\n"), (1, "1\n", "array_copy: Array is expected: <immutable array>\n"))
+
+section("array_freeze of a value that is not an array")
+check(run_main("array_freeze(5)\n"), (1, "", "array_freeze: Array is expected: 5\n"))
+
+section("an assignment to an element of an immutable array")
+check(run_main("b := array_freeze(array_new(1))\nb[0] = 2\nprint(2)\n")[0], 1)
+check(run_main("b := array_freeze(array_new(1))\nb[0] = 2\nprint(2)\n")[1] == "2\n", false)
+
 section("a source that is not UTF-8")
 os::write_bytes("tmp-vm-main.pk", utf8_source(("print(1)\n", Tuple{255})))
 bad := unwrap(os::run(f"./{exe}", Tuple{"tmp-vm-main.pk"}, "", ""))

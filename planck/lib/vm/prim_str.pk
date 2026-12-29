@@ -179,7 +179,7 @@ module prim_str {
         fn p_str_join(h: *Heap, a: u64) -> u64 {
             let mut count = 0 as u64;
             let mut listed = 0 as u64;
-            if is_kind(h, a, Kind::Array) == 1 {
+            if is_kind(h, a, Kind::Array) == 1 || is_kind(h, a, Kind::Frozen) == 1 {
                 count = obj_size(h, a) - 1;
                 listed = 1;
             }
@@ -288,10 +288,10 @@ module prim_str {
         fn p_mexpr_new(h: *Heap, head: u64, args: u64) -> u64 {
             if is_kind(h, head, Kind::Symbol) == 0 { return fail_value(h, "mexpr_new: Symbol is expected: ", head) as u64; }
             let mut count = 0 as u64;
-            if is_kind(h, args, Kind::Array) == 1 {
+            if is_kind(h, args, Kind::Array) == 1 || is_kind(h, args, Kind::Frozen) == 1 {
                 count = obj_size(h, args) - 1;
             }
-            if is_kind(h, args, Kind::Array) == 0 {
+            if is_kind(h, args, Kind::Array) == 0 && is_kind(h, args, Kind::Frozen) == 0 {
                 if is_kind(h, args, Kind::MExpr) == 0 { return fail_value(h, "mexpr_new: Mexpr is expected: ", args) as u64; }
                 if mexpr_head(h, args) != ps_sym(h, "Tuple") { return ps_fail(h, "mexpr_new: M-expr with head Tuple is expected"); }
                 count = mexpr_arity(h, args);

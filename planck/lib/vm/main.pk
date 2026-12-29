@@ -30,11 +30,13 @@ import string
 " main::program is the value Prog{funcs, datas} of asm::ir for the start "
 "   of the VM, written in native. main() makes the heap, puts in its words "
 "   0 to 4 the global table and the types Cell, Table, Env and Code, and in "
+"   the word 5 the type ImmutableArray and in "
 "   the words 7 to 16 the types Int, String, Symbol, MExpr, Function, "
 "   Array, PackedArray, Float, Complex and List, and defines as global "
 "   variables the types Int, String, Symbol, MExpr, List, Function, Array, "
+"   ImmutableArray, "
 "   PackedArray, Float, Complex and Type and every builtin of "
-"   builtin_name of builtin::program under its name, call_residual, and "
+"   builtin_name of builtin::program under its name, call_residual, array_freeze and "
 "   eval_global, which is the builtin eval until init.pk defines it. "
 "   Then it reads "
 "   planck/init.pk as planck0 does: it calls the global variable parse "
@@ -251,6 +253,7 @@ module main {
             h.w[2] = mn_type(h, "Table");
             h.w[3] = mn_type(h, "Env");
             h.w[4] = mn_type(h, "Code");
+            h.w[5] = mn_type(h, "ImmutableArray");
             h.w[0] = etab_new(h, h.w[2], 4096);
             mn_define(h, "Int", h.w[7]);
             mn_define(h, "String", h.w[8]);
@@ -259,6 +262,7 @@ module main {
             mn_define(h, "List", h.w[16]);
             mn_define(h, "Function", h.w[11]);
             mn_define(h, "Array", h.w[12]);
+            mn_define(h, "ImmutableArray", h.w[5]);
             mn_define(h, "PackedArray", h.w[13]);
             mn_define(h, "Float", h.w[14]);
             mn_define(h, "Complex", h.w[15]);
@@ -275,6 +279,7 @@ module main {
                 id = id + 1;
             }
             mn_define(h, "call_residual", new_builtin(h, BuiltinId::CallResidual as u64, 2, mn_sym(h, "call_residual")));
+            mn_define(h, "array_freeze", new_builtin(h, BuiltinId::ArrayFreeze as u64, 1, mn_sym(h, "array_freeze")));
             free(arity as *u8)
         }
 
