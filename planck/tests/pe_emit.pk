@@ -804,6 +804,10 @@ bound(part) := 2 * nodes(part) + 64
 deep_part := pe{|
 deep(x, n) := if (n == 0) x else deep(x + 1, n - 1)
 |}
+grow_part := pe{|
+first_of(a :: b) := a
+grow(n, acc, x) := if (n == 0) x + first_of(acc) else grow(n - 1, n :: acc, x + n)
+|}
 many_part := pe{|
 many(x, k) := { i := 0; s := 0; while (i < k) { y := x + i; s = y; i = i + 1 }; s }
 |}
@@ -815,6 +819,10 @@ deep600 := pe::specialize(deep_part, 'deep, [('n, 600)])
 check(run(`Apply{!deep600, Tuple{5}}), run(`Apply{!(source(deep_part, 'deep)), Tuple{5, 600}}))
 check(nodes(deep600) < bound(deep_part), true)
 check(unused(deep600), [])
+grow600 := pe::specialize(grow_part, 'grow, [('n, 600), ('acc, [])])
+check(run(`Apply{!grow600, Tuple{5}}), run(`Apply{!(source(grow_part, 'grow)), Tuple{600, Quote{!([])}, 5}}))
+check(nodes(grow600) < bound(grow_part), true)
+check(unused(grow600), [])
 many300 := pe::specialize(many_part, 'many, [('k, 300)])
 check(run(`Apply{!many300, Tuple{1}}), run(`Apply{!(source(many_part, 'many)), Tuple{1, 300}}))
 check(whiles(many300), 1)
