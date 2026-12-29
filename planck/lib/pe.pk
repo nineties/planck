@@ -1633,7 +1633,7 @@ module pe {
             pinned(e, out_of, writing) := {
                 loaded(x) := arg(arg(arg(arg(x, 1), 0), 1), 0)
                 defined_in_prog(f) := binds_in_prog([f]) or bindings_in_prog(f) > 0
-                import_eval(x) := is_call_of(x, 'eval_global) and not(defined_in_prog('eval_global)) and is_pair(arg(x, 1)) and
+                import_eval(x) := is_call_of(x, 'eval_global) and is_pair(arg(x, 1)) and
                     is_call_of(arg(arg(x, 1), 0), '_import_defs) and is_pair(arg(arg(arg(x, 1), 0), 1)) and
                     is_load(loaded(x)) and is_head(arg(arg(arg(arg(x, 1), 0), 1), 1), 'Quote) and
                     arg(arg(x, 1), 1) == call('env_global, [])
@@ -2064,6 +2064,7 @@ module pe {
                     else if (import_eval(x)) {
                         b := brought(x)
                         if (b == none) halt() else redefs = b.append(redefs)
+                        if (defined_in_prog('eval_global)) scan_call(x, c) else none
                     } else if (is_load(x)) (if (imported(x)) none else halt())
                     else if (writing and quoted_eval(x)) {
                         q := arg(arg(arg(x, 1), 0), 0)
