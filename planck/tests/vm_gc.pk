@@ -432,4 +432,63 @@ if (gc_selected(8)) check(run(native{| extern fn scenario_records() -> i64; fn m
 section("lists")
 if (gc_selected(9)) check(run(native{| extern fn scenario_list() -> i64; fn main() -> i64 { scenario_list() } |}), 0)
 
+section("immutable arrays")
+if (gc_selected(10)) check(run(native{| import "planck/lib/vm/types.native";
+    extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
+    extern fn mk_int(n: i64) -> u64;
+    extern fn int_of(v: u64) -> i64;
+    extern fn alloc(n: u64) -> *u8;
+    extern fn alloc_obj(h: *Heap, kind: Kind, size: u64) -> u64;
+    extern fn kind_of(h: *Heap, v: u64) -> Kind;
+    extern fn obj_size(h: *Heap, v: u64) -> u64;
+    extern fn obj_get(h: *Heap, o: u64, j: u64) -> u64;
+    extern fn obj_put(h: *Heap, o: u64, j: u64, v: u64) -> i64;
+    extern fn value_hash(h: *Heap, v: u64) -> u64;
+    extern fn garbage(h: *Heap, n: u64) -> i64;
+    extern fn collect(h: *Heap, roots: *u64, n: u64) -> i64;
+
+    fn alive(h: *Heap, f: u64, x: i64) -> u64 {
+        if kind_of(h, f) != Kind::Frozen || obj_size(h, f) != 3 { return 0; }
+        let inner = obj_get(h, f, 2);
+        if kind_of(h, inner) != Kind::Array || obj_size(h, inner) != 2 { return 0; }
+        if int_of(obj_get(h, inner, 2)) != x || int_of(obj_get(h, f, 3)) != 6 { return 0; }
+        1
+    }
+
+    fn main() -> i64 {
+        let h = heap_new(65536, 16384, 1024, 256, 256);
+        let roots = alloc(128) as *u64;
+        garbage(h, 50);
+        let inner = alloc_obj(h, Kind::Array, 2);
+        obj_put(h, inner, 2, mk_int(5));
+        garbage(h, 50);
+        let f = alloc_obj(h, Kind::Frozen, 3);
+        obj_put(h, f, 2, inner);
+        obj_put(h, f, 3, mk_int(6));
+        roots[0] = f;
+        let before = value_hash(h, f);
+        collect(h, roots, 1);
+        if h.minors != 1 || h.majors != 0 || roots[0] >= h.ns * 8 { return 1; }
+        if alive(h, roots[0], 5) == 0 || value_hash(h, roots[0]) != before { return 2; }
+        if h.old_top != 17 + 7 { return 3; }
+        obj_put(h, obj_get(h, roots[0], 2), 2, mk_int(8));
+        garbage(h, 50);
+        h.old_want = 0;
+        collect(h, roots, 1);
+        if h.majors != 1 || alive(h, roots[0], 8) == 0 || h.old_top != 17 + 7 { return 4; }
+
+        let big = alloc_obj(h, Kind::Frozen, 5000);
+        if big >= h.ns * 8 { return 5; }
+        let young = alloc_obj(h, Kind::Array, 2);
+        obj_put(h, young, 2, mk_int(9));
+        obj_put(h, big, 5000, young);
+        roots[1] = big;
+        h.want = 0;
+        h.old_want = h.ns;
+        collect(h, roots, 2);
+        if h.majors != 1 || kind_of(h, roots[1]) != Kind::Frozen || obj_size(h, roots[1]) != 5000 { return 6; }
+        if int_of(obj_get(h, obj_get(h, roots[1], 5000), 2)) != 9 { return 7; }
+        0
+    } |}), 0)
+
 finish()

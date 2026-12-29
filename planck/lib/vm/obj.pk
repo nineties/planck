@@ -10,9 +10,10 @@ import native
 "   object in the words h.w of the heap, a multiple of 8. An object is a "
 "   header, size << 6 | kind << 2 | r << 1 | 1, and size words. The kinds "
 "   are Big, Float, Complex, String, Symbol, MExpr, Array, Plain, Lambda, "
-"   Fusion, Builtin, Cont, Env, Type, List and Data, numbered 0 to 15 as "
-"   in the header. The words 0 to 16 of the heap are the roots of "
-"   the image (7 to 16 are the types of the values that kind_of cannot tell: "
+"   Fusion, Builtin, Cont, Env, Type, List, Data and Frozen, numbered 0 "
+"   to 16; the bit 4 of the number is the bit 63 of the header. A Frozen "
+"   has the words of an Array. The words 0 to 16 of the heap are the roots of "
+"   the image (5 is the type of a Frozen, and 7 to 16 are the types of the values that kind_of cannot tell: "
 "   the type of an integer, a string, a symbol, an M-expression, a "
 "   function, an array, a plain array, a float, a complex number and a "
 "   list). A List is, as in planck0, an object of no word, the empty "
@@ -67,7 +68,7 @@ module obj {
         fn is_int(v: u64) -> u64 { v & 1 }
 
         fn kind_from(n: u64) -> Kind {
-            match n & 15 {
+            match (n & 15) | ((n >> 57) & 16) {
                 0 => Kind::Big,
                 1 => Kind::Float,
                 2 => Kind::Complex,
@@ -83,13 +84,14 @@ module obj {
                 12 => Kind::Env,
                 13 => Kind::Type,
                 14 => Kind::List,
-                _ => Kind::Data
+                15 => Kind::Data,
+                _ => Kind::Frozen
             }
         }
 
         fn kind_of(h: *Heap, v: u64) -> Kind { kind_from(h.w[v >> 3] >> 2) }
 
-        fn obj_size(h: *Heap, v: u64) -> u64 { h.w[v >> 3] >> 6 }
+        fn obj_size(h: *Heap, v: u64) -> u64 { (h.w[v >> 3] << 1) >> 7 }
 
         fn obj_get(h: *Heap, o: u64, j: u64) -> u64 { h.w[(o >> 3) + j] }
 
@@ -138,7 +140,8 @@ module obj {
         }
 
         fn alloc_obj(h: *Heap, kind: Kind, size: u64) -> u64 {
-            let head = size * 64 + (kind as u64) * 4 + 1;
+            let k = kind as u64;
+            let head = ((k >> 4) << 63) | (size * 64 + (k & 15) * 4 + 1);
             h.allocated = h.allocated + (1 + size) * 8;
             let at = h.free;
             if size < h.big_size && at + 1 + size <= h.ne {
@@ -446,7 +449,7 @@ module obj {
             if k == Kind::Big { return big_same(h, a, b); }
             if k == Kind::String { return str_eq(h, a, b); }
             if k == Kind::MExpr { return ve_slots(h, a, b, 1); }
-            if k == Kind::Array { return ve_slots(h, a, b, 2); }
+            if k == Kind::Array || k == Kind::Frozen { return ve_slots(h, a, b, 2); }
             if k == Kind::List { return ve_list(h, a, b); }
             if k == Kind::Plain { return ve_words(h, a, b); }
             if k == Kind::Data {
@@ -528,6 +531,7 @@ module obj {
             if k == Kind::Symbol { return mixh(4, key_hash(h, obj_get(h, v, 1))); }
             if k == Kind::MExpr { return vh_slots(h, 5, v, 1); }
             if k == Kind::Array { return vh_slots(h, 6, v, 2); }
+            if k == Kind::Frozen { return vh_slots(h, 16, v, 2); }
             if k == Kind::List { return vh_list(h, v); }
             if k == Kind::Plain {
                 let mut r = 7 as u64;
@@ -637,6 +641,7 @@ module obj {
                 Kind::Symbol => h.w[9],
                 Kind::MExpr => h.w[10],
                 Kind::Array => h.w[12],
+                Kind::Frozen => h.w[5],
                 Kind::Plain => h.w[13],
                 Kind::Float => h.w[14],
                 Kind::Complex => h.w[15],

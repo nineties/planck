@@ -6,6 +6,7 @@ import native
 "   builtins of planck0 on arrays, lists, packed arrays, equality and "
 "   hashes, written in native: p_equal, p_not_equal, p_identical, p_hash, "
 "   p_array_new, p_array_get, p_array_set, p_array_len, p_array_copy, "
+"   p_array_freeze, "
 "   p_list_new, p_list_cons, p_list_is_empty, p_list_head, p_list_tail, "
 "   p_packedarray_new_u8, p_packedarray_new_u16, p_packedarray_new_i32, "
 "   p_packedarray_new_i8, p_packedarray_new_i16, p_packedarray_new_u32, "
@@ -15,7 +16,9 @@ import native
 "   arguments of the builtin of planck0 of the same name without p_, and "
 "   returns the same value. equal and not_equal are value_equal of "
 "   obj::program; identical is true for the same reference and for two "
-"   Big or two Float of the same bits; hash is value_hash of obj::program "
+"   Big or two Float of the same bits; array_freeze(a) is a new Frozen of "
+"   the elements of the Array a, which array_get, array_len and the source "
+"   of array_copy take as they take an Array; hash is value_hash of obj::program "
 "   below 2^28. A list is a List and a packed array is a Plain of "
 "   obj::program. An element of "
 "   i64 or u64 out of the range of an integer of obj::program is a Big. "
@@ -69,6 +72,8 @@ module prim_array {
 
         fn p_hash(h: *Heap, x: u64) -> u64 { mk_int((value_hash(h, x) & 268435455) as i64) }
 
+        fn pa_is_array(h: *Heap, a: u64) -> u64 { is_kind(h, a, Kind::Array) | is_kind(h, a, Kind::Frozen) }
+
         fn p_array_new(h: *Heap, n: u64) -> u64 {
             if ps_is_num(h, n) == 0 { return fail_value(h, "array_new: integer is expected: ", n) as u64; }
             let len = ps_index(n);
@@ -84,7 +89,7 @@ module prim_array {
         }
 
         fn p_array_get(h: *Heap, a: u64, i: u64) -> u64 {
-            if is_kind(h, a, Kind::Array) == 0 { return fail_value(h, "array_get: Array is expected: ", a) as u64; }
+            if pa_is_array(h, a) == 0 { return fail_value(h, "array_get: Array is expected: ", a) as u64; }
             if ps_is_num(h, i) == 0 { return fail_value(h, "array_get: integer is expected: ", i) as u64; }
             let n = ps_index(i);
             if n < 0 || n >= (obj_size(h, a) - 1) as i64 { return fail_value(h, "array_get: index out of range: ", i) as u64; }
@@ -101,13 +106,25 @@ module prim_array {
         }
 
         fn p_array_len(h: *Heap, a: u64) -> u64 {
-            if is_kind(h, a, Kind::Array) == 0 { return fail_value(h, "array_len: Array is expected: ", a) as u64; }
+            if pa_is_array(h, a) == 0 { return fail_value(h, "array_len: Array is expected: ", a) as u64; }
             mk_int((obj_size(h, a) - 1) as i64)
+        }
+
+        fn p_array_freeze(h: *Heap, a: u64) -> u64 {
+            if is_kind(h, a, Kind::Array) == 0 { return fail_value(h, "array_freeze: Array is expected: ", a) as u64; }
+            let n = obj_size(h, a);
+            let r = alloc_obj(h, Kind::Frozen, n);
+            let mut j = 2 as u64;
+            while j <= n {
+                obj_put(h, r, j, obj_get(h, a, j));
+                j = j + 1;
+            }
+            r
         }
 
         fn p_array_copy(h: *Heap, dst: u64, di: u64, src: u64, si: u64, n: u64) -> u64 {
             if is_kind(h, dst, Kind::Array) == 0 { return fail_value(h, "array_copy: Array is expected: ", dst) as u64; }
-            if is_kind(h, src, Kind::Array) == 0 { return fail_value(h, "array_copy: Array is expected: ", src) as u64; }
+            if pa_is_array(h, src) == 0 { return fail_value(h, "array_copy: Array is expected: ", src) as u64; }
             if ps_is_num(h, di) == 0 { return fail_value(h, "array_copy: integer is expected: ", di) as u64; }
             if ps_is_num(h, si) == 0 { return fail_value(h, "array_copy: integer is expected: ", si) as u64; }
             if ps_is_num(h, n) == 0 { return fail_value(h, "array_copy: integer is expected: ", n) as u64; }

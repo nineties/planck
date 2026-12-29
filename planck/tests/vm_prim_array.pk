@@ -521,4 +521,70 @@ if (prim_array_selected(5)) check(run_gc(native{| import "planck/lib/vm/types.na
         0
     } |}), (0, ""))
 
+section("immutable arrays")
+if (prim_array_selected(6)) check(run(native{| import "planck/lib/vm/types.native";
+    extern fn heap_new(words: u64, nursery: u64, tab_cap: u64, rem_cap: u64, rec_cap: u64) -> *Heap;
+    extern fn mk_int(n: i64) -> u64;
+    extern fn sy(h: *Heap, t: [u8]) -> u64;
+    extern fn mx2(h: *Heap, head: u64, a: u64, b: u64) -> u64;
+    extern fn arr2(h: *Heap, a: u64, b: u64) -> u64;
+    extern fn obj_get(h: *Heap, o: u64, j: u64) -> u64;
+    extern fn is_kind(h: *Heap, v: u64, k: Kind) -> u64;
+    extern fn p_equal(h: *Heap, a: u64, b: u64) -> u64;
+    extern fn p_identical(h: *Heap, a: u64, b: u64) -> u64;
+    extern fn p_hash(h: *Heap, x: u64) -> u64;
+    extern fn p_array_new(h: *Heap, n: u64) -> u64;
+    extern fn p_array_get(h: *Heap, a: u64, i: u64) -> u64;
+    extern fn p_array_set(h: *Heap, a: u64, i: u64, v: u64) -> u64;
+    extern fn p_array_len(h: *Heap, a: u64) -> u64;
+    extern fn p_array_copy(h: *Heap, dst: u64, di: u64, src: u64, si: u64, n: u64) -> u64;
+    extern fn p_array_freeze(h: *Heap, a: u64) -> u64;
+
+    fn main() -> i64 {
+        let h = heap_new(65536, 16384, 1024, 256, 256);
+        let t = sy(h, "true");
+        let f = sy(h, "false");
+        let none = sy(h, "none");
+        let zero = mk_int(0);
+        let one = mk_int(1);
+        let a = arr2(h, mk_int(1), mk_int(2));
+        let c = p_array_freeze(h, a);
+        if is_kind(h, c, Kind::Frozen) != 1 || is_kind(h, a, Kind::Array) != 1 { return 1; }
+        if p_array_len(h, c) != mk_int(2) || p_array_get(h, c, one) != mk_int(2) { return 2; }
+        if p_equal(h, a, c) != f || p_equal(h, c, a) != f { return 3; }
+        if p_array_set(h, a, zero, mk_int(9)) != none || p_array_get(h, a, zero) != mk_int(9) { return 4; }
+        if p_array_get(h, c, zero) != mk_int(1) { return 5; }
+
+        let same = p_array_freeze(h, arr2(h, mk_int(1), mk_int(2)));
+        if p_equal(h, c, same) != t || p_identical(h, c, same) != f || p_hash(h, c) != p_hash(h, same) { return 6; }
+        if p_equal(h, c, p_array_freeze(h, a)) != f { return 7; }
+        if p_equal(h, c, p_array_freeze(h, p_array_new(h, one))) != f { return 8; }
+        if p_hash(h, c) == p_hash(h, arr2(h, mk_int(1), mk_int(2))) { return 9; }
+
+        let inner = arr2(h, mk_int(3), mk_int(4));
+        let outer = p_array_freeze(h, arr2(h, inner, zero));
+        if p_array_get(h, outer, zero) != inner { return 10; }
+        p_array_set(h, p_array_get(h, outer, zero), one, mk_int(8));
+        if p_array_get(h, inner, one) != mk_int(8) { return 11; }
+
+        let foo = sy(h, "Foo");
+        let m = mx2(h, foo, c, mk_int(3));
+        if obj_get(h, m, 2) != c || p_equal(h, m, mx2(h, foo, same, mk_int(3))) != t { return 12; }
+        if p_hash(h, m) != p_hash(h, mx2(h, foo, same, mk_int(3))) { return 13; }
+
+        let empty = p_array_freeze(h, p_array_new(h, zero));
+        if p_array_len(h, empty) != zero || p_equal(h, empty, p_array_freeze(h, p_array_new(h, zero))) != t { return 14; }
+        let dst = p_array_new(h, mk_int(3));
+        if p_array_copy(h, dst, one, c, zero, mk_int(2)) != none { return 15; }
+        if p_array_get(h, dst, zero) != none || p_array_get(h, dst, one) != mk_int(1) || p_array_get(h, dst, mk_int(2)) != mk_int(2) { return 16; }
+
+        p_array_set(h, c, zero, mk_int(7));
+        p_array_copy(h, c, zero, a, zero, one);
+        p_array_get(h, c, mk_int(2));
+        p_array_freeze(h, mk_int(5));
+        p_array_freeze(h, sy(h, "x"));
+        if p_array_get(h, c, zero) != mk_int(1) { return 17; }
+        0
+    } |}), (0, "array_set: Array is expected: A\narray_copy: Array is expected: A\narray_get: index out of range: I\narray_freeze: Array is expected: I\narray_freeze: Array is expected: E\n"))
+
 finish()

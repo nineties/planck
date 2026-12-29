@@ -40,4 +40,31 @@ check(run(native{| import "planck/lib/vm/types.native";
         0
     } |}), 0)
 
+section("the builtin array_freeze")
+check(run(native{| import "planck/lib/vm/types.native";
+    extern fn alloc(n: u64) -> *u8;
+    extern fn builtin_count() -> u64;
+    extern fn builtin_name(id: u64, arity: *u64) -> [u8];
+    extern fn builtin_writes_outside(id: u64) -> u64;
+    extern fn builtin_reads_outside(id: u64) -> u64;
+    extern fn builtin_reads_file(id: u64) -> u64;
+    fn main() -> i64 {
+        let id = BuiltinId::ArrayFreeze as u64;
+        if BuiltinId::CallResidual as u64 != 95 || id != 96 { return 1; }
+        if builtin_count() != 97 { return 2; }
+        let arity = alloc(8) as *u64;
+        let name = builtin_name(id, arity);
+        let want = "array_freeze";
+        if arity[0] != 1 || name.len != want.len { return 3; }
+        let p = name.ptr;
+        let q = want.ptr;
+        let mut i = 0 as u64;
+        while i < want.len {
+            if p[i] != q[i] { return 4; }
+            i = i + 1;
+        }
+        if builtin_writes_outside(id) != 0 || builtin_reads_outside(id) != 0 || builtin_reads_file(id) != 0 { return 5; }
+        0
+    } |}), 0)
+
 finish()

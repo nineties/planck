@@ -45,6 +45,7 @@ module gc {
                 Kind::List => 1,
                 Kind::Type => if j >= 2 { 1 } else { 0 },
                 Kind::Array => if j >= 2 { 1 } else { 0 },
+                Kind::Frozen => if j >= 2 { 1 } else { 0 },
                 Kind::Lambda => if j >= 2 { 1 } else { 0 },
                 Kind::Fusion => if j >= 2 { 1 } else { 0 },
                 Kind::Data => if j >= 2 { 1 } else { 0 },
@@ -73,7 +74,7 @@ module gc {
             if h.major == 0 && idx < h.ns { return v; }
             let hd = h.w[idx];
             if (hd & 2) != 0 { return (hd >> 2) * 8; }
-            let n = 1 + (hd >> 6);
+            let n = 1 + ((hd << 1) >> 7);
             let tc = h.t_top;
             let mut i = 0 as u64;
             while i < n {
@@ -89,7 +90,7 @@ module gc {
         fn scan(h: *Heap, a: *u64, at: u64) -> u64 {
             let hd = a[at];
             let kind = kind_from(hd >> 2);
-            let size = hd >> 6;
+            let size = (hd << 1) >> 7;
             if has_slots(kind) == 1 {
                 let mut j = 1 as u64;
                 while j <= size {

@@ -12,8 +12,8 @@ import native
 "   numbers of the builtins that wrap and unwrap the values of a type made "
 "   by type of planck0, 93 and 94. call_residual, which calls the "
 "   residual program that interp::program is joined to, has the number "
-"   95. builtin_name(id, arity) gives the name "
-"   of the builtin of the number id below 93, the name that planck0 gives "
+"   95, and array_freeze has the number 96. builtin_name(id, arity) gives the name "
+"   of the builtin of the number id below 93 or 96, the name that planck0 gives "
 "   it with defprim or the name of the float builtin, and puts its number "
 "   of arguments in arity[0]. A program that uses them declares them "
 "   with extern fn and joins it with asm::link to builtin::program. "
@@ -23,7 +23,7 @@ import native
 "   gc_allocated_bytes; builtin_reads_file(id) is 1 for os_read_file and "
 "   os_read_bytes. Each is 0 for the other numbers. "
 "   builtin_count() is the number of the builtins, one more than the "
-"   number of call_residual. "
+"   number of array_freeze. "
 "   builtin_refusal(seen) gives the name of the builtin of the lowest "
 "   number below builtin_count() whose bit is set in the two words of "
 "   seen, bit i of "
@@ -39,7 +39,7 @@ module builtin {
 
         fn unwrap_id() -> u64 { BuiltinId::Unwrap as u64 }
 
-        fn builtin_count() -> u64 { BuiltinId::CallResidual as u64 + 1 }
+        fn builtin_count() -> u64 { BuiltinId::ArrayFreeze as u64 + 1 }
 
         fn builtin_writes_outside(id: u64) -> u64 {
             if id == BuiltinId::OsPut as u64 { return 1; }
@@ -176,6 +176,7 @@ module builtin {
             if id == BuiltinId::Fcos as u64 { arity[0] = 1; return "fcos"; }
             if id == BuiltinId::Fpow as u64 { arity[0] = 2; return "fpow"; }
             if id == BuiltinId::Fatan2 as u64 { arity[0] = 2; return "fatan2"; }
+            if id == BuiltinId::ArrayFreeze as u64 { arity[0] = 1; return "array_freeze"; }
             arity[0] = 0;
             ""
         }
