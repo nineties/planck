@@ -34,11 +34,12 @@ import string
 "   Array, PackedArray, Float, Complex and List, and defines as global "
 "   variables the types Int, String, Symbol, MExpr, List, Function, Array, "
 "   PackedArray, Float, Complex and Type and every builtin of "
-"   builtin_name of builtin::program under its name, and call_residual. "
+"   builtin_name of builtin::program under its name, call_residual, and "
+"   eval_global, which is the builtin eval until init.pk defines it. "
 "   Then it reads "
 "   planck/init.pk as planck0 does: it calls the global variable parse "
 "   with the text that is left and, until parse gives Eof{}, the global "
-"   variable eval with each M-expression and env_global(). When it is given an argument, "
+"   variable eval_global with each M-expression and env_global(). When it is given an argument, "
 "   it reads the file of the first argument in the same way, so that a "
 "   parse that the file puts in the global variable parse reads the "
 "   expressions after it. Like load, it answers Origin{} performed by "
@@ -265,6 +266,7 @@ module main {
         }
 
         fn mn_builtins(h: *Heap) -> i64 {
+            mn_define(h, "eval_global", new_builtin(h, BuiltinId::Eval as u64, 2, mn_sym(h, "eval_global")));
             let arity = alloc(8) as *u64;
             let mut id = 0 as u64;
             while id < BuiltinId::Wrap as u64 {
@@ -461,7 +463,7 @@ module main {
                 } else {
                     if mn_has_head(h, e, "SyntaxError") == 1 { mn_syntax_error(h, path, e); }
                     let env = mn_expr2(h, "Apply", mn_sym(h, "env_global"), mn_none_args(h));
-                    let call = mn_expr2(h, "Apply", mn_sym(h, "eval"), mn_expr2(h, "Tuple", mn_expr1(h, "Quote", e), env));
+                    let call = mn_expr2(h, "Apply", mn_sym(h, "eval_global"), mn_expr2(h, "Tuple", mn_expr1(h, "Quote", e), env));
                     let u = mn_keep(h, mn_expr2(h, "Do", call, mn_expr1(h, "Quote", mexpr_arg(h, r, 1))), mn_expr2(h, "Tuple", source, path), ctx);
                     text = mexpr_arg(h, u, 0);
                     source = mexpr_arg(h, mexpr_arg(h, u, 1), 0);
