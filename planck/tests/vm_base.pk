@@ -2,6 +2,7 @@
 
 import test (*)
 import vm::main
+import error
 import os
 import packedarray
 import string
@@ -26,9 +27,9 @@ main::write_executable(exe, preload = ["planck/init.pk", pre], base = base)
 from := unwrap(os::read_bytes(base))
 out := unwrap(os::read_bytes(exe))
 
-run(src) := {
+run(path, src) := {
     unwrap(os::write_file("tmp-vm-base.pk", src))
-    r := unwrap(os::run(f"./{exe}", Tuple{"tmp-vm-base.pk"}, "", ""))
+    r := unwrap(os::run(f"./{path}", Tuple{"tmp-vm-base.pk"}, "", ""))
     (r[0], r[1], r[2])
 }
 
@@ -42,4 +43,118 @@ for (i in 0..383647) if ((i < 96 or i >= 112) and out[i] != from[i]) differ = di
 check(differ, 0)
 
 section("a program run on the heap of the preloaded programs")
-check(run("print(base_answer)\nprint(1 + 2 * 3)\n"), (0, "42\n7\n", ""))
+check(run(exe, "print(base_answer)\nprint(1 + 2 * 3)\n"), (0, "42\n7\n", ""))
+
+put_at(bs, at, v, k) := {
+    w := v
+    for (i in 0..k - 1) {
+        bs[at + i] = w % 256
+        w = w // 256
+    }
+}
+
+symbol_places(bs) := {
+    headers_at := number_at(bs, 40, 8)
+    found := []
+    for (k in 0..number_at(bs, 60, 2) - 1) if (number_at(bs, headers_at + 64 * k + 4, 4) == 2) {
+        symbols_at := number_at(bs, headers_at + 64 * k + 24, 8)
+        strings_at := number_at(bs, headers_at + 64 * number_at(bs, headers_at + 64 * k + 40, 4) + 24, 8)
+        for (i in 1..number_at(bs, headers_at + 64 * k + 32, 8) // 24 - 1) {
+            at := strings_at + number_at(bs, symbols_at + 24 * i, 4)
+            name := ""
+            while (bs[at] != 0) {
+                name = string::concat(name, string::char(bs[at]))
+                at = at + 1
+            }
+            found = found.append([(name, number_at(bs, symbols_at + 24 * i + 8, 8) - number_at(bs, 80, 8), number_at(bs, symbols_at + 24 * i + 16, 8))])
+        }
+    }
+    found
+}
+
+with_table(bs, symbols) := {
+    size := packedarray::len(bs)
+    strings_at := size
+    strings_size := 1
+    for (s in symbols) strings_size = strings_size + string::length(s[0]) + 1
+    symbols_at := strings_at + strings_size
+    headers_at := symbols_at + 24 * (symbols.length() + 1)
+    made := packedarray::new_u8(headers_at + 64 * 3)
+    for (i in size..packedarray::len(made) - 1) made[i] = 0
+    packedarray::copy(made, 0, bs, 0, size)
+    name_at := 1
+    k := 1
+    for (s in symbols) {
+        for (i in 0..string::length(s[0]) - 1) made[strings_at + name_at + i] = string::char_code(s[0], i)
+        put_at(made, symbols_at + 24 * k, name_at, 4)
+        put_at(made, symbols_at + 24 * k + 8, number_at(bs, 80, 8) + s[1], 8)
+        name_at = name_at + string::length(s[0]) + 1
+        k = k + 1
+    }
+    put_at(made, headers_at + 64 + 4, 3, 4)
+    put_at(made, headers_at + 64 + 24, strings_at, 8)
+    put_at(made, headers_at + 64 + 32, strings_size, 8)
+    put_at(made, headers_at + 128 + 4, 2, 4)
+    put_at(made, headers_at + 128 + 24, symbols_at, 8)
+    put_at(made, headers_at + 128 + 32, 24 * (symbols.length() + 1), 8)
+    put_at(made, headers_at + 128 + 40, 1, 4)
+    put_at(made, 40, headers_at, 8)
+    put_at(made, 60, 3, 2)
+    made
+}
+
+section("a base with a symbol table")
+check(symbol_places(out), [])
+named := "tmp-vm-base-named.bin"
+empty := "tmp-vm-base-empty.bin"
+again := "tmp-vm-base-again.bin"
+unwrap(os::write_bytes(named, with_table(out, [("mn_preload", 1), ("mn_image.bytes", 383648), ("mn_preload_main", 21328), ("mn_preload_main2", 2)])))
+main::write_executable(empty, base = named)
+emptied := unwrap(os::read_bytes(empty))
+check(number_at(emptied, 96, 8), 383656)
+check(symbol_places(emptied), [("mn_image.bytes", 383648, 8), ("mn_preload_main", 21328, 0)])
+main::write_executable(again, preload = ["planck/init.pk", pre], base = empty)
+rewritten := unwrap(os::read_bytes(again))
+check(symbol_places(rewritten), [("mn_image.bytes", 383648, packedarray::len(out) - 383648), ("mn_preload_main", 21328, 0)])
+changed := 0
+for (i in 0..packedarray::len(out) - 1) if ((i < 40 or i >= 64) and rewritten[i] != out[i]) changed = changed + 1
+check(changed, 0)
+check(run(again, "print(base_answer)\nprint(1 + 2 * 3)\n"), (0, "42\n7\n", ""))
+
+section("a base whose places are not known")
+bad := "tmp-vm-base-bad.bin"
+refusal(bs) := {
+    unwrap(os::write_bytes(bad, bs))
+    stop := panic
+    panic = msg -> error::at(none, msg)
+    r := match error::catch(() -> main::write_executable("tmp-vm-base-refused.bin", base = bad)) {
+        Ok{_} -> "written"
+      | Error{_, msg} -> msg
+    }
+    panic = stop
+    r
+}
+refused := f"main::write_executable: {bad} is not an executable whose places of the entry and the heap write_executable knows"
+places := [("mn_image.bytes", 383648), ("mn_preload_main", 21328)]
+tabled := with_table(out, places)
+sections_at := number_at(tabled, 40, 8)
+altered(at, v, k) := {
+    made := packedarray::new_u8(packedarray::len(tabled))
+    packedarray::copy(made, 0, tabled, 0, packedarray::len(tabled))
+    put_at(made, at, v, k)
+    made
+}
+text := packedarray::new_u8(1000)
+for (i in 0..999) text[i] = 65
+check(refusal(tabled), "written")
+check(refusal(altered(129, 21328 - 133, 4)), refused)
+check(refusal(with_table(out, [("mn_image.bytes", 383648)])), refused)
+check(refusal(with_table(out, [("mn_preload_main", 21328)])), refused)
+check(refusal(text), refused)
+check(refusal(altered(0, 0, 1)), refused)
+check(refusal(altered(40, packedarray::len(tabled) - 10, 8)), refused)
+check(refusal(altered(sections_at + 128 + 40, 99, 4)), refused)
+check(refusal(altered(sections_at + 128 + 32, 1000000000, 8)), refused)
+check(refusal(altered(sections_at + 64 + 24, 1000000000, 8)), refused)
+
+finish()

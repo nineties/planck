@@ -21,6 +21,8 @@ import vm::compile
 import vm::reader
 import vm::print
 import os
+import bytes
+import struct
 import packedarray
 import list
 import string
@@ -77,8 +79,34 @@ import string
 "   the VM: it copies the executable at the path b, a released Planck, to "
 "   path with its heap replaced by the heap that preload leaves, and fails "
 "   with main::write_executable: when it does not know where the entry and "
-"   the heap of b are. "
+"   the heap of b are. An executable written without base has after its "
+"   segment an ELF symbol table with mn_preload_main, the entry of the run "
+"   of preload, and mn_image.bytes, the heap. The places of b are read from "
+"   its symbol table; a b without one has to be Planck v0.6.0. The "
+"   executable written on b has a symbol table when b has one. "
 module main {
+    Struct{symbol_entry,
+        (st_name, u32),
+        (st_info, u8),
+        (st_other, u8, 0),
+        (st_shndx, u16),
+        (st_value, u64),
+        (st_size, u64)
+    }
+
+    Struct{section_header,
+        (sh_name, u32),
+        (sh_type, u32),
+        (sh_flags, u64, 0),
+        (sh_addr, u64, 0),
+        (sh_offset, u64),
+        (sh_size, u64),
+        (sh_link, u32, 0),
+        (sh_info, u32, 0),
+        (sh_addralign, u64, 1),
+        (sh_entsize, u64, 0)
+    }
+
     export program := native{|
         import "planck/lib/vm/types.native";
         extern fn alloc(n: u64) -> *u8;
@@ -645,6 +673,92 @@ module main {
             }
             w
         }
+        put_at(bs, at, v, k) := {
+            w := v
+            for (i in 0..k - 1) {
+                bs[at + i] = w % 256
+                w = w // 256
+            }
+        }
+        entry_at := 24
+        sections_at := 40
+        section_count_at := 60
+        section_names_at := 62
+        vaddr_at := 80
+        filesz_at := 96
+        memsz_at := 104
+        symtab_type := 2
+        place_of(exe, name) := {
+            size := packedarray::len(exe)
+            origin := number_at(exe, vaddr_at, 8)
+            headers_at := number_at(exe, sections_at, 8)
+            count := number_at(exe, section_count_at, 2)
+            section(k, field, n) := number_at(exe, headers_at + k * section_header::size + section_header::offset_of(field), n)
+            named(at) := {
+                n := string::length(name)
+                same := exe[at + n] == 0
+                for (i in 0..n - 1) if (exe[at + i] != string::char_code(name, i)) same = false
+                same
+            }
+            place := none
+            if (headers_at + count * section_header::size <= size) for (k in 0..count - 1) if (section(k, 'sh_type, 4) == symtab_type) {
+                symbols_at := section(k, 'sh_offset, 8)
+                symbols_size := section(k, 'sh_size, 8)
+                strings := section(k, 'sh_link, 4)
+                strings_at := if (strings < count) section(strings, 'sh_offset, 8) else size
+                strings_size := if (strings < count) section(strings, 'sh_size, 8) else 0
+                if (symbols_at + symbols_size <= size and strings_at + strings_size <= size) for (i in 1..symbols_size // symbol_entry::size - 1) {
+                    at := symbols_at + i * symbol_entry::size
+                    name_at := number_at(exe, at + symbol_entry::offset_of('st_name), 4)
+                    if (name_at + string::length(name) < strings_size and named(strings_at + name_at)) place = number_at(exe, at + symbol_entry::offset_of('st_value), 8) - origin
+                }
+            }
+            place
+        }
+        with_symbols(exe, preload_at, image_at) := {
+            size := packedarray::len(exe)
+            origin := number_at(exe, vaddr_at, 8)
+            start := number_at(exe, entry_at, 8) - origin
+            strings := bytes::new()
+            strings.u8(0)
+            name(s) := {
+                at := strings.len()
+                strings.string(s)
+                strings.u8(0)
+                at
+            }
+            symbols := bytes::new()
+            symbols.zeros(symbol_entry::size)
+            local_object := 1
+            global_func := 18
+            symbol_entry::pack(symbols, st_name = name("mn_image.bytes"), st_info = local_object, st_shndx = 1, st_value = origin + image_at, st_size = size - image_at)
+            symbol_entry::pack(symbols, st_name = name("mn_preload_main"), st_info = global_func, st_shndx = 1, st_value = origin + preload_at, st_size = 0)
+            text_name := name(".text")
+            symtab_name := name(".symtab")
+            strtab_name := name(".strtab")
+            tail := bytes::new()
+            align() := {
+                while ((size + tail.len()) % 8 != 0) tail.u8(0)
+            }
+            align()
+            symbols_at := size + tail.len()
+            tail.append(symbols)
+            strings_at := size + tail.len()
+            tail.append(strings)
+            align()
+            headers_at := size + tail.len()
+            tail.zeros(section_header::size)
+            section_header::pack(tail, sh_name = text_name, sh_type = 1, sh_flags = 7, sh_addr = origin + start, sh_offset = start, sh_size = size - start)
+            section_header::pack(tail, sh_name = symtab_name, sh_type = symtab_type, sh_offset = symbols_at, sh_size = symbols.len(), sh_link = 3, sh_info = 2, sh_addralign = 8, sh_entsize = symbol_entry::size)
+            section_header::pack(tail, sh_name = strtab_name, sh_type = 3, sh_offset = strings_at, sh_size = strings.len())
+            out := packedarray::new_u8(size + tail.len())
+            packedarray::copy(out, 0, exe, 0, size)
+            packedarray::copy(out, size, tail.to_u8(), 0, tail.len())
+            put_at(out, sections_at, headers_at, 8)
+            put_at(out, section_count_at, 4, 2)
+            put_at(out, section_names_at, 3, 2)
+            out
+        }
         heap_of(text) := {
             n := string::length(text)
             hex(i) := {
@@ -687,36 +801,41 @@ module main {
             image(bytes) := asm::assemble_object(x86_64::machine, Prog{[Export{Func{"mn_image", [], [Addr{Reg{"a"}, "mn_image.bytes"}, Ret{Reg{"a"}}]}}], [Data{"mn_image.bytes", bytes}]})
             build((img, preloading) -> {
                 entry := if (preloading) "mn_preload_main" else "main"
-                bytes := list::range(0, packedarray::len(img)).map(i -> img[i])
-                os::write_bytes(path, elf::x86_64_executable(linker::link([lib, image(bytes)], [], entry, elf::code_address), entry))
+                linked := linker::link([lib, image(list::range(0, packedarray::len(img)).map(i -> img[i]))], [], entry, elf::code_address)
+                exe := elf::x86_64_executable(linked, entry)
+                size := packedarray::len(exe)
+                match linked {
+                    Image{code, symbols} -> {
+                        if (not(symbols.has("mn_preload_main"))) panic("main::write_executable: mn_preload_main is not defined")
+                        os::write_bytes(path, with_symbols(exe, size - code.length() + symbols.get("mn_preload_main", 0), size - packedarray::len(img)))
+                    }
+                }
                 os::chmod(path, 493)
             })
         } else {
             from := unwrap(os::read_bytes(base))
-            preload_at := 21328
-            main_at := 23344
-            image_at := 383648
             call_at := 128
-            filesz_at := 96
-            memsz_at := 104
-            known := packedarray::len(from) > image_at + 8 and from[call_at] == 232 and number_at(from, call_at + 1, 4) == main_at - (call_at + 5) and number_at(from, filesz_at, 8) == packedarray::len(from) and number_at(from, image_at, 8) <= 1
+            elf_magic := 1179403647
+            readable := packedarray::len(from) > call_at + 5 and number_at(from, 0, 4) == elf_magic
+            named_preload := if (readable) place_of(from, "mn_preload_main") else none
+            named_image := if (readable) place_of(from, "mn_image.bytes") else none
+            has_symbols := named_preload != none and named_image != none
+            preload_at := if (has_symbols) named_preload else 21328
+            image_at := if (has_symbols) named_image else 383648
+            main_at := if (readable) call_at + 5 + number_at(from, call_at + 1, 4) else 0
+            places_fit := if (has_symbols) preload_at > call_at and preload_at < image_at and main_at < image_at and main_at != preload_at and number_at(from, filesz_at, 8) >= image_at + 8
+                else readable and number_at(from, sections_at, 8) == 0 and main_at == 23344 and number_at(from, filesz_at, 8) == packedarray::len(from)
+            known := places_fit and packedarray::len(from) > image_at + 8 and from[call_at] == 232 and number_at(from, image_at, 8) <= 1
             if (not(known)) panic(f"main::write_executable: {base} is not an executable whose places of the entry and the heap write_executable knows")
             build((img, preloading) -> {
                 n := packedarray::len(img)
                 out := packedarray::new_u8(image_at + n)
                 packedarray::copy(out, 0, from, 0, image_at)
                 packedarray::copy(out, image_at, img, 0, n)
-                put(at, v, k) := {
-                    w := v
-                    for (i in 0..k - 1) {
-                        out[at + i] = w % 256
-                        w = w // 256
-                    }
-                }
-                put(filesz_at, image_at + n, 8)
-                put(memsz_at, image_at + n, 8)
-                put(call_at + 1, (if (preloading) preload_at else main_at) - (call_at + 5), 4)
-                os::write_bytes(path, out)
+                put_at(out, filesz_at, image_at + n, 8)
+                put_at(out, memsz_at, image_at + n, 8)
+                put_at(out, call_at + 1, (if (preloading) preload_at else main_at) - (call_at + 5), 4)
+                os::write_bytes(path, if (has_symbols) with_symbols(out, preload_at, image_at) else out)
                 os::chmod(path, 493)
             })
         }
