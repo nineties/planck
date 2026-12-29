@@ -1632,8 +1632,8 @@ module pe {
             shadowed := union(listed, []).filter(x -> binds_in_prog([x]))
             pinned(e, out_of, writing) := {
                 loaded(x) := arg(arg(arg(arg(x, 1), 0), 1), 0)
-                calls_builtin(x, f) := is_call_of(x, f) and not(binds_in_prog([f])) and bindings_in_prog(f) == 0
-                import_eval(x) := calls_builtin(x, 'eval_global) and is_pair(arg(x, 1)) and
+                defined_in_prog(f) := binds_in_prog([f]) or bindings_in_prog(f) > 0
+                import_eval(x) := is_call_of(x, 'eval_global) and not(defined_in_prog('eval_global)) and is_pair(arg(x, 1)) and
                     is_call_of(arg(arg(x, 1), 0), '_import_defs) and is_pair(arg(arg(arg(x, 1), 0), 1)) and
                     is_load(loaded(x)) and is_head(arg(arg(arg(arg(x, 1), 0), 1), 1), 'Quote) and
                     arg(arg(x, 1), 1) == call('env_global, [])
@@ -1790,8 +1790,7 @@ module pe {
                 }
                 fun scan
                 fun callee
-                quoted_eval(x) := (calls_builtin(x, 'eval) or calls_builtin(x, 'eval_global)) and
-                    is_head(arg(x, 1), 'Tuple) and arity(arg(x, 1)) >= 1 and
+                quoted_eval(x) := (is_call_of(x, 'eval) or is_call_of(x, 'eval_global)) and is_head(arg(x, 1), 'Tuple) and arity(arg(x, 1)) >= 1 and
                     is_head(arg(arg(x, 1), 0), 'Quote) and arity(arg(arg(x, 1), 0)) == 1
                 fresh_call(v) := is_head(v, 'Apply) and arity(v) == 2 and is_head(arg(v, 1), 'Tuple) and
                     arity(arg(v, 1)) == 0 and (arg(v, 0) == member_of('table, 'new) and not(binds_in_prog(['table])) or
@@ -2053,6 +2052,12 @@ module pe {
                     else if (arg(v, 0) == 'unknown) halt()
                     else none
                 callee = (f, xs, c) -> reach(f, c, [], []).each(v -> count_call(v, xs, c))
+                scan_call(x, c) := if (not(is_head(arg(x, 1), 'Tuple))) halt()
+                    else {
+                        callee(arg(x, 0), parts(arg(x, 1)), c)
+                        scan(arg(x, 0), c)
+                        parts(arg(x, 1)).each(a -> scan(a, c))
+                    }
                 scan = (x, c) -> if (everything or type(x) != MExpr) none
                     else if (head(x) == 'Quote or head(x) == float_tag) none
                     else if (head(x) == 'QuasiQuote) (if (quiet) unquoted(x).each(a -> scan(a, c)) else halt())
@@ -2064,15 +2069,10 @@ module pe {
                         q := arg(arg(arg(x, 1), 0), 0)
                         if (free(q).any(n -> brought_all.member(n))) halt() else scan(q, ctx(q, 'quoted))
                         parts(arg(x, 1)).rest().each(a -> if (a != call('env_global, [])) scan(a, c))
+                        if (defined_in_prog(arg(x, 0))) scan_call(x, c) else none
                     } else if (writing and fresh_write(x)) parts(arg(x, 1)).each(a -> scan(a, c))
-                    else if (head(x) == 'Apply and arity(x) == 2) {
-                        if (not(is_head(arg(x, 1), 'Tuple))) halt()
-                        else {
-                            callee(arg(x, 0), parts(arg(x, 1)), c)
-                            scan(arg(x, 0), c)
-                            parts(arg(x, 1)).each(a -> scan(a, c))
-                        }
-                    } else if (lambda_form(x)) (if (lam_gone(arg(c, 9), x)) count_body(x, c, outer_bound(x, c)) else none)
+                    else if (head(x) == 'Apply and arity(x) == 2) scan_call(x, c)
+                    else if (lambda_form(x)) (if (lam_gone(arg(c, 9), x)) count_body(x, c, outer_bound(x, c)) else none)
                     else if (head(x) == 'Do) parts(x).foldl((d, s) -> {
                         scan(s, d)
                         add_dom(d, bound_by(s))

@@ -282,4 +282,16 @@ remainder := eval('remainder, own_env)
 r = eval(pe::specialize(own_eval, 'remainder, [('n, 7)]), own_env)
 check((with_mod_kept(() -> remainder(mod_to_fifty, 7, 5)), with_mod_kept(() -> r(mod_to_fifty, 5))), (55, 55))
 
+section("a program that binds eval to itself")
+swap() := eval(mod_to_fifty, env_global())
+same_eval := pe{|
+eval := eval
+remainder(e, n, y) := { eval('(swap()), e); int_mod(n, 3) + y }
+|}
+same_env := env_new()
+eval(same_eval, same_env)
+remainder = eval('remainder, same_env)
+r = eval(pe::specialize(same_eval, 'remainder, [('n, 7)]), same_env)
+check((with_mod_kept(() -> remainder(env_global(), 7, 5)), with_mod_kept(() -> r(env_global(), 5))), (55, 55))
+
 finish()
