@@ -1088,10 +1088,6 @@ module pe {
 
     is_run(a) := is_head(a, 'Run)
 
-    names_in(e, ns) := if (type(e) == Symbol) { if (ns.member(e)) [e] else [] }
-        else if (type(e) != MExpr or head(e) == 'Quote or is_slot(e)) []
-        else parts(e).foldl((acc, a) -> union(names_in(a, ns), acc), [])
-
     defines(d) := (is_head(d, 'Def) or is_head(d, 'Defun)) and arity(d) == 2
 
     assigns(d) := is_head(d, 'Set) and arity(d) == 2
@@ -1393,8 +1389,8 @@ module pe {
     expand(e, made) := if (type(e) != MExpr or head(e) == 'Quote) e
         else if (head(e) == 'Do) {
             es := parts(e).concat_map(s -> if (is_slot(s)) {
-                m := made.find(m -> arg(m, 0) == arg(s, 0))
-                if (m == none) [] else arg(m, 1).map(t -> expand(t, made))
+                stmts := made.get(arg(s, 0), none)
+                if (stmts == none) [] else stmts.map(t -> expand(t, made))
             } else [expand(s, made)])
             if (es.length() == 1) es.first() else term('Do, es)
         } else term(head(e), parts(e).map(a -> expand(a, made)))
@@ -3616,19 +3612,31 @@ module pe {
             }
 
             filled(body) := {
-                made := []
-                used := names_in(body, slots.concat_map(s -> arg(s, 1)))
+                made := table::new()
+                names := table::new()
+                used := table::new()
+                listed := 0
+                list_slots() := {
+                    n := slots.length()
+                    slots.take(n - listed).each(s -> arg(s, 1).each(x -> names.set(x, true)))
+                    listed = n
+                }
+                fun gather
+                gather = e -> if (type(e) == Symbol) { if (names.has(e)) used.set(e, true) else none }
+                    else if (type(e) != MExpr or head(e) == 'Quote or is_slot(e)) none
+                    else parts(e).each(gather)
+                list_slots()
+                gather(body)
                 again := true
                 while (again) {
                     again = false
                     for (s in slots) {
-                        if (not(made.any(m -> arg(m, 0) == arg(s, 0))) and
-                                (arg(s, 2) or arg(s, 1).any(n -> used.member(n)))) {
+                        if (not(made.has(arg(s, 0))) and (arg(s, 2) or arg(s, 1).any(n -> used.has(n)))) {
                             make := arg(s, 3)
                             stmts := make()
-                            names := slots.concat_map(s -> arg(s, 1))
-                            made = (arg(s, 0), stmts) :: made
-                            used = stmts.foldl((acc, t) -> union(names_in(t, names), acc), used)
+                            list_slots()
+                            made.set(arg(s, 0), stmts)
+                            stmts.each(gather)
                             again = true
                         } else 0
                     }
