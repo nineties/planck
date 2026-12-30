@@ -421,14 +421,6 @@ module pe {
         targets_at(e, false)
     }
 
-    bindings(e, x) := if (type(e) != MExpr) 0
-        else if (head(e) == 'Quote or head(e) == 'QuasiQuote) quoted_targets(e).filter(y -> y == x).length()
-        else {
-            n := if ((head(e) == 'Def or head(e) == 'Set or head(e) == 'Defun) and arity(e) > 0 and
-                pattern_names(arg(e, 0)).member(x)) 1 else 0
-            counted_parts(e).foldl((acc, a) -> acc + bindings(a, x), n)
-        }
-
     binding_table(e) := {
         counts := table::new()
         add(y) := counts.set(y, counts.get(y, 0) + 1)
