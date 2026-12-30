@@ -429,6 +429,22 @@ module pe {
             counted_parts(e).foldl((acc, a) -> acc + bindings(a, x), n)
         }
 
+    binding_table(e) := {
+        counts := table::new()
+        add(y) := counts.set(y, counts.get(y, 0) + 1)
+        fun tally
+        tally = x -> if (type(x) != MExpr) none
+            else if (head(x) == 'Quote or head(x) == 'QuasiQuote) quoted_targets(x).each(add)
+            else {
+                if ((head(x) == 'Def or head(x) == 'Set or head(x) == 'Defun) and arity(x) > 0)
+                    union(pattern_names(arg(x, 0)), []).each(add)
+                else none
+                counted_parts(x).each(tally)
+            }
+        tally(e)
+        counts
+    }
+
     one_symbol(e) := is_head(e, 'Tuple) and arity(e) == 1 and type(arg(e, 0)) == Symbol
 
     previous(f) := `Tuple{If{Apply{equal, Tuple{!f, none}}, _nomatch, !f}}
@@ -527,17 +543,24 @@ module pe {
         without_last_openings(run) := if (run == [] or not(opening(run.last()))) run
             else without_last_openings(run.take(run.length() - 1))
 
-        own_functions(run, seen, region) := {
-            own_function(f, run, seen, region) := {
+        counts := none
+
+        bindings_in_region(f) := {
+            if (counts == none) counts = binding_table(region) else none
+            counts.get(f, 0)
+        }
+
+        own_functions(run, seen) := {
+            own_function(f, run, seen) := {
                 mine := run.filter(s -> arg(s, 0) == f)
                 openings := mine.filter(opening).length()
-                bindings(region, f) == mine.length() and
+                bindings_in_region(f) == mine.length() and
                     (if (openings == 0) not(seen.member(f)) and mine.all(s -> head(s) == 'Defun)
                     else openings == 1 and opening(mine.first()))
             }
 
             names := run_names(run)
-            names != [] and names.all(f -> own_function(f, run, seen, region)) and
+            names != [] and names.all(f -> own_function(f, run, seen)) and
                 run.all(s -> opening(s) or clause_in(s) != none and
                     not(parts(arg(clause_in(s), 1)).concat_map(pattern_types).any(t -> names.member(t))))
         }
@@ -553,7 +576,7 @@ module pe {
         now := seen
         while (rest != []) {
             run := without_last_openings(leading(rest, function_statement))
-            if (run != [] and own_functions(run, now, region)) {
+            if (run != [] and own_functions(run, now)) {
                 names := run_names(run)
                 for (s in run) if (opening(s) and not(names.member(arg(s, 0)))) {
                     out = s :: out
@@ -1400,21 +1423,6 @@ module pe {
         }
         bound_in_prog := binders_of(prog)
         binds_in_prog(xs) := xs.any(x -> bound_in_prog.has(x))
-        binding_table(e) := {
-            counts := table::new()
-            add(y) := counts.set(y, counts.get(y, 0) + 1)
-            fun tally
-            tally = x -> if (type(x) != MExpr) none
-                else if (head(x) == 'Quote or head(x) == 'QuasiQuote) quoted_targets(x).each(add)
-                else {
-                    if ((head(x) == 'Def or head(x) == 'Set or head(x) == 'Defun) and arity(x) > 0)
-                        union(pattern_names(arg(x, 0)), []).each(add)
-                    else none
-                    counted_parts(x).each(tally)
-                }
-            tally(e)
-            counts
-        }
         binding_counts := none
         bindings_in_prog(x) := {
             if (binding_counts == none) binding_counts = binding_table(prog) else none
