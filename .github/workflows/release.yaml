@@ -33,31 +33,59 @@ jobs:
             out/planck
             out/planck.sha256
           if-no-files-found: error
-  runtests:
-    needs: build
-    uses: ./.github/workflows/runtests.yaml
-    with:
-      planck: planck-release
   same-bytes:
-    needs: [build, runtests]
+    needs: build
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - name: Download the built Planck
         uses: actions/download-artifact@v4
         with:
           name: planck-release
           path: out
-      - name: Download the VM that the built Planck built in the tests
-        uses: actions/download-artifact@v4
-        with:
-          name: planck-vm
-          path: vm-exe
-      - name: Check that the built Planck builds itself to the same bytes
+      - name: Check the built Planck
         run: |
           (cd out && sha256sum -c planck.sha256)
-          cmp out/planck vm-exe/planck-vm
+          chmod +x out/planck
+      - name: Build the VM with the built Planck
+        run: out/planck planck/tests/vm_main.pk out/rebuilt < /dev/null
+      - name: Check that the built Planck builds itself to the same bytes
+        run: cmp out/planck out/rebuilt
+  test:
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - title: core.pk
+            units: core.pk
+          - title: run_examples.pk 1/5
+            units: run_examples.pk ./planck-bin/planck 0 5
+          - title: run_examples.pk 2/5
+            units: run_examples.pk ./planck-bin/planck 1 5
+          - title: run_examples.pk 3/5
+            units: run_examples.pk ./planck-bin/planck 2 5
+          - title: run_examples.pk 4/5
+            units: run_examples.pk ./planck-bin/planck 3 5
+          - title: run_examples.pk 5/5
+            units: run_examples.pk ./planck-bin/planck 4 5
+    name: ${{ matrix.title }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download the built Planck
+        uses: actions/download-artifact@v4
+        with:
+          name: planck-release
+          path: planck-bin
+      - name: Check the built Planck
+        run: |
+          (cd planck-bin && sha256sum -c planck.sha256)
+          chmod +x planck-bin/planck
+      - name: Run the test
+        run: ./planck-bin/planck planck/tests/${{ matrix.units }} < /dev/null
   release:
-    needs: [build, runtests, same-bytes]
+    needs: [build, same-bytes, test]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
