@@ -696,6 +696,7 @@ module main {
         vaddr_at := 80
         filesz_at := 96
         memsz_at := 104
+        call_at := 128
         symtab_type := 2
         place_of(exe, name) := {
             size := packedarray::len(exe)
@@ -796,34 +797,41 @@ module main {
             for (i in 0..7) a[i] = 0
             a
         }
-        build(write) := {
-            if (preload == none) write(absent, false)
+        entry_of(exe) := call_at + 5 + number_at(exe, call_at + 1, 4)
+        build(from, main_at, preload_at, image_at, has_symbols) := {
+            write(img, start) := {
+                n := packedarray::len(img)
+                out := packedarray::new_u8(image_at + n)
+                packedarray::copy(out, 0, from, 0, image_at)
+                packedarray::copy(out, image_at, img, 0, n)
+                put_at(out, filesz_at, image_at + n, 8)
+                put_at(out, memsz_at, image_at + n, 8)
+                put_at(out, call_at + 1, start - (call_at + 5), 4)
+                os::write_bytes(path, if (has_symbols) with_symbols(out, preload_at, image_at) else out)
+                os::chmod(path, 493)
+            }
+            if (preload == none) write(absent, main_at)
             else {
-                write(absent, true)
+                write(absent, preload_at)
                 r := unwrap(os::run(path, mexpr_new('Tuple, preload.list_to_array()), "", ""))
                 if (r[0] != 0 or string::length(r[1]) == 0) panic(f"main::write_executable: {r[2]}")
-                write(heap_of(r[1]), false)
+                write(heap_of(r[1]), main_at)
             }
         }
         if (base == none) {
             lib := asm::assemble_object(x86_64::machine, asm::link([program, interp::program, compile::program, reader::program, printer::program, env::program, prim_str::program, prim_array::program, sys::program, builtin::program, num::program, gc::program, obj::program, bignum::program, fm::program, heap::program]))
-            image(bytes) := asm::assemble_object(x86_64::machine, Prog{[Export{Func{"mn_image", [], [Addr{Reg{"a"}, "mn_image.bytes"}, Ret{Reg{"a"}}]}}], [Data{"mn_image.bytes", bytes}]})
-            build((img, preloading) -> {
-                entry := if (preloading) "mn_preload_main" else "main"
-                linked := linker::link([lib, image(list::range(0, packedarray::len(img)).map(i -> img[i]))], [], entry, elf::code_address)
-                exe := elf::x86_64_executable(linked, entry)
-                size := packedarray::len(exe)
-                match linked {
-                    Image{code, symbols} -> {
-                        if (not(symbols.has("mn_preload_main"))) panic("main::write_executable: mn_preload_main is not defined")
-                        os::write_bytes(path, with_symbols(exe, size - code.length() + symbols.get("mn_preload_main", 0), size - packedarray::len(img)))
-                    }
+            image := asm::assemble_object(x86_64::machine, Prog{[Export{Func{"mn_image", [], [Addr{Reg{"a"}, "mn_image.bytes"}, Ret{Reg{"a"}}]}}], [Data{"mn_image.bytes", list::range(0, packedarray::len(absent)).map(i -> absent[i])}]})
+            linked := linker::link([lib, image], [], "main", elf::code_address)
+            exe := elf::x86_64_executable(linked, "main")
+            size := packedarray::len(exe)
+            match linked {
+                Image{code, symbols} -> {
+                    if (not(symbols.has("mn_preload_main"))) panic("main::write_executable: mn_preload_main is not defined")
+                    build(exe, entry_of(exe), size - code.length() + symbols.get("mn_preload_main", 0), size - packedarray::len(absent), true)
                 }
-                os::chmod(path, 493)
-            })
+            }
         } else {
             from := unwrap(os::read_bytes(base))
-            call_at := 128
             elf_magic := 1179403647
             readable := packedarray::len(from) > call_at + 5 and number_at(from, 0, 4) == elf_magic
             named_preload := if (readable) place_of(from, "mn_preload_main") else none
@@ -831,22 +839,12 @@ module main {
             has_symbols := named_preload != none and named_image != none
             preload_at := if (has_symbols) named_preload else 21328
             image_at := if (has_symbols) named_image else 383648
-            main_at := if (readable) call_at + 5 + number_at(from, call_at + 1, 4) else 0
+            main_at := if (readable) entry_of(from) else 0
             places_fit := if (has_symbols) preload_at > call_at and preload_at < image_at and main_at < image_at and main_at != preload_at and number_at(from, filesz_at, 8) >= image_at + 8
                 else readable and number_at(from, sections_at, 8) == 0 and main_at == 23344 and number_at(from, filesz_at, 8) == packedarray::len(from)
             known := places_fit and packedarray::len(from) > image_at + 8 and from[call_at] == 232 and number_at(from, image_at, 8) <= 1
             if (not(known)) panic(f"main::write_executable: {base} is not an executable whose places of the entry and the heap write_executable knows")
-            build((img, preloading) -> {
-                n := packedarray::len(img)
-                out := packedarray::new_u8(image_at + n)
-                packedarray::copy(out, 0, from, 0, image_at)
-                packedarray::copy(out, image_at, img, 0, n)
-                put_at(out, filesz_at, image_at + n, 8)
-                put_at(out, memsz_at, image_at + n, 8)
-                put_at(out, call_at + 1, (if (preloading) preload_at else main_at) - (call_at + 5), 4)
-                os::write_bytes(path, if (has_symbols) with_symbols(out, preload_at, image_at) else out)
-                os::chmod(path, 493)
-            })
+            build(from, main_at, preload_at, image_at, has_symbols)
         }
     }
 }
