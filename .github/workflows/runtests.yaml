@@ -66,10 +66,8 @@ jobs:
               exit 1
             fi
             echo "single=$name" >> "$GITHUB_OUTPUT"
-            if [ "$name" != vm_main.pk ]; then
-              matrix=$(units_of "$name" | jq -Rnc '{include: [inputs | {title: ., units: .}]}')
-              echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
-            fi
+            matrix=$(units_of "$name" | jq -Rnc '{include: [inputs | {title: ., units: .}]}')
+            echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           skipped="run_all.pk define_load.pk"
@@ -162,18 +160,34 @@ jobs:
           done
           echo "$files" | tee vm-files.txt
           echo "hash=$(sha256sum $files .github/planck-version | sha256sum | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - name: Take the released Planck when it is built from the same files
+        id: released
+        run: |
+          version=$(cat .github/planck-version)
+          if git fetch --depth 1 origin "refs/tags/$version:refs/tags/$version" && git diff --exit-code --stat "$version" HEAD -- $(cat vm-files.txt); then
+            mkdir -p vm-exe
+            cp planck-bin/planck vm-exe/planck-vm
+            echo "same=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "same=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Restore the executable of the VM
         id: restore-main
+        if: steps.released.outputs.same == 'false'
         uses: actions/cache/restore@v4
         with:
           path: vm-exe
           key: vm-main-built-by-planck-from-${{ steps.vm-files.outputs.hash }}
       - name: Build and test the executable of the VM from only the listed files
+        env:
+          SAME: ${{ steps.released.outputs.same }}
         run: |
           mkdir -p vm-exe vm-src
           xargs cp --parents -t vm-src < vm-files.txt
           ln -s ../vm-exe vm-src/vm-exe
-          if [ -e vm-exe/planck-vm ]; then
+          if [ "$SAME" = true ]; then
+            echo "VM: reused from the released $(cat .github/planck-version)"
+          elif [ -e vm-exe/planck-vm ]; then
             echo "VM: reused from the cache"
           else
             echo "VM: built from source"
@@ -181,7 +195,7 @@ jobs:
           cd vm-src
           ../planck-bin/planck planck/tests/vm_main.pk vm-exe/planck-vm < /dev/null
       - name: Save the executable of the VM
-        if: steps.restore-main.outputs.cache-hit != 'true'
+        if: steps.released.outputs.same == 'false' && steps.restore-main.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: vm-exe
@@ -241,7 +255,7 @@ jobs:
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     name: ${{ matrix.title }}
     env:
-      PLANCK: ${{ inputs.test && './planck-bin/planck' || './vm-exe/planck-vm' }}
+      PLANCK: ${{ needs.vm.result == 'success' && './vm-exe/planck-vm' || './planck-bin/planck' }}
     steps:
       - uses: actions/checkout@v4
       - name: Download Planck
@@ -258,7 +272,7 @@ jobs:
           name: planck-pe
           path: planck-bin
       - name: Download the executable of the VM
-        if: ${{ !inputs.test }}
+        if: needs.vm.result == 'success'
         uses: actions/download-artifact@v4
         with:
           name: planck-vm
@@ -289,7 +303,7 @@ jobs:
           chmod +x planck-bin/planck "$PLANCK"
           mkdir -p lib-objects
       - name: Prepare the stage
-        if: ${{ !inputs.test }}
+        if: needs.vm.result == 'success'
         run: |
           cat > "$RUNNER_TEMP/stage.pk" <<'EOF'
           import os
@@ -312,7 +326,13 @@ jobs:
                 if [ $# = 0 ]; then set -- 0 1; fi
                 set -- "$@" lib-objects/vm_num.o ;;
               vm_interp.pk) set -- "$@" lib-objects/vm_interp.o ;;
-              vm_main.pk) set -- "$@" lib-objects/vm-main.bin ;;
+              vm_main.pk)
+                if [ -e lib-objects/vm-main.bin ]; then
+                  echo "VM built by the VM: reused from the cache"
+                else
+                  echo "VM built by the VM: built from source"
+                fi
+                set -- "$@" lib-objects/vm-main.bin ;;
             esac
             (cd "${STAGE:-.}" && "$PLANCK" "planck/tests/$name" "$@" < /dev/null)
           }
@@ -374,7 +394,6 @@ jobs:
           [ "$PLAN" = success ]
           if [ "$CODE" = false ]; then exit 0; fi
           case "$SINGLE" in
-            "") [ "$VM" = success ] && [ "$TEST" = success ] ;;
-            vm_main.pk) [ "$VM" = success ] ;;
+            ""|vm_main.pk) [ "$VM" = success ] && [ "$TEST" = success ] ;;
             *) [ "$TEST" = success ] ;;
           esac
