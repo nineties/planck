@@ -21,21 +21,11 @@ jobs:
           fetch-depth: 0
       - name: Check whether the code changed
         id: changes
-        env:
-          TEST: ${{ inputs.test }}
         run: |
-          if [ -n "$TEST" ]; then
-            echo "code=true" >> "$GITHUB_OUTPUT"
-          elif [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            echo "code=true" >> "$GITHUB_OUTPUT"
-          elif [ "$GITHUB_REF_NAME" = main ]; then
-            files=$(git diff --name-only HEAD^ HEAD)
-            if [ -n "$files" ] && ! echo "$files" | grep -qvE '^bench/results\.(pk|md)$'; then
-              echo "code=false" >> "$GITHUB_OUTPUT"
-            else
-              echo "code=true" >> "$GITHUB_OUTPUT"
-            fi
-          elif ! git diff --name-only origin/main...HEAD | grep -qE '^(planck/|\.github/workflows/runtests\.yaml$|\.github/planck-version$)'; then
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] \
+            && files=$(git diff --name-only --no-renames origin/main...HEAD) \
+            && [ -n "$files" ] \
+            && ! grep -qE '^"?(planck|\.github)/' <<< "$files"; then
             echo "code=false" >> "$GITHUB_OUTPUT"
           else
             echo "code=true" >> "$GITHUB_OUTPUT"
