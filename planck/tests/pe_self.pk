@@ -46,6 +46,12 @@ agree(b, f, statics, whole, call) := {
 }
 same(b, f, call) := agree(b, f, [], call, call)
 
+self_args := os::argv()
+self_sharded := array_len(self_args) > 2
+self_shard := if (self_sharded) string::parse_int(self_args[1]) else 0
+self_shards := if (self_sharded) string::parse_int(self_args[2]) else 1
+self_selected(n) := n % self_shards == self_shard
+
 small := body_of('(module small {
     limit := 3
     inc(x) := x + limit
@@ -57,228 +63,250 @@ small := body_of('(module small {
     export argument(limit) := { inc := limit + 1; inc }
 }))
 
-section("a function of the module as a value")
-r := pe::specialize(small, 'each, [])
-check(run(r)([1, 2]), [4, 5])
-check(has_definitions(r), true)
-check(run(pe::specialize(small, 'up, []))(1), 7)
-r = same(small, 'pick, f -> (f(true, 1), f(false, 1)))
+if (self_selected(0)) {
+    section("a function of the module as a value")
+    r := pe::specialize(small, 'each, [])
+    check(run(r)([1, 2]), [4, 5])
+    check(has_definitions(r), true)
+    check(run(pe::specialize(small, 'up, []))(1), 7)
+    r = same(small, 'pick, f -> (f(true, 1), f(false, 1)))
+}
 
-section("a residual without the names of the module has no definitions")
-r = same(small, 'plain, f -> f(1))
-check(has_definitions(r), false)
-check(arity(inner(r)), 3)
-r = same(small, 'argument, f -> f(4))
-check(has_definitions(r), false)
+if (self_selected(0)) {
+    section("a residual without the names of the module has no definitions")
+    r := same(small, 'plain, f -> f(1))
+    check(has_definitions(r), false)
+    check(arity(inner(r)), 3)
+    r = same(small, 'argument, f -> f(4))
+    check(has_definitions(r), false)
+}
 
-section("the variable that a name means where it is read")
-order := body_of('(module order {
-    f(x) := g(x)
-    g(x) := "inner"
-    export call_f(x) := f(x)
-    n := 1
-    get() := n
-    n := 2
-    export call_get() := (get(), n)
-    h(1) := "inner"
-    export call_h(x) := h(x)
-    total := { part := 5; part + 1 }
-    export nested() := (total, part)
-}))
-check(run(pe::specialize(order, 'call_f, []))(1), "outer")
-check(run(pe::specialize(order, 'call_get, []))(), (1, 2))
-check(run(pe::specialize(order, 'call_h, []))(1), "inner")
-check(run(pe::specialize(order, 'nested, []))(), (6, 5))
+if (self_selected(0)) {
+    section("the variable that a name means where it is read")
+    order := body_of('(module order {
+        f(x) := g(x)
+        g(x) := "inner"
+        export call_f(x) := f(x)
+        n := 1
+        get() := n
+        n := 2
+        export call_get() := (get(), n)
+        h(1) := "inner"
+        export call_h(x) := h(x)
+        total := { part := 5; part + 1 }
+        export nested() := (total, part)
+    }))
+    check(run(pe::specialize(order, 'call_f, []))(1), "outer")
+    check(run(pe::specialize(order, 'call_get, []))(), (1, 2))
+    check(run(pe::specialize(order, 'call_h, []))(1), "inner")
+    check(run(pe::specialize(order, 'nested, []))(), (6, 5))
+}
 
-section("variables, statements and mutual recursion")
-state := body_of('(module state {
-    import list (first)
-    n := 0
-    seen := table::new()
-    table::set(seen, 1, "one")
-    note("init")
-    (a, b) := (10, 20)
-    hook = x -> x + b
-    bump() := { n = n + 1; n }
-    export next() := (bump(), n)
-    export look(k) := seen.get(k, none)
-    export sum(xs) := first(xs) + a + b
-    export hooked(x) := (a, hook(x))
-    export plain(x) := x + 1
-    fun even
-    fun odd
-    even = i -> if (i == 0) true else odd(i - 1)
-    odd = i -> if (i == 0) false else even(i - 1)
-    export parity(xs) := xs.map(even)
-    export parity1(i) := even(i)
-    chosen(x) := "first"
-    { () -> { chosen = x -> "second" } }()
-    export choice(x) := chosen(x)
-}))
-r = pe::specialize(state, 'next, [])
-one := run(r)
-two := run(r)
-check((one(), one()), ((1, 1), (2, 2)))
-check(two(), (1, 1))
-same(state, 'next, f -> (f(), f()))
-check(run(pe::specialize(state, 'look, []))(1), "one")
-same(state, 'sum, f -> f([1, 2]))
-hook = x -> "untouched"
-check(run(pe::specialize(state, 'hooked, []))(1), (10, 21))
-same(state, 'parity, f -> f([1, 2, 3]))
-agree(state, 'parity1, [('i, 5)], f -> f(5), f -> f())
-same(state, 'parity1, f -> (f(7), f(8)))
-same(state, 'choice, f -> f(1))
-r = pe::specialize(state, 'plain, [])
-check(has_definitions(r), false)
-check(observe(() -> run(r)(1)), (2, []))
+if (self_selected(0)) {
+    section("variables, statements and mutual recursion")
+    state := body_of('(module state {
+        import list (first)
+        n := 0
+        seen := table::new()
+        table::set(seen, 1, "one")
+        note("init")
+        (a, b) := (10, 20)
+        hook = x -> x + b
+        bump() := { n = n + 1; n }
+        export next() := (bump(), n)
+        export look(k) := seen.get(k, none)
+        export sum(xs) := first(xs) + a + b
+        export hooked(x) := (a, hook(x))
+        export plain(x) := x + 1
+        fun even
+        fun odd
+        even = i -> if (i == 0) true else odd(i - 1)
+        odd = i -> if (i == 0) false else even(i - 1)
+        export parity(xs) := xs.map(even)
+        export parity1(i) := even(i)
+        chosen(x) := "first"
+        { () -> { chosen = x -> "second" } }()
+        export choice(x) := chosen(x)
+    }))
+    r := pe::specialize(state, 'next, [])
+    one := run(r)
+    two := run(r)
+    check((one(), one()), ((1, 1), (2, 2)))
+    check(two(), (1, 1))
+    same(state, 'next, f -> (f(), f()))
+    check(run(pe::specialize(state, 'look, []))(1), "one")
+    same(state, 'sum, f -> f([1, 2]))
+    hook = x -> "untouched"
+    check(run(pe::specialize(state, 'hooked, []))(1), (10, 21))
+    same(state, 'parity, f -> f([1, 2, 3]))
+    agree(state, 'parity1, [('i, 5)], f -> f(5), f -> f())
+    same(state, 'parity1, f -> (f(7), f(8)))
+    same(state, 'choice, f -> f(1))
+    r = pe::specialize(state, 'plain, [])
+    check(has_definitions(r), false)
+    check(observe(() -> run(r)(1)), (2, []))
+}
 
-section("the syntax of a module in its definitions")
-shapes := body_of('(module shapes {
-    unit := 2
-    helper(x) := x * unit
-    macro Twice{e} := `(helper(!e) + helper(!e))
-    export macro Thrice{e} := `(helper(!e) * 3)
-    use(v) := Twice{v} + Thrice{v}
-    loop(xs) := { s := 0; for (q in xs) s = s + helper(q); s }
-    text(v) := f"<{helper(v)}>"
-    pick(v) := match v {
-        Foo{z} -> helper(z)
-      | _ -> 0
-    }
-    early(v) := { if (v == 0) return unit; 5 }
-    both(u, v) := u == 1 and v or unit
-    init(self, x) := {
-        self.x = x
-    }
-    get(self) := self.x + unit
-    export go(v) := (use(v), loop([v, 1]), text(v), pick(Foo{v}), early(v), both(0, 1))
-    export as_values(v) := [use, loop, text, pick, early].length() + helper(v)
-    export direct(v) := Twice{v}
-    export object(v) := { o := shapes::new(v); o.get() + shapes::direct(v) }
-}))
-check(run(pe::specialize(shapes, 'direct, []))(3), 12)
-check(expand_macro('Thrice{1}, 0), 'Thrice{1})
-same(shapes, 'go, f -> f(3))
-agree(shapes, 'go, [('v, 0)], f -> f(0), f -> f())
-same(shapes, 'as_values, f -> f(3))
-same(shapes, 'direct, f -> f(3))
-same(shapes, 'object, f -> f(3))
+if (self_selected(0)) {
+    section("the syntax of a module in its definitions")
+    shapes := body_of('(module shapes {
+        unit := 2
+        helper(x) := x * unit
+        macro Twice{e} := `(helper(!e) + helper(!e))
+        export macro Thrice{e} := `(helper(!e) * 3)
+        use(v) := Twice{v} + Thrice{v}
+        loop(xs) := { s := 0; for (q in xs) s = s + helper(q); s }
+        text(v) := f"<{helper(v)}>"
+        pick(v) := match v {
+            Foo{z} -> helper(z)
+          | _ -> 0
+        }
+        early(v) := { if (v == 0) return unit; 5 }
+        both(u, v) := u == 1 and v or unit
+        init(self, x) := {
+            self.x = x
+        }
+        get(self) := self.x + unit
+        export go(v) := (use(v), loop([v, 1]), text(v), pick(Foo{v}), early(v), both(0, 1))
+        export as_values(v) := [use, loop, text, pick, early].length() + helper(v)
+        export direct(v) := Twice{v}
+        export object(v) := { o := shapes::new(v); o.get() + shapes::direct(v) }
+    }))
+    check(run(pe::specialize(shapes, 'direct, []))(3), 12)
+    check(expand_macro('Thrice{1}, 0), 'Thrice{1})
+    same(shapes, 'go, f -> f(3))
+    agree(shapes, 'go, [('v, 0)], f -> f(0), f -> f())
+    same(shapes, 'as_values, f -> f(3))
+    same(shapes, 'direct, f -> f(3))
+    same(shapes, 'object, f -> f(3))
+}
 
-section("true, false and none as patterns in the definitions")
-constants := body_of('(module constants {
-    flag(x) := "other"
-    flag(true) := "true"
-    flag(false) := "false"
-    flag(none) := "none"
-    second(_) := 0
-    second(Box{true, x}) := x
-    export each(xs) := xs.map(flag)
-    export seconds(xs) := xs.map(second)
-    export one(x) := (flag(x), [x].map(flag))
-    export known() := (flag(true), flag(none), flag(7), [true].map(flag))
-}))
-r = same(constants, 'each, f -> f([true, false, none, 5]))
-check(has_definitions(r), true)
-check(run(r)([true, false, none, 5]), ["true", "false", "none", "other"])
-same(constants, 'seconds, f -> f([Box{true, 3}, Box{false, 4}, 1]))
-same(constants, 'one, f -> (f(true), f(none), f(2)))
-same(constants, 'known, f -> f())
-agree(constants, 'one, [('x, false)], f -> f(false), f -> f())
+if (self_selected(0)) {
+    section("true, false and none as patterns in the definitions")
+    constants := body_of('(module constants {
+        flag(x) := "other"
+        flag(true) := "true"
+        flag(false) := "false"
+        flag(none) := "none"
+        second(_) := 0
+        second(Box{true, x}) := x
+        export each(xs) := xs.map(flag)
+        export seconds(xs) := xs.map(second)
+        export one(x) := (flag(x), [x].map(flag))
+        export known() := (flag(true), flag(none), flag(7), [true].map(flag))
+    }))
+    r := same(constants, 'each, f -> f([true, false, none, 5]))
+    check(has_definitions(r), true)
+    check(run(r)([true, false, none, 5]), ["true", "false", "none", "other"])
+    same(constants, 'seconds, f -> f([Box{true, 3}, Box{false, 4}, 1]))
+    same(constants, 'one, f -> (f(true), f(none), f(2)))
+    same(constants, 'known, f -> f())
+    agree(constants, 'one, [('x, false)], f -> f(false), f -> f())
+}
 
-section("definitions with the names of builtins and types")
-named := body_of('(module named {
-    head := 5
-    equal := 7
-    arity(x) := x + head
-    not(x) := x * 2
-    Int := String
-    text(_) := "no"
-    text(n @ Int) := "string"
-    digit(_) := "many"
-    digit(1) := "one"
-    export heads(xs) := xs.map(arity)
-    export nots(xs) := (xs.map(not), not(3), head, equal)
-    export texts(xs) := (xs.map(text), text(xs.first()), text(4))
-    export digits(xs) := (xs.map(digit), digit(xs.first()), digit(1))
-    export later(x) := { head := x; (head, [1].map(arity), arity(1)) }
-}))
-r = same(named, 'heads, f -> f([1, 2]))
-check(has_definitions(r), true)
-check(run(r)([1, 2]), [6, 7])
-same(named, 'nots, f -> f([1, 2]))
-same(named, 'texts, f -> f(["a", 2]))
-same(named, 'digits, f -> f([1, 2]))
-same(named, 'later, f -> f(9))
+if (self_selected(0)) {
+    section("definitions with the names of builtins and types")
+    named := body_of('(module named {
+        head := 5
+        equal := 7
+        arity(x) := x + head
+        not(x) := x * 2
+        Int := String
+        text(_) := "no"
+        text(n @ Int) := "string"
+        digit(_) := "many"
+        digit(1) := "one"
+        export heads(xs) := xs.map(arity)
+        export nots(xs) := (xs.map(not), not(3), head, equal)
+        export texts(xs) := (xs.map(text), text(xs.first()), text(4))
+        export digits(xs) := (xs.map(digit), digit(xs.first()), digit(1))
+        export later(x) := { head := x; (head, [1].map(arity), arity(1)) }
+    }))
+    r := same(named, 'heads, f -> f([1, 2]))
+    check(has_definitions(r), true)
+    check(run(r)([1, 2]), [6, 7])
+    same(named, 'nots, f -> f([1, 2]))
+    same(named, 'texts, f -> f(["a", 2]))
+    same(named, 'digits, f -> f([1, 2]))
+    same(named, 'later, f -> f(9))
+}
 
-section("definitions inside blocks and arguments")
 v := "the global v"
-blocks := body_of('(module blocks {
-    { { u := 5 } }
-    note({ v := 6; v })
-    w := { { part := 7 }; 8 }
-    { { scaled(x) := x * u } }
-    late() := v
-    export first_block() := u
-    export argument() := v
-    export all(x) := (u, v, w, part, late(), [x].map(y -> y + u))
-    export scale(x) := (scaled(x), [x].map(scaled))
-}))
-check(run(pe::specialize(blocks, 'first_block, []))(), 5)
-check(run(pe::specialize(blocks, 'argument, []))(), 6)
-same(blocks, 'first_block, f -> f())
-same(blocks, 'argument, f -> f())
-same(blocks, 'all, f -> f(3))
-same(blocks, 'scale, f -> f(3))
 
-section("a module of a type that is already loaded")
+if (self_selected(0)) {
+    section("definitions inside blocks and arguments")
+    blocks := body_of('(module blocks {
+        { { u := 5 } }
+        note({ v := 6; v })
+        w := { { part := 7 }; 8 }
+        { { scaled(x) := x * u } }
+        late() := v
+        export first_block() := u
+        export argument() := v
+        export all(x) := (u, v, w, part, late(), [x].map(y -> y + u))
+        export scale(x) := (scaled(x), [x].map(scaled))
+    }))
+    check(run(pe::specialize(blocks, 'first_block, []))(), 5)
+    check(run(pe::specialize(blocks, 'argument, []))(), 6)
+    same(blocks, 'first_block, f -> f())
+    same(blocks, 'argument, f -> f())
+    same(blocks, 'all, f -> f(3))
+    same(blocks, 'scale, f -> f(3))
+}
+
 spot_type := type_new('Spot)
 Spot := arg(spot_type, 0)
 a_spot := arg(spot_type, 1)(0)
 Inner := arg(type_new('Inner), 0)
-spot_module := '(module spot @ Spot {
-    n := 0
-    bump(x) := { n = n + x; n }
-    export next() := bump(1)
-    export step(self) := bump(10)
-    export all(xs) := xs.map(bump)
-    export by_name(xs) := (xs.map(bump), spot::next(), n, spot == Spot)
-    export by_method(s) := (bump(1), s.step(), n)
-})
-holder_module := '(module holder {
-    unit := 1
-    module inner @ Inner {
-        k := 0
-        export tick() := { k = k + 1; k }
-    }
-    export ticks(x) := (x + unit, [x].map(y -> y + unit), inner::tick(), inner == Inner)
-})
-spot := run(arg(spot_module, 1))
-holder := run(arg(holder_module, 1))
-check((spot::next(), spot::next()), (1, 2))
-check(run(pe::specialize(body_of(spot_module), 'all, []))([5, 6]), [5, 11])
-check(spot::next(), 3)
-check(run(pe::specialize(body_of(spot_module), 'by_name, []))([5, 6]), ([5, 11], 12, 12, true))
-check(spot::next(), 4)
-check(run(pe::specialize(body_of(spot_module), 'by_method, []))(a_spot), (1, 11, 11))
-check((spot::next(), a_spot.step()), (5, 15))
-check(holder::ticks(1), (2, [2], 1, true))
-check(holder::ticks(1), (2, [2], 2, true))
-check(run(pe::specialize(body_of(holder_module), 'ticks, []))(1), (2, [2], 1, true))
-check(holder::ticks(1), (2, [2], 3, true))
 
-section("names of the module that look like the names of the residual")
+if (self_selected(0)) {
+    section("a module of a type that is already loaded")
+    spot_module := '(module spot @ Spot {
+        n := 0
+        bump(x) := { n = n + x; n }
+        export next() := bump(1)
+        export step(self) := bump(10)
+        export all(xs) := xs.map(bump)
+        export by_name(xs) := (xs.map(bump), spot::next(), n, spot == Spot)
+        export by_method(s) := (bump(1), s.step(), n)
+    })
+    holder_module := '(module holder {
+        unit := 1
+        module inner @ Inner {
+            k := 0
+            export tick() := { k = k + 1; k }
+        }
+        export ticks(x) := (x + unit, [x].map(y -> y + unit), inner::tick(), inner == Inner)
+    })
+    spot := run(arg(spot_module, 1))
+    holder := run(arg(holder_module, 1))
+    check((spot::next(), spot::next()), (1, 2))
+    check(run(pe::specialize(body_of(spot_module), 'all, []))([5, 6]), [5, 11])
+    check(spot::next(), 3)
+    check(run(pe::specialize(body_of(spot_module), 'by_name, []))([5, 6]), ([5, 11], 12, 12, true))
+    check(spot::next(), 4)
+    check(run(pe::specialize(body_of(spot_module), 'by_method, []))(a_spot), (1, 11, 11))
+    check((spot::next(), a_spot.step()), (5, 15))
+    check(holder::ticks(1), (2, [2], 1, true))
+    check(holder::ticks(1), (2, [2], 2, true))
+    check(run(pe::specialize(body_of(holder_module), 'ticks, []))(1), (2, [2], 1, true))
+    check(holder::ticks(1), (2, [2], 3, true))
+}
+
 renamed(e, from, to) := if (e == from) to else if (type(e) != MExpr) e
     else mexpr_new(head(e), elements(e).map(a -> renamed(a, from, to)).list_to_array())
-numbered := body_of('(module numbered {
-    limit := 3
-    over(x) := x + limit
-    export each(xs) := (xs.map(over), { x := xs.length(); x + limit })
-}))
-for (name in ["each%1", "xs%2", "x%3"])
-    same(renamed(numbered, 'limit, symbol::intern(name)), 'each, f -> f([1, 2]))
 
-section("an import of the module that a residual without the names of the module needs")
+if (self_selected(0)) {
+    section("names of the module that look like the names of the residual")
+    numbered := body_of('(module numbered {
+        limit := 3
+        over(x) := x + limit
+        export each(xs) := (xs.map(over), { x := xs.length(); x + limit })
+    }))
+    for (name in ["each%1", "xs%2", "x%3"])
+        same(renamed(numbered, 'limit, symbol::intern(name)), 'each, f -> f([1, 2]))
+}
+
 unpinned_name(e) := if (type(e) == MExpr and head(e) == 'Apply and arity(e) == 2 and type(arg(e, 0)) == MExpr and
         head(arg(e, 0)) == 'Quote and type(arg(arg(e, 0), 0)) == Function and type(arg(e, 1)) == MExpr and
         head(arg(e, 1)) == 'Tuple and arity(arg(e, 1)) == 1 and type(arg(arg(e, 1), 0)) == MExpr and
@@ -288,365 +316,373 @@ loads_in(e) := if (type(e) != MExpr) 0
     else elements(e).foldl((n, a) -> n + loads_in(a), if (head(e) == 'Apply and unpinned_name(arg(e, 0)) == '_import_module) 1 else 0)
 sized := table::new()
 sized.set(1, 2)
-measured := body_of('(module measured {
-    import table
-    import table
-    export size(t) := t.len()
-    export later(t) := { import table; t.len() }
-    export plain(x) := x + 1
-    export at(t) := t[1]
-    export total(xs) := { n := 0; for (x in xs) n = n + x; n }
-}))
-r = same(measured, 'size, f -> f(sized))
-check(loads_in(r), 1)
-check(arity(inner(r)), 2)
-r = same(measured, 'later, f -> f(sized))
-check(loads_in(r), 2)
-r = same(measured, 'plain, f -> f(1))
-check(has_definitions(r), false)
-r = same(measured, 'at, f -> f(sized))
-check(loads_in(r), 1)
-r = same(measured, 'total, f -> f([1, 2, 3]))
-check(loads_in(r), 1)
-within := body_of('(module within {
-    module deep {
+
+if (self_selected(1)) {
+    section("an import of the module that a residual without the names of the module needs")
+    measured := body_of('(module measured {
         import table
-        export one := 1
-    }
-    import symbol as marks
-    export size(t) := t.len()
-}))
-r = same(within, 'size, f -> f(sized))
-check(loads_in(r), 2)
-check(arity(inner(r)), 3)
-own_loader := body_of('(module own_loader {
-    _import_module(file, m) := note(file)
-    import table
-    export size(t) := t.len()
-}))
-r = pe::specialize(own_loader, 'size, [])
-check(has_definitions(r), false)
-check(run(r)(sized), 1)
-assigning := body_of('(module assigning {
-    import table
-    tally = tally + 1
-    export size(t) := t.len() + tally
-}))
-r = pe::specialize(assigning, 'size, [])
-check(loads_in(r), 0)
-check(has_definitions(r), false)
-calling := body_of('(module calling {
-    import table
-    table_set(sized, 5, 6)
-    export size(t) := t.len()
-}))
-r = pe::specialize(calling, 'size, [])
-check(loads_in(r), 0)
-check(has_definitions(r), false)
-computing := body_of('(module computing {
-    import table
-    limit := 1 + 2
-    export size(t) := t.len()
-}))
-r = pe::specialize(computing, 'size, [])
-check(loads_in(r), 0)
-check(has_definitions(r), false)
-branching := body_of('(module branching {
-    import table
-    switch := false
-    if (switch) { import symbol }
-    export size(t) := t.len()
-}))
-r = pe::specialize(branching, 'size, [])
-check(loads_in(r), 0)
-check(has_definitions(r), false)
-nesting := body_of('(module nesting {
-    module deep {
+        import table
+        export size(t) := t.len()
+        export later(t) := { import table; t.len() }
+        export plain(x) := x + 1
+        export at(t) := t[1]
+        export total(xs) := { n := 0; for (x in xs) n = n + x; n }
+    }))
+    r := same(measured, 'size, f -> f(sized))
+    check(loads_in(r), 1)
+    check(arity(inner(r)), 2)
+    r = same(measured, 'later, f -> f(sized))
+    check(loads_in(r), 2)
+    r = same(measured, 'plain, f -> f(1))
+    check(has_definitions(r), false)
+    r = same(measured, 'at, f -> f(sized))
+    check(loads_in(r), 1)
+    r = same(measured, 'total, f -> f([1, 2, 3]))
+    check(loads_in(r), 1)
+    within := body_of('(module within {
+        module deep {
+            import table
+            export one := 1
+        }
+        import symbol as marks
+        export size(t) := t.len()
+    }))
+    r = same(within, 'size, f -> f(sized))
+    check(loads_in(r), 2)
+    check(arity(inner(r)), 3)
+    own_loader := body_of('(module own_loader {
+        _import_module(file, m) := note(file)
+        import table
+        export size(t) := t.len()
+    }))
+    r = pe::specialize(own_loader, 'size, [])
+    check(has_definitions(r), false)
+    check(run(r)(sized), 1)
+    assigning := body_of('(module assigning {
+        import table
+        tally = tally + 1
+        export size(t) := t.len() + tally
+    }))
+    r = pe::specialize(assigning, 'size, [])
+    check(loads_in(r), 0)
+    check(has_definitions(r), false)
+    calling := body_of('(module calling {
         import table
         table_set(sized, 5, 6)
-        export one := 1
-    }
-    export size(t) := t.len()
-}))
-r = pe::specialize(nesting, 'size, [])
-check(loads_in(r), 0)
-check(has_definitions(r), false)
-typed := body_of('(module typed @ Table {
-    import table
-    export len(self) := 4242
-    export size(t) := t.len()
-}))
-r = pe::specialize(typed, 'size, [])
-check(loads_in(r), 0)
-check(has_definitions(r), false)
-typing := body_of('(module typing {
-    import table
-    module deep @ Table {
+        export size(t) := t.len()
+    }))
+    r = pe::specialize(calling, 'size, [])
+    check(loads_in(r), 0)
+    check(has_definitions(r), false)
+    computing := body_of('(module computing {
+        import table
+        limit := 1 + 2
+        export size(t) := t.len()
+    }))
+    r = pe::specialize(computing, 'size, [])
+    check(loads_in(r), 0)
+    check(has_definitions(r), false)
+    branching := body_of('(module branching {
+        import table
+        switch := false
+        if (switch) { import symbol }
+        export size(t) := t.len()
+    }))
+    r = pe::specialize(branching, 'size, [])
+    check(loads_in(r), 0)
+    check(has_definitions(r), false)
+    nesting := body_of('(module nesting {
+        module deep {
+            import table
+            table_set(sized, 5, 6)
+            export one := 1
+        }
+        export size(t) := t.len()
+    }))
+    r = pe::specialize(nesting, 'size, [])
+    check(loads_in(r), 0)
+    check(has_definitions(r), false)
+    typed := body_of('(module typed @ Table {
+        import table
         export len(self) := 4242
-    }
-    export size(t) := t.len()
-}))
-r = pe::specialize(typing, 'size, [])
-check(loads_in(r), 0)
-check(has_definitions(r), false)
-recorded := body_of('(module recorded {
-    import table
-    record Pair{left, right}
-    export size(t) := t.len()
-}))
-r = same(recorded, 'size, f -> f(sized))
-check(loads_in(r), 1)
-choosing := body_of('(module choosing {
-    import table (new)
-    limit := 3
-    other := limit
-    flag := true
-    fun later
-    export size(t) := t.len()
-}))
-r = same(choosing, 'size, f -> f(sized))
-check(loads_in(r), 0)
-missing := body_of('(module missing {
-    import table (nothere)
-    export size(t) := t.len()
-}))
-check(loads_in(pe::specialize(missing, 'size, [])), 0)
-early := body_of('(module early {
-    import table
-    first_read := nowhere_defined
-    export size(t) := t.len()
-}))
-check(loads_in(pe::specialize(early, 'size, [])), 0)
-bare := body_of('(module bare {
-    import table
-    nowhere_defined
-    export size(t) := t.len()
-}))
-check(loads_in(pe::specialize(bare, 'size, [])), 0)
-calling_unbound := body_of('(module calling_unbound {
-    import table
-    export other(x) := nowhere_fn(x)
-    export size(t) := t.len()
-}))
-check(loads_in(pe::specialize(calling_unbound, 'size, [])), 0)
-deep_lambda := body_of('(module deep_lambda {
-    import table
-    pick := a -> b -> a + nowhere_defined
-    export size(t) := t.len()
-}))
-check(loads_in(pe::specialize(deep_lambda, 'size, [])), 0)
-deep_module := body_of('(module deep_module {
-    import table
-    module deep {
-        export one(q) := q + nowhere_defined
-    }
-    export size(t) := t.len()
-}))
-check(loads_in(pe::specialize(deep_module, 'size, [])), 0)
-handling := body_of('(module handling {
-    import table
-    held(x) := handle { x } with (Stop{}, k) -> nowhere_defined
-    export size(t) := t.len()
-}))
-check(loads_in(pe::specialize(handling, 'size, [])), 0)
-forward := body_of('(module forward {
-    import table
-    before(x) := behind(x)
-    behind(x) := x
-    export size(t) := t.len()
-}))
-check(loads_in(pe::specialize(forward, 'size, [])), 0)
-branch_local := body_of('(module branch_local {
-    import table
-    held(x) := { if (x > 0) { inside := 1 } else 0; inside }
-    export size(t) := t.len()
-}))
-check(loads_in(pe::specialize(branch_local, 'size, [])), 0)
-fusing := body_of('(module fusing {
-    import table
-    limit := 5
-    limit(x) := x
-    export size(t) := t.len()
-}))
-check(loads_in(pe::specialize(fusing, 'size, [])), 0)
-bound_names := body_of('(module bound_names {
-    import table
-    fun odd
-    even(n) := if (n == 0) true else odd(n - 1)
-    odd(n) := if (n == 0) false else even(n - 1)
-    held(nowhere_fn) := { nowhere_defined := nowhere_fn; nowhere_defined }
-    picked := nowhere_defined -> nowhere_defined
-    export size(t) := t.len()
-}))
-r = same(bound_names, 'size, f -> f(sized))
-check(loads_in(r), 1)
-shadowing := body_of('(module shadowing {
-    _member(m, name) := 0
-    import table (new)
-    export size(t) := t.len()
-}))
-check(loads_in(pe::specialize(shadowing, 'size, [])), 0)
-evaluating := body_of('(module evaluating {
-    eval(e, env) := none
-    import list (*)
-    import table
-    export size(t) := t.len()
-}))
-check(loads_in(pe::specialize(evaluating, 'size, [])), 0)
-reading_library := body_of('(module reading_library {
-    import table
-    made() := table::new()
-    export size(t) := t.len()
-}))
-check(loads_in(pe::specialize(reading_library, 'size, [])), 0)
-reading_evaluator := body_of('(module reading_evaluator {
-    import table
-    kept() := pe
-    export size(t) := t.len()
-}))
-check(loads_in(pe::specialize(reading_evaluator, 'size, [])), 0)
-reading_outside := body_of('(module reading_outside {
-    import table
-    kept() := sized
-    export size(t) := t.len()
-}))
-check(loads_in(pe::specialize(reading_outside, 'size, [])), 0)
-assigning_outside := body_of('(module assigning_outside {
-    import table
-    kept(x) := { os = x; x }
-    export size(t) := t.len()
-}))
-check(loads_in(pe::specialize(assigning_outside, 'size, [])), 0)
-listing_members := body_of('(module listing_members {
-    import table
-    _import_defs(_import_module("table", 'table), 'nope)
-    export size(t) := t.len()
-}))
-check(loads_in(pe::specialize(listing_members, 'size, [])), 0)
-naming_members := body_of('(module naming_members {
-    import table
-    junk := _import_defs(_import_module("table", 'table), 'Tuple{})
-    export size(t) := t.len()
-}))
-check(loads_in(pe::specialize(naming_members, 'size, [])), 0)
-naming_everything := body_of('(module naming_everything {
-    import table
-    everything := eval(_import_defs(_import_module("list", 'list), 'Tuple{}), env_global())
-    export size(t) := t.len()
-}))
-check(loads_in(pe::specialize(naming_everything, 'size, [])), 0)
-everything_inside := body_of('(module everything_inside {
-    import table
-    inside() := { import list (*); 0 }
-    export size(t) := t.len()
-}))
-check(loads_in(pe::specialize(everything_inside, 'size, [])), 0)
-usual_import := _import_module
-_import_module = (file, m) -> usual_import(file, m)
-r = pe::specialize(recorded, 'size, [])
-_import_module = usual_import
-check(loads_in(r), 0)
-check(loads_in(pe::specialize(recorded, 'size, [])), 1)
-usual_type := type_new
-type_new = x -> usual_type(x)
-r = pe::specialize(recorded, 'size, [])
-type_new = usual_type
-check(loads_in(r), 0)
-check(loads_in(pe::specialize(recorded, 'size, [])), 1)
-loading_expression := body_of('(module loading_expression {
-    _import_module("table", '(1 + 1))
-    export size(t) := t.len()
-}))
-check(loads_in(pe::specialize(loading_expression, 'size, [])), 0)
-rewriting_inside := body_of('(module rewriting_inside {
-    import table
-    kept(x) := { macro Twice{y} := y; Twice{x} }
-    export size(t) := t.len()
-}))
-check(loads_in(pe::specialize(rewriting_inside, 'size, [])), 0)
-guarded_clause := body_of('(module guarded_clause {
-    import table
-    kept(x) if (x > 0) := 1
-    kept(x) := 2
-    export size(t) := t.len()
-}))
-check(loads_in(pe::specialize(guarded_clause, 'size, [])), 1)
-guarded_deep := body_of('(module guarded_deep {
-    import table
-    module deep {
+        export size(t) := t.len()
+    }))
+    r = pe::specialize(typed, 'size, [])
+    check(loads_in(r), 0)
+    check(has_definitions(r), false)
+    typing := body_of('(module typing {
+        import table
+        module deep @ Table {
+            export len(self) := 4242
+        }
+        export size(t) := t.len()
+    }))
+    r = pe::specialize(typing, 'size, [])
+    check(loads_in(r), 0)
+    check(has_definitions(r), false)
+    recorded := body_of('(module recorded {
+        import table
+        record Pair{left, right}
+        export size(t) := t.len()
+    }))
+    r = same(recorded, 'size, f -> f(sized))
+    check(loads_in(r), 1)
+    choosing := body_of('(module choosing {
+        import table (new)
+        limit := 3
+        other := limit
+        flag := true
+        fun later
+        export size(t) := t.len()
+    }))
+    r = same(choosing, 'size, f -> f(sized))
+    check(loads_in(r), 0)
+    missing := body_of('(module missing {
+        import table (nothere)
+        export size(t) := t.len()
+    }))
+    check(loads_in(pe::specialize(missing, 'size, [])), 0)
+    early := body_of('(module early {
+        import table
+        first_read := nowhere_defined
+        export size(t) := t.len()
+    }))
+    check(loads_in(pe::specialize(early, 'size, [])), 0)
+    bare := body_of('(module bare {
+        import table
+        nowhere_defined
+        export size(t) := t.len()
+    }))
+    check(loads_in(pe::specialize(bare, 'size, [])), 0)
+    calling_unbound := body_of('(module calling_unbound {
+        import table
+        export other(x) := nowhere_fn(x)
+        export size(t) := t.len()
+    }))
+    check(loads_in(pe::specialize(calling_unbound, 'size, [])), 0)
+    deep_lambda := body_of('(module deep_lambda {
+        import table
+        pick := a -> b -> a + nowhere_defined
+        export size(t) := t.len()
+    }))
+    check(loads_in(pe::specialize(deep_lambda, 'size, [])), 0)
+    deep_module := body_of('(module deep_module {
+        import table
+        module deep {
+            export one(q) := q + nowhere_defined
+        }
+        export size(t) := t.len()
+    }))
+    check(loads_in(pe::specialize(deep_module, 'size, [])), 0)
+    handling := body_of('(module handling {
+        import table
+        held(x) := handle { x } with (Stop{}, k) -> nowhere_defined
+        export size(t) := t.len()
+    }))
+    check(loads_in(pe::specialize(handling, 'size, [])), 0)
+    forward := body_of('(module forward {
+        import table
+        before(x) := behind(x)
+        behind(x) := x
+        export size(t) := t.len()
+    }))
+    check(loads_in(pe::specialize(forward, 'size, [])), 0)
+    branch_local := body_of('(module branch_local {
+        import table
+        held(x) := { if (x > 0) { inside := 1 } else 0; inside }
+        export size(t) := t.len()
+    }))
+    check(loads_in(pe::specialize(branch_local, 'size, [])), 0)
+    fusing := body_of('(module fusing {
+        import table
+        limit := 5
+        limit(x) := x
+        export size(t) := t.len()
+    }))
+    check(loads_in(pe::specialize(fusing, 'size, [])), 0)
+    bound_names := body_of('(module bound_names {
+        import table
+        fun odd
+        even(n) := if (n == 0) true else odd(n - 1)
+        odd(n) := if (n == 0) false else even(n - 1)
+        held(nowhere_fn) := { nowhere_defined := nowhere_fn; nowhere_defined }
+        picked := nowhere_defined -> nowhere_defined
+        export size(t) := t.len()
+    }))
+    r = same(bound_names, 'size, f -> f(sized))
+    check(loads_in(r), 1)
+    shadowing := body_of('(module shadowing {
+        _member(m, name) := 0
+        import table (new)
+        export size(t) := t.len()
+    }))
+    check(loads_in(pe::specialize(shadowing, 'size, [])), 0)
+    evaluating := body_of('(module evaluating {
+        eval(e, env) := none
+        import list (*)
+        import table
+        export size(t) := t.len()
+    }))
+    check(loads_in(pe::specialize(evaluating, 'size, [])), 0)
+    reading_library := body_of('(module reading_library {
+        import table
+        made() := table::new()
+        export size(t) := t.len()
+    }))
+    check(loads_in(pe::specialize(reading_library, 'size, [])), 0)
+    reading_evaluator := body_of('(module reading_evaluator {
+        import table
+        kept() := pe
+        export size(t) := t.len()
+    }))
+    check(loads_in(pe::specialize(reading_evaluator, 'size, [])), 0)
+    reading_outside := body_of('(module reading_outside {
+        import table
+        kept() := sized
+        export size(t) := t.len()
+    }))
+    check(loads_in(pe::specialize(reading_outside, 'size, [])), 0)
+    assigning_outside := body_of('(module assigning_outside {
+        import table
+        kept(x) := { os = x; x }
+        export size(t) := t.len()
+    }))
+    check(loads_in(pe::specialize(assigning_outside, 'size, [])), 0)
+    listing_members := body_of('(module listing_members {
+        import table
+        _import_defs(_import_module("table", 'table), 'nope)
+        export size(t) := t.len()
+    }))
+    check(loads_in(pe::specialize(listing_members, 'size, [])), 0)
+    naming_members := body_of('(module naming_members {
+        import table
+        junk := _import_defs(_import_module("table", 'table), 'Tuple{})
+        export size(t) := t.len()
+    }))
+    check(loads_in(pe::specialize(naming_members, 'size, [])), 0)
+    naming_everything := body_of('(module naming_everything {
+        import table
+        everything := eval(_import_defs(_import_module("list", 'list), 'Tuple{}), env_global())
+        export size(t) := t.len()
+    }))
+    check(loads_in(pe::specialize(naming_everything, 'size, [])), 0)
+    everything_inside := body_of('(module everything_inside {
+        import table
+        inside() := { import list (*); 0 }
+        export size(t) := t.len()
+    }))
+    check(loads_in(pe::specialize(everything_inside, 'size, [])), 0)
+    usual_import := _import_module
+    _import_module = (file, m) -> usual_import(file, m)
+    r = pe::specialize(recorded, 'size, [])
+    _import_module = usual_import
+    check(loads_in(r), 0)
+    check(loads_in(pe::specialize(recorded, 'size, [])), 1)
+    usual_type := type_new
+    type_new = x -> usual_type(x)
+    r = pe::specialize(recorded, 'size, [])
+    type_new = usual_type
+    check(loads_in(r), 0)
+    check(loads_in(pe::specialize(recorded, 'size, [])), 1)
+    loading_expression := body_of('(module loading_expression {
+        _import_module("table", '(1 + 1))
+        export size(t) := t.len()
+    }))
+    check(loads_in(pe::specialize(loading_expression, 'size, [])), 0)
+    rewriting_inside := body_of('(module rewriting_inside {
+        import table
+        kept(x) := { macro Twice{y} := y; Twice{x} }
+        export size(t) := t.len()
+    }))
+    check(loads_in(pe::specialize(rewriting_inside, 'size, [])), 0)
+    guarded_clause := body_of('(module guarded_clause {
+        import table
         kept(x) if (x > 0) := 1
         kept(x) := 2
-        export one := 1
-    }
-    export size(t) := t.len()
-}))
-check(loads_in(pe::specialize(guarded_deep, 'size, [])), 1)
-guarded_outer_equal := body_of('(module guarded_outer_equal {
-    import table
-    equal(a, b) := panic("boom")
-    module deep {
-        kept(x) if (x > 0) := 1
-        kept(x) := 2
-        export one := 1
-    }
-    export size(t) := t.len()
-}))
-check(loads_in(pe::specialize(guarded_outer_equal, 'size, [])), 0)
-plain_body := body_of('(module plain_body {
-    import table
-    export size(t) := t.len()
-}))
-with_item(b, d) := mexpr_new('Do, elements(b).take(4).append([d]).append(elements(b).drop(4)).list_to_array())
-check(loads_in(pe::specialize(plain_body, 'size, [])), 1)
-check(loads_in(pe::specialize(with_item(plain_body, 'Defun{kept, Lambda{Tuple{x}, x}}), 'size, [])), 1)
-check(loads_in(pe::specialize(with_item(plain_body, 'Defun{kept, Apply{panic, Tuple{"boom"}}}), 'size, [])), 0)
-check(loads_in(pe::specialize(with_item(plain_body,
-    'Defun{kept, Do{Apply{print, Tuple{"side"}}, Lambda{Tuple{x}, x}}}), 'size, [])), 0)
-check(loads_in(pe::specialize(with_item(plain_body,
-    `Def{kept, Apply{arg, Tuple{!symbol::intern("%module"), 7}}}), 'size, [])), 0)
-check(loads_in(pe::specialize(with_item(plain_body,
-    `Def{kept, Apply{arg, Tuple{!symbol::intern("%module"), 1}}}), 'size, [])), 1)
-check(loads_in(pe::specialize(with_item(plain_body,
-    `Def{!symbol::intern("%module"), Apply{_import_module, Tuple{"table", Quote{table}}}}), 'size, [])), 0)
-check(loads_in(pe::specialize(with_item(plain_body,
-    `Def{!symbol::intern("%list_cons"), Lambda{Tuple{a, b}, Apply{panic, Tuple{"boom"}}}}), 'size, [])), 0)
-
-section("a small partial evaluator")
-tiny := body_of('(module tiny {
-    ops := ['Add, 'Mul]
-    calls := 0
-    fun walk
-    parts(e) := [arg(e, 0), arg(e, 1)]
-    known(e) := type(e) == Int
-    fold(h, a, b) := if (h == 'Add) a + b else a * b
-    join(h, xs) := if (xs.all(known)) fold(h, xs.first(), xs.last()) else mexpr_new(h, xs.list_to_array())
-    value(x, env) := { p := env.find(p -> arg(p, 0) == x); if (p == none) x else arg(p, 1) }
-    walk = (e, env) -> if (type(e) == Symbol) value(e, env)
-        else if (type(e) == MExpr and ops.member(head(e))) {
-            calls = calls + 1
-            join(head(e), parts(e).map(a -> walk(a, env)))
-        } else e
-    export spec(e, env) := { r := walk(e, env); (r, calls) }
-}))
-p := 'Add{Mul{x, 3}, Add{y, 4}}
-env := [('x, 5)]
-same(tiny, 'spec, f -> (f(p, env), f(p, [('x, 5), ('y, 1)])))
-agree(tiny, 'spec, [('e, p)], f -> (f(p, env), f(p, [])), f -> (f(env), f([])))
-agree(tiny, 'spec, [('env, env)], f -> (f(p, env), f(p, env)), f -> (f(p), f(p)))
-agree(tiny, 'spec, [('e, p), ('env, env)], f -> (f(p, env), f(p, env)), f -> (f(), f()))
-
-section("a function of the partial evaluator")
-text := unwrap(os::read_file("planck/lib/pe.pk"))
-self := none
-while (self == none) {
-    t := parse(text)
-    d := arg(t, 0)
-    text = arg(t, 1)
-    if (type(d) == MExpr and head(d) == 'Def and arg(d, 0) == 'pe) self = body_of(d)
+        export size(t) := t.len()
+    }))
+    check(loads_in(pe::specialize(guarded_clause, 'size, [])), 1)
+    guarded_deep := body_of('(module guarded_deep {
+        import table
+        module deep {
+            kept(x) if (x > 0) := 1
+            kept(x) := 2
+            export one := 1
+        }
+        export size(t) := t.len()
+    }))
+    check(loads_in(pe::specialize(guarded_deep, 'size, [])), 1)
+    guarded_outer_equal := body_of('(module guarded_outer_equal {
+        import table
+        equal(a, b) := panic("boom")
+        module deep {
+            kept(x) if (x > 0) := 1
+            kept(x) := 2
+            export one := 1
+        }
+        export size(t) := t.len()
+    }))
+    check(loads_in(pe::specialize(guarded_outer_equal, 'size, [])), 0)
+    plain_body := body_of('(module plain_body {
+        import table
+        export size(t) := t.len()
+    }))
+    with_item(b, d) := mexpr_new('Do, elements(b).take(4).append([d]).append(elements(b).drop(4)).list_to_array())
+    check(loads_in(pe::specialize(plain_body, 'size, [])), 1)
+    check(loads_in(pe::specialize(with_item(plain_body, 'Defun{kept, Lambda{Tuple{x}, x}}), 'size, [])), 1)
+    check(loads_in(pe::specialize(with_item(plain_body, 'Defun{kept, Apply{panic, Tuple{"boom"}}}), 'size, [])), 0)
+    check(loads_in(pe::specialize(with_item(plain_body,
+        'Defun{kept, Do{Apply{print, Tuple{"side"}}, Lambda{Tuple{x}, x}}}), 'size, [])), 0)
+    check(loads_in(pe::specialize(with_item(plain_body,
+        `Def{kept, Apply{arg, Tuple{!symbol::intern("%module"), 7}}}), 'size, [])), 0)
+    check(loads_in(pe::specialize(with_item(plain_body,
+        `Def{kept, Apply{arg, Tuple{!symbol::intern("%module"), 1}}}), 'size, [])), 1)
+    check(loads_in(pe::specialize(with_item(plain_body,
+        `Def{!symbol::intern("%module"), Apply{_import_module, Tuple{"table", Quote{table}}}}), 'size, [])), 0)
+    check(loads_in(pe::specialize(with_item(plain_body,
+        `Def{!symbol::intern("%list_cons"), Lambda{Tuple{a, b}, Apply{panic, Tuple{"boom"}}}}), 'size, [])), 0)
 }
-q := 'Foo{a, TypeOf{b, List}}
-r = pe::specialize(self, 'pattern_types, [])
-check(run(r)(q), ['List])
-check(original(self, 'pattern_types)(q), ['List])
+
+if (self_selected(2)) {
+    section("a small partial evaluator")
+    tiny := body_of('(module tiny {
+        ops := ['Add, 'Mul]
+        calls := 0
+        fun walk
+        parts(e) := [arg(e, 0), arg(e, 1)]
+        known(e) := type(e) == Int
+        fold(h, a, b) := if (h == 'Add) a + b else a * b
+        join(h, xs) := if (xs.all(known)) fold(h, xs.first(), xs.last()) else mexpr_new(h, xs.list_to_array())
+        value(x, env) := { p := env.find(p -> arg(p, 0) == x); if (p == none) x else arg(p, 1) }
+        walk = (e, env) -> if (type(e) == Symbol) value(e, env)
+            else if (type(e) == MExpr and ops.member(head(e))) {
+                calls = calls + 1
+                join(head(e), parts(e).map(a -> walk(a, env)))
+            } else e
+        export spec(e, env) := { r := walk(e, env); (r, calls) }
+    }))
+    p := 'Add{Mul{x, 3}, Add{y, 4}}
+    env := [('x, 5)]
+    same(tiny, 'spec, f -> (f(p, env), f(p, [('x, 5), ('y, 1)])))
+    agree(tiny, 'spec, [('e, p)], f -> (f(p, env), f(p, [])), f -> (f(env), f([])))
+    agree(tiny, 'spec, [('env, env)], f -> (f(p, env), f(p, env)), f -> (f(p), f(p)))
+    agree(tiny, 'spec, [('e, p), ('env, env)], f -> (f(p, env), f(p, env)), f -> (f(), f()))
+}
+
+if (self_selected(2)) {
+    section("a function of the partial evaluator")
+    text := unwrap(os::read_file("planck/lib/pe.pk"))
+    self := none
+    while (self == none) {
+        t := parse(text)
+        d := arg(t, 0)
+        text = arg(t, 1)
+        if (type(d) == MExpr and head(d) == 'Def and arg(d, 0) == 'pe) self = body_of(d)
+    }
+    q := 'Foo{a, TypeOf{b, List}}
+    r := pe::specialize(self, 'pattern_types, [])
+    check(run(r)(q), ['List])
+    check(original(self, 'pattern_types)(q), ['List])
+}
 
 finish()
