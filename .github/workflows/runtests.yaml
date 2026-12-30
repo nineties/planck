@@ -403,6 +403,13 @@ jobs:
           (cd planck-bin && sha256sum -c planck.sha256)
         env:
           GH_TOKEN: ${{ github.token }}
+      - name: Download the Planck v0.6.0 that vm_base.pk writes on
+        if: contains(matrix.units, 'vm_base.pk')
+        run: |
+          gh release download v0.6.0 --repo nineties/planck --pattern "planck*" --dir planck-v0.6.0
+          (cd planck-v0.6.0 && cat planck.sha256 && sha256sum -c planck.sha256)
+        env:
+          GH_TOKEN: ${{ github.token }}
       - name: Download the Planck that has read pe
         if: startsWith(needs.plan.outputs.single, 'pe_')
         uses: actions/download-artifact@v4
