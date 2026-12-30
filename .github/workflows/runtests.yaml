@@ -17,6 +17,7 @@ jobs:
       matrix: ${{ steps.matrix.outputs.matrix }}
       linked: ${{ steps.matrix.outputs.linked }}
       vm-files: ${{ steps.sources.outputs.vm-files }}
+      vm-missing: ${{ steps.sources.outputs.vm-missing }}
       vm-hash: ${{ steps.sources.outputs.vm-hash }}
       units-files: ${{ steps.sources.outputs.units-files }}
       units-hash: ${{ steps.sources.outputs.units-hash }}
@@ -151,20 +152,26 @@ jobs:
           list_sources() {
             output=$1
             shift
+            for root in "$@"; do [ -f "$root" ]; done
             files=$(printf '%s\n' "$@" | LC_ALL=C sort)
             while true; do
-              more=$({
+              named=$({
                 echo "$files"
                 cat $files | grep -oE 'import +[A-Za-z_]\w*(::\w+)*' | sed -E 's|^import +|planck/lib/|; s|::|/|g; s|$|.pk|'
-                cat $files | grep -oE '"planck/[^"]+"' | tr -d '"'
-              } | LC_ALL=C sort -u | while read -r file; do if [ -f "$file" ]; then echo "$file"; fi; done)
+                cat $files | grep -oE '"planck/[^" ]+"' | tr -d '"'
+              } | LC_ALL=C sort -u)
+              more=$(while read -r file; do if [ -f "$file" ]; then echo "$file"; fi; done <<< "$named")
               if [ "$more" = "$files" ]; then break; fi
               files=$more
             done
+            missing=$(while read -r file; do if [ ! -e "$file" ]; then echo "$file"; fi; done <<< "$named")
             echo "$output:" $files
+            echo "$output, named but missing:" $missing
             echo "$output-files="$files >> "$GITHUB_OUTPUT"
-            echo "$output-hash=$(sha256sum $files .github/planck-version | sha256sum | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+            echo "$output-missing="$missing >> "$GITHUB_OUTPUT"
+            echo "$output-hash=$({ echo "$missing"; sha256sum $files .github/planck-version; } | sha256sum | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
           }
+          set -f
           list_sources vm planck/tests/vm_main.pk
           list_sources units planck/tests/vm_main.pk planck/tests/support/vm_units.pk
   vm:
@@ -184,9 +191,11 @@ jobs:
         id: released
         env:
           FILES: ${{ needs.plan.outputs.vm-files }}
+          MISSING: ${{ needs.plan.outputs.vm-missing }}
         run: |
+          set -f
           version=$(cat .github/planck-version)
-          if [ -n "$FILES" ] && git fetch --depth 1 origin "refs/tags/$version:refs/tags/$version" && git diff --exit-code --stat "$version" HEAD -- $FILES; then
+          if [ -n "$FILES" ] && git fetch --depth 1 origin "refs/tags/$version:refs/tags/$version" && git --literal-pathspecs diff --exit-code --stat "$version" HEAD -- $FILES $MISSING; then
             mkdir -p vm-exe
             cp planck-bin/planck vm-exe/planck-vm
             echo "same=true" >> "$GITHUB_OUTPUT"
