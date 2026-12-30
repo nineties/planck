@@ -1,0 +1,39 @@
+# Copyright (C) 2026 nineties
+
+import asm
+import asm::x86_64
+import asm::object
+import native
+import native::bignum
+import native::fm
+import native::heap
+import vm::num
+import vm::obj
+import vm::gc
+import vm::env
+import vm::verify
+import vm::builtin
+import vm::prim_str
+import vm::prim_array
+import vm::sys
+import vm::interp
+import vm::compile
+import vm::reader
+import vm::print
+import os
+
+module vm_units {
+    build() := asm::assemble_object(x86_64::machine, asm::link([interp::program, compile::program, reader::program, printer::program, verify::program, env::program, prim_str::program, prim_array::program, sys::program, builtin::program, num::program, gc::program, obj::program, bignum::program, fm::program, heap::program]))
+
+    export lib_object(args, at) := {
+        if (array_len(args) <= at) return build()
+        match os::read_bytes(args[at]) {
+            Ok{data} -> object::read(data)
+          | Err{_} -> {
+                o := build()
+                unwrap(os::write_bytes(args[at], object::write(o)))
+                o
+            }
+        }
+    }
+}

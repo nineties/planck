@@ -6,28 +6,14 @@ import asm::x86_64
 import asm::elf
 import asm::linker
 import native
-import native::bignum
-import native::fm
-import native::heap
-import vm::num
-import vm::obj
-import vm::gc
-import vm::env
-import vm::verify
-import vm::builtin
-import vm::prim_str
-import vm::prim_array
-import vm::sys
-import vm::interp
-import vm::compile
-import vm::reader
-import vm::print
 import list
 import table
 import os
 import string
 import pe
 import pe::emit
+
+load("planck/tests/support/vm_units.pk", env_global())
 
 exe := "tmp-pe-emit.bin"
 
@@ -599,7 +585,7 @@ entry := native{| import "planck/lib/vm/types.native";
 |}
 
 results := (() -> {
-    lib_object := asm::assemble_object(x86_64::machine, asm::link([interp::program, compile::program, reader::program, printer::program, verify::program, env::program, prim_str::program, prim_array::program, sys::program, builtin::program, num::program, gc::program, obj::program, bignum::program, fm::program, heap::program]))
+    lib_object := vm_units::lib_object(os::argv(), 3)
     tests_object := asm::assemble_object(x86_64::machine, asm::link([entry, emit::program(emitted)]))
     os::write_bytes(exe, elf::x86_64_executable(linker::link([tests_object, lib_object], [], "main", elf::code_address), "main"))
     os::chmod(exe, 493)
