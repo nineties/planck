@@ -57,7 +57,17 @@ jobs:
           one_job_each() {
             if [ -s "$1" ]; then jq -Rnc '{include: [inputs | {title: ., units: .}]}' < "$1"; fi
           }
-          linked='^(vm_interp\.pk|vm_pe_entry\.pk|vm_preload_record\.pk|pe_emit\.pk 0 [0-9]+)$'
+          write_matrices() {
+            expected=$(wc -l < all-units.txt)
+            placed=$(printf '%s\n' "$matrix" "$linked" | jq -s '[.[].include[].units | split(";")[]] | length')
+            if [ "$expected" = 0 ] || [ "$placed" != "$expected" ]; then
+              echo "::error::$placed of $expected tests are in the jobs"
+              exit 1
+            fi
+            echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+            echo "linked=$linked" >> "$GITHUB_OUTPUT"
+          }
+          needs_vm_units='^(vm_interp\.pk|vm_pe_entry\.pk|vm_preload_record\.pk|pe_emit\.pk 0 [0-9]+)$'
           if [ -n "$TEST" ]; then
             name=${TEST#planck/tests/}
             if [ "planck/tests/$name" != "$TEST" ] || [ "${name%.pk}" = "$name" ] || [ "${name#*/}" != "$name" ] || [ ! -f "$TEST" ]; then
@@ -80,12 +90,13 @@ jobs:
               done
             } > all-units.txt
           fi
-          grep -E "$linked" all-units.txt > linked-units.txt || true
-          grep -vE "$linked" all-units.txt > units.txt || true
-          echo "linked=$(one_job_each linked-units.txt)" >> "$GITHUB_OUTPUT"
+          grep -E "$needs_vm_units" all-units.txt > linked-units.txt || [ $? = 1 ]
+          grep -vE "$needs_vm_units" all-units.txt > units.txt || [ $? = 1 ]
+          linked=$(one_job_each linked-units.txt)
           if [ -n "$TEST" ]; then
+            matrix=$(one_job_each units.txt)
+            write_matrices
             echo "single=$name" >> "$GITHUB_OUTPUT"
-            echo "matrix=$(one_job_each units.txt)" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           units_per_job=2
@@ -132,11 +143,7 @@ jobs:
                     units: (map(.unit) | join(";"))
                   })
                 | {include: .}')
-          if [ "$(jq '[.include[].units | split(";")[]] | length' <<< "$matrix")" != "$total" ]; then
-            echo "::error::Some tests are not in any job"
-            exit 1
-          fi
-          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          write_matrices
       - name: List the files the VM and the units of the VM are built from
         id: sources
         if: steps.changes.outputs.code == 'true'
