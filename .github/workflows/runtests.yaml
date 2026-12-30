@@ -149,9 +149,13 @@ jobs:
         id: sources
         if: steps.changes.outputs.code == 'true'
         run: |
+          text_of_job() {
+            awk -v job="  $1:" '/^  [^ ]/ { inside = ($0 == job) } inside' .github/workflows/runtests.yaml | grep .
+          }
           list_sources() {
             output=$1
-            shift
+            steps=$2
+            shift 2
             for root in "$@"; do [ -f "$root" ]; done
             files=$(printf '%s\n' "$@" | LC_ALL=C sort)
             while true; do
@@ -169,11 +173,13 @@ jobs:
             echo "$output, named but missing:" $missing
             echo "$output-files="$files >> "$GITHUB_OUTPUT"
             echo "$output-missing="$missing >> "$GITHUB_OUTPUT"
-            echo "$output-hash=$({ echo "$missing"; sha256sum $files .github/planck-version; } | sha256sum | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+            echo "$output-hash=$({ echo "$steps"; echo "$missing"; sha256sum $files .github/planck-version; } | sha256sum | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
           }
           set -f
-          list_sources vm planck/tests/vm_main.pk
-          list_sources units planck/tests/vm_main.pk planck/tests/support/vm_units.pk
+          vm_steps=$(text_of_job vm)
+          units_steps=$(text_of_job vm-units)
+          list_sources vm "$vm_steps" planck/tests/vm_main.pk
+          list_sources units "$vm_steps$units_steps" planck/tests/vm_main.pk planck/tests/support/vm_units.pk
   vm:
     needs: plan
     if: needs.plan.outputs.code == 'true' && (!inputs.test || needs.plan.outputs.single == 'vm_main.pk')
