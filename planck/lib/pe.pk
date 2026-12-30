@@ -2752,7 +2752,12 @@ module pe {
 
             before(e, env, thunk) := {
                 outer := ahead
-                ahead = Later{e, env.length()} :: outer
+                set_ahead := none
+                names_set() := {
+                    if (set_ahead == none) set_ahead = union(assigned(e), []) else none
+                    set_ahead
+                }
+                ahead = Later{e, env.length(), names_set} :: outer
                 r := thunk()
                 ahead = outer
                 r
@@ -3031,7 +3036,10 @@ module pe {
             }
 
             spill(env, grabbing) := {
-                later := union(ahead.concat_map(l -> assigned(arg(l, 0))), [])
+                later := union(ahead.concat_map(l -> {
+                    names_set := arg(l, 2)
+                    names_set()
+                }), [])
                 moves(b) := later.member(arg(b, 0)) and is_known(arg(b, 1))
                 if (later == [] or not(env.any(f -> f.any(moves))) or not(grabbing())) Pending{[], env}
                 else {
