@@ -1772,6 +1772,15 @@ module pe {
                     l := locals(t)
                     (arg(l, 0), arg(l, 1), arg(l, 2), arg(l, 3), arg(l, 4), arg(l, 5), arg(l, 6), arg(l, 7), [], o, [])
                 }
+                contexts := table::new()
+                ctx_of(p) := {
+                    known := contexts.get(arg(p, 0), none)
+                    if (known != none) known else {
+                        c := ctx(arg(p, 1), arg(p, 0))
+                        contexts.set(arg(p, 0), c)
+                        c
+                    }
+                }
                 with_bound(c, b) :=
                     (arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4), arg(c, 5), arg(c, 6), arg(c, 7), b, arg(c, 9), arg(c, 10))
                 with_dom(c, d) :=
@@ -1989,17 +1998,20 @@ module pe {
                     } else if (head(e) == 'Apply and arity(e) == 2 and is_head(arg(e, 1), 'Tuple))
                         reach(arg(e, 0), c, ns, rs).concat_map(v -> returns(v, parts(arg(e, 1)), c, ns, rs))
                     else [('unknown, e)]
-                defs_of(f) := arg(items.foldl((acc, d) -> {
-                    i := arg(acc, 0)
-                    found := if ((is_head(d, 'Defun) or is_head(d, 'Def) or is_head(d, 'Set)) and
-                        arity(d) == 2 and arg(d, 0) == f and arg(d, 1) != none) [(i, arg(d, 1))] else []
-                    (i + 1, arg(acc, 1).append(found))
-                }, (0, [])), 1)
+                defs_by_name := table::new()
+                reverse(items).foldl((i, d) -> {
+                    if ((is_head(d, 'Defun) or is_head(d, 'Def) or is_head(d, 'Set)) and arity(d) == 2 and
+                            type(arg(d, 0)) == Symbol and arg(d, 1) != none)
+                        defs_by_name.set(arg(d, 0), (i, arg(d, 1)) :: defs_by_name.get(arg(d, 0), []))
+                    else none
+                    i - 1
+                }, items.length() - 1)
+                defs_of(f) := defs_by_name.get(f, [])
                 top_reach = (e, ns, rs) -> if (section.member(e)) outside(e) else {
                     ds := defs_of(e)
                     n := bindings_in_prog(e)
                     if (n == 0) outside(e) else {
-                        vs := ds.concat_map(p -> reach(arg(p, 1), ctx(arg(p, 1), arg(p, 0)), e :: ns, rs)).append(
+                        vs := ds.concat_map(p -> reach(arg(p, 1), ctx_of(p), e :: ns, rs)).append(
                             if (n > ds.length()) [('unknown, e)] else [])
                         settled := n == ds.length() and list::range(0, entry_at).any(i -> {
                             d := items.nth(i)
@@ -2016,7 +2028,7 @@ module pe {
                         f := arg(v, 1)
                         if (rs.member(f)) [('unknown, f)]
                         else defs_of(f).concat_map(p ->
-                            reach(arg(p, 1), ctx(arg(p, 1), arg(p, 0)), [], f :: rs).concat_map(w ->
+                            reach(arg(p, 1), ctx_of(p), [], f :: rs).concat_map(w ->
                                 returns(w, xs, c, [], f :: rs)))
                     } else if (arg(v, 0) == 'fail) []
                     else if (arg(v, 0) == 'prim and numeric.member(arg(v, 1))) [('fail, v)]
@@ -2027,7 +2039,7 @@ module pe {
                         gate := (f, xs.map(a -> sig_values(reach(a, c, [], []))))
                         if (not(def_seen.member(gate))) {
                             def_seen = gate :: def_seen
-                            defs_of(f).each(p -> reach(arg(p, 1), ctx(arg(p, 1), arg(p, 0)), [], []).each(w ->
+                            defs_of(f).each(p -> reach(arg(p, 1), ctx_of(p), [], []).each(w ->
                                 count_call(w, xs, c)))
                         }
                     } else if (arg(v, 0) == 'lam) count_body(arg(v, 1), arg(v, 2), binding(arg(v, 1), arg(v, 2), xs, c, [], []))
@@ -2086,9 +2098,9 @@ module pe {
                         defs_of(f).each(p -> {
                             t := arg(p, 1)
                             if (f == entry and lambda_form(t)) {
-                                cl := ctx(t, arg(p, 0))
+                                cl := ctx_of(p)
                                 if (lam_gone(arg(cl, 9), t)) count_body(t, cl, static_binding(t, cl)) else none
-                            } else scan_body(t, arg(p, 0))
+                            } else scan(t, ctx_of(p))
                         })
                     }
                 naming(d) := (is_head(d, 'Def) or is_head(d, 'Defun)) and arity(d) == 2 and type(arg(d, 0)) == Symbol
