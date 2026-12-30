@@ -1861,6 +1861,20 @@ module pe {
                 mentions_of = (x, p) -> if (type(x) == Symbol) (if (x == p) 1 else 0)
                     else if (type(x) != MExpr or head(x) == 'Quote) 0
                     else parts(x).foldl((a, y) -> a + mentions_of(y, p), 0)
+                mention_counts(e) := {
+                    counts := table::new()
+                    fun tally
+                    tally = x -> if (type(x) == Symbol) counts.set(x, counts.get(x, 0) + 1)
+                        else if (type(x) != MExpr or head(x) == 'Quote) none
+                        else parts(x).each(tally)
+                    tally(e)
+                    counts
+                }
+                item_mentions := table::new()
+                mentions_in_item(o, p) := {
+                    if (not(item_mentions.has(o))) item_mentions.set(o, mention_counts(items.nth(o))) else none
+                    item_mentions.get(o, none).get(p, 0)
+                }
                 fun rebinds
                 rebinds = (e, p) -> type(e) == MExpr and head(e) != 'Quote and
                     ((head(e) == 'Def or head(e) == 'Set) and arity(e) == 2 and pattern_names(arg(e, 0)).member(p) or
@@ -1872,7 +1886,7 @@ module pe {
                         whole := if (type(o) == Int and o >= 0 and o < items.length()) items.nth(o) else none
                         names := parts(arg(x, 0)).map(p -> if (is_head(p, 'Rest) and arity(p) == 1) arg(p, 0) else p).filter(p ->
                             type(p) == Symbol and p != '_ and whole != none and not(rebinds(body, p)) and
-                                mentions_of(whole, p) == mentions_of(body, p) + 1)
+                                mentions_in_item(o, p) == mentions_of(body, p) + 1)
                         own_names.set((o, x), names)
                         names
                     }
