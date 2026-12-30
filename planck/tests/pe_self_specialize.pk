@@ -62,17 +62,31 @@ agrees(prog, entry, statics, call, answer) := {
     check(call(run(r)), answer)
 }
 
-section("the residual of the partial evaluator has its own definitions")
-check(type(last_part(inner(residual))), MExpr)
+reflect_args := os::argv()
+reflect_sharded := array_len(reflect_args) > 2
+reflect_shard := if (reflect_sharded) string::parse_int(reflect_args[1]) else 0
+reflect_shards := if (reflect_sharded) string::parse_int(reflect_args[2]) else 1
+reflect_selected(n) := n % reflect_shards == reflect_shard
 
-section("recursion")
+if (reflect_selected(0)) {
+    section("the residual of the partial evaluator has its own definitions")
+    check(type(last_part(inner(residual))), MExpr)
+}
+
 powers := pe{|
 power(n, x) := if (n == 0) 1 else x * power(n - 1, x)
 |}
-agrees(powers, 'power, [('n, 3)], f -> f(2), 8)
-agrees(powers, 'power, [], f -> f(3, 2), 8)
 
-section("clauses with patterns")
+if (reflect_selected(0)) {
+    section("recursion")
+    agrees(powers, 'power, [('n, 3)], f -> f(2), 8)
+}
+
+if (reflect_selected(1)) {
+    section("recursion")
+    agrees(powers, 'power, [], f -> f(3, 2), 8)
+}
+
 terms := pe{|
 value(Num{n}, x) := n
 value(Var{}, x) := x
@@ -80,24 +94,42 @@ value(Add{a, b}, x) := value(a, x) + value(b, x)
 value(Mul{a, b}, x) := value(a, x) * value(b, x)
 start(e, x) := value(e, x)
 |}
-agrees(terms, 'start, [('e, 'Add{Mul{Num{3}, Var{}}, Num{4}})], f -> f(5), 19)
-agrees(terms, 'start, [], f -> f('Mul{Var{}, Num{3}}, 5), 15)
 
-section("lambdas")
+if (reflect_selected(2)) {
+    section("clauses with patterns")
+    agrees(terms, 'start, [('e, 'Add{Mul{Num{3}, Var{}}, Num{4}})], f -> f(5), 19)
+}
+
+if (reflect_selected(3)) {
+    section("clauses with patterns")
+    agrees(terms, 'start, [], f -> f('Mul{Var{}, Num{3}}, 5), 15)
+}
+
 lambdas := pe{|
 twice(f, x) := f(f(x))
 shifted(n, x) := twice(y -> y + n, x)
 scaled(n, xs) := xs.map(x -> x * n)
 |}
-agrees(lambdas, 'shifted, [('n, 3)], f -> f(1), 7)
-agrees(lambdas, 'scaled, [('n, 3)], f -> f([1, 2]), [3, 6])
 
-section("the functions of a module")
+if (reflect_selected(4)) {
+    section("lambdas")
+    agrees(lambdas, 'shifted, [('n, 3)], f -> f(1), 7)
+}
+
+if (reflect_selected(5)) {
+    section("lambdas")
+    agrees(lambdas, 'scaled, [('n, 3)], f -> f([1, 2]), [3, 6])
+}
+
 small := arg(arg(arg('(module small {
     limit := 3
     inc(x) := x + limit
     export each(xs) := xs.map(inc)
 }), 1), 0), 1)
-agrees(small, 'each, [], f -> f([1, 2]), [4, 5])
+
+if (reflect_selected(6)) {
+    section("the functions of a module")
+    agrees(small, 'each, [], f -> f([1, 2]), [4, 5])
+}
 
 finish()
