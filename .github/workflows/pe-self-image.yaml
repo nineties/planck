@@ -1,0 +1,129 @@
+name: pe-self-image
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - planck/*.pk
+      - planck/lib/**
+      - planck/tests/vm_main.pk
+      - planck/tests/support/**
+      - .github/planck-version
+      - .github/workflows/runtests.yaml
+      - .github/workflows/pe-self-image.yaml
+concurrency:
+  group: pe-self-image-${{ github.ref }}
+jobs:
+  write:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        base: [vm, released]
+    name: the specialization of pe on the ${{ matrix.base }} Planck
+    env:
+      PLANCK: ${{ matrix.base == 'vm' && 'vm-exe/planck-vm' || 'planck-bin/planck' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: List the files as runtests does
+        id: sources
+        run: |
+          yq -e '.jobs.plan.steps[] | select(.id == "sources") | .run' .github/workflows/runtests.yaml > "$RUNNER_TEMP/sources.sh"
+          bash -e "$RUNNER_TEMP/sources.sh"
+          grep -qE '^vm-hash=[0-9a-f]{64}$' "$GITHUB_OUTPUT"
+          grep -qE '^pe-self-hash=[0-9a-f]{64}$' "$GITHUB_OUTPUT"
+      - name: Make the keys as runtests does
+        id: keys
+        env:
+          FILES: ${{ steps.sources.outputs.vm-files }}
+          MISSING: ${{ steps.sources.outputs.vm-missing }}
+          VM_HASH: ${{ steps.sources.outputs.vm-hash }}
+          PE_SELF_HASH: ${{ steps.sources.outputs.pe-self-hash }}
+        run: |
+          yq -e '.jobs.plan.steps[] | select(.id == "pe-self-keys") | .run' .github/workflows/runtests.yaml > "$RUNNER_TEMP/keys.sh"
+          bash -e "$RUNNER_TEMP/keys.sh"
+          grep -qE '^vm=pe-self-image-' "$GITHUB_OUTPUT"
+          grep -qE '^released=pe-self-image-' "$GITHUB_OUTPUT"
+      - name: Look for the Planck that has specialized pe
+        id: made
+        uses: actions/cache/restore@v4
+        with:
+          path: pe-self-image
+          key: ${{ steps.keys.outputs[matrix.base] }}
+          lookup-only: true
+      - name: Tell whether to write it
+        id: todo
+        env:
+          BASE: ${{ matrix.base }}
+          MADE: ${{ steps.made.outputs.cache-hit }}
+          ON_VM: ${{ steps.keys.outputs.vm }}
+          ON_RELEASED: ${{ steps.keys.outputs.released }}
+        run: |
+          if [ "$MADE" = true ]; then
+            echo "Specialization of pe: already in the cache"
+            echo "write=false" >> "$GITHUB_OUTPUT"
+          elif [ "$BASE" = vm ] && [ "$ON_VM" = "$ON_RELEASED" ]; then
+            echo "Specialization of pe: the VM is the released Planck, whose job writes it"
+            echo "write=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Specialization of pe: to be written"
+            echo "write=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Download Planck
+        if: steps.todo.outputs.write == 'true'
+        run: |
+          gh release download "$(cat .github/planck-version)" --repo nineties/planck --pattern "planck*" --dir planck-bin
+          (cd planck-bin && sha256sum -c planck.sha256)
+          chmod +x planck-bin/planck
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Restore the executable of the VM
+        if: steps.todo.outputs.write == 'true' && matrix.base == 'vm'
+        uses: actions/cache/restore@v4
+        with:
+          path: vm-exe
+          key: vm-main-built-by-planck-from-${{ steps.sources.outputs.vm-hash }}
+      - name: Build the executable of the VM from only the listed files
+        if: steps.todo.outputs.write == 'true' && matrix.base == 'vm'
+        env:
+          FILES: ${{ steps.sources.outputs.vm-files }}
+        run: |
+          if [ -e vm-exe/planck-vm ]; then
+            echo "VM: reused from the cache"
+            exit 0
+          fi
+          echo "VM: built from source"
+          set -f
+          mkdir -p vm-exe "$RUNNER_TEMP/vm-src"
+          cp --parents -t "$RUNNER_TEMP/vm-src" $FILES
+          ln -s "$GITHUB_WORKSPACE/vm-exe" "$RUNNER_TEMP/vm-src/vm-exe"
+          cd "$RUNNER_TEMP/vm-src"
+          "$GITHUB_WORKSPACE/planck-bin/planck" planck/tests/vm_main.pk vm-exe/planck-vm < /dev/null
+      - name: Write the state after specializing pe from only the listed files
+        if: steps.todo.outputs.write == 'true'
+        env:
+          FILES: ${{ steps.sources.outputs.pe-self-files }}
+        run: |
+          set -f
+          chmod +x "$PLANCK"
+          mkdir -p pe-self-image "$RUNNER_TEMP/pe-self-src"
+          cp --parents -t "$RUNNER_TEMP/pe-self-src" $FILES
+          cat > "$RUNNER_TEMP/pe-self-image.pk" <<'EOF'
+          import vm::main
+          import os
+          image_args := os::argv()
+          main::write_executable(image_args[2], preload = ["planck/init.pk", "planck/tests/support/pe_self_residual.pk"], base = image_args[1])
+          EOF
+          cd "$RUNNER_TEMP/pe-self-src"
+          "$GITHUB_WORKSPACE/$PLANCK" "$RUNNER_TEMP/pe-self-image.pk" "$GITHUB_WORKSPACE/$PLANCK" "$GITHUB_WORKSPACE/pe-self-image/planck" < /dev/null
+      - name: Run the checks on the state
+        if: steps.todo.outputs.write == 'true'
+        run: ./pe-self-image/planck planck/tests/support/pe_self_checks.pk < /dev/null
+      - name: Save the Planck that has specialized pe
+        if: steps.todo.outputs.write == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: pe-self-image
+          key: ${{ steps.keys.outputs[matrix.base] }}

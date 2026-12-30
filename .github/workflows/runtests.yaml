@@ -22,6 +22,7 @@ jobs:
       units-files: ${{ steps.sources.outputs.units-files }}
       units-hash: ${{ steps.sources.outputs.units-hash }}
       test-steps-hash: ${{ steps.sources.outputs.test-steps-hash }}
+      pe-self-key: ${{ steps.pe-self-made.outputs.cache-hit == 'true' && steps.pe-self-made.outputs.cache-primary-key || '' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -39,13 +40,86 @@ jobs:
           else
             echo "code=true" >> "$GITHUB_OUTPUT"
           fi
+      - name: List the files the VM, the units of the VM and the specialization of pe are built from
+        id: sources
+        if: steps.changes.outputs.code == 'true'
+        run: |
+          text_of_job() {
+            awk -v job="  $1:" '/^  [^ ]/ { inside = ($0 == job) } inside' ".github/workflows/$2" | grep .
+          }
+          list_sources() {
+            output=$1
+            steps=$2
+            shift 2
+            for root in "$@"; do [ -f "$root" ]; done
+            files=$(printf '%s\n' "$@" | LC_ALL=C sort)
+            while true; do
+              named=$({
+                echo "$files"
+                cat $files | grep -oE 'import +[A-Za-z_]\w*(::\w+)*' | sed -E 's|^import +|planck/lib/|; s|::|/|g; s|$|.pk|'
+                cat $files | grep -oE '"planck/[^" ]+"' | tr -d '"'
+              } | LC_ALL=C sort -u)
+              more=$(while read -r file; do if [ -f "$file" ]; then echo "$file"; fi; done <<< "$named")
+              if [ "$more" = "$files" ]; then break; fi
+              files=$more
+            done
+            missing=$(while read -r file; do if [ ! -e "$file" ]; then echo "$file"; fi; done <<< "$named")
+            echo "$output:" $files
+            echo "$output, named but missing:" $missing
+            echo "$output-files="$files >> "$GITHUB_OUTPUT"
+            echo "$output-missing="$missing >> "$GITHUB_OUTPUT"
+            echo "$output-hash=$({ echo "$steps"; echo "$missing"; sha256sum $files .github/planck-version; } | sha256sum | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+          }
+          set -f
+          vm_steps=$(text_of_job vm runtests.yaml)
+          units_steps=$(text_of_job vm-units runtests.yaml)
+          test_steps=$(text_of_job test runtests.yaml)
+          pe_self_steps=$(text_of_job write pe-self-image.yaml)
+          echo "test-steps-hash=$(sha256sum <<< "$vm_steps$test_steps" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+          list_sources vm "$vm_steps" planck/tests/vm_main.pk
+          list_sources units "$vm_steps$units_steps" planck/tests/vm_main.pk planck/tests/support/vm_units.pk
+          list_sources pe-self "$pe_self_steps" planck/init.pk planck/lib/vm/main.pk planck/tests/support/pe_self_residual.pk
+      - name: Make the keys of the specialization of pe
+        id: pe-self-keys
+        if: steps.changes.outputs.code == 'true'
+        env:
+          FILES: ${{ steps.sources.outputs.vm-files }}
+          MISSING: ${{ steps.sources.outputs.vm-missing }}
+          VM_HASH: ${{ steps.sources.outputs.vm-hash }}
+          PE_SELF_HASH: ${{ steps.sources.outputs.pe-self-hash }}
+        run: |
+          set -f
+          version=$(cat .github/planck-version)
+          released="pe-self-image-on-released-$version-from-$PE_SELF_HASH"
+          if [ -n "$FILES" ] && git fetch origin "refs/tags/$version:refs/tags/$version" && git --literal-pathspecs diff --exit-code --stat "$version" HEAD -- $FILES $MISSING; then
+            vm=$released
+          else
+            vm="pe-self-image-on-vm-$VM_HASH-from-$PE_SELF_HASH"
+          fi
+          echo "vm=$vm" | tee -a "$GITHUB_OUTPUT"
+          echo "released=$released" | tee -a "$GITHUB_OUTPUT"
+      - name: Look for the Planck that has specialized pe
+        id: pe-self-made
+        if: steps.changes.outputs.code == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: pe-self-image
+          key: ${{ inputs.test && steps.pe-self-keys.outputs.released || steps.pe-self-keys.outputs.vm }}
+          lookup-only: true
       - name: List the tests
         id: matrix
         if: steps.changes.outputs.code == 'true'
         env:
           TEST: ${{ inputs.test }}
+          PE_SELF_MADE: ${{ steps.pe-self-made.outputs.cache-hit }}
         run: |
           sharded="vm_gc.pk:9 vm_obj.pk:5 vm_prim_str.pk:5 vm_prim_array.pk:4 run_errors.pk:8 run_examples.pk:5 native.pk:3 vm_num.pk:8 vm_sys.pk:9 pe_core.pk:4 pe_lambda.pk:8 pe_self_specialize.pk:6 pe_self.pk:3 pe_emit.pk:3 pe_static.pk:4"
+          if [ "$PE_SELF_MADE" = true ]; then
+            echo "Specialization of pe: in the cache"
+            sharded=$(tr ' ' '\n' <<< "$sharded" | grep -v '^pe_self_specialize\.pk:' | paste -sd ' ')
+          else
+            echo "Specialization of pe: not in the cache"
+          fi
           units_of() {
             for entry in $sharded; do
               if [ "${entry%%:*}" = "$1" ]; then
@@ -110,7 +184,7 @@ jobs:
           if [ "$jobs" -gt "$max_jobs" ]; then jobs=$max_jobs; fi
           matrix=$(awk -v jobs="$jobs" '
               BEGIN {
-                split("pe_self_specialize.pk/0:47 pe_self_specialize.pk:24 pe_lambda.pk/0:21 pe_lambda.pk/1:8 pe_lambda.pk/2:9 pe_lambda.pk/3:21 pe_lambda.pk/4:11 pe_lambda.pk/5:10 pe_lambda.pk/6:19 pe_lambda.pk/7:29 vm_main.pk:17 pe_self.pk/0:6 pe_self.pk/1:6 pe_self.pk/2:20 pe_emit.pk/1:9 pe_emit.pk/2:10 pe_core.pk/0:6 pe_core.pk/1:10 pe_core.pk/2:14 pe_core.pk/3:19 pe_static.pk/0:14 pe_static.pk/1:12 pe_static.pk/2:11 pe_static.pk/3:10 pe_same.pk:19 vm_compile.pk:12 vm_base.pk:11 vm_print.pk:9 pe_terminate.pk:8 vm_reader.pk:7 pe_projection.pk:6 asm.pk:6 native_fm.pk:5 run_examples.pk:4 vm_prim_array.pk:4 asm_alloca.pk:4 native_float.pk:4 define_scope.pk:4 native_heap.pk:4 core.pk:4", ws, " ")
+                split("pe_self_specialize.pk/:1 pe_self_specialize.pk/0:47 pe_self_specialize.pk:24pe_lambda.pk/0:21 pe_lambda.pk/1:8 pe_lambda.pk/2:9 pe_lambda.pk/3:21 pe_lambda.pk/4:11 pe_lambda.pk/5:10 pe_lambda.pk/6:19 pe_lambda.pk/7:29 vm_main.pk:17 pe_self.pk/0:6 pe_self.pk/1:6 pe_self.pk/2:20 pe_emit.pk/1:9 pe_emit.pk/2:10 pe_core.pk/0:6 pe_core.pk/1:10 pe_core.pk/2:14 pe_core.pk/3:19 pe_static.pk/0:14 pe_static.pk/1:12 pe_static.pk/2:11 pe_static.pk/3:10 pe_same.pk:19 vm_compile.pk:12 vm_base.pk:11 vm_print.pk:9 pe_terminate.pk:8 vm_reader.pk:7 pe_projection.pk:6 asm.pk:6 native_fm.pk:5 run_examples.pk:4 vm_prim_array.pk:4 asm_alloca.pk:4 native_float.pk:4 define_scope.pk:4 native_heap.pk:4 core.pk:4", ws, " ")
                 for (i in ws) { split(ws[i], kv, ":"); weight[kv[1]] = kv[2] }
               }
               {
@@ -148,43 +222,6 @@ jobs:
                   })
                 | {include: .}')
           write_matrices
-      - name: List the files the VM and the units of the VM are built from
-        id: sources
-        if: steps.changes.outputs.code == 'true'
-        run: |
-          text_of_job() {
-            awk -v job="  $1:" '/^  [^ ]/ { inside = ($0 == job) } inside' .github/workflows/runtests.yaml | grep .
-          }
-          list_sources() {
-            output=$1
-            steps=$2
-            shift 2
-            for root in "$@"; do [ -f "$root" ]; done
-            files=$(printf '%s\n' "$@" | LC_ALL=C sort)
-            while true; do
-              named=$({
-                echo "$files"
-                cat $files | grep -oE 'import +[A-Za-z_]\w*(::\w+)*' | sed -E 's|^import +|planck/lib/|; s|::|/|g; s|$|.pk|'
-                cat $files | grep -oE '"planck/[^" ]+"' | tr -d '"'
-              } | LC_ALL=C sort -u)
-              more=$(while read -r file; do if [ -f "$file" ]; then echo "$file"; fi; done <<< "$named")
-              if [ "$more" = "$files" ]; then break; fi
-              files=$more
-            done
-            missing=$(while read -r file; do if [ ! -e "$file" ]; then echo "$file"; fi; done <<< "$named")
-            echo "$output:" $files
-            echo "$output, named but missing:" $missing
-            echo "$output-files="$files >> "$GITHUB_OUTPUT"
-            echo "$output-missing="$missing >> "$GITHUB_OUTPUT"
-            echo "$output-hash=$({ echo "$steps"; echo "$missing"; sha256sum $files .github/planck-version; } | sha256sum | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
-          }
-          set -f
-          vm_steps=$(text_of_job vm)
-          units_steps=$(text_of_job vm-units)
-          test_steps=$(text_of_job test)
-          echo "test-steps-hash=$(sha256sum <<< "$vm_steps$test_steps" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
-          list_sources vm "$vm_steps" planck/tests/vm_main.pk
-          list_sources units "$vm_steps$units_steps" planck/tests/vm_main.pk planck/tests/support/vm_units.pk
   vm:
     needs: plan
     if: needs.plan.outputs.code == 'true' && (!inputs.test || needs.plan.outputs.single == 'vm_main.pk')
@@ -444,6 +481,12 @@ jobs:
         with:
           path: lib-objects/vm-main.bin
           key: vm-main-built-by-vm-${{ needs.plan.outputs.test-steps-hash }}-${{ hashFiles('planck/lib/**', 'planck/tests/support/**', 'planck/tests/vm_main.pk', 'planck/init.pk', 'planck/syntax.pk', 'planck/peg.pk', 'planck/runtime.pk', '.github/planck-version') }}
+      - name: Restore the Planck that has specialized pe
+        if: needs.plan.outputs.pe-self-key != '' && contains(matrix.units, 'pe_self_specialize.pk')
+        uses: actions/cache/restore@v4
+        with:
+          path: pe-self-image
+          key: ${{ needs.plan.outputs.pe-self-key }}
       - name: Prepare the files the tests share
         run: |
           chmod +x planck-bin/planck "$PLANCK"
@@ -478,6 +521,13 @@ jobs:
                   echo "VM built by the VM: built from source"
                 fi
                 set -- "$@" lib-objects/vm-main.bin ;;
+              pe_self_specialize.pk)
+                if [ -e pe-self-image/planck ]; then
+                  echo "Specialization of pe: reused from the cache"
+                  ./pe-self-image/planck planck/tests/support/pe_self_checks.pk < /dev/null
+                  return
+                fi
+                echo "Specialization of pe: made from source" ;;
             esac
             if [ -n "$VM_UNITS" ]; then set -- "$@" "$VM_UNITS"; fi
             (cd "${STAGE:-.}" && "$PLANCK" "planck/tests/$name" "$@" < /dev/null)
