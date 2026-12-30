@@ -184,6 +184,8 @@ jobs:
     needs: plan
     if: needs.plan.outputs.code == 'true' && (!inputs.test || needs.plan.outputs.single == 'vm_main.pk')
     runs-on: ubuntu-latest
+    outputs:
+      reused: ${{ steps.origin.outputs.reused }}
     steps:
       - uses: actions/checkout@v4
       - name: Download Planck
@@ -215,25 +217,33 @@ jobs:
         with:
           path: vm-exe
           key: vm-main-built-by-planck-from-${{ needs.plan.outputs.vm-hash }}
+      - name: Tell where the executable of the VM comes from
+        id: origin
+        env:
+          SAME: ${{ steps.released.outputs.same }}
+        run: |
+          if [ "$SAME" = true ]; then
+            echo "VM: reused from the released $(cat .github/planck-version)"
+            echo "reused=true" >> "$GITHUB_OUTPUT"
+          elif [ -e vm-exe/planck-vm ]; then
+            echo "VM: reused from the cache"
+            echo "reused=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "VM: built from source"
+            echo "reused=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Build and test the executable of the VM from only the listed files
+        if: steps.origin.outputs.reused == 'false'
         env:
           FILES: ${{ needs.plan.outputs.vm-files }}
-          SAME: ${{ steps.released.outputs.same }}
         run: |
           mkdir -p vm-exe vm-src
           cp --parents -t vm-src $FILES
           ln -s ../vm-exe vm-src/vm-exe
-          if [ "$SAME" = true ]; then
-            echo "VM: reused from the released $(cat .github/planck-version)"
-          elif [ -e vm-exe/planck-vm ]; then
-            echo "VM: reused from the cache"
-          else
-            echo "VM: built from source"
-          fi
           cd vm-src
           ../planck-bin/planck planck/tests/vm_main.pk vm-exe/planck-vm < /dev/null
       - name: Save the executable of the VM
-        if: steps.released.outputs.same == 'false' && steps.restore-main.outputs.cache-hit != 'true'
+        if: steps.origin.outputs.reused == 'false'
         uses: actions/cache/save@v4
         with:
           path: vm-exe
@@ -244,6 +254,34 @@ jobs:
           name: planck-vm
           path: vm-exe/planck-vm
           if-no-files-found: error
+  vm-check:
+    needs: [plan, vm]
+    if: needs.vm.outputs.reused == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download Planck
+        run: |
+          gh release download "$(cat .github/planck-version)" --repo nineties/planck --pattern "planck*" --dir planck-bin
+          (cd planck-bin && sha256sum -c planck.sha256)
+          chmod +x planck-bin/planck
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Download the executable of the VM
+        uses: actions/download-artifact@v4
+        with:
+          name: planck-vm
+          path: vm-exe
+      - name: Test the reused executable of the VM from only the listed files
+        env:
+          FILES: ${{ needs.plan.outputs.vm-files }}
+        run: |
+          chmod +x vm-exe/planck-vm
+          mkdir -p vm-src
+          cp --parents -t vm-src $FILES
+          ln -s ../vm-exe vm-src/vm-exe
+          cd vm-src
+          ../planck-bin/planck planck/tests/vm_main.pk vm-exe/planck-vm < /dev/null
   pe-image:
     needs: plan
     if: startsWith(needs.plan.outputs.single, 'pe_')
@@ -481,7 +519,7 @@ jobs:
       VM_UNITS: lib-objects/vm-units.o
     steps: *test-steps
   runtests:
-    needs: [plan, vm, pe-image, vm-units, test, test-linked]
+    needs: [plan, vm, vm-check, pe-image, vm-units, test, test-linked]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -491,6 +529,8 @@ jobs:
           CODE: ${{ needs.plan.outputs.code }}
           SINGLE: ${{ needs.plan.outputs.single }}
           VM: ${{ needs.vm.result }}
+          VM_REUSED: ${{ needs.vm.outputs.reused }}
+          VM_CHECK: ${{ needs.vm-check.result }}
           MATRIX: ${{ needs.plan.outputs.matrix }}
           TEST: ${{ needs.test.result }}
           LINKED: ${{ needs.plan.outputs.linked }}
@@ -500,7 +540,12 @@ jobs:
           if [ "$CODE" = false ]; then exit 0; fi
           [ -n "$MATRIX$LINKED" ]
           case "$SINGLE" in
-            ""|vm_main.pk) [ "$VM" = success ] ;;
+            ""|vm_main.pk)
+              [ "$VM" = success ]
+              case "$VM_REUSED $VM_CHECK" in
+                "true success"|"false skipped") ;;
+                *) echo "::error::VM reused: $VM_REUSED, its tests: $VM_CHECK"; exit 1 ;;
+              esac ;;
           esac
           [ -z "$MATRIX" ] || [ "$TEST" = success ]
           [ -z "$LINKED" ] || [ "$TEST_LINKED" = success ]
