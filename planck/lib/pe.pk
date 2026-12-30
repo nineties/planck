@@ -2209,6 +2209,15 @@ module pe {
                 weight_of = x -> if (type(x) == MExpr) parts(x).foldl((acc, a) -> acc + weight_of(a), 1)
                     else if (type(x) == List) x.foldl((acc, a) -> acc + weight_of(a), 1)
                     else 1
+                mentioned_in(e) := {
+                    found := table::new()
+                    fun gather
+                    gather = x -> if (type(x) == Symbol) found.set(x, true)
+                        else if (type(x) == MExpr) parts(x).each(gather)
+                        else none
+                    gather(e)
+                    found
+                }
                 used := [entry]
                 todo := [entry]
                 while (todo != []) {
@@ -2216,8 +2225,9 @@ module pe {
                     todo = todo.rest()
                     for (d in items) {
                         if (is_head(d, 'Defun) and arg(d, 0) == name) {
+                            mentioned := mentioned_in(arg(d, 1))
                             for (s in section) {
-                                if (not(used.member(s)) and mentions(s, arg(d, 1))) {
+                                if (not(used.member(s)) and mentioned.has(s)) {
                                     used = s :: used
                                     todo = s :: todo
                                 } else 0
