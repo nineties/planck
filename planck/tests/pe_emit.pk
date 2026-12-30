@@ -13,9 +13,18 @@ import string
 import pe
 import pe::emit
 
-load("planck/tests/support/vm_units.pk", env_global())
-
 exe := "tmp-pe-emit.bin"
+
+emit_args := os::argv()
+emit_sharded := array_len(emit_args) > 2
+emit_shard := if (emit_sharded) string::parse_int(emit_args[1]) else 0
+emit_shards := if (emit_sharded) string::parse_int(emit_args[2]) else 1
+emit_selected(n) := n % emit_shards == emit_shard
+
+emit_units := if (emit_selected(0)) {
+    load("planck/tests/support/vm_units.pk", env_global())
+    eval('vm_units, env_global())
+} else none
 
 asks(x) := x + perform Amb{}
 
@@ -105,7 +114,7 @@ deep_prog := pe{|
 deep(n) := if (n == 0) asks(0) else { c := n; r := deep(n - 1); c = c + r; c }
 |}
 
-residuals := [
+residuals := if (emit_selected(0) or emit_selected(1)) [
     pe::specialize(prog, 'power, [('n, 3)]),
     pe::specialize(prog, 'twice, [('n, 2)]),
     pe::specialize(prog, 'walk, []),
@@ -138,7 +147,7 @@ fails(x) := { c := x; r := c + none; c = c + r; c }
     pe::specialize(loading, 'deep, []),
     pe::specialize(twofold, 'size, []),
     'Apply{Lambda{Tuple{}, Do{Apply{_import_module, Tuple{"broken", Quote{table}}}, Apply{_import_module, Tuple{"symbol", Quote{symbol}}}, Apply{Lambda{Tuple{}, Do{Def{size, none}, Set{size, Lambda{Tuple{t}, Apply{Apply{_method, Tuple{t, Quote{len}}}, Tuple{t}}}}, size}}, Tuple{}}}}, Tuple{}}
-]
+] else []
 emitted := residuals.take(27).append(residuals.drop(28)).map(unpinned)
 fun plain
 plain = e -> if (type(e) == MExpr) f"{head(e)}{{{elements(e).map(plain).join(", ")}}}"
@@ -584,89 +593,85 @@ entry := native{| import "planck/lib/vm/types.native";
     }
 |}
 
-results := (() -> {
-    lib_object := vm_units::lib_object(os::argv(), 3)
-    tests_object := asm::assemble_object(x86_64::machine, asm::link([entry, emit::program(emitted)]))
-    os::write_bytes(exe, elf::x86_64_executable(linker::link([tests_object, lib_object], [], "main", elf::code_address), "main"))
-    os::chmod(exe, 493)
-    unwrap(os::write_file(deep_text, plain(unpinned(residuals.nth(27)))))
-    unwrap(os::run(f"./{exe}", (), "", ""))
-})()
-codes := results[1].split("\n")
-closed := pe::specialize(prog, 'send, [('f, y -> y)])
+if (emit_selected(0)) {
+    results := (() -> {
+        lib_object := emit_units::lib_object(emit_args, 3)
+        tests_object := asm::assemble_object(x86_64::machine, asm::link([entry, emit::program(emitted)]))
+        os::write_bytes(exe, elf::x86_64_executable(linker::link([tests_object, lib_object], [], "main", elf::code_address), "main"))
+        os::chmod(exe, 493)
+        unwrap(os::write_file(deep_text, plain(unpinned(residuals.nth(27)))))
+        unwrap(os::run(f"./{exe}", (), "", ""))
+    })()
+    codes := results[1].split("\n")
 
-section("power with n = 3 gives the values of power")
-check(string::parse_int(codes.nth(0)), 0)
+    section("power with n = 3 gives the values of power")
+    check(string::parse_int(codes.nth(0)), 0)
 
-section("power with n = 3 performs the failures of int_mul as power does")
-check(string::parse_int(codes.nth(1)), 0)
+    section("power with n = 3 performs the failures of int_mul as power does")
+    check(string::parse_int(codes.nth(1)), 0)
 
-section("twice with n = 2 calls the closure through the VM")
-check(string::parse_int(codes.nth(2)), 0)
+    section("twice with n = 2 calls the closure through the VM")
+    check(string::parse_int(codes.nth(2)), 0)
 
-section("walk calls itself and the closure")
-check(string::parse_int(codes.nth(3)), 0)
+    section("walk calls itself and the closure")
+    check(string::parse_int(codes.nth(3)), 0)
 
-section("Perform in the closure that walk calls")
-check(string::parse_int(codes.nth(4)), 0)
+    section("Perform in the closure that walk calls")
+    check(string::parse_int(codes.nth(4)), 0)
 
-section("collections in the closure that walk calls")
-check(string::parse_int(codes.nth(5)), 0)
+    section("collections in the closure that walk calls")
+    check(string::parse_int(codes.nth(5)), 0)
 
-section("a key without a residual and a wrong number of arguments")
-check(string::parse_int(codes.nth(6)), 0)
+    section("a key without a residual and a wrong number of arguments")
+    check(string::parse_int(codes.nth(6)), 0)
 
-section("churn allocates to the end with collections, as churn does")
-check(string::parse_int(codes.nth(7)), 0)
+    section("churn allocates to the end with collections, as churn does")
+    check(string::parse_int(codes.nth(7)), 0)
 
-section("integers of more than 62 bits in big and churn")
-check(string::parse_int(codes.nth(8)), 0)
+    section("integers of more than 62 bits in big and churn")
+    check(string::parse_int(codes.nth(8)), 0)
 
-section("depth with n = 10 gives the value of depth")
-check(string::parse_int(codes.nth(9)), 0)
+    section("depth with n = 10 gives the value of depth")
+    check(string::parse_int(codes.nth(9)), 0)
 
-section("depth with n = 100 stops with stack overflow, as depth does")
-check(string::parse_int(codes.nth(10)), 0)
-check(results[2], "stack overflow\nstack overflow\nstack overflow\nstack overflow\n")
+    section("depth with n = 100 stops with stack overflow, as depth does")
+    check(string::parse_int(codes.nth(10)), 0)
+    check(results[2], "stack overflow\nstack overflow\nstack overflow\nstack overflow\n")
 
-section("ask reads limit through the VM and is resumed as ask is")
-check(string::parse_int(codes.nth(11)), 0)
+    section("ask reads limit through the VM and is resumed as ask is")
+    check(string::parse_int(codes.nth(11)), 0)
 
-section("depth with n = 3000 calls itself through the VM under 512 calls")
-check(string::parse_int(codes.nth(12)), 0)
+    section("depth with n = 3000 calls itself through the VM under 512 calls")
+    check(string::parse_int(codes.nth(12)), 0)
 
-section("depth with n = 10000 stops with stack overflow in 4096 frames, as depth does")
-check(string::parse_int(codes.nth(13)), 0)
+    section("depth with n = 10000 stops with stack overflow in 4096 frames, as depth does")
+    check(string::parse_int(codes.nth(13)), 0)
 
-section("send with a list constant gives the list of send")
-check(string::parse_int(codes.nth(14)), 0)
+    section("send with a list constant gives the list of send")
+    check(string::parse_int(codes.nth(14)), 0)
 
-section("both with the float constants 1.5 and -0.0 gives the floats of both")
-check(string::parse_int(codes.nth(15)), 0)
+    section("both with the float constants 1.5 and -0.0 gives the floats of both")
+    check(string::parse_int(codes.nth(15)), 0)
 
-section("clauses with constants give the values of the functions")
-check(string::parse_int(codes.nth(16)), 0)
+    section("clauses with constants give the values of the functions")
+    check(string::parse_int(codes.nth(16)), 0)
 
-section("scaled with one, two and three arguments, and with a number that it does not take")
-check(string::parse_int(codes.nth(17)), 0)
+    section("scaled with one, two and three arguments, and with a number that it does not take")
+    check(string::parse_int(codes.nth(17)), 0)
 
-section("clauses that take different numbers of arguments")
-check(string::parse_int(codes.nth(18)), 0)
+    section("clauses that take different numbers of arguments")
+    check(string::parse_int(codes.nth(18)), 0)
 
-section("a continuation resumed twice shares the variables that a function sets after the Perform")
-check(string::parse_int(codes.nth(19)), 0)
+    section("a continuation resumed twice shares the variables that a function sets after the Perform")
+    check(string::parse_int(codes.nth(19)), 0)
 
-section("an argument keeps its value when a later argument sets the variable")
-check(string::parse_int(codes.nth(20)), 0)
+    section("an argument keeps its value when a later argument sets the variable")
+    check(string::parse_int(codes.nth(20)), 0)
 
-section("a residual that imports libraries calls _import_module for each of them before its function, in each call")
-check(string::parse_int(codes.nth(21)), 0)
+    section("a residual that imports libraries calls _import_module for each of them before its function, in each call")
+    check(string::parse_int(codes.nth(21)), 0)
+}
 
-section("send with a closure constant gives Err instead of a program")
-check(emit::program([closed]), Err{"pe::emit: the residual 0 has a closure in a constant"})
-check(emit::program(emitted.append([closed])), Err{"pe::emit: the residual 29 has a closure in a constant"})
-
-section("a residual with a function or a term to build gives Err instead of a program")
 kept := pe{|
 scaled(xs, y) := xs.map(x -> x * y)
 pair(x, y) := (x, y)
@@ -675,104 +680,112 @@ tested((a, b)) := a
 called(y) := { f := x -> x + y; f(2) }
 |}
 left(f) := emit::program([emitted.first(), unpinned(pe::specialize(kept, f, []))])
-check(left('scaled), Err{"pe::emit: the residual 1 has Lambda in the body of a function"})
-check(left('pair), Err{"pe::emit: the residual 1 has Tuple in the body of a function"})
-check(left('tested), Err{"pe::emit: the residual 1 has Fusion in the body of a function"})
-check(head(left('called)), 'Prog)
 no_lambda(f) := `Apply{Lambda{Tuple{}, Do{Def{g, none}, Set{g, !f}, g}}, Tuple{}}
-check(emit::program([emitted.first(), no_lambda(5)]), Err{"pe::emit: the residual 1 has no lambda for the function g"})
-check(emit::program([no_lambda('Fusion{Lambda{Tuple{x}, x}, h})]), Err{"pe::emit: the residual 0 has no lambda for the function g"})
 defining := arg(arg(arg('(module defining {
     shift(x) := x + 1
     export mapped(xs) := xs.map(shift)
     export plain(x) := shift(x)
 }), 1), 0), 1)
-check(emit::program([emitted.first(), unpinned(pe::specialize(defining, 'mapped, []))]),
-    Err{"pe::emit: the residual 1 has the definition of shift"})
-check(head(emit::program([unpinned(pe::specialize(defining, 'plain, []))])), 'Prog)
-
-section("a residual with something else than imports before its functions gives Err, and one without imports is written as before")
 incremented := 'Apply{Lambda{Tuple{}, Do{Def{f, none}, Set{f, Lambda{Tuple{x}, Apply{int_add, Tuple{x, 1}}}}, f}}, Tuple{}}
 table_load := 'Apply{_import_module, Tuple{"table", Quote{table}}}
-check(head(emit::program([`Apply{Lambda{Tuple{}, Do{!table_load, !incremented}}, Tuple{}}])), 'Prog)
-check(emit::program([emitted.first(), `Apply{Lambda{Tuple{}, Do{!table_load, Def{g, 1}, !incremented}}, Tuple{}}]),
-    Err{"pe::emit: the residual 1 has the definition of g"})
-check(emit::program([`Apply{Lambda{Tuple{}, Do{!table_load, Apply{print, Tuple{1}}, !incremented}}, Tuple{}}]),
-    Err{"pe::emit: the residual 0 has the definition of f"})
-check(emit::program([`Apply{Lambda{Tuple{}, Do{Apply{_import_module, Tuple{Apply{int_add, Tuple{1, 2}}, Quote{table}}}, !incremented}}, Tuple{}}]),
-    Err{"pe::emit: the residual 0 has the definition of f"})
-check(emit::program([`Apply{Lambda{Tuple{}, Do{!incremented, !table_load}}, Tuple{}}]),
-    Err{"pe::emit: the residual 0 has the definition of f"})
 shifted := arg(arg(arg('(module shifted {
     import table
     shift(x) := x + 1
     export mapped(xs) := xs.map(shift)
 }), 1), 0), 1)
-check(emit::program([unpinned(pe::specialize(shifted, 'mapped, []))]), Err{"pe::emit: the residual 0 has the definition of shift"})
-check(head(emit::program([unpinned(pe::specialize(loading, 'plain, []))])), 'Prog)
-
-section("the residuals that read names fixed at specialization are the ones that call a parameter, asks or a method")
-fixed := []
-k := residuals.length()
-while (k > 0) {
-    k = k - 1
-    if (pinned_names(residuals.nth(k)) != []) fixed = k :: fixed
-}
-check(fixed, [1, 2, 18, 19, 20, 21, 22, 25, 26, 27, 28])
-
-section("a residual that reads a name fixed at specialization gives Err instead of a program")
 refused(r) := {
     e := emit::program([r])
     pinned_names(r).any(n -> e == Err{f"pe::emit: the residual 0 reads {n} fixed to its definition at specialization"})
 }
 refuses(k) := refused(residuals.nth(k))
-check(refuses(1), true)
-check(refuses(2), true)
-check(refuses(18), true)
-check(refuses(19), true)
-check(refuses(20), true)
-check(refuses(21), true)
-check(refuses(22), true)
-check(refuses(25), true)
-check(refuses(26), true)
-check(refuses(27), true)
-check(refuses(28), true)
-
-section("the residuals of the later sections that read names fixed at specialization give Err instead of a program")
-check(refused(pe::specialize(kept, 'scaled, [])), true)
-check(refused(pe::specialize(defining, 'mapped, [])), true)
-check(refused(pe::specialize(defining, 'plain, [])), true)
-check(refused(pe::specialize(shifted, 'mapped, [])), true)
-check(refused(pe::specialize(loading, 'plain, [])), true)
-
-section("a residual that reads names fixed at specialization gives the values of the function through the VM")
 agrees(k, b, f, given, taken) := check(run(`Apply{!(source(b, residuals.nth(k))), !given}), run(`Apply{!(source(b, f)), !taken}))
 handled(k, b, f, given, taken, handler) := check(run(`Handle{Apply{!(source(b, residuals.nth(k))), !given}, !handler}),
     run(`Handle{Apply{!(source(b, f)), !taken}, !handler}))
 twice_resumed := 'Lambda{Tuple{e, q}, Apply{int_add, Tuple{Apply{int_mul, Tuple{100000, Apply{q, Tuple{10}}}}, Apply{q, Tuple{20}}}}}
-agrees(1, twice_prog, 'twice, 'Tuple{Lambda{Tuple{y}, Apply{int_add, Tuple{y, 10}}}, 1}, 'Tuple{Lambda{Tuple{y}, Apply{int_add, Tuple{y, 10}}}, 1, 2})
-agrees(1, twice_prog, 'twice, 'Tuple{Lambda{Tuple{y}, Tuple{y}}, 7}, 'Tuple{Lambda{Tuple{y}, Tuple{y}}, 7, 2})
-agrees(2, walk_prog, 'walk, 'Tuple{Lambda{Tuple{y}, Apply{int_mul, Tuple{y, 2}}}, 1, 5}, 'Tuple{Lambda{Tuple{y}, Apply{int_mul, Tuple{y, 2}}}, 1, 5})
-agrees(2, walk_prog, 'walk, 'Tuple{Lambda{Tuple{y}, Apply{int_add, Tuple{y, 3}}}, 1, 4}, 'Tuple{Lambda{Tuple{y}, Apply{int_add, Tuple{y, 3}}}, 1, 4})
-handled(2, walk_prog, 'walk, 'Tuple{Lambda{Tuple{y}, Apply{int_add, Tuple{y, Perform{y}}}}, 1, 3}, 'Tuple{Lambda{Tuple{y}, Apply{int_add, Tuple{y, Perform{y}}}}, 1, 3},
-    'Lambda{Tuple{e, k}, Apply{int_add, Tuple{Apply{k, Tuple{10}}, Apply{k, Tuple{20}}}}})
 collected := 'Lambda{Tuple{y}, Do{Def{i, 0}, While{Apply{int_lt, Tuple{i, 3000}}, Do{Def{t, Tuple{i, Tuple{i}}}, Set{i, Apply{int_add, Tuple{i, 1}}}}}, Apply{int_add, Tuple{y, 1}}}}
-agrees(2, walk_prog, 'walk, `Tuple{!collected, 0, 10}, `Tuple{!collected, 0, 10})
-handled(18, after_prog, 'after, 'Tuple{3}, 'Tuple{3}, twice_resumed)
-handled(19, never_prog, 'never, 'Tuple{3}, 'Tuple{3}, twice_resumed)
-handled(20, param_prog, 'param, 'Tuple{3}, 'Tuple{3}, twice_resumed)
-handled(21, again_prog, 'again, 'Tuple{3}, 'Tuple{3}, twice_resumed)
-handled(22, deep_prog, 'deep, 'Tuple{3}, 'Tuple{3}, twice_resumed)
-handled(22, deep_prog, 'deep, 'Tuple{600}, 'Tuple{600}, twice_resumed)
 held := table::new()
 held[1] = 7
 held["a"] = 2
-agrees(25, loading, 'size, `Tuple{Quote{!held}}, `Tuple{Quote{!held}})
-agrees(26, loading, 'at, `Tuple{Quote{!held}}, `Tuple{Quote{!held}})
-agrees(27, loading, 'deep, `Tuple{Quote{!held}, 600}, `Tuple{Quote{!held}, 600})
-agrees(28, twofold, 'size, `Tuple{Quote{!held}}, `Tuple{Quote{!held}})
 
-section("a recursion or a loop that does not reach its exit within the budget is kept whole and gives the values of the function")
+if (emit_selected(1)) {
+    section("send with a closure constant gives Err instead of a program")
+    closed := pe::specialize(prog, 'send, [('f, y -> y)])
+    check(emit::program([closed]), Err{"pe::emit: the residual 0 has a closure in a constant"})
+    check(emit::program(emitted.append([closed])), Err{"pe::emit: the residual 29 has a closure in a constant"})
+
+    section("a residual with a function or a term to build gives Err instead of a program")
+    check(left('scaled), Err{"pe::emit: the residual 1 has Lambda in the body of a function"})
+    check(left('pair), Err{"pe::emit: the residual 1 has Tuple in the body of a function"})
+    check(left('tested), Err{"pe::emit: the residual 1 has Fusion in the body of a function"})
+    check(head(left('called)), 'Prog)
+    check(emit::program([emitted.first(), no_lambda(5)]), Err{"pe::emit: the residual 1 has no lambda for the function g"})
+    check(emit::program([no_lambda('Fusion{Lambda{Tuple{x}, x}, h})]), Err{"pe::emit: the residual 0 has no lambda for the function g"})
+    check(emit::program([emitted.first(), unpinned(pe::specialize(defining, 'mapped, []))]),
+        Err{"pe::emit: the residual 1 has the definition of shift"})
+    check(head(emit::program([unpinned(pe::specialize(defining, 'plain, []))])), 'Prog)
+
+    section("a residual with something else than imports before its functions gives Err, and one without imports is written as before")
+    check(head(emit::program([`Apply{Lambda{Tuple{}, Do{!table_load, !incremented}}, Tuple{}}])), 'Prog)
+    check(emit::program([emitted.first(), `Apply{Lambda{Tuple{}, Do{!table_load, Def{g, 1}, !incremented}}, Tuple{}}]),
+        Err{"pe::emit: the residual 1 has the definition of g"})
+    check(emit::program([`Apply{Lambda{Tuple{}, Do{!table_load, Apply{print, Tuple{1}}, !incremented}}, Tuple{}}]),
+        Err{"pe::emit: the residual 0 has the definition of f"})
+    check(emit::program([`Apply{Lambda{Tuple{}, Do{Apply{_import_module, Tuple{Apply{int_add, Tuple{1, 2}}, Quote{table}}}, !incremented}}, Tuple{}}]),
+        Err{"pe::emit: the residual 0 has the definition of f"})
+    check(emit::program([`Apply{Lambda{Tuple{}, Do{!incremented, !table_load}}, Tuple{}}]),
+        Err{"pe::emit: the residual 0 has the definition of f"})
+    check(emit::program([unpinned(pe::specialize(shifted, 'mapped, []))]), Err{"pe::emit: the residual 0 has the definition of shift"})
+    check(head(emit::program([unpinned(pe::specialize(loading, 'plain, []))])), 'Prog)
+
+    section("the residuals that read names fixed at specialization are the ones that call a parameter, asks or a method")
+    fixed := []
+    k := residuals.length()
+    while (k > 0) {
+        k = k - 1
+        if (pinned_names(residuals.nth(k)) != []) fixed = k :: fixed
+    }
+    check(fixed, [1, 2, 18, 19, 20, 21, 22, 25, 26, 27, 28])
+
+    section("a residual that reads a name fixed at specialization gives Err instead of a program")
+    check(refuses(1), true)
+    check(refuses(2), true)
+    check(refuses(18), true)
+    check(refuses(19), true)
+    check(refuses(20), true)
+    check(refuses(21), true)
+    check(refuses(22), true)
+    check(refuses(25), true)
+    check(refuses(26), true)
+    check(refuses(27), true)
+    check(refuses(28), true)
+
+    section("the residuals of the later sections that read names fixed at specialization give Err instead of a program")
+    check(refused(pe::specialize(kept, 'scaled, [])), true)
+    check(refused(pe::specialize(defining, 'mapped, [])), true)
+    check(refused(pe::specialize(defining, 'plain, [])), true)
+    check(refused(pe::specialize(shifted, 'mapped, [])), true)
+    check(refused(pe::specialize(loading, 'plain, [])), true)
+
+    section("a residual that reads names fixed at specialization gives the values of the function through the VM")
+    agrees(1, twice_prog, 'twice, 'Tuple{Lambda{Tuple{y}, Apply{int_add, Tuple{y, 10}}}, 1}, 'Tuple{Lambda{Tuple{y}, Apply{int_add, Tuple{y, 10}}}, 1, 2})
+    agrees(1, twice_prog, 'twice, 'Tuple{Lambda{Tuple{y}, Tuple{y}}, 7}, 'Tuple{Lambda{Tuple{y}, Tuple{y}}, 7, 2})
+    agrees(2, walk_prog, 'walk, 'Tuple{Lambda{Tuple{y}, Apply{int_mul, Tuple{y, 2}}}, 1, 5}, 'Tuple{Lambda{Tuple{y}, Apply{int_mul, Tuple{y, 2}}}, 1, 5})
+    agrees(2, walk_prog, 'walk, 'Tuple{Lambda{Tuple{y}, Apply{int_add, Tuple{y, 3}}}, 1, 4}, 'Tuple{Lambda{Tuple{y}, Apply{int_add, Tuple{y, 3}}}, 1, 4})
+    handled(2, walk_prog, 'walk, 'Tuple{Lambda{Tuple{y}, Apply{int_add, Tuple{y, Perform{y}}}}, 1, 3}, 'Tuple{Lambda{Tuple{y}, Apply{int_add, Tuple{y, Perform{y}}}}, 1, 3},
+        'Lambda{Tuple{e, k}, Apply{int_add, Tuple{Apply{k, Tuple{10}}, Apply{k, Tuple{20}}}}})
+    agrees(2, walk_prog, 'walk, `Tuple{!collected, 0, 10}, `Tuple{!collected, 0, 10})
+    handled(18, after_prog, 'after, 'Tuple{3}, 'Tuple{3}, twice_resumed)
+    handled(19, never_prog, 'never, 'Tuple{3}, 'Tuple{3}, twice_resumed)
+    handled(20, param_prog, 'param, 'Tuple{3}, 'Tuple{3}, twice_resumed)
+    handled(21, again_prog, 'again, 'Tuple{3}, 'Tuple{3}, twice_resumed)
+    handled(22, deep_prog, 'deep, 'Tuple{3}, 'Tuple{3}, twice_resumed)
+    handled(22, deep_prog, 'deep, 'Tuple{600}, 'Tuple{600}, twice_resumed)
+    agrees(25, loading, 'size, `Tuple{Quote{!held}}, `Tuple{Quote{!held}})
+    agrees(26, loading, 'at, `Tuple{Quote{!held}}, `Tuple{Quote{!held}})
+    agrees(27, loading, 'deep, `Tuple{Quote{!held}, 600}, `Tuple{Quote{!held}, 600})
+    agrees(28, twofold, 'size, `Tuple{Quote{!held}}, `Tuple{Quote{!held}})
+}
+
 fun nodes
 nodes = e -> if (type(e) == MExpr) elements(e).foldl((acc, a) -> acc + nodes(a), 1) else 1
 fun whiles
@@ -801,62 +814,66 @@ pa_part := pe{|
 pa(x, n) := { i := 0; while (i < 20) { y1 := x + i; y2 := x + i; y3 := x + i; y4 := x + i; i = i + 1 }; if (n == 0) 0 else if (x > 0) pb(x - 1, n - 1) else n }
 pb(x, n) := { i := 0; while (i < 20) { y1 := x + i; y2 := x + i; y3 := x + i; y4 := x + i; i = i + 1 }; if (n == 0) 0 else if (x > 0) pa(x - 1, n - 1) else n }
 |}
-deep600 := pe::specialize(deep_part, 'deep, [('n, 600)])
-check(run(`Apply{!deep600, Tuple{5}}), run(`Apply{!(source(deep_part, 'deep)), Tuple{5, 600}}))
-check(nodes(deep600) < bound(deep_part), true)
-check(unused(deep600), [])
-grow600 := pe::specialize(grow_part, 'grow, [('n, 600), ('acc, [])])
-check(run(`Apply{!grow600, Tuple{5}}), run(`Apply{!(source(grow_part, 'grow)), Tuple{600, Quote{!([])}, 5}}))
-check(nodes(grow600) < bound(grow_part), true)
-check(unused(grow600), [])
-many300 := pe::specialize(many_part, 'many, [('k, 300)])
-check(run(`Apply{!many300, Tuple{1}}), run(`Apply{!(source(many_part, 'many)), Tuple{1, 300}}))
-check(whiles(many300), 1)
-check(nodes(many300) < bound(many_part), true)
-check(unused(many300), [])
-pa1000 := pe::specialize(pa_part, 'pa, [('n, 1000)])
-check(run(`Apply{!pa1000, Tuple{3}}), run(`Apply{!(source(pa_part, 'pa)), Tuple{3, 1000}}))
-check(run(`Apply{!pa1000, Tuple{2000}}), run(`Apply{!(source(pa_part, 'pa)), Tuple{2000, 1000}}))
-check(nodes(pa1000) < bound(pa_part), true)
-check(unused(pa1000), [])
-
-section("a recursion or a loop that reaches its exit within the budget is unrolled whole")
-deep5 := pe::specialize(deep_part, 'deep, [('n, 5)])
-check(run(`Apply{!deep5, Tuple{5}}), 10)
-check(functions_of(deep5).length(), 1)
-many5 := pe::specialize(many_part, 'many, [('k, 5)])
-check(run(`Apply{!many5, Tuple{1}}), 5)
-check(whiles(many5), 0)
-
-section("a recursion that writes to a table does the writes of the function, as many times as the function does, within the budget")
 logged_part := pe{|
 logged(t, x, n) := { t[n] = x; if (n == 0) x else logged(t, x + 1, n - 1) }
 |}
-logged150 := pe::specialize(logged_part, 'logged, [('n, 150)])
-told := table::new()
-given := table::new()
-check(run(`Apply{!(source(logged_part, logged150)), Tuple{Quote{!given}, 1}}), run(`Apply{!(source(logged_part, 'logged)), Tuple{Quote{!told}, 1, 150}}))
-check(list::range(0, 151).map(i -> given[i]), list::range(0, 151).map(i -> told[i]))
-check(nodes(logged150) < bound(logged_part), true)
-check(unused(logged150), [])
-
-section("a loop that prints, in the middle or at the end of its body, is unrolled within the budget")
 w_part := pe{|
 w(k) := { i := 0; while (i < k) { print(i); i = i + 1 }; i }
 |}
 w2_part := pe{|
 w2(k) := { i := 0; while (i < k) { i = i + 1; print(i) }; i }
 |}
-w3 := pe::specialize(w_part, 'w, [('k, 3)])
-check(whiles(w3), 0)
-check(run(`Apply{!(source(w_part, w3)), Tuple{}}), 3)
-w300 := pe::specialize(w_part, 'w, [('k, 300)])
-check(nodes(w300) < bound(w_part), true)
-check(whiles(w300), 1)
-check(run(`Apply{!(source(w_part, w300)), Tuple{}}), 300)
-w2_300 := pe::specialize(w2_part, 'w2, [('k, 300)])
-check(nodes(w2_300) < bound(w2_part), true)
-check(whiles(w2_300), 1)
-check(run(`Apply{!(source(w2_part, w2_300)), Tuple{}}), 300)
+
+if (emit_selected(2)) {
+    section("a recursion or a loop that does not reach its exit within the budget is kept whole and gives the values of the function")
+    deep600 := pe::specialize(deep_part, 'deep, [('n, 600)])
+    check(run(`Apply{!deep600, Tuple{5}}), run(`Apply{!(source(deep_part, 'deep)), Tuple{5, 600}}))
+    check(nodes(deep600) < bound(deep_part), true)
+    check(unused(deep600), [])
+    grow600 := pe::specialize(grow_part, 'grow, [('n, 600), ('acc, [])])
+    check(run(`Apply{!grow600, Tuple{5}}), run(`Apply{!(source(grow_part, 'grow)), Tuple{600, Quote{!([])}, 5}}))
+    check(nodes(grow600) < bound(grow_part), true)
+    check(unused(grow600), [])
+    many300 := pe::specialize(many_part, 'many, [('k, 300)])
+    check(run(`Apply{!many300, Tuple{1}}), run(`Apply{!(source(many_part, 'many)), Tuple{1, 300}}))
+    check(whiles(many300), 1)
+    check(nodes(many300) < bound(many_part), true)
+    check(unused(many300), [])
+    pa1000 := pe::specialize(pa_part, 'pa, [('n, 1000)])
+    check(run(`Apply{!pa1000, Tuple{3}}), run(`Apply{!(source(pa_part, 'pa)), Tuple{3, 1000}}))
+    check(run(`Apply{!pa1000, Tuple{2000}}), run(`Apply{!(source(pa_part, 'pa)), Tuple{2000, 1000}}))
+    check(nodes(pa1000) < bound(pa_part), true)
+    check(unused(pa1000), [])
+
+    section("a recursion or a loop that reaches its exit within the budget is unrolled whole")
+    deep5 := pe::specialize(deep_part, 'deep, [('n, 5)])
+    check(run(`Apply{!deep5, Tuple{5}}), 10)
+    check(functions_of(deep5).length(), 1)
+    many5 := pe::specialize(many_part, 'many, [('k, 5)])
+    check(run(`Apply{!many5, Tuple{1}}), 5)
+    check(whiles(many5), 0)
+
+    section("a recursion that writes to a table does the writes of the function, as many times as the function does, within the budget")
+    logged150 := pe::specialize(logged_part, 'logged, [('n, 150)])
+    told := table::new()
+    given := table::new()
+    check(run(`Apply{!(source(logged_part, logged150)), Tuple{Quote{!given}, 1}}), run(`Apply{!(source(logged_part, 'logged)), Tuple{Quote{!told}, 1, 150}}))
+    check(list::range(0, 151).map(i -> given[i]), list::range(0, 151).map(i -> told[i]))
+    check(nodes(logged150) < bound(logged_part), true)
+    check(unused(logged150), [])
+
+    section("a loop that prints, in the middle or at the end of its body, is unrolled within the budget")
+    w3 := pe::specialize(w_part, 'w, [('k, 3)])
+    check(whiles(w3), 0)
+    check(run(`Apply{!(source(w_part, w3)), Tuple{}}), 3)
+    w300 := pe::specialize(w_part, 'w, [('k, 300)])
+    check(nodes(w300) < bound(w_part), true)
+    check(whiles(w300), 1)
+    check(run(`Apply{!(source(w_part, w300)), Tuple{}}), 300)
+    w2_300 := pe::specialize(w2_part, 'w2, [('k, 300)])
+    check(nodes(w2_300) < bound(w2_part), true)
+    check(whiles(w2_300), 1)
+    check(run(`Apply{!(source(w2_part, w2_300)), Tuple{}}), 300)
+}
 
 finish()
