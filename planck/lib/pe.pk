@@ -2602,8 +2602,17 @@ module pe {
 
             calls_in_block(es, whole) := {
                 block := term('Do, es)
-                defined_once(x) := not(assigned(block).member(x) or open_selectors.member(x)) and bindings(block, x) +
-                    es.filter(s -> is_head(s, funs_tag) and parts(arg(s, 0)).member(x)).length() == 1
+                sets := none
+                counts := none
+                defined_once(x) := {
+                    if (counts == none) {
+                        sets = table_of(assigned(block))
+                        counts = binding_table(block)
+                        es.filter(s -> is_head(s, funs_tag)).concat_map(s -> union(parts(arg(s, 0)), [])).each(y ->
+                            counts.set(y, counts.get(y, 0) + 1))
+                    } else none
+                    not(sets.has(x) or open_selectors.member(x)) and counts.get(x, 0) == 1
+                }
                 reverse(es).foldl((acc, s) -> {
                     names := if (defines_lambda(s)) [arg(s, 0)]
                         else if (is_head(s, funs_tag)) parts(arg(s, 0))
@@ -2628,7 +2637,8 @@ module pe {
                 else if (head(e) == 'Lambda) calls_under(parts(arg(e, 0)), arg(e, 1), whole)
                 else if (head(e) == funs_tag) {
                     names := parts(arg(e, 0))
-                    bound_again := names.filter(x -> binds(arg(e, 1), [x]))
+                    bound_inside_them := binders_of(arg(e, 1))
+                    bound_again := names.filter(x -> bound_inside_them.has(x))
                     hide(calls_in_clauses(parts(arg(e, 1)).concat_map(parts), whole), minus(names, bound_again),
                         bound_again)
                 } else if (head(e) == 'Do) calls_in_block(parts(e), whole)
