@@ -1,11 +1,15 @@
 name: runtests
-run-name: ${{ inputs.test && format('runtests {0}', inputs.test) || github.event.pull_request.title || 'runtests' }}
+run-name: ${{ inputs.test && inputs.shard && format('runtests {0} {1}', inputs.shard, inputs.test) || inputs.test && format('runtests {0}', inputs.test) || github.event.pull_request.title || 'runtests' }}
 on:
   pull_request:
   workflow_dispatch:
     inputs:
       test:
         description: Run only this test, e.g. planck/tests/vm_interp.pk. Empty runs everything.
+        required: false
+        default: ''
+      shard:
+        description: Run only this shard of the test, as "index count" from 0, e.g. "0 4". Empty runs the whole test.
         required: false
         default: ''
 jobs:
@@ -16,6 +20,20 @@ jobs:
       single: ${{ steps.matrix.outputs.single }}
       matrix: ${{ steps.matrix.outputs.matrix }}
     steps:
+      - name: Check the shard
+        if: inputs.shard
+        env:
+          TEST: ${{ inputs.test }}
+          SHARD: ${{ inputs.shard }}
+        run: |
+          if [ -z "$TEST" ] || [ "$TEST" = planck/tests/vm_main.pk ]; then
+            echo "::error::A shard needs a test other than vm_main.pk"
+            exit 1
+          fi
+          if ! [[ "$SHARD" =~ ^(0|[1-9][0-9]?)\ ([1-9][0-9]?)$ ]] || [ "${BASH_REMATCH[1]}" -ge "${BASH_REMATCH[2]}" ]; then
+            echo "::error::$SHARD is not \"index count\" with an index from 0 to count - 1"
+            exit 1
+          fi
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -45,6 +63,7 @@ jobs:
         if: steps.changes.outputs.code == 'true'
         env:
           TEST: ${{ inputs.test }}
+          SHARD: ${{ inputs.shard }}
         run: |
           if [ -n "$TEST" ]; then
             name=${TEST#planck/tests/}
@@ -54,7 +73,8 @@ jobs:
             fi
             echo "single=$name" >> "$GITHUB_OUTPUT"
             if [ "$name" != vm_main.pk ]; then
-              echo "matrix=$(jq -nc --arg name "$name" '{include: [{title: $name, units: $name}]}')" >> "$GITHUB_OUTPUT"
+              unit="$name${SHARD:+ $SHARD}"
+              echo "matrix=$(jq -nc --arg unit "$unit" '{include: [{title: $unit, units: $unit}]}')" >> "$GITHUB_OUTPUT"
             fi
             exit 0
           fi
