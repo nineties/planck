@@ -8,7 +8,7 @@ import packedarray
 import string
 
 main_args := os::argv()
-base := if (array_len(main_args) > 1) main_args[1] else "planck-bin/planck"
+base := if (array_len(main_args) > 1) main_args[1] else "planck-v0.6.0/planck"
 exe := "tmp-vm-base.bin"
 pre := "tmp-vm-base-pre.pk"
 
@@ -120,6 +120,30 @@ changed := 0
 for (i in 0..packedarray::len(out) - 1) if ((i < 40 or i >= 64) and rewritten[i] != out[i]) changed = changed + 1
 check(changed, 0)
 check(run(again, "print(base_answer)\nprint(1 + 2 * 3)\n"), (0, "42\n7\n", ""))
+
+section("the executable written on the released Planck of .github/planck-version")
+current := "planck-bin/planck"
+current_exe := "tmp-vm-base-current.bin"
+current_from := unwrap(os::read_bytes(current))
+place_in_table(name) := {
+    place := none
+    for (s in symbol_places(current_from)) if (s[0] == name) place = s[1]
+    if (place == none) panic(f"{current} has no {name} in its symbol table")
+    place
+}
+current_image := place_in_table("mn_image.bytes")
+current_preload := place_in_table("mn_preload_main")
+main::write_executable(current_exe, preload = ["planck/init.pk", pre], base = current)
+current_out := unwrap(os::read_bytes(current_exe))
+current_end := number_at(current_out, 96, 8)
+check(number_at(current_out, 104, 8), current_end)
+check(symbol_places(current_out), [("mn_image.bytes", current_image, current_end - current_image), ("mn_preload_main", current_preload, 0)])
+check(number_at(current_out, 129, 4), number_at(current_from, 129, 4))
+check(number_at(current_out, current_image, 8), 1)
+current_differ := 0
+for (i in 0..current_image - 1) if ((i < 40 or i >= 64) and (i < 96 or i >= 112) and current_out[i] != current_from[i]) current_differ = current_differ + 1
+check(current_differ, 0)
+check(run(current_exe, "print(base_answer)\nprint(1 + 2 * 3)\n"), (0, "42\n7\n", ""))
 
 section("a base whose places are not known")
 bad := "tmp-vm-base-bad.bin"
