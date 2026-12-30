@@ -1,0 +1,27 @@
+# Copyright (C) 2026 nineties
+
+import test (*)
+import vm::main
+import os
+import packedarray
+import string
+
+exe := "tmp-pe-self-image.bin"
+seconds_since(from) := (os::time_ns() - from) // 1000000000
+
+started := os::time_ns()
+main::write_executable(exe, preload = ["planck/init.pk", "planck/tests/support/pe_self_residual.pk"], base = "planck-bin/planck")
+print(f"the first half and the writing: {seconds_since(started)} seconds")
+print(f"the executable: {packedarray::len(unwrap(os::read_bytes(exe)))} bytes")
+
+resumed := os::time_ns()
+ran := unwrap(os::run(f"./{exe}", Tuple{"planck/tests/support/pe_self_checks.pk"}, "", ""))
+print(f"the second half: {seconds_since(resumed)} seconds")
+print(ran[1])
+print(ran[2])
+
+section("the checks run on the heap of the first half")
+check(ran[0], 0)
+check(string::find_from(ran[1], "Tests passed 29/29\n", 0) != none, true)
+
+finish()
