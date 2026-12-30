@@ -208,12 +208,18 @@ jobs:
             esac
             ./planck-bin/planck "planck/tests/$name" "$@" < /dev/null
           }
+          stamp() {
+            while IFS= read -r line || [ -n "$line" ]; do
+              printf '@%s %s\n' "$(( $(date +%s) - $1 ))" "$line"
+            done
+          }
           mkdir -p lib-objects vm-exe
           IFS=';' read -ra units <<< "$UNITS"
           for i in "${!units[@]}"; do
             (
               start=$(date +%s)
-              if run_unit ${units[$i]} > "unit-$i.log" 2>&1; then status=0; else status=$?; fi
+              run_unit ${units[$i]} 2>&1 | stamp "$start" > "unit-$i.log"
+              status=${PIPESTATUS[0]}
               echo "$status $(( $(date +%s) - start ))" > "unit-$i.status"
             ) &
           done
@@ -324,6 +330,11 @@ jobs:
         env:
           UNITS: ${{ matrix.units }}
         run: |
+          stamp() {
+            while IFS= read -r line || [ -n "$line" ]; do
+              printf '@%s %s\n' "$(( $(date +%s) - $1 ))" "$line"
+            done
+          }
           chmod +x planck-bin/planck
           IFS=';' read -ra units <<< "$UNITS"
           for i in "${!units[@]}"; do
@@ -332,7 +343,8 @@ jobs:
               set -- ${units[$i]}
               name=$1
               shift
-              if ./planck-bin/planck "planck/tests/$name" "$@" < /dev/null > "unit-$i.log" 2>&1; then status=0; else status=$?; fi
+              ./planck-bin/planck "planck/tests/$name" "$@" < /dev/null 2>&1 | stamp "$start" > "unit-$i.log"
+              status=${PIPESTATUS[0]}
               echo "$status $(( $(date +%s) - start ))" > "unit-$i.status"
             ) &
           done
