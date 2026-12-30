@@ -45,17 +45,32 @@ jobs:
           (cd planck-v0.6.0 && cat planck.sha256 && sha256sum -c planck.sha256)
         env:
           GH_TOKEN: ${{ github.token }}
+      - name: List the files the VM is built from as runtests does
+        id: sources
+        run: |
+          yq -e '.jobs.plan.steps[] | select(.id == "sources") | .run' .github/workflows/runtests.yaml > "$RUNNER_TEMP/sources.sh"
+          bash -e "$RUNNER_TEMP/sources.sh"
+          grep -qE '^vm-hash=[0-9a-f]{64}$' "$GITHUB_OUTPUT"
       - name: Restore the executable of the VM
-        id: vm-exe
         uses: actions/cache@v4
         with:
           path: vm-exe
-          key: vm-main-built-by-planck-${{ hashFiles('planck/lib/**', 'planck/tests/vm_main.pk', 'planck/init.pk', 'planck/syntax.pk', 'planck/peg.pk', 'planck/runtime.pk', '.github/planck-version') }}
-      - name: Build the executable of the VM
-        if: steps.vm-exe.outputs.cache-hit != 'true'
+          key: vm-main-built-by-nightly-from-${{ steps.sources.outputs.vm-hash }}-${{ hashFiles('.github/workflows/nightly.yaml') }}
+          restore-keys: vm-main-built-by-planck-from-${{ steps.sources.outputs.vm-hash }}
+      - name: Build the executable of the VM from only the listed files
+        env:
+          FILES: ${{ steps.sources.outputs.vm-files }}
         run: |
-          mkdir -p vm-exe
-          ./planck-bin/planck planck/tests/vm_main.pk vm-exe/planck-vm < /dev/null
+          if [ -e vm-exe/planck-vm ]; then
+            echo "VM: reused from the cache"
+            exit 0
+          fi
+          echo "VM: built from source"
+          mkdir -p vm-exe "$RUNNER_TEMP/vm-src"
+          cp --parents -t "$RUNNER_TEMP/vm-src" $FILES
+          ln -s "$GITHUB_WORKSPACE/vm-exe" "$RUNNER_TEMP/vm-src/vm-exe"
+          cd "$RUNNER_TEMP/vm-src"
+          "$GITHUB_WORKSPACE/planck-bin/planck" planck/tests/vm_main.pk vm-exe/planck-vm < /dev/null
       - name: Run every test on the VM
         env:
           HEAVY_TESTS: vm_interp.pk,vm_main.pk,vm_num.pk,run_errors.pk,vm_sys.pk,vm_gc.pk,vm_compile.pk,vm_prim_array.pk
