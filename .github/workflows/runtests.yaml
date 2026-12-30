@@ -21,6 +21,7 @@ jobs:
       vm-hash: ${{ steps.sources.outputs.vm-hash }}
       units-files: ${{ steps.sources.outputs.units-files }}
       units-hash: ${{ steps.sources.outputs.units-hash }}
+      test-steps-hash: ${{ steps.sources.outputs.test-steps-hash }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -178,6 +179,8 @@ jobs:
           set -f
           vm_steps=$(text_of_job vm)
           units_steps=$(text_of_job vm-units)
+          test_steps=$(text_of_job test)
+          echo "test-steps-hash=$(sha256sum <<< "$vm_steps$test_steps" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
           list_sources vm "$vm_steps" planck/tests/vm_main.pk
           list_sources units "$vm_steps$units_steps" planck/tests/vm_main.pk planck/tests/support/vm_units.pk
   vm:
@@ -418,7 +421,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: lib-objects/vm_num.o
-          key: lib-object-vm_num-built-by-${{ inputs.test && 'planck' || 'vm' }}-${{ hashFiles('planck/lib/**', 'planck/tests/vm_num.pk', 'planck/tests/support/**', 'planck/init.pk', 'planck/syntax.pk', 'planck/peg.pk', 'planck/runtime.pk', '.github/planck-version') }}
+          key: lib-object-vm_num-built-by-${{ inputs.test && 'planck' || 'vm' }}-${{ needs.plan.outputs.test-steps-hash }}-${{ hashFiles('planck/lib/**', 'planck/tests/vm_num.pk', 'planck/tests/support/**', 'planck/init.pk', 'planck/syntax.pk', 'planck/peg.pk', 'planck/runtime.pk', '.github/planck-version') }}
       - name: Download the units of the VM
         if: env.VM_UNITS != ''
         uses: actions/download-artifact@v4
@@ -431,7 +434,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: lib-objects/vm-main.bin
-          key: vm-main-built-by-vm-${{ hashFiles('planck/lib/**', 'planck/tests/support/**', 'planck/tests/vm_main.pk', 'planck/init.pk', 'planck/syntax.pk', 'planck/peg.pk', 'planck/runtime.pk', '.github/planck-version') }}
+          key: vm-main-built-by-vm-${{ needs.plan.outputs.test-steps-hash }}-${{ hashFiles('planck/lib/**', 'planck/tests/support/**', 'planck/tests/vm_main.pk', 'planck/init.pk', 'planck/syntax.pk', 'planck/peg.pk', 'planck/runtime.pk', '.github/planck-version') }}
       - name: Prepare the files the tests share
         run: |
           chmod +x planck-bin/planck "$PLANCK"
