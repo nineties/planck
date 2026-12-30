@@ -28,8 +28,10 @@ jobs:
           fetch-depth: 0
       - name: Check whether the code changed
         id: changes
+        env:
+          TEST: ${{ inputs.test }}
         run: |
-          if [ "$GITHUB_EVENT_NAME" = pull_request ] \
+          if [ -z "$TEST" ] \
             && files=$(git diff --name-only --no-renames origin/main...HEAD) \
             && [ -n "$files" ] \
             && ! grep -qE '^"?(planck|\.github)/' <<< "$files"; then
