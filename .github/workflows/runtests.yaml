@@ -147,16 +147,39 @@ jobs:
           chmod +x planck-bin/planck
         env:
           GH_TOKEN: ${{ github.token }}
+      - name: List the files the VM is built from
+        id: vm-files
+        run: |
+          files=planck/tests/vm_main.pk
+          while true; do
+            more=$({
+              echo "$files"
+              cat $files | grep -oE 'import +[A-Za-z_]\w*(::\w+)*' | sed -E 's|^import +|planck/lib/|; s|::|/|g; s|$|.pk|'
+              cat $files | grep -oE '"planck/[^"]+"' | tr -d '"'
+            } | LC_ALL=C sort -u | while read -r file; do if [ -f "$file" ]; then echo "$file"; fi; done)
+            if [ "$more" = "$files" ]; then break; fi
+            files=$more
+          done
+          echo "$files" | tee vm-files.txt
+          echo "hash=$(sha256sum $files .github/planck-version | sha256sum | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
       - name: Restore the executable of the VM
         id: restore-main
         uses: actions/cache/restore@v4
         with:
           path: vm-exe
-          key: vm-main-built-by-planck-${{ hashFiles('planck/lib/**', 'planck/tests/vm_main.pk', 'planck/init.pk', 'planck/syntax.pk', 'planck/peg.pk', 'planck/runtime.pk', '.github/planck-version') }}
-      - name: Build and test the executable of the VM
+          key: vm-main-built-by-planck-from-${{ steps.vm-files.outputs.hash }}
+      - name: Build and test the executable of the VM from only the listed files
         run: |
-          mkdir -p vm-exe
-          ./planck-bin/planck planck/tests/vm_main.pk vm-exe/planck-vm < /dev/null
+          mkdir -p vm-exe vm-src
+          xargs cp --parents -t vm-src < vm-files.txt
+          ln -s ../vm-exe vm-src/vm-exe
+          if [ -e vm-exe/planck-vm ]; then
+            echo "VM: reused from the cache"
+          else
+            echo "VM: built from source"
+          fi
+          cd vm-src
+          ../planck-bin/planck planck/tests/vm_main.pk vm-exe/planck-vm < /dev/null
       - name: Save the executable of the VM
         if: steps.restore-main.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
